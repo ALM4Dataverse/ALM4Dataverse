@@ -97,6 +97,10 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'environment-detail-menu'
         $scenes.Name | Should -Contain 'dataverse-runtime-values-menu'
         $scenes.Name | Should -Contain 'dataverse-runtime-values-editor'
+        $scenes.Name | Should -Contain 'setup-version-upgrade-choice'
+        $scenes.Name | Should -Contain 'setup-version-floating-choice'
+        $scenes.Name | Should -Contain 'github-menu-version-gated'
+        $scenes.Name | Should -Contain 'azdo-menu-version-gated'
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
         $scenes.Name | Should -Contain 'github-menu-unavailable-shared-repository'
@@ -106,6 +110,15 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'setup-mode-choice'
         $scenes.Name | Should -Contain 'cloud-selection'
         $scenes.Name | Should -Contain 'github-dashboard'
+        $scenes.Name | Should -Contain 'github-dashboard-builds'
+        $scenes.Name | Should -Contain 'github-dashboard-builds-expanded'
+        $releaseScene = $scenes | Where-Object Name -eq 'github-dashboard-builds'
+        $releaseScene.WebActions[0].typeText | Should -Be 'hotfix'
+        $releaseScene.WebActions[0].selector | Should -Be '#dashboard-branch-filter'
+        $releaseScene.WebActions[1].clickText | Should -Be 'Release'
+        $expandedScene = $scenes | Where-Object Name -eq 'github-dashboard-builds-expanded'
+        $expandedScene.WebActions[2].clickSelector | Should -Be '[data-dashboard-omitted-group]'
+        $expandedScene.WebActions[3].clickText | Should -Be '2 older releases hidden'
         $scenes.Name | Should -Contain 'azdo-authentication'
         $scenes.Name | Should -Contain 'azdo-project-selection'
         $scenes.Name | Should -Contain 'azdo-main-repository-selection'
@@ -281,7 +294,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-apply-changes').ExpectedText |
             Should -Be 'Apply changes (preview changes first) - Not ready'
         ($scenes | Where-Object Name -eq 'github-apply-confirmation').ExpectedText |
-            Should -Be 'Apply these 20 reviewed actions now?'
+            Should -Be 'Apply these 21 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'azdo-apply-confirmation').ExpectedText |
             Should -Be 'Apply these 22 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'github-repository-creation-confirmation').ExpectedText |
@@ -296,6 +309,9 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be "Create shared repository 'ALM4Dataverse' in project 'Contoso ALM' now?"
         ($scenes | Where-Object Name -eq 'azdo-shared-history-confirmation').ExpectedText |
             Should -Be "Reset Azure DevOps shared repository 'ALM4Dataverse' to 'v1.34.0' now?"
+        $scenes.Name | Should -Contain 'preview-dataverse-access-warning'
+        ($scenes | Where-Object Name -eq 'preview-dataverse-access-warning').ExpectedText |
+            Should -Be 'Warning: could not check Dataverse access'
         ($scenes | Where-Object Name -eq 'setup-change-side-by-side-diff').ExpectedText |
             Should -Be 'Up/Down=scroll'
     }
@@ -795,7 +811,14 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'playwright-tests-account-slot'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
         $listedScenes | Should -Contain 'setup-mode-choice'
+        $listedScenes | Should -Contain 'fabric-step'
+        $listedScenes | Should -Contain 'fabric-editor'
+        $listedScenes | Should -Contain 'fabric-workspace'
+        $listedScenes | Should -Contain 'fabric-add-workspace'
+        $listedScenes | Should -Contain 'fabric-workspace-name'
         $listedScenes | Should -Contain 'github-dashboard'
+        $listedScenes | Should -Contain 'github-dashboard-builds'
+        $listedScenes | Should -Contain 'github-dashboard-builds-expanded'
         $listedScenes | Should -Contain 'azdo-authentication'
         $listedScenes | Should -Contain 'azdo-project-selection'
         $listedScenes | Should -Contain 'azdo-main-repository-selection'

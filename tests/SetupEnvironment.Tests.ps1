@@ -36,12 +36,32 @@ BeforeAll {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CreateOnly', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PassThru', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Id', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InputObject', Justification = 'Pester mock command parameter.')]
         [CmdletBinding(SupportsShouldProcess = $true)]
-        param($Connection, $TableName, [switch]$CreateOnly, [switch]$PassThru, [Parameter(ValueFromPipeline)]$InputObject)
+        param($Connection, $TableName, [switch]$CreateOnly, [switch]$PassThru, $Id, [Parameter(ValueFromPipeline)]$InputObject)
         process {
             if ($PSCmdlet.ShouldProcess($TableName, 'Write Dataverse record')) { throw 'Unexpected live write.' }
         }
+    }
+    function New-DataverseSdkObject {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pester stub creates only an in-memory request object.')]
+        [CmdletBinding()]
+        param([string]$TypeName, [object[]]$ArgumentList)
+        return [pscustomobject]@{
+            TypeName = $TypeName
+            Arguments = @($ArgumentList)
+            UserId = $null
+            BusinessId = $null
+            ReassignPrincipal = $null
+        }
+    }
+    function Invoke-DataverseRequest {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Request', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Connection, $Request)
+        throw 'Unexpected live request.'
     }
 }
 
@@ -337,7 +357,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         $script:environmentCredential.AuthType = $AuthType
         $script:environmentCredential.ApplicationObjectId = 'object-id'
         $script:environmentCredential.ClientSecret = 'fake-client-secret-value'
-        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://test.example.com'; Credentials = $script:environmentCredential; ServiceAccountUPN = 'service@example.com'; IsDevelopmentEnvironment = $false; IsBuildValidationEnvironment = $false }
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://test.example.com'; Credentials = $script:environmentCredential; ServiceAccountUPN = 'service@example.com'; ServiceAccountBusinessUnit = 'Contoso'; IsDevelopmentEnvironment = $false; IsBuildValidationEnvironment = $false }
         Mock Add-EntraIdFederatedCredential {}
         Mock Initialize-DataverseApplicationUser {}
         Mock Initialize-DataverseServiceAccountUser {}
@@ -347,9 +367,12 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Set-GitHubEnvironmentSecret {}
             Mock Set-GitHubPrefixedEnvironmentCredential {}
             Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true
-            Should -Invoke Set-GitHubEnvironmentVariable -Times 4 -Exactly
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 5 -Exactly
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter {
+                $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and $VariableValue -eq 'Contoso'
+            }
             Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $false -UseGitHubEnvironments $false -UseRepositoryVariablePrefix $false
-            Should -Invoke Set-GitHubPrefixedEnvironmentCredential -Times 1 -Exactly -ParameterFilter { -not $UseEnvironmentPrefix }
+            Should -Invoke Set-GitHubPrefixedEnvironmentCredential -Times 1 -Exactly -ParameterFilter { -not $UseEnvironmentPrefix -and $ServiceAccountBusinessUnit -eq 'Contoso' }
         }
         else {
             Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3; authorization = [pscustomobject]@{ parameters = [pscustomobject]@{ workloadIdentityFederationIssuer = 'issuer'; workloadIdentityFederationSubject = 'subject' } } } }
@@ -366,9 +389,196 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Should -Invoke Initialize-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { -not $RequireDeploymentApproval }
         }
         Should -Invoke Initialize-DataverseApplicationUser -Times 2 -Exactly
-        Should -Invoke Initialize-DataverseServiceAccountUser -Times 2 -Exactly
+        Should -Invoke Initialize-DataverseServiceAccountUser -Times 2 -Exactly -ParameterFilter { $BusinessUnitName -eq 'Contoso' }
         if ($AuthType -eq 'WIF') { Should -Invoke Add-EntraIdFederatedCredential -Times 2 -Exactly }
         else { Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly }
+    }
+
+    It 'retains provider variables when a configured variables file branch differs from the publication branch' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_Url = [pscustomobject]@{ Value = 'https://api.test.invalid'; IsConfigured = $true; IsSensitive = $false }
+            }
+        }
+        $sources = [ordered]@{
+            variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json'; branch = 'config-branch' } }
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' -and $VariableValue -eq 'https://api.test.invalid' }
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' }
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $Variables.ContainsKey('DataverseEnvVar_contoso_Url') -and @($VariablesToDelete) -notcontains 'DataverseEnvVar_contoso_Url' }
+        }
+    }
+
+    It 'retains provider secrets when a configured variables file branch differs from the publication branch' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'api-secret'; IsConfigured = $true; IsSensitive = $true }
+                DataverseEnvVar_contoso_RemovedUrl = [pscustomobject]@{ Value = 'https://old.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                DataverseEnvVar_contoso_RemovedSecret = [pscustomobject]@{ Value = 'old-secret'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+        $runtimeRequirements = @([pscustomobject]@{ RuntimeName = 'DataverseEnvVar_contoso_ApiKey' })
+        $sources = [ordered]@{
+            variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json'; branch = 'config-branch' } }
+            secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv'; convention = @{ enabled = $true; template = '{environmentPrefix}-{name}' } } }
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Set-SetupEnvironmentKeyVaultSecrets {}
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
+            Mock Remove-GitHubActionsSecret {}
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -RuntimeValueRequirements $runtimeRequirements -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 0 -Exactly
+            Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' }
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -RuntimeValueRequirements $runtimeRequirements -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 0 -Exactly
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($VariablesToDelete).Count -eq 0 }
+        }
+    }
+
+    It 'retains provider secrets for runtime variables disabled from Key Vault mapping' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'api-secret'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+        $sources = [ordered]@{
+            secrets = @{
+                mode = 'keyVault'
+                keyVault = @{
+                    name = 'contoso-test-kv'
+                    convention = @{ enabled = $true; template = '{environmentPrefix}-{name}' }
+                    secrets = @{ DataverseEnvVar_contoso_ApiKey = $false }
+                }
+            }
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Set-SetupEnvironmentKeyVaultSecrets {}
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
+            Mock Remove-GitHubActionsSecret {}
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' }
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -EnvironmentValueSources $sources -PublishBranch main
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($SecretsToDelete) -notcontains 'DataverseEnvVar_contoso_ApiKey' }
+        }
+    }
+
+    It 'preserves provider values for pull-request publication while still writing Key Vault secrets' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_Url = [pscustomobject]@{ Value = 'https://api.test.invalid'; IsConfigured = $true; IsSensitive = $false }
+                DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'api-secret'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+        $sources = [ordered]@{
+            variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json' } }
+            secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv'; convention = @{ enabled = $true; template = '{environmentPrefix}-{name}' } } }
+        }
+        $environment.DataverseRuntimeValues['DataverseEnvVar_contoso_Removed'] = [pscustomobject]@{ Value = ''; IsConfigured = $false; IsSensitive = $false }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Set-SetupEnvironmentKeyVaultSecrets {}
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
+            Mock Remove-GitHubActionsSecret {}
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main -PreserveProviderValues
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' -and $VariableValue -eq 'https://api.test.invalid' }
+            Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -EnvironmentValueSources $sources -PublishBranch main -PreserveProviderValues
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $Variables.ContainsKey('DataverseEnvVar_contoso_Url') -and $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($VariablesToDelete).Count -eq 0 }
+        }
+        Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 1 -Exactly
     }
 
     It 'continues when a created WIF endpoint has no issuer or subject' -Skip:($Provider -ne 'Azure DevOps') {
@@ -435,6 +645,76 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         }
     }
 
+    It 'passes the service account business unit prompt through the provider environment wizard' {
+        $script:capturedBusinessUnitAction = $null
+        $script:capturedBusinessUnitPrompt = $null
+        Mock Invoke-SetupEnvironmentConfigurationWizard {
+            $script:capturedBusinessUnitAction = $SelectServiceAccountBusinessUnitAction
+            [pscustomobject]@{
+                ShortName                  = 'TEST'
+                FriendlyName               = 'Test'
+                Url                        = 'https://test.example.com'
+                Credentials                = $script:environmentCredential
+                ServiceAccountUPN          = 'service@example.com'
+                ServiceAccountBusinessUnit = 'Contoso'
+            }
+        }
+        $initial = [pscustomobject]@{
+            ShortName                  = 'TEST'
+            FriendlyName               = 'Test'
+            Url                        = 'https://test.example.com'
+            Credentials                = $script:environmentCredential
+            ServiceAccountUPN          = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+        }
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Read-ServiceAccountBusinessUnit' = {
+                [CmdletBinding()]
+                param($EnvironmentName, $ExistingValue, $HelpDocRelativePath, $HelpRef)
+                $null = @($HelpDocRelativePath, $HelpRef)
+                $script:capturedBusinessUnitPrompt = [pscustomobject]@{
+                    EnvironmentName = $EnvironmentName
+                    ExistingValue   = $ExistingValue
+                }
+                return 'Fabrikam'
+            }
+        }
+
+        try {
+            if ($Provider -eq 'GitHub') {
+                $result = Invoke-GitHubEnvironmentConfigurationWizard `
+                    -Title 'Configure deployment environment' `
+                    -DataverseEnvironmentPrompt 'Select a Dataverse environment' `
+                    -InitialConfiguration $initial `
+                    -TenantId example.com `
+                    -RepoName repo
+            }
+            else {
+                $result = Invoke-AzDoEnvironmentConfigurationWizard `
+                    -Title 'Configure deployment environment' `
+                    -DataverseEnvironmentPrompt 'Select a Dataverse environment' `
+                    -InitialConfiguration $initial `
+                    -TenantId example.com `
+                    -ProjectName project
+            }
+
+            $script:capturedBusinessUnitAction | Should -Not -BeNullOrEmpty
+            $selected = & $script:capturedBusinessUnitAction ([pscustomobject]@{
+                    ShortName                  = 'TEST'
+                    Url                        = 'https://test.example.com'
+                    ServiceAccountUPN          = 'service@example.com'
+                    ServiceAccountBusinessUnit = 'Contoso'
+                })
+            $selected | Should -Be 'Fabrikam'
+            $script:capturedBusinessUnitPrompt.EnvironmentName | Should -Be 'TEST'
+            $script:capturedBusinessUnitPrompt.ExistingValue | Should -Be 'Contoso'
+            $result.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+        }
+        finally {
+            Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'warns when an existing AzDO endpoint cannot be read for pipeline authorization' -Skip:($Provider -ne 'Azure DevOps') {
         $script:environmentCredential.IsExistingServiceConnection = $true
         $environment = [pscustomobject]@{
@@ -475,6 +755,8 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             $script:missingRoleName = ''
             $script:existingUser = $false
             $script:existingRole = $false
+            $script:existingUserBusinessUnit = 'business-unit'
+            $script:namedBusinessUnitMatches = @()
             Mock Get-DataverseConnection {
                 # Invoke the callback as the module would; returning a connection alone would
                 # miss regressions in deferred authentication and resource normalization.
@@ -487,16 +769,116 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
                     return $null
                 }
                 switch ($TableName) {
-                    businessunit { [pscustomobject]@{ businessunitid = 'business-unit' } }
+                    businessunit {
+                        if ($FilterValues.ContainsKey('name')) {
+                            $script:namedBusinessUnitMatches
+                        }
+                        else {
+                            [pscustomobject]@{ businessunitid = 'business-unit'; name = 'Root' }
+                        }
+                    }
                     role {
-                        $roleId = if ($FilterValues.name -eq 'System Customizer') { 'customizer-role' } else { 'admin-role' }
+                        $roleId = if ($FilterValues.businessunitid -eq 'named-business-unit') { 'named-admin-role' } elseif ($FilterValues.name -eq 'System Customizer') { 'customizer-role' } else { 'admin-role' }
                         [pscustomobject]@{ roleid = $roleId }
                     }
-                    systemuser { if ($script:existingUser) { [pscustomobject]@{ systemuserid = 'user-id'; fullname = 'Service Account' } } }
+                    systemuser {
+                        if ($script:existingUser) {
+                            [pscustomobject]@{ systemuserid = 'user-id'; fullname = 'Service Account'; businessunitid = $script:existingUserBusinessUnit }
+                        }
+                    }
                     systemuserroles { if ($script:existingRole) { [pscustomobject]@{ systemuserroleid = 'association-id' } } }
                 }
             }
             Mock Set-DataverseRecord { [pscustomobject]@{ Id = 'user-id' } }
+            Mock Move-SetupDataverseSystemUser {}
+        }
+
+        It 'uses the root business unit when the business unit name is empty' {
+            Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName '   '
+
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'businessunit' -and $FilterValues.ContainsKey('parentbusinessunitid') -and $null -eq $FilterValues.parentbusinessunitid
+            }
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'role' -and $FilterValues.name -eq 'System Administrator' -and $FilterValues.businessunitid -eq 'business-unit'
+            }
+            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and $CreateOnly -and $InputObject.businessunitid -eq 'business-unit'
+            }
+            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuserroles' -and $CreateOnly -and $InputObject.roleid -eq 'admin-role'
+            }
+        }
+
+        It 'creates a service account user and assigns the System Administrator role in the named business unit' {
+            $script:namedBusinessUnitMatches = @([pscustomobject]@{ businessunitid = 'named-business-unit'; name = 'Contoso' })
+
+            Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName 'Contoso'
+
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'businessunit' -and $FilterValues.name -eq 'Contoso'
+            }
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'role' -and $FilterValues.name -eq 'System Administrator' -and $FilterValues.businessunitid -eq 'named-business-unit'
+            }
+            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and $CreateOnly -and $InputObject.businessunitid -eq 'named-business-unit'
+            }
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuserroles' -and $FilterValues.roleid -eq 'named-admin-role'
+            }
+            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuserroles' -and $CreateOnly -and $InputObject.roleid -eq 'named-admin-role'
+            }
+        }
+
+        It 'moves an existing service account user into the target business unit before assigning its role' {
+            $script:namedBusinessUnitMatches = @([pscustomobject]@{ businessunitid = 'named-business-unit'; name = 'Contoso' })
+            $script:existingUser = $true
+
+            Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName 'Contoso'
+
+            Should -Invoke Move-SetupDataverseSystemUser -Times 1 -Exactly -ParameterFilter {
+                $UserId -eq 'user-id' -and $BusinessUnitId -eq 'named-business-unit'
+            }
+            Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and -not $CreateOnly
+            }
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and $Columns -contains 'businessunitid'
+            }
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuserroles' -and $FilterValues.roleid -eq 'named-admin-role'
+            }
+            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuserroles' -and $CreateOnly -and $InputObject.roleid -eq 'named-admin-role'
+            }
+        }
+
+        It 'does not move an existing service account user already in the target business unit' {
+            $script:namedBusinessUnitMatches = @([pscustomobject]@{ businessunitid = 'named-business-unit'; name = 'Contoso' })
+            $script:existingUser = $true
+            $script:existingUserBusinessUnit = 'named-business-unit'
+            $script:existingRole = $true
+
+            Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName 'Contoso'
+
+            Should -Invoke Move-SetupDataverseSystemUser -Times 0 -Exactly
+            Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and -not $CreateOnly
+            }
+            Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'systemuserroles' }
+        }
+
+        It 'rejects <Case> named business units before writing' -ForEach @(
+            @{ Case = 'missing'; Matches = @(); Message = "*business unit 'Missing' was not found*" }
+            @{ Case = 'ambiguous'; Matches = @([pscustomobject]@{ businessunitid = 'bu-1'; name = 'Duplicate' }, [pscustomobject]@{ businessunitid = 'bu-2'; name = 'Duplicate' }); Message = "*Multiple business units named 'Duplicate' were found*" }
+        ) {
+            $script:namedBusinessUnitMatches = $Matches
+            $name = if ($Case -eq 'ambiguous') { 'Duplicate' } else { 'Missing' }
+
+            { Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName $name } | Should -Throw $Message
+            Should -Invoke Set-DataverseRecord -Times 0 -Exactly
         }
 
         It 'creates or reuses <Kind> users and their administrator association' -ForEach @(
@@ -686,6 +1068,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             $script:targetConfiguration = [pscustomobject]@{ ShortName = 'TEST'; FriendlyName = 'Test'; Url = 'https://test.example.com'; Credentials = $script:environmentCredential; ServiceAccountUPN = 'service@example.com' }
             Mock Select-DataverseEnvironment { [pscustomobject]@{ FriendlyName = 'Test'; Endpoints = @{ WebApplication = 'https://test.example.com/' } } }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
+            Mock Read-ServiceAccountBusinessUnit { '' }
             Mock Invoke-WithSpectreStatus { & $ScriptBlock }
             Mock Start-Sleep {}
             Mock Read-TextWithDefault { if ($DefaultValue) { $DefaultValue } else { 'TEST' } }
@@ -758,6 +1141,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
                 $result.Url | Should -Be 'https://test.example.com'
                 $result.Credentials | Should -Be $script:environmentCredential
                 $result.ServiceAccountUPN | Should -Be 'service@example.com'
+                $result.ServiceAccountBusinessUnit | Should -Be ''
             }
             else {
                 Mock Select-ConfiguredDeploymentEnvironment {
@@ -957,17 +1341,58 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
     It 'normalizes preferred and excluded environment URLs before selection' {
         $result = Select-DataverseEnvironment -Prompt Select -PreferredUrl https://DEV.example.com -ExcludeUrl https://test.example.com
         $result.UniqueName | Should -Be dev
-        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 1 -and $Items[0] -like 'Use existing*' }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 2 -and $Items[0] -like 'Use existing*' -and $Items[-1] -eq 'Enter an environment URL' }
         Mock Select-FromMenu { $null }
         Select-DataverseEnvironment -Prompt Select | Should -BeNullOrEmpty
     }
 
-    It 'rejects empty catalog results and fully excluded environments' {
+    It 'allows entering an environment URL that discovery does not list' {
+        Mock Select-FromMenu { 2 }
+        Mock Read-SetupDataverseEnvironmentUrl { 'https://unlisted.example.com' }
+
+        $result = Select-DataverseEnvironment -Prompt Select
+
+        $result.FriendlyName | Should -Be 'unlisted.example.com'
+        $result.UniqueName | Should -Be 'unlisted.example.com'
+        $result.Endpoints.WebApplication | Should -Be 'https://unlisted.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 3 -and $Items[-1] -eq 'Enter an environment URL' }
+    }
+
+    It 'rejects a manually entered URL that matches the excluded URL' {
+        $script:manualUrlAttempts = [System.Collections.Generic.Queue[string]]::new()
+        @('https://dev.example.com', 'https://manual.example.com') |
+            ForEach-Object { $script:manualUrlAttempts.Enqueue($_) }
+        Mock Select-FromMenu { 1 }
+        Mock Read-SetupDataverseEnvironmentUrl { $script:manualUrlAttempts.Dequeue() }
+
+        $result = Select-DataverseEnvironment -Prompt Select -ExcludeUrl https://dev.example.com
+
+        $result.Endpoints.WebApplication | Should -Be 'https://manual.example.com'
+        Should -Invoke Read-SetupDataverseEnvironmentUrl -Times 2 -Exactly
+        Should -Invoke Read-SetupDataverseEnvironmentUrl -Times 1 -Exactly -ParameterFilter {
+            ($PromptGuidanceLines -join ' ') -match 'The URL ''https://dev.example.com'' is excluded for this target'
+        }
+    }
+
+    It 'offers the saved environment URL and manual entry when discovery is empty or filtered' {
         $script:discoveryCatalog = @()
-        { Get-DataverseEnvironmentCatalog -ForceRefresh } | Should -Throw '*No Dataverse environments*'
+        Mock Select-FromMenu { 0 }
+        Mock Read-SetupDataverseEnvironmentUrl { 'https://manual.example.com' }
+
+        $manual = Select-DataverseEnvironment -Prompt Select
+        $manual.Endpoints.WebApplication | Should -Be 'https://manual.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 1 -and $Items[0] -eq 'Enter an environment URL' }
+
         $script:discoveryCatalog = @([pscustomobject]@{ FriendlyName = 'Development'; UniqueName = 'dev'; Endpoints = @{ WebApplication = 'https://dev.example.com/' } })
         Get-DataverseEnvironmentCatalog -ForceRefresh | Out-Null
-        { Select-DataverseEnvironment -Prompt Select -ExcludeUrl https://dev.example.com } | Should -Throw
+        $preferred = Select-DataverseEnvironment -Prompt Select -PreferredUrl https://saved.example.com -ExcludeUrl https://dev.example.com
+        $preferred.Endpoints.WebApplication | Should -Be 'https://saved.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { $Items[0] -like 'Use existing environment:*saved.example.com*' -and $Items[-1] -eq 'Enter an environment URL' }
+    }
+
+    It 'keeps rejecting empty catalog results from explicit discovery refresh' {
+        $script:discoveryCatalog = @()
+        { Get-DataverseEnvironmentCatalog -ForceRefresh } | Should -Throw '*No Dataverse environments*'
     }
 
     It 'reuses existing or cached service-account ownership and re-asks after the user chooses to edit' {
@@ -1196,6 +1621,34 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         }
     }
 
+    It 'treats an explicitly empty canonical business-unit variable as root without legacy fallback' -Skip:($Provider -ne 'GitHub') {
+        Mock Resolve-EntraIdApplicationByAppId { $script:identityApp }
+        Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
+        $script:repositoryVariables = @{
+            AZURE_CLIENT_ID = 'unprefixed-app'
+            AZURE_TENANT_ID = 'example.com'
+            DATAVERSE_URL = 'https://unprefixed.example.com'
+            DATAVERSESERVICEACCOUNTUPN = 'unprefixed@example.com'
+            DATAVERSESERVICEACCOUNTBUSINESSUNIT = ''
+            DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT = 'LegacyNamedUnit'
+        }
+        Mock Get-GitHubActionsVariableValue {
+            if ([string]::IsNullOrWhiteSpace($EnvironmentName) -and $script:repositoryVariables.ContainsKey($VariableName)) {
+                return $script:repositoryVariables[$VariableName]
+            }
+            return $null
+        }
+        Mock Test-GitHubActionSecretExistence { $false }
+
+        $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName 'TEST-main' -TenantId example.com
+        $result.ServiceAccountBusinessUnit | Should -Be ''
+
+        $script:repositoryVariables.Remove('DATAVERSESERVICEACCOUNTBUSINESSUNIT')
+        $script:repositoryVariables['TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'] = ''
+        $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName 'TEST-main' -TenantId example.com
+        $result.ServiceAccountBusinessUnit | Should -Be ''
+    }
+
     It 'recognizes unprefixed repository variables and prefers active-environment values' -Skip:($Provider -ne 'GitHub') {
         Mock Resolve-EntraIdApplicationByAppId { $script:identityApp }
         Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
@@ -1207,6 +1660,8 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             TEST_MAIN_AZURE_CLIENT_ID = 'prefixed-app'
             TEST_MAIN_DATAVERSE_URL = 'https://prefixed.example.com'
             TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_UPN = 'prefixed@example.com'
+            TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT = 'Contoso'
+            DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT = 'Fabrikam'
         }
         Mock Get-GitHubActionsVariableValue {
             if ([string]::IsNullOrWhiteSpace($EnvironmentName) -and $script:repositoryVariables.ContainsKey($VariableName)) {
@@ -1221,28 +1676,37 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $result.Credentials.ApplicationId | Should -Be prefixed-app
         $result.Url | Should -Be 'https://prefixed.example.com'
         $result.ServiceAccountUPN | Should -Be 'prefixed@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be 'Contoso'
 
         $script:repositoryVariables.Remove('TEST_MAIN_AZURE_CLIENT_ID')
         $script:repositoryVariables.Remove('TEST_MAIN_DATAVERSE_URL')
         $script:repositoryVariables.Remove('TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_UPN')
+        $script:repositoryVariables.Remove('TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT')
         $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName 'TEST-main' -TenantId example.com
         $result.StorageScope | Should -Be RepositoryUnprefixed
         $result.Credentials.ApplicationId | Should -Be unprefixed-app
         $result.Url | Should -Be 'https://unprefixed.example.com'
         $result.ServiceAccountUPN | Should -Be 'unprefixed@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be 'Fabrikam'
     }
 
     It 'writes bare repository variable names when preserving unprefixed storage' -Skip:($Provider -ne 'GitHub') {
         $script:writtenGitHubVariableNames = @()
-        Mock Set-GitHubRepoVariable { $script:writtenGitHubVariableNames += $VariableName }
+        $script:writtenGitHubVariables = @{}
+        Mock Set-GitHubRepoVariable {
+            $script:writtenGitHubVariableNames += $VariableName
+            $script:writtenGitHubVariables[$VariableName] = $VariableValue
+        }
         $credentials = [pscustomobject]@{ ApplicationId = 'app-id'; TenantId = 'example.com'; AuthType = 'WIF'; ClientSecret = $null }
 
-        Set-GitHubPrefixedEnvironmentCredential -Owner owner -Repo repo -EnvironmentName 'TEST-main' -Credentials $credentials -DataverseUrl 'https://test.example.com' -ServiceAccountUPN 'service@example.com' -UseEnvironmentPrefix $false
+        Set-GitHubPrefixedEnvironmentCredential -Owner owner -Repo repo -EnvironmentName 'TEST-main' -Credentials $credentials -DataverseUrl 'https://test.example.com' -ServiceAccountUPN 'service@example.com' -ServiceAccountBusinessUnit 'Contoso' -UseEnvironmentPrefix $false
 
         $script:writtenGitHubVariableNames | Should -Contain AZURE_CLIENT_ID
         $script:writtenGitHubVariableNames | Should -Contain AZURE_TENANT_ID
         $script:writtenGitHubVariableNames | Should -Contain DATAVERSE_URL
         $script:writtenGitHubVariableNames | Should -Contain DATAVERSE_SERVICE_ACCOUNT_UPN
+        $script:writtenGitHubVariableNames | Should -Contain DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT
+        $script:writtenGitHubVariables['DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'] | Should -Be 'Contoso'
         $script:writtenGitHubVariableNames | Should -Not -Contain TEST_MAIN_AZURE_CLIENT_ID
     }
 
@@ -1261,6 +1725,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
                         '*AZURE_CLIENT_ID' { 'app-id' }
                         '*AZURE_TENANT_ID' { 'example.com' }
                         '*DATAVERSE_URL' { 'https://TEST.example.com/' }
+                        '*BUSINESSUNIT' { 'Contoso' }
                         default { 'service@example.com' }
                     }
                     [pscustomobject]@{ value = $value }
@@ -1268,9 +1733,11 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             }
             $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName TEST -TenantId example.com
             $result.StorageScope | Should -Be Environment
+            $result.ServiceAccountBusinessUnit | Should -Be 'Contoso'
         }
         else {
             Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+            Mock Get-AzDoExistingEnvironmentServiceAccountBusinessUnit { 'Contoso' }
             Mock Get-VSTeamServiceEndpoint {
                 [pscustomobject]@{ id = 'unnamed-endpoint' }
                 [pscustomobject]@{ name = 'TEST'; id = 'endpoint-id'; url = 'https://TEST.example.com/'; authorization = [pscustomobject]@{ scheme = $(if ($AuthType -eq 'WIF') { 'WorkloadIdentityFederation' } else { 'None' }); parameters = [pscustomobject]@{ applicationId = 'app-id'; tenantId = 'example.com' } } }
@@ -1281,10 +1748,12 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $result.Credentials.ApplicationId | Should -Be app-id
         $result.Credentials.AuthType | Should -Be $AuthType
         $result.ServiceAccountUPN | Should -Be service@example.com
+        $result.ServiceAccountBusinessUnit | Should -Be Contoso
     }
 
     It 'retains existing AzDO endpoint credentials when Entra app metadata is unreadable' -Skip:($Provider -ne 'Azure DevOps') {
         Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+        Mock Get-AzDoVariableGroupByName { $null }
         Mock Resolve-EntraIdApplicationByAppId { $null }
         Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
         Mock Get-VSTeamServiceEndpoint {
@@ -1305,5 +1774,32 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $result.Credentials.Name | Should -Be 'Existing-TEST'
         $result.Credentials.IsExistingServiceConnection | Should -BeTrue
         $result.Credentials.AuthType | Should -Be 'WIF'
+    }
+
+    It 'propagates AzDO business-unit lookup failures instead of defaulting to root' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+        Mock Get-AzDoVariableGroupByName { throw 'Forbidden' }
+        Mock Get-VSTeamServiceEndpoint { @() }
+
+        { Get-AzDoExistingEnvironmentState -ProjectName project -EnvironmentName TEST -TenantId example.com } |
+            Should -Throw '*Forbidden*'
+    }
+}
+
+Describe 'Dataverse system user moves' {
+    It 'invokes SetBusinessSystemUser to move a user while retaining owned records' {
+        $script:capturedMoveRequest = $null
+        Mock Invoke-DataverseRequest {
+            $script:capturedMoveRequest = $Request
+        } -ParameterFilter { $Request.TypeName -eq 'Microsoft.Crm.Sdk.Messages.SetBusinessSystemUserRequest' }
+
+        Move-SetupDataverseSystemUser -Connection ([pscustomobject]@{ Id = 'conn' }) -UserId '11111111-1111-1111-1111-111111111111' -BusinessUnitId '22222222-2222-2222-2222-222222222222'
+
+        Should -Invoke Invoke-DataverseRequest -Times 1 -Exactly
+        $script:capturedMoveRequest.UserId | Should -Be ([guid]'11111111-1111-1111-1111-111111111111')
+        $script:capturedMoveRequest.BusinessId | Should -Be ([guid]'22222222-2222-2222-2222-222222222222')
+        $script:capturedMoveRequest.ReassignPrincipal.TypeName | Should -Be Microsoft.Xrm.Sdk.EntityReference
+        $script:capturedMoveRequest.ReassignPrincipal.Arguments[0] | Should -Be systemuser
+        $script:capturedMoveRequest.ReassignPrincipal.Arguments[1] | Should -Be ([guid]'11111111-1111-1111-1111-111111111111')
     }
 }

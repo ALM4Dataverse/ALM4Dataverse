@@ -3,10 +3,8 @@
 Use the `data` setting in `alm-config.psd1` to keep small, selected
 sets of configuration or reference records with your solutions. EXPORT writes the records
 to JSON folders in source control, BUILD packages them, and DEPLOY, IMPORT and BUILD
-validation create or update them after solutions are imported. The underlying operations use the
-`Rnwood.Dataverse.Data.PowerShell` cmdlets `Get-DataverseRecord`,
-`Set-DataverseRecordsFolder`, `Get-DataverseRecordsFolder`, `Set-DataverseRecord` and
-`Remove-DataverseRecord`, so existing record folders remain compatible.
+validation create or update them after solutions are imported. The folder format remains
+compatible with files produced by existing data hook scripts.
 
 Configuration records are not solution components. For solutions, plug-ins, web
 resources and Code Apps, see [Adding Dataverse components](adding-dataverse-components.md).
@@ -67,9 +65,13 @@ tables that look them up:
   automatically, so it does not need an `assets` entry.
 - By default, all non-system columns are exported. Use `columns` to list them explicitly
   or `excludeColumns` to remove specific columns.
-- `filterValues` accepts the cmdlet's `field:Operator` syntax and grouped
-  `and`/`or`/`not` hashtables. `excludeFilterValues`, `excludeFilterOr`, `activeOnly`,
-  `orderBy` and `top` are also available.
+- `filterValues` is an array of filter hashtables. Each entry uses
+  `<column>:<operator>` as its key and the comparison value as its value, for example
+  `filterValues = @(@{ 'contoso_name:Like' = 'App.%' })` or
+  `@{ 'statecode:Equal' = 0 }`. Multiple conditions are combined by default; grouped
+  `and`/`or`/`not` hashtables can express more complex filters. `activeOnly = $true`
+  limits export to active rows. `excludeFilterValues`, `excludeFilterOr`, `orderBy` and
+  `top` are also available.
 
 > [!IMPORTANT]
 > Columns used by `idProperties` or `matchOn` must be exported. EXPORT fails when an
@@ -195,7 +197,10 @@ serial. Add `dependsOn` to opt into dependency-aware execution:
 Dependencies are advisory for correctness: list a lookup's target table before the table
 that references it. Independent entries with no data relationship can run concurrently.
 Parallel jobs use cloned Dataverse connections, so they require the
-`Rnwood.Dataverse.Data.PowerShell` module version that supports cloning.
+`Rnwood.Dataverse.Data.PowerShell` module version that supports cloning. The shared
+defaults pin `4.1.0`, which supports cloning; if you override `scriptDependencies` with
+an older version, either update the module or set `dataJobs.maxParallel = 1` to run
+sequentially.
 
 ## Handle Removed Records
 
@@ -214,8 +219,7 @@ option.
 
 EXPORT creates the configured folder on the first run. Each record is one JSON file named
 from `idProperties`, and removed records move to `deletions`. File and image columns are
-downloaded to a `files` subfolder and uploaded again at deployment through
-`Set-DataverseRecord -FileDirectory`.
+downloaded to a `files` subfolder and uploaded again automatically during deployment.
 
 Commit the folders with the rest of your source. Review them in pull requests and avoid
 putting secrets or environment-specific values in any configured folder.
@@ -260,6 +264,37 @@ hooks can migrate one table at a time:
 The folder format is unchanged, so existing JSON files continue to work. Direct
 `Remove-DataverseRecord -IfExists` deletion matches the default `onDelete = 'delete'`;
 add `onDelete = 'deactivate'` with `deleteState` for deactivation.
+
+## Convert From A CMT Schema
+
+If an existing Configuration Migration Tool (CMT) schema XML file describes configuration
+you want to move to `data`, use **Convert a CMT schema** in the guided setup
+[Configure data](../setup/data-configuration.md#convert-a-cmt-schema) step. Setup converts
+the schema into `data` entries in `alm-config.psd1` only. It does not import the CMT data
+package or create, change or delete files under the configured data folders, so run EXPORT
+after applying setup to populate the JSON folders from the connected development
+environment. From the command line, `alm4d data convert-cmt <schema-file>` performs the
+same conversion through a reviewed configuration change; see
+[data commands](../cli/data.md).
+
+The conversion maps CMT schema settings as follows:
+
+| CMT schema setting | Converted `data` setting |
+| --- | --- |
+| Entity `<entity name>` | `tableName` |
+| `<fields><field name>` | `columns`, or FetchXML `<attribute>` elements when the entity has a filter |
+| Entity `<filter>` | `fetchXml`, preserving nested filters, linked entities and query options |
+| Field `updateCompare="true"` | `matchOn` |
+| Entity `skipupdate="true"` | `noUpdate = $true` |
+| Entity `forcecreate="true"` | `createOnly = $true` |
+| Entity import order | Entry order, using `entityImportOrder` before document order |
+
+Converted entries set `onDelete = 'none'` to match CMT, which does not track removed
+records. Entities already present in `data` are skipped. CMT relationships and
+`disableplugins` settings have no direct `data` equivalent and are reported as warnings;
+review lookup columns, dependencies and deployment parameters before applying the
+converted entries. CMT's primary-name fallback matching is not converted: entries without
+`updateCompare` fields use the normal `data` primary-ID matching unless you edit `matchOn`.
 
 ## Test The Result
 

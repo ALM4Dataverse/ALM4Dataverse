@@ -273,9 +273,9 @@ Describe 'Infrastructure packaging' {
 
     It 'copies assets before validation and refreshes them after packing' {
         $text = $script:buildAst.Extent.Text
-        $early = $text.IndexOf('Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing')
-        $validation = $text.IndexOf('Invoke-AlmInfrastructureValidation -Modules @($config.modules)')
-        $late = $text.LastIndexOf('Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory')
+        $early = $text.IndexOf('Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing')
+        $validation = $text.IndexOf('Invoke-AlmInfrastructureValidation -Modules @($resolvedModules)')
+        $late = $text.LastIndexOf('Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory')
         $early | Should -BeGreaterThan 0
         $validation | Should -BeGreaterThan $early
         $late | Should -BeGreaterThan $validation

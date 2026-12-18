@@ -365,6 +365,7 @@ function Show-SetupActionOutcomeSummary {
                 $outcomeColor = switch ([string]$item.Outcome) {
                     'Completed' { 'Green' }
                     'Completed during setup' { 'Green' }
+                    'Todo for you' { 'Yellow' }
                     'Review only' { 'DarkGray' }
                     'Not run' { 'Yellow' }
                     'Outcome not confirmed' { 'Red' }

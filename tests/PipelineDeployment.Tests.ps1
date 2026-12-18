@@ -69,6 +69,28 @@ BeforeAll {
         $global:LASTEXITCODE = 0
     }
 
+    function Get-DataverseConnection {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([switch]$GetDefault)
+    }
+    function Connect-PnPOnline {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Url,
+            [string]$ClientId,
+            [string]$Tenant,
+            [switch]$FederatedIdentity,
+            [switch]$AzureADWorkloadIdentity
+        )
+    }
+    function Invoke-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Path, [switch]$ClearSubScopes, [switch]$Handlers)
+    }
+
     # Settings is literal solution-entry syntax, allowing missing/null/false keys to remain distinct.
     # Keep BUILD in-runspace; default fixtures skip claims, with IMPORT testing its skip switch.
     function Write-DeploymentConfig {
@@ -225,6 +247,87 @@ Describe 'Deployment options' {
         Should -Invoke Invoke-Hook -Times 0 -Exactly
     }
 
+    It 'deploys Dataverse-independent hooks and SharePoint PnP without Dataverse' {
+        $eventLogPath = Join-Path $TestDrive 'deploy-independent-events.txt'
+        $hookDirectory = Join-Path $TestDrive 'independent-hooks'
+        $setPath = Join-Path $TestDrive 'sharepoint/pnp-independent'
+        New-Item -ItemType Directory -Path $hookDirectory, $setPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $setPath 'site.xml') -Value '<pnp:ProvisioningTemplate />'
+        $hookScripts = @{
+            pre  = "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'preDeploy'"
+            data = "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'dataMigrations'"
+            post = "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'postDeploy'"
+            marked = "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'marked'"
+        }
+        foreach ($scriptName in $hookScripts.Keys) {
+            Set-Content -LiteralPath (Join-Path $hookDirectory "$scriptName.ps1") -Value $hookScripts[$scriptName]
+        }
+        $prePath = (Join-Path $hookDirectory 'pre.ps1').Replace("'", "''")
+        $dataPath = (Join-Path $hookDirectory 'data.ps1').Replace("'", "''")
+        $postPath = (Join-Path $hookDirectory 'post.ps1').Replace("'", "''")
+        $markedPath = (Join-Path $hookDirectory 'marked.ps1').Replace("'", "''")
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    requiresDataverse = `$false
+    cmrApps = @()
+    sharepointpnp = @{
+        sets = @(@{ name = 'independent'; path = 'sharepoint/pnp-independent' })
+    }
+    hooks = @{
+        preDeploy = @('$prePath', @{ path = '$markedPath'; skipWhenDataverseDisabled = `$true })
+        dataMigrations = '$dataPath'
+        postDeploy = '$postPath'
+    }
+}
+"@
+        $pnpTokenPath = Join-Path $TestDrive 'pnp-deploy-token'
+        Set-Content -LiteralPath $pnpTokenPath -Value 'test-token'
+        $pnpEnvironmentNames = @(
+            'SHAREPOINT_SITE_URL'
+            'ALM4DATAVERSE_TEST_EVENT_LOG'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_AUTHORITY_HOST'
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $previousPnpEnvironment = @{}
+        foreach ($name in $pnpEnvironmentNames) {
+            $previousPnpEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_EVENT_LOG', $eventLogPath)
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $pnpTokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+        [Environment]::SetEnvironmentVariable('AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com/')
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'3.4.0' } } -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Mock Connect-PnPOnline {}
+        Mock Invoke-PnPSiteTemplate {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'pnpDeploy'
+        }
+        Mock Get-DataverseConnection { throw 'Dataverse should not be requested.' }
+        try {
+            & $script:deployScript -ArtifactsPath $TestDrive
+        }
+        finally {
+            foreach ($name in $pnpEnvironmentNames) {
+                [Environment]::SetEnvironmentVariable($name, $previousPnpEnvironment[$name])
+            }
+        }
+
+        @(Get-Content -LiteralPath $eventLogPath) | Should -Be @('preDeploy', 'dataMigrations', 'pnpDeploy', 'postDeploy')
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+    }
+
     It 'applies static and dynamic organization settings in pre- and post-deployment order' {
         $eventLogPath = Join-Path $TestDrive 'deployment-events.jsonl'
         $savedEventLogPath = $env:ALM4DATAVERSE_TEST_EVENT_LOG
@@ -373,6 +476,96 @@ Describe 'Deployment options' {
             $InFile -like '*Example.zip' -and $Mode -eq 'NoUpgrade'
         }
         Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
+    }
+
+    It 'applies JSON-only and conflicting connection-reference values with JSON precedence' {
+        $savedEnvironment = @{}
+        foreach ($name in @('DataverseConnRef_contoso_jsononly', 'DataverseConnRef_contoso_conflict', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS')) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        }
+        try {
+            Write-DeploymentConfig
+            [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_conflict', 'prefixed-connection-id', 'Process')
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_jsononly":"json-only-connection-id","contoso_conflict":"json-winning-connection-id"}'
+
+            & $script:deployScript -ArtifactsPath $TestDrive
+
+            Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter {
+                $ConnectionReferences['contoso_jsononly'] -eq 'json-only-connection-id' -and
+                $ConnectionReferences['contoso_conflict'] -eq 'json-winning-connection-id'
+            }
+        }
+        finally {
+            foreach ($name in $savedEnvironment.Keys) {
+                if ($null -eq $savedEnvironment[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                }
+                else {
+                    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+                }
+            }
+        }
+    }
+
+    It 'keeps resolved infrastructure module parameters out of hook context and default logs' {
+        $hookPath = Join-Path $TestDrive 'capture-context.ps1'
+        $contextPath = Join-Path $TestDrive 'hook-context.json'
+        $savedHookContextPath = $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT
+        $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT = $contextPath
+        $savedModuleEnvironment = @{}
+        foreach ($name in @('ALM4DATAVERSE_TEST_MODULE_SUB', 'ALM4DATAVERSE_TEST_MODULE_RG', 'ALM4DATAVERSE_TEST_MODULE_SECRET')) {
+            $savedModuleEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_SUB', 'resolved-subscription', 'Process')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_RG', 'resolved-resource-group', 'Process')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_SECRET', 'resolved-super-secret', 'Process')
+        Set-Content -LiteralPath $hookPath -Value @'
+param([hashtable]$Context)
+$Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT
+'@
+        $escapedHookPath = $hookPath.Replace("'", "''")
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = `$false; versionCollisionGuard = `$false }
+    hooks = @{ preDeploy = @('$escapedHookPath') }
+    modules = @(
+        @{
+            name = 'infrastructure'
+            type = 'bicep'
+            path = 'infrastructure/main.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'ALM4DATAVERSE_TEST_MODULE_SUB'; resourceGroup = 'ALM4DATAVERSE_TEST_MODULE_RG' }
+            parameters = @{ secretValue = 'ALM4DATAVERSE_TEST_MODULE_SECRET' }
+        }
+    )
+}
+"@
+        Mock Invoke-AlmInfrastructureModule {}
+        try {
+            $output = @(& $script:deployScript -ArtifactsPath $TestDrive 6>&1)
+            $outputText = $output | Out-String
+            $hookContext = Get-Content -LiteralPath $contextPath -Raw
+            $hookContext | Should -Match 'ALM4DATAVERSE_TEST_MODULE_SECRET'
+            $hookContext | Should -Not -Match 'resolved-super-secret|resolved-subscription|resolved-resource-group'
+            $outputText | Should -Not -Match 'resolved-super-secret|resolved-subscription|resolved-resource-group'
+            Should -Invoke Invoke-AlmInfrastructureModule -Times 1 -Exactly -ParameterFilter {
+                $Modules[0].Parameters.secretValue -eq 'resolved-super-secret' -and
+                $Modules[0].Scope.subscriptionId -eq 'resolved-subscription'
+            }
+        }
+        finally {
+            if ($null -eq $savedHookContextPath) { Remove-Item Env:ALM4DATAVERSE_TEST_HOOK_CONTEXT -ErrorAction SilentlyContinue }
+            else { $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT = $savedHookContextPath }
+            foreach ($name in $savedModuleEnvironment.Keys) {
+                if ($null -eq $savedModuleEnvironment[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                }
+                else {
+                    [Environment]::SetEnvironmentVariable($name, $savedModuleEnvironment[$name], 'Process')
+                }
+            }
+        }
     }
 
     It 'patches configured code apps into solution packages before importing by default' {

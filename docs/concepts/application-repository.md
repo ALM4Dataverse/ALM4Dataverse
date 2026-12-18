@@ -9,7 +9,7 @@ a first EXPORT, and who changes each part.
 
 ```text
 alm-config.psd1                 # ALM configuration: solutions, assets, hooks, options
-edit-alm-config.ps1              # Opens setup at the application's configured shared ref
+alm4d.ps1                        # Starts the CLI; `./alm4d.ps1 setup` opens setup
 AGENTS.md                       # Instructions for AI coding agents
 solutions/
   ContosoCore/                  # Unpacked solution, written by EXPORT
@@ -20,13 +20,18 @@ data/
   contoso_category/             # Example configuration data folder, written by EXPORT
     <record-id>.json
     deletions/                  # Removed records, processed at deployment
-.github/workflows/              # GitHub Actions workflows: BUILD, EXPORT, IMPORT,
-                                #   DEPLOY-<branch>, CLEANUP-RELEASES
-pipelines/                      # Azure DevOps pipelines: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
+.github/workflows/              # GitHub Actions: generated BUILD, EXPORT, IMPORT,
+                                #   DEPLOY-<branch>, COMPARE; copied APPLY-CONFIG,
+                                #   CLEANUP-RELEASES
+pipelines/                      # Azure DevOps: generated BUILD, EXPORT, IMPORT,
+                                #   DEPLOY-<branch>, COMPARE; copied APPLY-CONFIG
 ```
 
 Only one platform's files run: `.github/workflows/` on GitHub, `pipelines/` on Azure
-DevOps. Setup generates them from `alm-config.psd1`; the other platform's
+DevOps. Setup generates most workflows or pipelines from `alm-config.psd1`. A small set
+of files is copied as static starters instead: on GitHub, `APPLY-CONFIG.yml` and
+`CLEANUP-RELEASES.yml`; on Azure DevOps, `APPLY-CONFIG.yml`. Setup also copies
+`alm4d.ps1`, `AGENTS.md` and the initial `alm-config.psd1` template. The other platform's
 folder is inert, and you can delete it. Setup adds it back on a re-run.
 Additional folders are yours to add, for example `plugins/`, `webresources/` or
 `code-apps/` for components built from source; see
@@ -39,11 +44,11 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `solutions/<unique-name>/` | **EXPORT** | Deleted and re-created from the development environment on every export. Hand edits are lost at the next EXPORT unless the same change is made in Dataverse. Review it in pull requests; don't edit it directly. |
 | `solutions/<unique-name>/Other/Solution.xml` version | **EXPORT** | Incremented when the solution changes. See [version increments](../usage/exporting-changes.md#version-increments). |
 | `alm-config.psd1` | You | Solution list and order, configuration data, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
-| `edit-alm-config.ps1` | **Setup** | Run this launcher from an application clone to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
+| `alm4d.ps1` | **Setup** | Run this launcher from an application clone to start the CLI. Run `./alm4d.ps1` for help or `./alm4d.ps1 setup` to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |
-| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
+| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand (except the copied static starters listed above); each generated file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup or APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
 ## What Never Goes In The Repository

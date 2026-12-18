@@ -37,6 +37,7 @@ stages:
             sharedTemplateVersion: ${{ parameters.sharedTemplateVersion }}
 
         - checkout: self
+          persistCredentials: true
           fetchDepth: 1
           displayName: 'Checkout Source Code'
           path: self          
@@ -119,6 +120,11 @@ stages:
               $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
             }
 
+            . "$(Pipeline.Workspace)/alm/pipelines/scripts/environment-values.ps1"
+            Resolve-AlmEnvironmentValues `
+              -ConfigRoot "$(Pipeline.Workspace)/self" `
+              -RepositoryRoot "$(Pipeline.Workspace)/self" `
+              -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
             . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
             $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
             if ($null -ne $config.modules -and @($config.modules).Count -gt 0) {

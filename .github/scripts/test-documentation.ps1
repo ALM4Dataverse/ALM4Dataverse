@@ -139,6 +139,62 @@ if (-not $SkipCoverage) {
             }
         }
     }
+
+    # Keep the per-group CLI reference synchronized with the implemented schema.
+    $cliSchemaState = Join-Path ([IO.Path]::GetTempPath()) ("alm4d-docs-" + [guid]::NewGuid().ToString('N'))
+    try {
+        $pwshPath = [Environment]::ProcessPath
+        $cliSchemaOutput = @(& $pwshPath -NoLogo -NoProfile -File (Join-Path $repoRoot 'cli/bin/alm4d.ps1') schema --state-dir $cliSchemaState --output json)
+        if ($LASTEXITCODE -ne 0) {
+            throw "alm4d schema failed with exit code $LASTEXITCODE."
+        }
+        $cliCommands = @((($cliSchemaOutput -join "`n") | ConvertFrom-Json).data.commands)
+    }
+    catch {
+        $failures.Add("Could not read the alm4d schema for documentation coverage: $($_.Exception.Message)")
+        $cliCommands = @()
+    }
+    finally {
+        Remove-Item -LiteralPath $cliSchemaState -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($cliCommands.Count -gt 0) {
+        $cliDocsDirectory = Join-Path $repoRoot 'docs/cli'
+        $commandGroups = @($cliCommands | Group-Object { ($_.command -split ' ')[0] } | Sort-Object Name)
+        $groupPageNames = @($commandGroups | ForEach-Object { "$($_.Name).md" })
+        $requiredGroupHeadings = @('## Commands', '## Arguments And Options', '## Shared Options And Behavior', '## Related Pages')
+        foreach ($group in $commandGroups) {
+            $pagePath = Join-Path $cliDocsDirectory "$($group.Name).md"
+            if (-not (Test-Path -LiteralPath $pagePath -PathType Leaf)) {
+                $failures.Add("CLI documentation is missing command group page 'docs/cli/$($group.Name).md'.")
+                continue
+            }
+            $pageText = Get-Content -LiteralPath $pagePath -Raw
+            foreach ($heading in $requiredGroupHeadings) {
+                if ($pageText -notmatch "(?m)^$([regex]::Escape($heading))\s*$") {
+                    $failures.Add("CLI documentation page 'docs/cli/$($group.Name).md' is missing heading '$heading'.")
+                }
+            }
+            if ($pageText -notmatch '\]\(overview\.md\)') {
+                $failures.Add("CLI documentation page 'docs/cli/$($group.Name).md' must link to overview.md.")
+            }
+            foreach ($command in @($group.Group)) {
+                if (-not $pageText.Contains("``alm4d $($command.command)``")) {
+                    $failures.Add("CLI documentation page 'docs/cli/$($group.Name).md' is missing command 'alm4d $($command.command)'.")
+                }
+                foreach ($option in $command.options.PSObject.Properties) {
+                    if (-not $pageText.Contains("--$($option.Name)")) {
+                        $failures.Add("CLI documentation page 'docs/cli/$($group.Name).md' is missing option '--$($option.Name)' for 'alm4d $($command.command)'.")
+                    }
+                }
+            }
+        }
+        $knownCliPages = @($groupPageNames + @('overview.md', 'agents.md'))
+        foreach ($page in Get-ChildItem -LiteralPath $cliDocsDirectory -Filter '*.md' -File) {
+            if ($page.Name -notin $knownCliPages) {
+                $failures.Add("Unexpected CLI documentation page 'docs/cli/$($page.Name)' does not match a top-level command group in the alm4d schema.")
+            }
+        }
+    }
 }
 
 if ($failures.Count) {

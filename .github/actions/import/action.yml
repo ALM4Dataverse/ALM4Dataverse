@@ -51,7 +51,7 @@ runs:
 
     # self is the source/configuration tree; implementation is taken from this action.
     - name: Checkout source code
-      uses: actions/checkout@v4
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       with:
         path: self
         fetch-depth: 0
@@ -92,7 +92,7 @@ runs:
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
         path: |
@@ -100,10 +100,23 @@ runs:
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
+
+    # Optional environmentValueSources variables file must populate runtime values
+    # before authentication validation reads them. The file is non-sensitive.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
 
     # Match export's Dev-<branch> default and persist values for following steps;
     # explicit selected secrets override runtime values, variables only fill blanks.
@@ -120,11 +133,11 @@ runs:
     - name: Validate authentication inputs
       shell: pwsh
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount -ConfigPath "$env:GITHUB_WORKSPACE/self/alm-config.psd1"
 
     # Empty client secret selects OIDC; otherwise consume the mapper's credentials.
     - name: Log in to Azure
-      uses: azure/login@v3
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       env:
         AZURE_CORE_OUTPUT: none
       with:
@@ -132,6 +145,19 @@ runs:
         tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Expand connection-reference JSON for deploy.ps1, then retain loaded modules/
     # default connection within one process. Import builds (including enabled
@@ -156,7 +182,7 @@ runs:
     # Unmanaged imports run the same deploy gates; keep their evidence too.
     - name: Upload Playwright report
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-report
         path: ${{ runner.temp }}/import-staging/playwright-report
@@ -165,7 +191,7 @@ runs:
 
     - name: Upload Playwright results
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-results
         path: ${{ runner.temp }}/import-staging/playwright-results

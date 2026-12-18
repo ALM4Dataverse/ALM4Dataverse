@@ -9,11 +9,12 @@
     process-wide environment variables and $HOME changes that the suites make. The
     parent then merges the coverage, test results and failure summaries.
 
-    The shard writes three files:
+    The shard writes up to three files:
     - TestResultPath: NUnit XML, merged by the parent into TestResults/powershell.xml.
     - CoveragePath: the Pester coverage object, including executed and missed commands,
-      which the parent unions with the other shards. Pester's JaCoCo report is written
-      beside it with an .xml extension so concurrent shards do not share the default path.
+      which the parent unions with the other shards. Written only when the shard
+      instruments files. Pester's JaCoCo report is written beside it with an .xml
+      extension so concurrent shards do not share the default path.
     - SummaryPath: counts and failed test names with their error text, which the parent
       turns into the failure summary and the exit decision.
 
@@ -26,14 +27,16 @@
 .PARAMETER TestResultPath
     NUnit XML output path for this shard.
 .PARAMETER CoveragePath
-    JSON output path for this shard's coverage data. The Pester JaCoCo report uses the
-    same path with an .xml extension.
+    JSON output path for this shard's coverage data. Written only when the shard
+    instruments files; the Pester JaCoCo report uses the same path with an .xml
+    extension.
 .PARAMETER SummaryPath
     JSON output path for this shard's counts and failures.
 .PARAMETER InstrumentedListPath
     File containing one absolute source path to instrument per line. Every shard
     receives the same list so the parent can union their coverage without knowing
-    which shard executed which file. An empty list disables coverage for the shard.
+    which shard executed which file. An empty list disables coverage and writes no
+    coverage report.
 #>
 [CmdletBinding()]
 param(
@@ -85,12 +88,14 @@ if (-not (Test-Path variable:global:LASTEXITCODE)) {
 }
 $result = Invoke-Pester -Configuration $configuration
 
-if ($null -ne $result.CodeCoverage) {
-    $result.CodeCoverage | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $CoveragePath -Encoding utf8
-}
-else {
-    [pscustomobject]@{ CommandsExecuted = @(); CommandsMissed = @() } |
-        ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $CoveragePath -Encoding utf8
+if ($instrumentedPath.Count -gt 0) {
+    if ($null -ne $result.CodeCoverage) {
+        $result.CodeCoverage | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $CoveragePath -Encoding utf8
+    }
+    else {
+        [pscustomobject]@{ CommandsExecuted = @(); CommandsMissed = @() } |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $CoveragePath -Encoding utf8
+    }
 }
 
 function Get-FailureRecord {

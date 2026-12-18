@@ -182,7 +182,33 @@ function Get-CaptureScene {
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
             Rows = 52
             Interactions = @()
-            WebWaitText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            WebWaitText = 'Demo Contoso-ALM dashboard'
+        },
+        [pscustomobject]@{
+            Name = 'github-dashboard-builds'
+            Provider = 'common'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            Rows = 52
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
+                [ordered]@{ clickText = 'Release' }
+            )
+            WebWaitText = 'Deployments'
+        },
+        [pscustomobject]@{
+            Name = 'github-dashboard-builds-expanded'
+            Provider = 'common'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            Rows = 52
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
+                [ordered]@{ clickText = 'Release' }
+                [ordered]@{ clickSelector = '[data-dashboard-omitted-group]' }
+                [ordered]@{ clickText = '2 older releases hidden' }
+            )
+            WebWaitText = 'Hide '
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
@@ -278,7 +304,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-apply-confirmation'
             Provider = 'common'
-            ExpectedText = 'Apply these 20 reviewed actions now?'
+            ExpectedText = 'Apply these 21 reviewed actions now?'
             Rows = 34
             Interactions = @()
             WebViewportHeight = 1120
@@ -465,6 +491,38 @@ function Get-CaptureScene {
             WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
+            Name = 'setup-version-upgrade-choice'
+            Provider = 'common'
+            ExpectedText = 'Upgrade and pin to v1.37.1 (latest)'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Upgrade and pin to v1.37.1 (latest)'
+        },
+        [pscustomobject]@{
+            Name = 'setup-version-floating-choice'
+            Provider = 'common'
+            ExpectedText = "Keep following branch 'main' (automatic updates)"
+            Rows = 36
+            Interactions = @()
+            WebWaitText = "Keep following branch 'main' (automatic updates)"
+        },
+        [pscustomobject]@{
+            Name = 'github-menu-version-gated'
+            Provider = 'common'
+            ExpectedText = 'Configure Dynamics 365 apps - Unavailable'
+            Rows = 64
+            Interactions = @()
+            WebWaitText = 'Configure Dynamics 365 apps'
+        },
+        [pscustomobject]@{
+            Name = 'azdo-menu-version-gated'
+            Provider = 'common'
+            ExpectedText = 'Configure Dynamics 365 apps - Unavailable'
+            Rows = 64
+            Interactions = @()
+            WebWaitText = 'Configure Dynamics 365 apps'
+        },
+        [pscustomobject]@{
             Name = 'github-build-validation'
             Provider = 'github'
             ExpectedText = 'Contoso Test'
@@ -643,6 +701,28 @@ function Get-CaptureScene {
             ExpectedText = 'Reuse: automation@example.invalid'
             Rows = 32
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'service-account-business-unit'
+            Provider = 'common'
+            ExpectedText = 'Keep business unit: Contoso Sales'
+            Rows = 32
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Keep business unit: Contoso Sales'
+        },
+        [pscustomobject]@{
+            Name = 'service-account-business-unit-name'
+            Provider = 'common'
+            ExpectedText = 'Service account business unit name'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Use the root business unit (empty)'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Enter a named business unit' }
+            )
+            WebWaitText = 'Service account business unit name'
         },
         [pscustomobject]@{
             Name = 'solutions-dev-environment'
@@ -870,7 +950,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -878,6 +958,200 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Solution check override' }
             )
             WebWaitText = 'Solution check override (current:'
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identities'
+            Provider = 'common'
+            ExpectedText = 'contoso-keyvault'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+            )
+            WebWaitText = "Managed identities for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-editor'
+            Provider = 'common'
+            ExpectedText = 'Application ID:'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+            )
+            WebWaitText = "Managed identity for solution 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-name'
+            Provider = 'common'
+            ExpectedText = 'Managed identity record name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Name' }
+            )
+            WebWaitText = "Managed identity record name for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-application-id'
+            Provider = 'common'
+            ExpectedText = 'Application (client) ID'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Application ID' }
+            )
+            WebWaitText = "Application (client) ID for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-tenant-id'
+            Provider = 'common'
+            ExpectedText = 'Tenant ID'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Tenant ID' }
+            )
+            WebWaitText = "Tenant ID for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-certificate'
+            Provider = 'common'
+            ExpectedText = 'Public signing certificate path'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Signing certificate' }
+            )
+            WebWaitText = "Public signing certificate path for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-certificate-type'
+            Provider = 'common'
+            ExpectedText = 'Self-signed certificate'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Certificate type' }
+            )
+            WebWaitText = "Certificate type for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-version'
+            Provider = 'common'
+            ExpectedText = 'Version 2 (recommended)'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Version' }
+            )
+            WebWaitText = "Managed identity version for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-component'
+            Provider = 'common'
+            ExpectedText = 'Discover any bound plug-in package or assembly'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Component' }
+            )
+            WebWaitText = "Bound component for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-component-name'
+            Provider = 'common'
+            ExpectedText = 'Component name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Component' }
+                [ordered]@{ clickText = 'Plug-in package' }
+            )
+            WebWaitText = "Component name for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-fic-check'
+            Provider = 'common'
+            ExpectedText = 'warn: report values and warn'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'FIC check' }
+            )
+            WebWaitText = "Federated credential check for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-warnings'
+            Provider = 'common'
+            ExpectedText = 'Managed identity warnings for'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Review required environment values and warnings' }
+            )
+            WebWaitText = "Managed identity warnings for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-advanced-settings-managed-identities'
+            Provider = 'common'
+            ExpectedText = 'Managed identities'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+            )
+            WebWaitText = "Advanced settings for 'Contoso Sales (contoso_sales)'"
         },
         [pscustomobject]@{
             Name = 'solution-actions-menu'
@@ -1234,6 +1508,17 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'data-cmt-schema'
+            Provider = 'common'
+            ExpectedText = 'Choose a CMT schema XML file'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = 'Choose a CMT schema XML file'
+        },
+        [pscustomobject]@{
             Name = 'data-advanced-settings'
             Provider = 'common'
             ExpectedText = 'Data scheduling settings'
@@ -1344,6 +1629,55 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'cmr-step'
+            Provider = 'common'
+            ExpectedText = 'Configure Copilot Managed Runtime apps'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-editor'
+            Provider = 'common'
+            ExpectedText = 'Feature settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-app-editor'
+            Provider = 'common'
+            ExpectedText = 'App settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-connection-reference-overrides'
+            Provider = 'common'
+            ExpectedText = 'Connection reference overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-dataset-overrides'
+            Provider = 'common'
+            ExpectedText = 'Dataset overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-app-settings-overrides'
+            Provider = 'common'
+            ExpectedText = 'App settings overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-configuration-files'
+            Provider = 'common'
+            ExpectedText = 'Configuration files'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'sharepoint-pnp-menu'
             Provider = 'common'
             ExpectedText = 'Configure SharePoint PnP templates'
@@ -1410,6 +1744,61 @@ function Get-CaptureScene {
             WebWaitText = "Repository path for 'core-site'"
         },
         [pscustomobject]@{
+            Name = 'fabric-step'
+            Provider = 'common'
+            ExpectedText = 'Configure Power BI and Fabric workspaces'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'fabric-editor'
+            Provider = 'common'
+            ExpectedText = 'Fabric settings'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+            )
+            WebWaitText = 'Fabric settings'
+        },
+        [pscustomobject]@{
+            Name = 'fabric-workspace'
+            Provider = 'common'
+            ExpectedText = "Repository path for 'sales'"
+            Rows = 32
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit Fabric workspace 'sales'"; Input = "$arrowDown`r" })
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+                [ordered]@{ waitText = "Edit Fabric workspace 'sales'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Repository path' }
+            )
+            WebWaitText = "Repository path for 'sales'"
+        },
+        [pscustomobject]@{
+            Name = 'fabric-add-workspace'
+            Provider = 'common'
+            ExpectedText = 'Fabric workspace name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+            )
+            WebWaitText = 'Fabric workspace name'
+        },
+        [pscustomobject]@{
+            Name = 'fabric-workspace-name'
+            Provider = 'common'
+            ExpectedText = 'Fabric workspace name'
+            Rows = 32
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit Fabric workspace 'sales'"; Input = "`r" })
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+                [ordered]@{ waitText = "Edit Fabric workspace 'sales'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Name' }
+            )
+            WebWaitText = 'Fabric workspace name'
+        },
+        [pscustomobject]@{
             Name = 'configuration-settings-menu'
             Provider = 'common'
             ExpectedText = 'Manage organization and Power Platform settings'
@@ -1446,6 +1835,53 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Add setting' }
             )
             WebWaitText = 'Select a setting to add'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-editor'
+            Provider = 'common'
+            ExpectedText = 'Environment variables and secrets storage'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Environment variables and secrets storage'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-variables-editor'
+            Provider = 'common'
+            ExpectedText = 'Default variables source'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Default variables source'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-variables-branch'
+            Provider = 'common'
+            ExpectedText = 'Where should the per-environment values file live?'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Branch: main' }
+            )
+            WebWaitText = 'Where should the per-environment values file live?'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-secrets-editor'
+            Provider = 'common'
+            ExpectedText = 'Default secrets source'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Default secrets source'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-keyvault-secrets'
+            Provider = 'common'
+            ExpectedText = 'Map Key Vault secrets to runtime variables'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Map Key Vault secrets to runtime variables'
         },
         [pscustomobject]@{
             Name = 'data-entry-add'
@@ -1566,6 +2002,13 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Export concurrency' }
             )
             WebWaitText = 'Maximum parallel exports'
+        },
+        [pscustomobject]@{
+            Name = 'security-assignments-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure security assignments'
+            Rows = 40
+            Interactions = @()
         },
         [pscustomobject]@{
             Name = 'github-oidc-identity'
@@ -1717,14 +2160,14 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'dataverse-runtime-values-menu'
             Provider = 'common'
-            ExpectedText = 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
+            ExpectedText = 'Environment values: action needed (2 missing: DataverseEnvVar_contoso_APIKey, POWER_PLATFORM_ENVIRONMENT_ID)'
             Rows = 36
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'dataverse-runtime-values-editor'
             Provider = 'common'
-            ExpectedText = 'Dataverse values for'
+            ExpectedText = 'Environment values for'
             Rows = 36
             Interactions = @()
         },
@@ -1916,6 +2359,14 @@ function Get-CaptureScene {
             HasPromptHelp = $false
         },
         [pscustomobject]@{
+            Name = 'preview-dataverse-access-warning'
+            Provider = 'common'
+            ExpectedText = 'Warning: could not check Dataverse access'
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'Warning: could not check Dataverse access'
+        },
+        [pscustomobject]@{
             Name = 'setup-change-side-by-side-diff'
             Provider = 'common'
             HasPromptHelp = $false
@@ -1934,6 +2385,8 @@ function Get-CaptureScene {
         'branch-mapping'
         'branch-environment-selection'
         'environment-detail-menu'
+        'service-account-business-unit'
+        'service-account-business-unit-name'
         'solutions-configuration'
         'd365-apps-source-branch'
         'd365-apps-configuration'
@@ -2494,6 +2947,7 @@ $devEnvironmentEditor = {
         }.GetNewClosure() `
         -SelectCredentialsAction { $credential } `
         -SelectServiceAccountAction { $serviceAccount } `
+        -SelectServiceAccountBusinessUnitAction { '' } `
         -HelpDocRelativePath $(if ($provider -eq 'github') { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
         -HelpRef $script:ALM4DataverseRef
     if ($null -eq $environmentConfiguration) {
@@ -2683,6 +3137,83 @@ function Invoke-CaptureD365AppsScene {
 }
 
 switch ($scene) {
+    'setup-version-upgrade-choice' {
+        $null = Invoke-SetupVersionPreflight -Ref 'v1.26.1'
+    }
+    'setup-version-floating-choice' {
+        $null = Invoke-SetupVersionPreflight -Ref 'main'
+    }
+    { $_ -in @('github-menu-version-gated', 'azdo-menu-version-gated') } {
+        $isGitHubGated = $scene.StartsWith('github-', [StringComparison]::Ordinal)
+        $gatedVersionState = Resolve-AlmSetupVersionState -Ref 'v1.26.1'
+        $gatedStepReason = { param($FeatureName, [string[]]$Capability) Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability $Capability -FeatureName $FeatureName }
+        $gatedSetupSteps = @(
+            [pscustomobject]@{
+                Name = if ($isGitHubGated) { 'Select shared workflow repository' } else { 'Select shared repository' }
+                Summary = if ($isGitHubGated) { 'example-org/ALM4Dataverse (v1.26.1)' } else { 'ALM4Dataverse (v1.26.1)' }
+                Warning = @($gatedVersionState.Warnings | ForEach-Object { "Version: $_" })
+                Action = {}
+                IsComplete = $true
+            }
+            [pscustomobject]@{
+                Name = 'Choose branches and environments'
+                Summary = 'main: Dev-main; TEST'
+                Action = {}
+                IsComplete = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure solutions'
+                Summary = '1 solution: ContosoCore'
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure Dynamics 365 apps'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure Dynamics 365 apps' @('d365-apps'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure Solution Checker'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure Solution Checker' @('solution-check'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure data'
+                Summary = '1 entry: contoso_setting'
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure SharePoint PnP templates'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure SharePoint PnP templates' @('sharepoint-pnp'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure classic Power Pages sites'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure classic Power Pages sites' @('classic-pages'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Advanced'
+                Summary = 'Configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                Action = {}
+                IsOptional = $true
+            }
+        )
+        Invoke-SetupWizard `
+            -Title $(if ($isGitHubGated) { 'GitHub Actions ALM4Dataverse setup' } else { 'Azure DevOps ALM4Dataverse setup' }) `
+            -Steps $gatedSetupSteps `
+            -PreviewAction {} `
+            -ApplyAction {}
+    }
     'setup-mode-choice' {
         Select-FromMenu `
             -Title 'New or existing repository' `
@@ -2777,6 +3308,32 @@ switch ($scene) {
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-dashboard' {
+        $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($captureMode -eq 'Web') {
+            Invoke-SetupDashboardWeb `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+        else {
+            Invoke-SetupDashboardConsole `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+    }
+    'github-dashboard-builds' {
+        $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($captureMode -eq 'Web') {
+            Invoke-SetupDashboardWeb `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+        else {
+            Invoke-SetupDashboardConsole `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+    }
+    'github-dashboard-builds-expanded' {
         $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
         if ($captureMode -eq 'Web') {
             Invoke-SetupDashboardWeb `
@@ -2972,6 +3529,12 @@ switch ($scene) {
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
+                }
+                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = 'example-org/sample-app/PROD'
@@ -3081,7 +3644,7 @@ switch ($scene) {
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -3428,8 +3991,36 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu', 'solution-managed-identities', 'solution-managed-identity-editor', 'solution-managed-identity-name', 'solution-managed-identity-application-id', 'solution-managed-identity-tenant-id', 'solution-managed-identity-certificate', 'solution-managed-identity-certificate-type', 'solution-managed-identity-version', 'solution-managed-identity-component', 'solution-managed-identity-component-name', 'solution-managed-identity-fic-check', 'solution-managed-identity-warnings', 'solution-advanced-settings-managed-identities') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
+        $managedIdentitySceneNames = @(
+            'solution-managed-identities'
+            'solution-managed-identity-editor'
+            'solution-managed-identity-name'
+            'solution-managed-identity-application-id'
+            'solution-managed-identity-tenant-id'
+            'solution-managed-identity-certificate'
+            'solution-managed-identity-certificate-type'
+            'solution-managed-identity-version'
+            'solution-managed-identity-component'
+            'solution-managed-identity-component-name'
+            'solution-managed-identity-fic-check'
+            'solution-managed-identity-warnings'
+            'solution-advanced-settings-managed-identities'
+        )
+        if ($scene -in $managedIdentitySceneNames) {
+            $solutionSceneData.Settings['contoso_sales']['managedIdentities'] = @(
+                @{
+                    name            = 'contoso-keyvault'
+                    applicationId   = '$(CONTOSO_KEYVAULT_APP_ID)'
+                    certificatePath = 'certs/contoso-signing.cer'
+                    component       = @{
+                        type = 'PluginPackage'
+                        name = 'contoso_Contoso.Plugins'
+                    }
+                }
+            )
+        }
         Select-OrderedSolution `
             -AvailableSolutions @($solutionSceneData.Solutions) `
             -InitiallySelectedSolutions @($solutionSceneData.Solutions) `
@@ -3704,8 +4295,69 @@ switch ($scene) {
         Set-Content -LiteralPath (Join-Path $captureAssetRoot 'scripts/preDeploy.ps1') -Value 'param($Context)'
         $captureAssetConfiguration = [pscustomobject]@{
             Assets = @('scripts')
-            Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1', 'scripts/preDeploy.ps1') }
+            Hooks  = [ordered]@{
+                postDeploy = @(
+                    'scripts/postDeploy.ps1'
+                    [ordered]@{ path = 'scripts/preDeploy.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
         }
+    }
+    { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor', 'cmr-connection-reference-overrides', 'cmr-dataset-overrides', 'cmr-app-settings-overrides', 'cmr-configuration-files') } {
+        $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.0'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(
+                @{
+                    key                          = 'contoso-portal'
+                    sourceNamePattern            = '^Contoso Portal(?: \(Legacy\))?$'
+                    deploymentMode               = 'source'
+                    displayName                  = 'Contoso Portal - $(ALM_ENVIRONMENT_NAME)'
+                    roleAssignments              = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
+                    )
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            authenticationType = 'ServicePrincipalOauth'
+                            allowedActions     = @('$(CONTOSO_CMR_ACTION)')
+                            dataSets           = @{
+                                current = @{
+                                    datasetName = '$(CONTOSO_CMR_DATASET)'
+                                    dataSources = @{
+                                        contact = @{ tableName = '$(CONTOSO_CMR_CONTACT_TABLE)'; allowedActions = @('get') }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    appSettings                  = @{ showHeader = '$(CONTOSO_CMR_SHOW_HEADER)' }
+                    configurationFiles           = @(@{ path = 'public/appsettings.json'; buildPath = 'appsettings.json' })
+                }
+            )
+        }
+        $script:captureCmrDefaults = [pscustomobject]@{
+            CmrCliVersion  = '1.2.0'
+            CmrNodeVersion = '24.11.1'
+        }
+    }
+    { $_ -in @('fabric-step', 'fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
+        $captureFabricConfiguration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{
+                        name = 'sales'
+                        path = 'fabric/sales'
+                        workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+                        itemTypes = @('SemanticModel', 'Report', 'Notebook', 'Lakehouse')
+                        parameterFile = 'parameter.yml'
+                        unpublish = $false
+                    }
+                )
+            }
+        }
+        $captureFabricDefaults = [pscustomobject]@{ FabricCliVersion = '1.9.0' }
     }
     { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $captureSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
@@ -3826,6 +4478,40 @@ switch ($scene) {
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
+    'fabric-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure assets and hooks'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Power BI and Fabric workspaces'
+                IsOptional = $true
+                Summary = { Get-SetupFabricSummary -Configuration $captureFabricConfiguration -Defaults $captureFabricDefaults }
+                SubItems = { Get-SetupFabricMenuItems -Configuration $captureFabricConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    { $_ -in @('fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
+        $initialEditTarget = switch ($scene) {
+            'fabric-add-workspace' { [pscustomobject]@{ Kind = 'Add' } }
+            { $_ -in @('fabric-workspace', 'fabric-workspace-name') } { [pscustomobject]@{ Kind = 'Workspace'; Index = 0 } }
+            default { $null }
+        }
+        $action = {
+            Invoke-SetupFabricEditor `
+                -Configuration $captureFabricConfiguration `
+                -InitialEditTarget $initialEditTarget `
+                -Defaults $captureFabricDefaults `
+                -HelpDocRelativePath 'docs/setup/fabric.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            Invoke-CaptureEditorPrompt -Action $action -StepName 'Configure Power BI and Fabric workspaces' -StepSummary '1 Fabric workspace(s); CLI 1.9.0'
+        } else { & $action }
+    }
     { $_ -in @('sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $initialEditTarget = switch ($scene) {
             'sharepoint-pnp-default-variable' { [pscustomobject]@{ Kind = 'DefaultVariable' } }
@@ -3875,6 +4561,69 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    'cmr-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Copilot Managed Runtime apps'
+                IsOptional = $true
+                Summary = { Get-SetupCmrSummary -Configuration $script:captureCmrConfiguration -Defaults $script:captureCmrDefaults }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'cmr-editor' {
+        Invoke-SetupCmrEditor `
+            -Configuration $script:captureCmrConfiguration `
+            -Defaults $script:captureCmrDefaults `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-app-editor' {
+        Invoke-SetupCmrEditor `
+            -Configuration $script:captureCmrConfiguration `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'App'; Index = 0 }) `
+            -Defaults $script:captureCmrDefaults `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-connection-reference-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrConnectionReferenceOverridesEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-dataset-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        $captureCmrOverride = @($captureCmrApp.connectionReferenceOverrides.Values)[0]
+        Invoke-SetupCmrDataSetOverridesEditor `
+            -ReferenceOverride $captureCmrOverride `
+            -AppKey 'contoso-portal' `
+            -ReferenceName 'shared-ref' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-app-settings-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrAppSettingsEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-configuration-files' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrConfigurationFilesEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'configuration-settings-menu' {
         Invoke-SetupConfigurationSettingsEditor `
             -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
@@ -3893,11 +4642,63 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    { $_ -in @('environment-value-sources-editor', 'environment-value-sources-variables-editor', 'environment-value-sources-variables-branch', 'environment-value-sources-secrets-editor', 'environment-value-sources-keyvault-secrets') } {
+        $captureSources = [ordered]@{
+            variables = [ordered]@{
+                mode = 'repository'
+                file = [ordered]@{ path = 'environments/{environment}.values.json'; branch = 'main' }
+            }
+            secrets = [ordered]@{
+                mode = 'keyVault'
+                keyVault = [ordered]@{
+                    name = 'contoso-{environmentPrefix}-kv'
+                    convention = [ordered]@{ enabled = $true; template = '{environmentPrefix}-{name}'; unprefixedFallback = $true }
+                    secrets = [ordered]@{ 'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key' }
+                }
+            }
+            environments = [ordered]@{
+                PROD = [ordered]@{ variables = [ordered]@{ mode = 'provider' } }
+            }
+        }
+        $captureTarget = switch ($scene) {
+            'environment-value-sources-variables-editor' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-variables-branch' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-secrets-editor' { [pscustomobject]@{ Kind = 'SecretsSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-keyvault-secrets' { [pscustomobject]@{ Kind = 'KeyVaultMappings'; EnvironmentName = 'TEST-main' } }
+            default { $null }
+        }
+        Invoke-SetupEnvironmentValueSourceEditor `
+            -InitialSources $captureSources `
+            -EnvironmentNames @('DEV', 'TEST-main', 'PROD') `
+            -SecretVariableNames @('DataverseEnvVar_contoso_ApiKey', 'DataverseEnvVar_contoso_ApiSecret') `
+            -DefaultBranch 'main' `
+            -InitialEditTarget $captureTarget `
+            -KeyVaultNameProvider { @('contoso-alm-kv', 'contoso-test-kv') } `
+            -KeyVaultSecretNameProvider { @('TEST-MAIN-DataverseEnvVar-contoso-ApiKey', 'TEST-MAIN-DataverseEnvVar-contoso-ApiSecret') } `
+            -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'data-entry-deletion' {
         $action = {
             Read-SetupDataDeletionMode `
                 -ExistingEntry @{ tableName = 'contoso_setting'; onDelete = 'delete' } `
                 -Name 'contoso_setting' `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
+    }
+    'data-cmt-schema' {
+        $captureCmtRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-cmt'
+        New-Item -ItemType Directory -Path (Join-Path $captureCmtRoot 'config') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureCmtRoot 'config/contoso-settings-schema.xml') -Value '<entities />'
+        Set-Content -LiteralPath (Join-Path $captureCmtRoot 'contoso-schema.xml') -Value '<entities />'
+        $action = {
+            Invoke-SetupDataConfigurationEditor `
+                -Entries @(@{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }) `
+                -RepositoryRoot $captureCmtRoot `
+                -RepositoryBranch 'main' `
+                -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' }) `
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
@@ -4084,6 +4885,13 @@ IsOptional = $true
 IsOptional = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -4208,6 +5016,13 @@ IsOptional = $true
 IsOptional = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -4319,6 +5134,43 @@ IsOptional = $true
         Invoke-SetupModuleEditor `
             -Configuration $captureModules `
             -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'security-assignments-menu' {
+        $captureSecurityAssignments = [ordered]@{
+            maxParallel = 2
+            excludeEnvironments = @('BUILD-*')
+            securityRoles = @(
+                [ordered]@{
+                    mode = 'Add'
+                    roleBusinessUnit = 'Contoso'
+                    roles = @('Contoso App User')
+                    principal = [ordered]@{ type = 'Team'; name = 'Contoso App Team' }
+                }
+                [ordered]@{
+                    mode = 'Replace'
+                    roleBusinessUnit = 'Contoso'
+                    roles = @('Contoso App User', 'Basic User')
+                    principal = [ordered]@{ type = 'User'; name = 'maker@contoso.com' }
+                }
+            )
+            columnSecurityProfiles = @(
+                [ordered]@{
+                    name = 'Contoso Field Security'
+                    principal = [ordered]@{ type = 'Team'; name = 'Contoso App Team' }
+                }
+            )
+            teamMemberships = @(
+                [ordered]@{
+                    team = [ordered]@{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
+                    principal = [ordered]@{ type = 'User'; name = 'maker@contoso.com' }
+                }
+            )
+        }
+        Invoke-SetupSecurityAssignmentEditor `
+            -Configuration $captureSecurityAssignments `
+            -EnvironmentUrl '' `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-advanced-menu' {
@@ -4488,6 +5340,7 @@ IsOptional = $true
                 'Configure data',
                 'Configure assets and hooks',
                 'Configure SharePoint PnP templates',
+                'Configure Power BI and Fabric workspaces',
                 'Configure classic Power Pages sites',
                 'Advanced'
             )
@@ -4502,6 +5355,7 @@ IsOptional = $true
                 'Configure data',
                 'Configure assets and hooks',
                 'Configure SharePoint PnP templates',
+                'Configure Power BI and Fabric workspaces',
                 'Configure classic Power Pages sites',
                 'Advanced'
             )
@@ -4525,6 +5379,7 @@ IsOptional = $true
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
                 'Configure SharePoint PnP templates' = '1 template set; default URL variable SHAREPOINT_SITE_URL'
+                'Configure Power BI and Fabric workspaces' = '1 Fabric workspace(s); CLI 1.9.0'
                 'Configure classic Power Pages sites' = '1 site: ContosoPortal'
                 'Advanced' = if ($isGitHubSetup) {
                     'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
@@ -4582,6 +5437,20 @@ IsOptional = $true
                     @{
                         name = 'core-site'
                         path = 'sharepoint/core-site'
+                    }
+                )
+            }
+        }
+        $sampleFabricConfiguration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{
+                        name = 'sales'
+                        path = 'fabric/sales'
+                        workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+                        itemTypes = @('SemanticModel', 'Report')
+                        parameterFile = 'parameter.yml'
+                        unpublish = $false
                     }
                 )
             }
@@ -4692,6 +5561,13 @@ IsOptional = $true
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupSharePointPnpMenuItems -Configuration $sampleSharePointPnpConfiguration)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure Power BI and Fabric workspaces') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupFabricMenuItems -Configuration $sampleFabricConfiguration)
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure classic Power Pages sites') {
@@ -4869,6 +5745,12 @@ IsOptional = $true
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
+                }
+                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = "$targetName/PROD"
@@ -4972,7 +5854,7 @@ IsOptional = $true
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -5185,10 +6067,13 @@ IsOptional = $true
                     GroupIcon = 'repo'
                     Label = 'Open or update pull request'
                     Target = 'setup/alm4dataverse-review -> main'
-                    Summary = "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'."
+                    Summary = if ($scene -eq 'setup-action-results-stopped') { "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'." } else { "TODO: Merge the open pull request into 'main' so the setup changes take effect." }
                     Details = 'The pull request contains the reviewed repository file changes.'
-                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Completed' }
-                    Links = @([pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' })
+                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Todo for you' }
+                    Links = @(
+                        [pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' }
+                        [pscustomobject]@{ Label = 'Open pull request to merge'; Url = 'https://github.com/example-org/sample-app/pull/128' }
+                    )
                 }
             )
         }
@@ -5241,6 +6126,17 @@ IsOptional = $true
                     -OutcomeMessage $outcomeMessage
             }
         }
+    }
+    'preview-dataverse-access-warning' {
+        function script:Get-SetupDataversePrincipalChanges {
+            throw 'HTTP 403 Forbidden: the signed-in account cannot read users and roles in this environment.'
+        }
+        Get-SetupDataversePrincipalChangePlan `
+            -EnvironmentUrl 'https://contoso-production.crm.dynamics.com' `
+            -EnvironmentName 'PROD' `
+            -ApplicationId 'example-app' `
+            -ServiceAccountUPN 'automation@example.invalid' `
+            -TenantId 'example.invalid' | Out-Null
     }
     'setup-change-side-by-side-diff' {
         Show-SetupSideBySideDiff -Title 'Repository file changes' -FileChanges @(
@@ -5319,6 +6215,13 @@ IsOptional = $true
                 IsSensitive = $true
                 HasDefaultValue = $false
             }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
+                DisplayName = 'Power Platform environment ID'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
         )
         $branchState = [pscustomobject]@{
             BranchName = 'main'
@@ -5379,6 +6282,11 @@ IsOptional = $true
                     IsConfigured = $false
                     IsSensitive = $true
                 }
+                CONTOSO_CMR_READERS = [pscustomobject]@{
+                    Value = 'reader@contoso.com'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
             }
         }
         $requirements = @(
@@ -5401,6 +6309,20 @@ IsOptional = $true
                 RuntimeName = 'DataverseEnvVar_contoso_APIKey'
                 DisplayName = 'API key'
                 IsSensitive = $true
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
+                DisplayName = 'Power Platform environment ID'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'CONTOSO_CMR_READERS'
+                DisplayName = "Principal placeholder for CMR role 'MicrosoftAppReader' on 'Contacts'"
+                IsSensitive = $false
                 HasDefaultValue = $false
             }
         )
@@ -5549,6 +6471,16 @@ IsOptional = $true
             -ExistingServiceAccounts @($serviceAccount) `
             -EnvironmentName 'Dev-main'
     }
+    'service-account-business-unit' {
+        Read-ServiceAccountBusinessUnit `
+            -EnvironmentName 'Dev-main' `
+            -ExistingValue 'Contoso Sales'
+    }
+    'service-account-business-unit-name' {
+        Read-ServiceAccountBusinessUnit `
+            -EnvironmentName 'Dev-main' `
+            -ExistingValue ''
+    }
     'github-deployment-environment-selection' {
         Select-DataverseEnvironment -Prompt "Select a Dataverse environment for branch 'main'" -ExcludeUrl $developmentEnvironment.Url
     }
@@ -5562,6 +6494,7 @@ IsOptional = $true
             Url = 'https://contoso-test.crm.dynamics.com'
             Credentials = $credential
             ServiceAccountUPN = ''
+            ServiceAccountBusinessUnit = ''
         }
         Invoke-SetupEnvironmentConfigurationWizard `
             -Title "Configure deployment environment for branch 'main'" `
@@ -5573,6 +6506,7 @@ IsOptional = $true
             -SelectTargetNameAction { 'TEST' } `
             -SelectCredentialsAction { $credential } `
             -SelectServiceAccountAction { $serviceAccount } `
+            -SelectServiceAccountBusinessUnitAction { '' } `
             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $script:ALM4DataverseRef
     }

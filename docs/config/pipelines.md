@@ -52,7 +52,7 @@ workflows, so the static `APPLY-CONFIG` workflow never needs regeneration. With
 | `repository` | No | `${{ github.repository }}` | Application repository as `owner/name`. |
 | `preview` | No | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |
 | `shared-repository` | Yes | None | Shared ALM4Dataverse repository that contains the action and the setup source; generated workflows pass the repository recorded in `alm-config.psd1`. |
-| `shared-ref` | Yes | None | Shared ALM4Dataverse ref checked out for the setup source; generated workflows pass the ref recorded in `alm-config.psd1`. |
+| `shared-ref` | Yes | None | ALM4Dataverse branch, tag or commit checked out for the setup source; generated workflows record the version from `alm-config.psd1`. |
 
 ### Build
 
@@ -153,13 +153,37 @@ The report includes separate environment drift and deployment impact sections,
 build IDs, observed differences (including installed solution versions and unmanaged
 customizations), possible changes, and component types that could not be fully
 compared with the environment. Package-file differences are advisory; they are not
-an import simulation and may include environment-specific metadata. Unmanaged
-solutions are exported for package comparison. Managed solutions cannot be
-exported, so their components are compared by ID when the packages provide one.
-Missing IDs and managed package-file changes remain unassessed. The connection
-needs read access to the solution inventory and configured data tables, plus export
-permission for unmanaged solutions. Failure to query or export stops analysis rather
-than returning a success-shaped report.
+an import simulation and may include environment-specific metadata. Each solution
+reports the package kind and path selected the same way DEPLOY selects it: managed
+(`<name>_managed.zip`) by default, or unmanaged (`<name>.zip`) when the solution sets
+`deployUnmanaged`. The generated COMPARE workflow does not pass the global
+`UseUnmanagedSolutions` switch because it compares DEPLOY outputs; direct analysis
+runs can pass it to force unmanaged packages. Unmanaged solutions are exported for
+package comparison. Managed solutions cannot be exported, so their components are
+compared by ID when the packages provide one. Missing IDs and managed package-file
+changes remain unassessed. The connection needs read access to the solution inventory
+and configured data tables, plus export permission for unmanaged solutions. Failure
+to query or export stops analysis rather than returning a success-shaped report.
+
+Candidate and baseline configurations are loaded through the same merged
+configuration path as DEPLOY, including the artifact's shared/fork defaults. Inherited
+solutions, hooks, settings, modules, data and other configured analysis therefore
+appear in the report even when the application configuration omits them.
+
+The report compares configured deployment hook files between the last deployed build
+and the proposed build by path and content hash. It lists added, changed and removed
+hook files with unknown effects; it never runs hook code, so it cannot say what those
+hooks will change. A hook path that is not packaged in both builds, or that resolves
+outside the build artifact, is listed as not compared. Inherited fork hooks appear in
+the configured-items inventory with the same unassessed reason.
+
+Every other step in the [deployment sequence](../usage/deploying.md#deployment-sequence)
+is covered by a report section or named in `UnsupportedConfiguredComponents` with a
+reason. That inventory includes CMR apps, process ownership and activation,
+customization publishing, solution import mode and same-version skip decisions,
+infrastructure module parameter values, managed identity ID replacement, and data
+drift since the last deployed build. CMR apps are deployed through the Power Platform API
+outside Dataverse, so the report does not inspect the target app or its built files.
 
 The report catalogs component types exposed by the target's
 `solutioncomponent.componenttype` metadata, then adds types found only in solution
@@ -190,6 +214,14 @@ SharePoint PnP template sets are listed by file, but are not compared with a liv
 SharePoint site. They appear as not compared in the report and in the unsupported
 configured-items list. Analysis does not sign in to SharePoint or apply templates.
 
+Configured `securityAssignments` are compared with the target using the same planner
+as DEPLOY. The report shows direct role, column security profile, and owner-team
+membership additions and removals, plus rules that could not be assessed. Replace is
+compared only within its role business unit; roles inherited through team membership
+and roles from other business units are not included. An environment matching
+`securityAssignments.excludeEnvironments` is reported as **Excluded** with the matching
+pattern and is not treated as unassessed. Analysis never changes security.
+
 ### Run UI Tests
 
 Source: [run-tests action](../../.github/actions/run-tests/action.yml). Used only by
@@ -205,6 +237,8 @@ application at `self` and ALM4Dataverse at `alm`.
 
 No action outputs. The action fails the workflow when tests ran and failed, even when
 `playwright.failOperation` is `false`, because a manual test run is itself the operation.
+The generated workflow also attaches the interactive `playwright-report` artifact and
+JUnit `playwright-results` artifact regardless of the test outcome.
 
 ### Workflow Settings And Permissions
 
@@ -306,7 +340,9 @@ DEPLOY expects a pipeline resource alias `build`, whose source names the applica
 DEV workflow is selected. It runs manually with a branch and optional Playwright grep
 filter, attaches `Environment-Dev-<branch>`, and maps only the configured test-account
 secrets. It does not export, build or change Dataverse solutions. Setup creates its
-pipeline definition with the other generated definitions.
+pipeline definition with the other generated definitions. EXPORT, IMPORT, BUILD
+validation and DEPLOY publish the interactive `playwright-report` artifact and
+`playwright-results`, and publish stage JUnit results to the pipeline **Tests** tab.
 
 `pipelines/COMPARE.yml` runs daily at 03:17 UTC on the repository's default
 branch and analyzes every configured branch/environment pair. A manual run offers a
@@ -321,7 +357,10 @@ List any sensitive proposed values, such as a secret
 `DataverseEnvVar_<schema-name>`, under that target's `secretVariables` parameter in
 the generated pipeline; setup preserves these lists when regenerating it. Runtime
 environment-variable values and connection IDs are compared with Dataverse, but
-their values are never written to either report. The analysis identity also needs
+their values are never written to either report. Connection-reference resolution is
+shared with DEPLOY: `DataverseConnRef_*` variables are applied first, then JSON values
+from `DATAVERSE_CONNECTION_REFS` (or `DATAVERSE_CONN_REFS` when the canonical variable
+is blank) override matching names. The analysis identity also needs
 `EnvironmentManagement.Settings.Read` to compare Power Platform settings; denied
 access is reported as unassessed.
 When `d365Apps` is configured, Environment Analysis also needs
@@ -353,7 +392,9 @@ BUILD package; managed Canvas App package content is not readable from the targe
 Dataverse API and is explicitly not presented as live-verified.
 Code Apps configured with `codeAppPublishMethod = 'pac'` are unassessed because DEPLOY
 pushes the built project files separately from the solution package, and analysis does
-not yet compare those PAC push inputs with the target.
+not yet compare those PAC push inputs with the target. A missing or empty `codeApps`
+collection means no Code Apps are configured for that solution and is reported as not
+configured, not as an unassessed check.
 
 ## Setup Script Parameters
 
@@ -362,6 +403,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Console` | Switch | Off | Use the console menu instead of the browser setup. A remote shell without a local browser and unattended `-Commit`/`-PreviewOnly` runs already use the console. In Azure Cloud Shell, setup keeps the browser wizard and prints the port to expose through the **Web preview** menu; development containers forward the setup port and print the address to open. Pass `Console` to use the terminal in either environment. |
+| `NoBrowser` | Switch | Off | Start the browser setup host without opening a browser window automatically. Use with `Port` when a launcher, remote session or automation controls the local setup page; setup prints the URL for manual entry. Environments that cannot show the browser page still fall back to the console. |
 | `Web` | Switch | Deprecated | Accepted so existing invocations keep working. Setup opens the browser setup by default; use `Console` to force the console menu. |
 | `Port` | Integer | `0` (automatic) | Optional fixed loopback port for the browser setup. Zero chooses a free port. Supply one when a launcher or firewall needs a predictable address. |
 | `TenantId` | String | Tenant returned by sign-in | Constrain setup's Microsoft sign-in to a tenant GUID or domain. Ignored by GitHub `-ApplyConfig`, which does not sign in to Azure. |
@@ -378,7 +420,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG workflow's preview option uses this. |
 | `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG workflow; it requires the headless parameters below. |
 | `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository. Supplying it without an apply/commit mode targets that existing repository in guided setup and clones it into a temporary working tree. For unattended `-Commit` and `-PreviewOnly` runs it is resolved from the running workflow's repository by the APPLY-CONFIG action. |
-| `Dashboard` | Switch | Off | **PREVIEW:** Authenticate, select an existing application repository, and open the project dashboard. It shows each configured branch as an operations lane with commits, ordered environments, running jobs, deployment state and pending approvals. Confirmed EXPORT and IMPORT actions are available for DEV environments; a pending deployment can be approved when its run and environment are unambiguously identified. Browser refreshes and actions keep the board visible and show progress inline. The browser dashboard is used by default; add `Console` for the terminal view. The dashboard can also be opened from the setup menu. |
+| `Dashboard` | Switch | Off | **PREVIEW:** Authenticate, select an existing application repository, and open the project dashboard. The browser dashboard is used by default; add `Console` for the terminal view. See [Project dashboard](../setup/automated-setup.md#project-dashboard-preview) for its branch lanes, deployment approvals, release-coverage matrix and settings actions. |
 | `DashboardDemo` | Switch | Off | **PREVIEW:** Open a disconnected browser dashboard example without provider authentication or repository access. The example contains realistic `main`, `develop` and `hotfix` branches, active jobs, deployment failures and an approval state. Use it to review the dashboard layout. |
 | `AllowRemoteConnections` | Switch | Off | Direct remote HTTP browser access is disabled because it exposes the setup token without encryption. Set this switch only if you need to see the explicit unsupported-access error; use Azure Cloud Shell Web preview or VS Code port forwarding instead. |
 | `RemoteAddress` | String | Automatic | Retained for compatibility, but direct remote browser access is disabled and this address is not advertised. |
@@ -390,20 +432,6 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 Launchers can start setup and attach to the wizard without copying its tokenized URL. See
 [Launcher integration](../setup/launcher-integration.md) for the handshake, the fixed `Port`
 option and the embedded-wizard messages.
-
-Interactive setup opens a guided wizard in a local browser window. Pass `Console` to
-use the console menu instead. Azure Cloud Shell keeps the wizard and prints the port to
-expose through the **Web preview** menu; development containers forward the setup port
-and print the address to open. A remote shell without a local browser and unattended
-`-Commit`/`-PreviewOnly` runs use the console automatically, and setup falls back to it
-if the browser page cannot start.
-
-Setup first tries cached silent sign-in. If it needs an interactive sign-in, it uses
-browser sign-in when available. Pass `UseDeviceAuthentication` to use a device code
-instead of opening a separate sign-in browser. Hosts without a usable browser, such
-as a Dev Container, SSH session or CI, use device code automatically. A device code
-shows a verification URL and code to enter in a browser on any device; the token
-arrives over outbound polling.
 
 Download a released script to review it and pass parameters. For example, after reviewing the downloaded GitHub setup script:
 
@@ -418,9 +446,9 @@ Target an existing remote repository without a local checkout:
 .\setup-azdo.ps1 -OrganizationName 'contoso' -ProjectName 'Platform' -RepositoryName 'App' -NoBrowser
 ```
 
-Setup still clones the repository into a temporary working tree for review and publication; the
-The launcher only supplies a working folder for the setup script, log and handshake. The launcher modes
-return machine-readable results:
+Setup still clones the repository into a temporary working tree for review and
+publication; the launcher only supplies a working folder for the setup script, its log
+and the handshake. Launcher modes return machine-readable results:
 
 ```powershell
 .\setup-github.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
@@ -473,14 +501,19 @@ $env:ALM_ENVIRONMENT_NAME = 'TEST'
 Omit `BaselineArtifactsPath` when no successful deployment baseline exists; the
 report then records `NoDeploymentRecorded` and does not claim that drift was assessed.
 `BaselineBuildId`, `CandidateBuildId`, and `BaselineState` identify resolved runs in
-generated workflows. The report has separate `Drift` and `DeploymentImpact` sections.
+generated workflows. Candidate and baseline `alm-config.psd1` files are merged with
+their artifact shared defaults before analysis, so inherited fork configuration,
+hooks and settings are included. Solution packages are selected like DEPLOY using
+each solution's `deployUnmanaged` setting; pass `-UseUnmanagedSolutions` to force
+unmanaged packages for direct analysis runs. The report has separate `Drift` and `DeploymentImpact` sections.
 Drift contains directly observed findings (installed solution versions, comparable
 root-component differences, and active unmanaged layers). Deployment impact lists
 exact comparable root-component additions/removals and declarative data record
 creates, updates, deletes, and deactivations. Data matching follows configured
 `matchOn` rules; the report lists record identity keys and changed column names,
 not other record values. Where the target row has a Dataverse ID, the report links to
-that record. It does not execute hooks or write records.
+that record. It compares configured deployment hook files without executing them and
+does not write records.
 
 The report builds its component-type catalog from Dataverse metadata and includes
 types found in solution manifests even when Dataverse has no catalog entry for
@@ -493,7 +526,8 @@ the target rather than implying full coverage. The component mapping inventory
 shows per-entry identity, table/name-column enrichment, and target comparison
 status. Optional `msdyn_solutioncomponentsummary` and
 `msdyn_solutioncomponentcountsummary` rows enrich mappings when available, but
-missing rows do not prevent generic identity comparison. The analyzer also reads
+missing rows do not prevent generic identity comparison. If one of those optional
+reads fails, the analyzer warns and continues without that enrichment. The analyzer also reads
 `solutioncomponentdefinition` for its component-type-to-table definitions and
 matches a component type to entity metadata when both its label and
 `ObjectTypeCode` identify the same table. For example, component type 300
@@ -506,8 +540,10 @@ paths and package metadata identify one existing manifest component, it reports
 that package component as updated without claiming to simulate an import. Its
 `UnsupportedComponentTypes` section lists observed solution component types whose
 identity or update comparison is incomplete. `UnsupportedConfiguredComponents`
-also inventories configured assets, infrastructure modules, code apps/sites,
-Power Pages sites, deployment hooks, settings, and data features not yet compared.
+also inventories CMR apps, process ownership and activation, customization
+publishing, solution import decisions, infrastructure module parameter values,
+managed identity replacement, configured assets, code apps/sites, Power Pages sites,
+deployment hooks, settings, and data features not yet compared.
 Configured lookups are resolved with `lookupColumns` keys rather than compared by
 environment-specific record IDs. File and image columns are compared by content
 hashes; neither data nor file contents are included in the report. Ambiguous data
@@ -526,9 +562,9 @@ success-shaped report.
 | [connect.ps1](../../pipelines/scripts/connect.ps1) | `Url` (required string) | Authenticates to the supplied Dataverse URL using the process's Azure identity. |
 | [build.ps1](../../pipelines/scripts/build.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; packs both solution types, builds configured Code Apps and CMR apps, runs checker/build hooks, copies assets, snapshots scripts, writes dependency lock. No validation-environment deployment on its own. |
 | [export.ps1](../../pipelines/scripts/export.ps1) | `SourceDirectory`, `ArtifactStagingDirectory`, `BranchName` (required); `TempDirectory`; `EnvironmentName` (default `Unknown`); `DefaultBranchName` (optional); `PassThru` (switch, off) | Application root; exports solutions and configured platform-managed CMR apps, and updates source and Dataverse versions. `BranchName` is the exact source branch; `DefaultBranchName` identifies the repository default branch for the default-version warning and otherwise resolves from `origin/HEAD`. Always pass a real writable temporary directory. `EnvironmentName` is a label, not authentication. `PassThru` additionally returns elapsed seconds and package timings; it does not disable source or version updates. |
-| [analyze-environment.ps1](../../pipelines/scripts/analyze-environment.ps1) | `CandidateArtifactsPath`, `EnvironmentName` (required); `BaselineArtifactsPath`, `BaselineBuildId`, `CandidateBuildId`, `BaselineState`, `ReportPath` (optional) | Read-only comparison of packaged solutions and configured data with a connected Dataverse environment, plus plan-only infrastructure assessment and SharePoint template inventory. The proposed build is required; the last deployed build is optional. Requires read access to solutions, components, component layers and configured data tables, permission to export configured solutions, and suitable Azure permissions for configured infrastructure scopes; writes JSON and Markdown reports beside the selected report path. |
+| [analyze-environment.ps1](../../pipelines/scripts/analyze-environment.ps1) | `CandidateArtifactsPath`, `EnvironmentName` (required); `BaselineArtifactsPath`, `BaselineBuildId`, `CandidateBuildId`, `BaselineState`, `ReportPath`, `UseUnmanagedSolutions` (switch, off by default) | Read-only comparison of packaged solutions and configured data with a connected Dataverse environment, plus plan-only infrastructure assessment and SharePoint template inventory. Uses merged candidate/baseline configuration and selects managed or unmanaged packages like DEPLOY (`UseUnmanagedSolutions` forces unmanaged for direct runs). The proposed build is required; the last deployed build is optional. Requires read access to solutions, components, component layers and configured data tables, permission to export configured solutions, and suitable Azure permissions for configured infrastructure scopes; writes JSON and Markdown reports beside the selected report path. |
 | [resolve-azdo-environment-analysis.ps1](../../pipelines/scripts/resolve-azdo-environment-analysis.ps1) | `BuildPipelineName`, `BranchName`, `EnvironmentName`, `OutputRoot`, `RepositoryPath` (required) | Azure DevOps comparison-workflow helper; uses read APIs and the checked-out repository's deployed pointer to download the proposed build and optional last deployed build artifacts. It does not change remote refs. |
-| [deploy.ps1](../../pipelines/scripts/deploy.ps1) | `ArtifactsPath` (required); `UseUnmanagedSolutions` (switch, off by default) | Artifact root; imports, upgrades, activates processes, publishes, deploys configured CMR apps in artifact or source mode, and runs deployment hooks. |
+| [deploy.ps1](../../pipelines/scripts/deploy.ps1) | `ArtifactsPath` (required); `UseUnmanagedSolutions` (switch, off by default) | Artifact root; imports, upgrades, activates processes, publishes, deploys configured CMR apps in artifact or source mode, applies configured security assignments unless the environment is excluded, and runs deployment hooks. |
 | [import.ps1](../../pipelines/scripts/import.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; builds and deploys unmanaged. Already requires a connection. |
 | [resolvedependencycache.ps1](../../pipelines/scripts/resolvedependencycache.ps1) | `BaseDirectory` (default `.`); `AlmScriptsRoot` (default script directory) | Emits `module_cache_enabled`, `module_cache_key`, `pac_cache_enabled`, `pac_cache_key` for GitHub caching. |
 

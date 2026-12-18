@@ -124,6 +124,23 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'aria-label="PR #'
         $js | Should -Match 'dashboardErrorHtml'
         $js | Should -Match 'role="alert"'
+        $js | Should -Match 'dashboard-statusline'
+        $js | Should -Match "classList\.toggle\('dashboard-mode'"
+        $js | Should -Match 'data-dashboard-action="settings"'
+        $js | Should -Match 'data-dashboard-action="compare"'
+        $js | Should -Match 'renderDashboardReleaseView'
+        $js | Should -Match 'data-dashboard-view="release"'
+        $js | Should -Match 'dashboard-release-table'
+        $js | Should -Match 'dashboard-release-pinned'
+        $js | Should -Match 'dashboard-release-group-toggle'
+        $js | Should -Match 'dashboard-release-check is-superseded'
+        $js | Should -Match 'dashboardExpandedGroups'
+        $js | Should -Match 'data-dashboard-action="deploy"'
+        $js | Should -Match 'dashboard-branch-filter'
+        $css | Should -Match ':root\.dashboard-mode body'
+        $css | Should -Match '\.dashboard-deployments'
+        $css | Should -Match '\.dashboard-env-card'
+        $css | Should -Match '\.dashboard-view-switch'
         $js | Should -Match 'postToLauncher'
         $js | Should -Match 'publishEmbeddedState'
         $js | Should -Match 'alm4dataverse-setup'
@@ -137,6 +154,39 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match 'search-field'
         $css.Length | Should -BeGreaterThan 10000
         $js.Length | Should -BeGreaterThan 10000
+    }
+
+    It 'embeds the pinned Lucide icon set with every semantic symbol' {
+        $html = Get-SetupWebUiAsset -Name 'index.html'
+        $js = Get-SetupWebUiAsset -Name 'app.js'
+        $expectedIcons = @(
+            'check', 'dismiss', 'info', 'sun', 'moon', 'repo', 'search', 'activity',
+            'warning', 'clock', 'branch', 'pull-request', 'commit', 'tag', 'environment',
+            'settings', 'solution', 'data', 'runtimevalues', 'asset', 'hook', 'plus',
+            'blocked', 'folder', 'file', 'identity', 'key', 'shield', 'project',
+            'mapping', 'export', 'import', 'codeapp', 'codesite', 'chevron', 'refresh',
+            'arrow-left', 'arrow-up', 'dashboard'
+        )
+        $symbols = @([regex]::Matches($html, '<symbol id="icon-(?<id>[^"]+)"[^>]*>') |
+                ForEach-Object { $_.Groups['id'].Value })
+        foreach ($name in $expectedIcons) {
+            $symbols | Should -Contain $name
+        }
+        $html | Should -Match 'Lucide v1\.91\.0'
+        $html | Should -Match 'ISC license'
+        foreach ($symbol in [regex]::Matches($html, '<symbol id="icon-[^>]+>')) {
+            $symbol.Value | Should -Match 'viewBox="0 0 24 24"'
+            $symbol.Value | Should -Match 'fill="none"'
+            $symbol.Value | Should -Match 'stroke="currentColor"'
+            $symbol.Value | Should -Match 'stroke-width="2"'
+        }
+
+        $literalIcons = @([regex]::Matches($js, "icon\('(?<name>[a-z0-9-]+)'") |
+                ForEach-Object { $_.Groups['name'].Value } |
+                Select-Object -Unique)
+        foreach ($name in $literalIcons) {
+            $symbols | Should -Contain $name
+        }
     }
 
     It 'keeps the embedded logo identical to logo.png' {
@@ -188,6 +238,29 @@ Describe 'Loopback setup web server' {
         $script:webHost.Server.ClearDeviceCode()
         $state = Invoke-WebRequest -Uri "$script:baseUrl/api/state?token=$($script:webHost.Token)" -UseBasicParsing | ConvertFrom-Json
         $state.deviceCode | Should -Be ''
+    }
+
+    It 'accepts action bodies up to sixteen MiB and rejects larger requests' {
+        $largePayload = '{"action":"choose","value":1,"padding":"' + ('x' * 1200000) + '"}'
+        $response = Invoke-WebRequest -Uri "$script:baseUrl/api/action?token=$($script:webHost.Token)" -Method Post -ContentType 'application/json' -Body $largePayload -UseBasicParsing
+        $response.StatusCode | Should -Be 200
+        $script:webHost.Server.WaitForAction(2000) | Should -Be $largePayload
+
+        $client = [System.Net.Sockets.TcpClient]::new()
+        try {
+            $client.Connect('127.0.0.1', [int]$script:webHost.Port)
+            $stream = $client.GetStream()
+            $request = "POST /api/action?token=$($script:webHost.Token) HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: 16777217`r`nConnection: close`r`n`r`n"
+            $requestBytes = [System.Text.Encoding]::ASCII.GetBytes($request)
+            $stream.Write($requestBytes, 0, $requestBytes.Length)
+            $stream.Flush()
+            $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::ASCII)
+            $reader.ReadLine() | Should -Match '^HTTP/1\.1 413'
+            $reader.Dispose()
+        }
+        finally {
+            $client.Dispose()
+        }
     }
 
     It 'returns not found for unknown assets and method errors for wrong verbs' {
@@ -260,6 +333,7 @@ Describe 'Browser state and prompt model' {
         $payload.ref | Should -Be 'feature/test'
         $payload.repository | Should -Be 'contoso/app-platform'
         $payload.repositoryUrl | Should -Be 'https://example.com/contoso/app-platform'
+        $payload.documentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
 
         $script:SetupWebPendingBlocks = @([ordered]@{ type = 'keyvalue'; heading = 'Queued'; values = @() })
         $prompt = Get-SetupWebPromptBase -Kind 'notice' -Title 'Queued blocks'
@@ -279,6 +353,55 @@ Describe 'Browser state and prompt model' {
         $payload = Get-SetupWebStatePayload
         $payload.prompt | Should -BeNullOrEmpty
         $payload.busy | Should -Be 'Working'
+    }
+
+    It 'publishes the shared documentation source with the browser identity and help links' {
+        $beforeApplicationRepository = (Get-SetupWebStatePayload).repository
+        try {
+            Publish-SetupWebIdentity -Reference 'feature/setup-guide' -Repository 'contoso/ALM4Dataverse'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'feature/setup-guide'
+            $payload.documentationRepository | Should -Be 'contoso/ALM4Dataverse'
+            $payload.repository | Should -Be $beforeApplicationRepository
+            $script:webHost.DocumentationRepository | Should -Be 'contoso/ALM4Dataverse'
+
+            Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' |
+                Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/setup-guide/docs/setup/automated-setup.md'
+
+            Publish-SetupWebIdentity -Reference 'release/2026.12' -Repository 'fabrikam/shared-alm'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'release/2026.12'
+            $payload.documentationRepository | Should -Be 'fabrikam/shared-alm'
+            Get-SetupPromptHelpUrl -DocRelativePath 'docs/usage/deploying.md' |
+                Should -Be 'https://github.com/fabrikam/shared-alm/tree/release/2026.12/docs/usage/deploying.md'
+
+            Write-SetupLauncherHandshake -Force
+            $handshake = Get-Content -LiteralPath (Join-Path $script:webHost.StateDirectory 'setup-host.json') -Raw | ConvertFrom-Json
+            $handshake.sharedRef | Should -Be 'release/2026.12'
+            $handshake.sharedRepository | Should -Be 'fabrikam/shared-alm'
+        }
+        finally {
+            Publish-SetupWebIdentity -Reference 'stable' -Repository 'ALM4Dataverse/ALM4Dataverse'
+        }
+    }
+
+    It 'synchronizes documentation source updates with the browser identity' {
+        $beforeApplicationRepository = (Get-SetupWebStatePayload).repository
+        try {
+            Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'feature/selected'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'feature/selected'
+            $payload.documentationRepository | Should -Be 'contoso/ALM4Dataverse'
+            $payload.repository | Should -Be $beforeApplicationRepository
+
+            Set-Alm4DataverseDocumentationSource -Repository 'fabrikam/updated' -Ref 'main'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'main'
+            $payload.documentationRepository | Should -Be 'fabrikam/updated'
+        }
+        finally {
+            Publish-SetupWebIdentity -Reference 'stable' -Repository 'ALM4Dataverse/ALM4Dataverse'
+        }
     }
 
     It 'publishes device instructions beside the prompt state' {
@@ -391,6 +514,32 @@ Describe 'Browser prompt readers' {
         $view.help | Should -Be 'Does a thing.'
     }
 
+    It 'marks version-gated steps unavailable as plain text unless configuration needs attention' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure'; Action = {} }
+            [pscustomobject]@{ Name = 'Configure Dynamics 365 apps'; IsOptional = $true; UnavailableReason = { 'Requires v1.37.1 or later.' }; Action = {} }
+            [pscustomobject]@{ Name = 'Configure Solution Checker'; IsOptional = $true; UnavailableReason = 'Requires v1.37.1 or later.'; UnavailableWarning = 'Solution Checker has custom configuration.'; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Version gated' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($false, $false, $false)) `
+            -LockedSteps ([bool[]]@($false, $false, $false)) `
+            -FurthestStepIndex 0 `
+            -CurrentStepIndex 0 `
+            -RequireSequentialSteps $false
+        $view.steps[1].status | Should -Be 'blocked'
+        $view.steps[1].statusLabel | Should -Be 'Unavailable'
+        $view.steps[1].available | Should -BeFalse
+        $view.steps[1].note | Should -Be 'Requires v1.37.1 or later.'
+        $view.steps[1].warning | Should -Be ''
+        $view.steps[2].status | Should -Be 'warning'
+        $view.steps[2].statusLabel | Should -Be 'Warning'
+        $view.steps[2].warning | Should -Be 'Solution Checker has custom configuration.'
+        $view.steps[2].note | Should -Be ''
+        $view.warnings | Should -Be @('Configure Solution Checker: Solution Checker has custom configuration.')
+    }
+
     It 'returns the selected menu index and records the choice' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
         Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two', 'Three') -PromptGuidanceLines @('Warning: First issue.', 'Warning: Second issue.') | Should -Be 1
@@ -418,6 +567,108 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts[0].entries[0].markers | Should -Contain 'Code App'
         $script:publishedPrompts[1].path | Should -Be 'code-apps/portal'
         $script:publishedPrompts[1].breadcrumbs[-1].label | Should -Be 'portal'
+    }
+
+    It 'renders the repository browser upload control and sends base64 file content' {
+        $js = Get-SetupWebUiAsset -Name 'app.js'
+        $css = Get-SetupWebUiAsset -Name 'app.css'
+
+        $js | Should -Match 'data-browse-upload'
+        $js | Should -Match 'class="sr-only browse-upload-input" type="file" data-browse-upload'
+        $js | Should -Match "action: 'upload'"
+        $js | Should -Match 'readAsDataURL'
+        $js | Should -Match 'file\.size > 8 \* 1024 \* 1024'
+        $css | Should -Match '\.browse-upload:focus-within'
+    }
+
+    It 'uploads a repository file into the current folder and selects it' {
+        $root = Join-Path $TestDrive 'browse-upload'
+        New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
+        $content = '<entities><entity name="contact"><fields><field name="contactid" /></fields></entity></entities>'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'enter'; value = 'config' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'uploaded-schema.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content))
+            })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'config/uploaded-schema.xml'
+        Get-Content -LiteralPath (Join-Path $root 'config/uploaded-schema.xml') -Raw | Should -Be $content
+        $script:publishedPrompts[0].allowUpload | Should -BeTrue
+        $script:publishedPrompts[0].uploadAccept | Should -Be '.xml'
+    }
+
+    It 'rejects unsupported or existing uploaded files and keeps browsing' {
+        $root = Join-Path $TestDrive 'browse-upload-errors'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'existing.xml') -Value '<entities />'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'notes.txt'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('notes'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'existing.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<entities />'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'select'; value = 'existing.xml' })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'existing.xml'
+        $script:publishedPrompts.Count | Should -Be 3
+        $script:publishedPrompts[1].error | Should -Match 'must end in: \.xml'
+        $script:publishedPrompts[2].error | Should -Match 'already exists'
+    }
+
+    It 'uploads empty files and rejects uploads without content' {
+        $emptyRoot = Join-Path $TestDrive 'browse-empty-upload'
+        New-Item -ItemType Directory -Path $emptyRoot -Force | Out-Null
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'empty.xml'
+                contentBase64 = ''
+            })
+
+        Read-SetupWebRepositoryPath `
+            -RepositoryRoot $emptyRoot `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch '' | Should -Be 'empty.xml'
+        Test-Path -LiteralPath (Join-Path $emptyRoot 'empty.xml') -PathType Leaf | Should -BeTrue
+        (Get-Item -LiteralPath (Join-Path $emptyRoot 'empty.xml')).Length | Should -Be 0
+
+        $missingRoot = Join-Path $TestDrive 'browse-missing-upload-content'
+        New-Item -ItemType Directory -Path $missingRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $missingRoot 'existing.xml') -Value '<entities />'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action = 'upload'
+                name   = 'missing.xml'
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'select'; value = 'existing.xml' })
+
+        Read-SetupWebRepositoryPath `
+            -RepositoryRoot $missingRoot `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch '' | Should -Be 'existing.xml'
+        Test-Path -LiteralPath (Join-Path $missingRoot 'missing.xml') | Should -BeFalse
+        $script:publishedPrompts[-1].error | Should -Match 'missing its content'
     }
 
     It 'reports a typed path error and stays in the browser' {
@@ -743,7 +994,7 @@ Describe 'Browser prompt readers' {
         (Get-SetupWebStatePayload).section | Should -Be 'Configure solutions'
         $guidance = Get-SetupWebPendingGuidance
         $guidance.Lines | Should -Contain 'Pick solutions.'
-        $guidance.HelpUrl | Should -Match 'docs/config/alm-config.md'
+        $guidance.HelpUrl | Should -Match 'https://alm4dataverse\.github\.io/stable/config/alm-config/'
 
         Show-SetupWebPromptGuidance -PromptText 'Prompt help' -GuidanceLines @('Prompt-specific help.') -DocRelativePath 'docs/config/alm-config.md'
         (Get-SetupWebPendingGuidance).Lines | Should -Contain 'Prompt-specific help.'
@@ -842,6 +1093,25 @@ Describe 'Browser setup wizard' {
         $result | Should -Be 'done'
         $script:secondStepRuns | Should -Be 1
         $script:firstStepRuns | Should -Be 1
+    }
+
+    It 'keeps a version-gated browser step from running and explains the reason' {
+        $script:gatedBrowserActionRuns = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure'; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Dynamics 365 apps'
+                IsOptional = $true
+                UnavailableReason = { 'Requires v1.37.1 or later.' }
+                Action = { $script:gatedBrowserActionRuns++ }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+
+        Invoke-SetupWebWizard -Title 'Gated' -Steps $steps -ApplyAction { 'applied' } | Should -Be 'applied'
+        $script:gatedBrowserActionRuns | Should -Be 0
     }
 
     It 'runs an available web menu action through its underlying optional step' {
@@ -1112,6 +1382,24 @@ Describe 'Browser setup wizard' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
         Invoke-SetupWebWizard -Title 'Entries' -Steps $steps -ApplyAction { 'applied' } | Should -Be 'applied'
         $script:entryTarget | Should -Be 'main-target'
+    }
+
+    It 'blocks unavailable steps when selecting a row entry' {
+        $script:unavailableEntryRuns = 0
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Configure data'
+                UnavailableReason = 'Requires v1.37.1 or later.'
+                SubItems = {
+                    [pscustomobject]@{ Label = 'Contoso'; Depth = 1; Target = 'data-target' }
+                }
+                Action = { param($target) $script:unavailableEntryTarget = $target; $script:unavailableEntryRuns++ }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectEntry'; index = 0; entryId = '0:0' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'cancel' })
+        Invoke-SetupWebWizard -Title 'Unavailable entry' -Steps $steps -ApplyAction { 'applied' } -ReturnToCaller | Should -BeNullOrEmpty
+        $script:unavailableEntryRuns | Should -Be 0
     }
 
     It 'invalidates later steps when their input signature changes' {
@@ -2099,6 +2387,33 @@ Describe 'Browser status and error handling' {
         $script:dashboardRefreshCount | Should -Be 2
         $script:publishedPrompts.Count | Should -Be 2
         $script:publishedPrompts[1].error | Should -Be 'Export could not be started.'
+    }
+
+    It 'forwards dashboard settings actions with their branch and environment context' {
+        $script:dashboardSettingsActions = [System.Collections.Generic.Queue[object]]::new()
+        $script:dashboardSettingsActions.Enqueue([pscustomobject]@{
+                operation     = 'settings'
+                branch        = 'main'
+                environment   = 'DEV'
+                isDevelopment = $true
+            })
+        $script:dashboardSettingsActions.Enqueue([pscustomobject]@{ operation = 'return' })
+        $script:dashboardSettingsForwarded = [System.Collections.Generic.List[object]]::new()
+        Mock Read-SetupWebPromptAction {
+            $script:dashboardSettingsActions.Dequeue()
+        }
+
+        Invoke-SetupDashboardWeb -Title 'Settings dashboard' -Refresh {
+            [pscustomobject]@{ Provider = 'GitHub'; Branches = @() }
+        } -ActionHandler {
+            param($action)
+            [void]$script:dashboardSettingsForwarded.Add($action)
+        }
+
+        $script:dashboardSettingsForwarded.Count | Should -Be 1
+        $script:dashboardSettingsForwarded[0].branch | Should -Be 'main'
+        $script:dashboardSettingsForwarded[0].environment | Should -Be 'DEV'
+        $script:dashboardSettingsForwarded[0].isDevelopment | Should -BeTrue
     }
 
     It 'falls back to direct execution without a host and keeps back navigation' {

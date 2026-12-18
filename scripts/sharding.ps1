@@ -79,7 +79,8 @@ function Invoke-ShardedPester {
         mode uses runspaces in one process and would race. Shards are balanced with the
         previous run's per-container times when that report exists.
         Coverage is unioned per command, failed tests and blocks are gathered for the
-        failure summary, and the NUnit reports are merged into one artifact.
+        failure summary, and the NUnit reports are merged into one artifact. With no
+        instrumented paths the shards write no coverage reports and CodeCoverage is empty.
     .PARAMETER RepositoryRoot
         Repository root containing tests/, scripts/ and TestResults/.
     .PARAMETER ShardCount
@@ -114,7 +115,15 @@ function Invoke-ShardedPester {
     }
     New-Item -ItemType Directory -Path (Join-Path $RepositoryRoot 'TestResults') -Force | Out-Null
     $instrumentedListPath = Join-Path $RepositoryRoot 'TestResults/shard-instrumented.txt'
-    $InstrumentedPath | Set-Content -LiteralPath $instrumentedListPath -Encoding utf8
+    if ($InstrumentedPath.Count -gt 0) {
+        $InstrumentedPath | Set-Content -LiteralPath $instrumentedListPath -Encoding utf8
+    }
+    else {
+        # Empty instrumentation may reuse a TestResults directory with earlier shard reports.
+        foreach ($staleReport in @(Get-StalePowerShellCoverageReportPath -RepositoryRoot $RepositoryRoot -ShardOnly)) {
+            Remove-Item -LiteralPath $staleReport -Force
+        }
+    }
 
     $runs = [System.Collections.Generic.List[object]]::new()
     foreach ($shard in $shards) {
@@ -135,9 +144,10 @@ function Invoke-ShardedPester {
             (Join-Path $RepositoryRoot "TestResults/shard-$($shard.Index)-coverage.json")
             '-SummaryPath'
             (Join-Path $RepositoryRoot "TestResults/shard-$($shard.Index)-summary.json")
-            '-InstrumentedListPath'
-            $instrumentedListPath
         )
+        if ($InstrumentedPath.Count -gt 0) {
+            $arguments += @('-InstrumentedListPath', $instrumentedListPath)
+        }
         $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
         $startInfo.FileName = $executable
         foreach ($argument in $arguments) {
@@ -196,12 +206,22 @@ function Invoke-ShardedPester {
         foreach ($failure in @($summary.FailedBlocks | Where-Object { $null -ne $_ })) {
             $failedBlocks.Add((ConvertTo-ShardFailureRecord -Failure $failure))
         }
-        $coverageShards.Add((Get-Content -LiteralPath (Join-Path $RepositoryRoot "TestResults/shard-$($run.Shard.Index)-coverage.json") -Raw | ConvertFrom-Json))
+        if ($InstrumentedPath.Count -gt 0) {
+            $coverageShards.Add((Get-Content -LiteralPath (Join-Path $RepositoryRoot "TestResults/shard-$($run.Shard.Index)-coverage.json") -Raw | ConvertFrom-Json))
+        }
         $documents.Add([xml](Get-Content -LiteralPath (Join-Path $RepositoryRoot "TestResults/shard-$($run.Shard.Index).xml") -Raw))
     }
 
     Write-MergedTestResult -Documents @($documents) -Path (Join-Path $RepositoryRoot 'TestResults/powershell.xml') -Total $total -Failed $failed
 
+    # No instrumented paths means no shard wrote a coverage report; return the same empty
+    # shape an unsharded run produces when coverage is disabled.
+    $coverage = if ($coverageShards.Count -gt 0) {
+        Merge-PowerShellCoverage -Coverage @($coverageShards)
+    }
+    else {
+        [pscustomobject]@{ CommandsExecuted = @(); CommandsMissed = @() }
+    }
     [pscustomobject]@{
         TotalCount            = $total
         PassedCount           = $passed
@@ -210,7 +230,7 @@ function Invoke-ShardedPester {
         FailedBlocksCount     = $blocks
         Tests                 = @($failedTests)
         FailedBlocks          = @($failedBlocks)
-        CodeCoverage          = Merge-PowerShellCoverage -Coverage @($coverageShards)
+        CodeCoverage          = $coverage
     }
 }
 

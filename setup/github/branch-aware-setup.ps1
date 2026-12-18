@@ -85,6 +85,29 @@ function Invoke-GitHubBranchAwareSetup {
         }
     }
 
+    $setupVersionRef = [string]$SharedWorkflowRepositoryState.Reference
+    if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $SharedWorkflowReference }
+    if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $ALM4DataverseRef }
+    $documentationRef = $setupVersionRef
+    $setupCallerTemplateVersion = Get-AlmCallerTemplateVersion -RepositoryRoot $CloneRoot
+    $setupVersionProfile = Resolve-AlmVersionProfile -Ref $setupVersionRef -CallerTemplateVersion $setupCallerTemplateVersion
+    $script:SetupVersionProfile = $setupVersionProfile
+    $setupVersionConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+    $d365AppsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps' -Configuration $setupVersionConfiguration
+    $solutionCheckerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('solution-check') -FeatureName 'Configure Solution Checker' -Configuration $setupVersionConfiguration
+    $componentMappingGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('solution-mappings') -FeatureName 'Configure plug-ins, Code Apps and web resources' -Configuration $setupVersionConfiguration
+    $configurationDataGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-data') -FeatureName 'Configure data' -Configuration $setupVersionConfiguration
+    $assetsAndHooksGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('assets', 'hooks') -FeatureName 'Configure assets and hooks' -Configuration $setupVersionConfiguration
+    $sharePointPnpGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('sharepoint-pnp') -FeatureName 'Configure SharePoint PnP templates' -Configuration $setupVersionConfiguration
+    $fabricGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('fabric') -FeatureName 'Configure Power BI and Fabric workspaces' -Configuration $setupVersionConfiguration
+    $playwrightGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('playwright') -FeatureName 'Configure UI tests' -Configuration $setupVersionConfiguration
+    $classicPowerPagesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('classic-pages') -FeatureName 'Configure classic Power Pages sites' -Configuration $setupVersionConfiguration
+    $runnerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runner-configuration') -FeatureName 'Configure job runners' -Configuration $setupVersionConfiguration
+    $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
+    $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
+    $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
+    $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
+
     $cachedCredentials = @()
     $cachedServiceAccounts = @()
     $repoOwnerId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'OwnerId')
@@ -183,6 +206,8 @@ function Invoke-GitHubBranchAwareSetup {
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
+            SecurityAssignments = Get-SetupSecurityAssignmentConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            SecurityAssignmentsChanged = $false
             D365Apps = @(Get-SetupD365AppConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
             D365AppsChanged = $false
             D365AppSourceBranch = $null
@@ -200,6 +225,10 @@ function Invoke-GitHubBranchAwareSetup {
             BuildExportTuningChanged = $false
             RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            CmrChanged = $false
+            Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            FabricChanged = $false
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
             RuntimeDependenciesChanged = $false
@@ -221,6 +250,9 @@ function Invoke-GitHubBranchAwareSetup {
         }
         if ($existingConfiguration.Contains('sharepointpnp')) {
             $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+        }
+        if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
+            Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
         }
         # Preview must see the committed or default subject format even when the
         # Advanced step has not been opened in this run.
@@ -248,17 +280,28 @@ function Invoke-GitHubBranchAwareSetup {
                     -Item $dependencyItem.Item `
                     -Name $dependencyItem.Name `
                     -WizardState $wizardState `
-                    -HelpRef $ALM4DataverseRef
+                    -HelpRef $documentationRef
             }
         )
 
         $buildExportTuningSteps = @(
-            New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $ALM4DataverseRef
-            New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $ALM4DataverseRef
-            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
-            New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $documentationRef
+            New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $documentationRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $documentationRef
+            New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $documentationRef
         )
-        $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef
+        $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $documentationRef
+
+        foreach ($runtimeDependencyStep in @($runtimeDependencySteps)) {
+            $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $runtimeDependenciesGate.Reason -Force
+            $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $runtimeDependenciesGate.Warning -Force
+        }
+        foreach ($buildExportTuningStep in @($buildExportTuningSteps)) {
+            $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $buildExportTuningGate.Reason -Force
+            $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $buildExportTuningGate.Warning -Force
+        }
+        $moduleStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $modulesGate.Reason -Force
+        $moduleStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $modulesGate.Warning -Force
 
         # Existing repositories do not need to visit this step when the saved mappings
         # already contain every value it would prompt for; new repositories start empty.
@@ -294,11 +337,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -321,11 +360,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -362,11 +397,7 @@ function Invoke-GitHubBranchAwareSetup {
                             PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                         }
                     })
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
 
                     Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                     $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
@@ -374,7 +405,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -InitialBranchMappings $currentBranchMappings `
                             -Title 'Manage deployment branches' `
                             -DocRelativePath 'docs/setup/automated-setup.md' `
-                            -Ref $ALM4DataverseRef `
+                            -Ref $documentationRef `
                             -InitialEditTarget $initialEditTarget `
                             -DataverseRuntimeValueRequirements $runtimeValueRequirements `
                             -IsNewRepository:$IsNewRepository `
@@ -426,9 +457,9 @@ function Invoke-GitHubBranchAwareSetup {
                                         'Credentials and service-account ownership are configured in separate steps.'
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -PromptGuidanceRef $ALM4DataverseRef `
+                                    -PromptGuidanceRef $documentationRef `
                                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -HelpRef $ALM4DataverseRef
+                                    -HelpRef $documentationRef
                                 if ($updatedDevConfiguration -and $initialConfiguration) {
                                     $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
                                         -Source $initialConfiguration `
@@ -472,7 +503,7 @@ function Invoke-GitHubBranchAwareSetup {
                                         'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
                                     ) `
                                     -DocRelativePath 'docs/setup/automated-setup.md' `
-                                    -Ref $ALM4DataverseRef `
+                                    -Ref $documentationRef `
                                     -AddEnvironmentScriptBlock {
                                         param($currentSelections)
 
@@ -497,7 +528,7 @@ function Invoke-GitHubBranchAwareSetup {
                                                     'This label appears in setup summaries and must be unique within the branch.'
                                                 ) `
                                                 -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
-                                                -PromptGuidanceRef $ALM4DataverseRef
+                                                -PromptGuidanceRef $documentationRef
                                             if ([string]::IsNullOrWhiteSpace($shortName)) {
                                                 Write-Host 'An environment short name is required.' -ForegroundColor Red
                                                 & $requestSetupWizardBackCommand
@@ -530,9 +561,9 @@ function Invoke-GitHubBranchAwareSetup {
                                                 'The branch DEV environment cannot be selected as a deployment target.'
                                             ) `
                                             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -PromptGuidanceRef $ALM4DataverseRef `
+                                            -PromptGuidanceRef $documentationRef `
                                             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -HelpRef $ALM4DataverseRef
+                                            -HelpRef $documentationRef
                                         if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
                                             $cachedCredentials += $environmentConfiguration.Credentials
                                         }
@@ -573,7 +604,7 @@ function Invoke-GitHubBranchAwareSetup {
                                                     'This label appears in setup summaries and must be unique within the branch.'
                                                 ) `
                                                 -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
-                                                -PromptGuidanceRef $ALM4DataverseRef
+                                                -PromptGuidanceRef $documentationRef
                                             if ([string]::IsNullOrWhiteSpace($shortName)) {
                                                 Write-Host 'An environment short name is required.' -ForegroundColor Red
                                                 & $requestSetupWizardBackCommand
@@ -605,9 +636,9 @@ function Invoke-GitHubBranchAwareSetup {
                                                 'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                                             ) `
                                             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -PromptGuidanceRef $ALM4DataverseRef `
+                                            -PromptGuidanceRef $documentationRef `
                                             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -HelpRef $ALM4DataverseRef
+                                            -HelpRef $documentationRef
                                         if ($environmentConfiguration) {
                                             $environmentConfiguration = Copy-SetupDataverseRuntimeValueState `
                                                 -Source $environmentToEdit `
@@ -659,7 +690,7 @@ function Invoke-GitHubBranchAwareSetup {
                                         -Prompt "Enable Dataverse deployment validation during BUILD for branch '$branchName'?" `
                                         -PromptGuidanceLines $buildValidationGuidanceLines `
                                         -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
-                                        -PromptGuidanceRef $ALM4DataverseRef `
+                                        -PromptGuidanceRef $documentationRef `
                                         -DefaultNo
                                     if (-not $enableBuildValidation) {
                                         return [pscustomobject]@{
@@ -689,7 +720,7 @@ function Invoke-GitHubBranchAwareSetup {
                                             'Use a stable name; the suggested default is branch-specific.'
                                         ) `
                                         -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                                        -PromptGuidanceRef $ALM4DataverseRef
+                                        -PromptGuidanceRef $documentationRef
                                     if ([string]::IsNullOrWhiteSpace($environmentName)) {
                                         Write-Host 'A GitHub environment name is required for BUILD validation.' -ForegroundColor Red
                                         & $requestSetupWizardBackCommand
@@ -733,9 +764,9 @@ function Invoke-GitHubBranchAwareSetup {
                                         'A separate deployment environment can be selected as the baseline source.'
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
-                                    -PromptGuidanceRef $ALM4DataverseRef `
+                                    -PromptGuidanceRef $documentationRef `
                                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -HelpRef $ALM4DataverseRef
+                                    -HelpRef $documentationRef
                                 if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
                                     $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
                                         -Source $existingBuildValidationEnvironment `
@@ -800,11 +831,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
                                 }
 
-                                $runtimeValueRequirements = @(
-                                    Get-OptionalObjectPropertyValue `
-                                        -InputObject $wizardState.SolutionResult `
-                                        -PropertyName 'RuntimeValueRequirements'
-                                )
+                                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                                 Initialize-GitHubDataverseRuntimeValueState `
                                     -EnvironmentConfiguration $environmentConfiguration `
                                     -Requirements $runtimeValueRequirements `
@@ -816,7 +843,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     -EnvironmentConfiguration $environmentConfiguration `
                                     -Requirements $runtimeValueRequirements `
                                     -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
-                                    -HelpRef $ALM4DataverseRef
+                                    -HelpRef $documentationRef
                             }
                     })
 
@@ -987,9 +1014,32 @@ function Invoke-GitHubBranchAwareSetup {
                     Get-SetupSolutionMenuItems -SolutionData $wizardState.SolutionResult
                 }
                 Warning = {
+                    $warnings = @()
                     if ($null -eq $wizardState.SolutionResult -or @($wizardState.SolutionResult.Solutions).Count -eq 0) {
-                        'Recommended: add at least one solution.'
+                        $warnings += 'Recommended: add at least one solution.'
                     }
+                    else {
+                        $environmentNames = @(
+                            @(
+                                foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
+                                    if ($null -ne $branchState.DevEnvironmentConfiguration) {
+                                        [string]$branchState.DevEnvironmentConfiguration.ShortName
+                                    }
+                                    foreach ($environment in @($branchState.DeploymentEnvironments)) {
+                                        [string]$environment.ShortName
+                                    }
+                                }
+                            ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+                        )
+                        $managedIdentityWarning = Get-SetupManagedIdentityWarningSummary `
+                            -Solutions @($wizardState.SolutionResult.Solutions) `
+                            -RepositoryRoot $CloneRoot `
+                            -EnvironmentNames $environmentNames
+                        if (-not [string]::IsNullOrWhiteSpace($managedIdentityWarning)) {
+                            $warnings += $managedIdentityWarning
+                        }
+                    }
+                    return ($warnings -join ' ')
                 }
                 Action = {
                     param($menuTarget)
@@ -1006,7 +1056,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 -SolutionData $wizardState.SolutionResult `
                                 -SolutionName $initialSolutionName `
                                 -RepositoryRoot $CloneRoot `
-                                -HelpRef $ALM4DataverseRef)) {
+                                -HelpRef $documentationRef)) {
                         return
                     }
 
@@ -1093,6 +1143,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure Dynamics 365 apps'
                 HelpDocRelativePath = 'docs/setup/d365-apps.md'
                 IsOptional = $true
+                UnavailableReason = $d365AppsGate.Reason
+                UnavailableWarning = $d365AppsGate.Warning
                 InputSignature = {
                     $branchInputs = @(
                         foreach ($branchState in $wizardState.BranchStates) {
@@ -1129,7 +1181,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -InitialAppName $initialAppName `
                         -TenantId $TenantId `
                         -HelpDocRelativePath 'docs/setup/d365-apps.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $documentationRef
                     $wizardState.D365Apps = @($result.Applications)
                     $wizardState.D365AppSourceBranch = [string]$result.SourceBranch
                     if ($result.Changed) {
@@ -1142,6 +1194,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure Solution Checker'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
+                UnavailableReason = $solutionCheckerGate.Reason
+                UnavailableWarning = $solutionCheckerGate.Warning
                 InputSignature = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
                 Summary = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
                 Action = {
@@ -1149,7 +1203,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -InitialSettings $wizardState.SolutionCheckerSettings `
                         -Scope Global `
                         -HelpDocRelativePath 'docs/config/alm-config.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $documentationRef
                     $wizardState.SolutionCheckerSettingsConfigured = $true
                 }
             },
@@ -1171,9 +1225,56 @@ function Invoke-GitHubBranchAwareSetup {
                         -DevEnvironmentUrl $devEnvironmentUrl `
                         -TenantId $TenantId `
                         -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
-                        -HelpRef $ALM4DataverseRef `
+                        -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure Copilot Managed Runtime apps'
+                Help = Get-SetupStepHelpText -Name 'Configure Copilot Managed Runtime apps'
+                HelpDocRelativePath = 'docs/setup/cmr.md'
+                IsOptional = $true
+                InputSignature = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+                Summary = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+                Warning = {
+                    $warnings = [System.Collections.Generic.List[string]]::new()
+                    $issues = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) {
+                        $warnings.Add("Fix $($issues.Count) CMR configuration issue(s) before applying: $($issues[0].Message)")
+                    }
+                    $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $CloneRoot
+                    if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
+                    if (-not $ApplyConfig) {
+                        try {
+                            $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
+                            foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                                Initialize-GitHubDataverseRuntimeValueState `
+                                    -EnvironmentConfiguration $environmentConfiguration `
+                                    -Requirements $runtimeValueRequirements `
+                                    -Owner $RepoOwner `
+                                    -Repo $RepoName `
+                                    -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                                    -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                            }
+                            $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements
+                            if (-not [string]::IsNullOrWhiteSpace($prerequisiteWarning)) { $warnings.Add($prerequisiteWarning) }
+                        }
+                        catch {
+                            $warnings.Add("Could not check CMR environment prerequisites: $($_.Exception.Message)")
+                        }
+                    }
+                    return ($warnings -join ' ')
+                }
+                Action = {
+                    param($menuTarget)
+                    $result = Invoke-SetupCmrEditor -Configuration $wizardState.Cmr -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef $documentationRef
+                    if ($null -eq $result) { return }
+                    $wizardState.Cmr = $result.Configuration
+                    if ($result.Changed) {
+                        $wizardState.CmrChanged = $true
+                        Set-SetupCmrConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Cmr
+                    }
                 }
             },
             [pscustomobject]@{
@@ -1181,6 +1282,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure plug-ins, Code Apps and web resources'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
+                UnavailableReason = $componentMappingGate.Reason
+                UnavailableWarning = $componentMappingGate.Warning
                 InputSignature = {
                     Get-SetupComponentMappingInputSignature -SolutionData $wizardState.SolutionResult
                 }
@@ -1244,7 +1347,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -RepositoryBranch $DefaultBranch `
                         -RefreshDiscovery $refreshDiscovery `
                         -HelpDocRelativePath 'docs/config/alm-config.md' `
-                        -HelpRef $ALM4DataverseRef `
+                        -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $mappingResult) { return }
                     $wizardState.SolutionResult.Solutions = @($mappingResult.SolutionEntries)
@@ -1257,6 +1360,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure data'
                 HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
                 IsOptional = $true
+                UnavailableReason = $configurationDataGate.Reason
+                UnavailableWarning = $configurationDataGate.Warning
                 InputSignature = {
                     @(
                         @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
@@ -1280,7 +1385,7 @@ function Invoke-GitHubBranchAwareSetup {
                         foreach ($branchState in @($wizardState.BranchStates)) {
                             $devEnvironment = Get-BranchSetupDevEnvironment -BranchState $branchState
                             if ($null -ne $devEnvironment) {
-                                $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $devEnvironment -PropertyName 'Url')
+                                $dataEnvironmentUrl = [string]$devEnvironment.Url
                                 if (-not [string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) { break }
                             }
                         }
@@ -1312,7 +1417,9 @@ function Invoke-GitHubBranchAwareSetup {
                         -AvailableTables $availableTables `
                         -ValidateFetchXml $validateFetchXml `
                         -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
-                        -HelpRef $ALM4DataverseRef `
+                        -HelpRef $documentationRef `
+                        -RepositoryRoot $CloneRoot `
+                        -RepositoryBranch $DefaultBranch `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $dataResult) {
                         & $requestSetupWizardBackCommand
@@ -1329,6 +1436,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure assets and hooks'
                 HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
                 IsOptional = $true
+                UnavailableReason = $assetsAndHooksGate.Reason
+                UnavailableWarning = $assetsAndHooksGate.Warning
                 InputSignature = {
                     $configuration = $wizardState.AssetsAndHooks
                     @(
@@ -1359,7 +1468,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -DataPath $dataPaths `
                         -RepositoryBranch $DefaultBranch `
                         -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
-                        -HelpRef $ALM4DataverseRef `
+                        -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $editResult) {
                         & $requestSetupWizardBackCommand
@@ -1378,6 +1487,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Configure UI tests'
                 HelpDocRelativePath = 'docs/setup/playwright-tests.md'
                 IsOptional = $true
+                UnavailableReason = $playwrightGate.Reason
+                UnavailableWarning = $playwrightGate.Warning
                 InputSignature = {
                     ConvertTo-SetupPowerShellDataLiteral -Value (ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright)
                 }
@@ -1393,7 +1504,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -Configuration $wizardState.Playwright `
                         -RepositoryRoot $CloneRoot `
                         -BranchStates @($wizardState.BranchStates) `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $documentationRef
+                    if ($null -eq $result) { return }
                     $wizardState.Playwright = $result.Configuration
                     $wizardState.PlaywrightChanged = [bool]$wizardState.PlaywrightChanged -or [bool]$result.Changed
                 }
@@ -1403,6 +1515,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
+                UnavailableReason = $sharePointPnpGate.Reason
+                UnavailableWarning = $sharePointPnpGate.Warning
                 InputSignature = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
                 Summary = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
                 Warning = {
@@ -1412,7 +1526,7 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $wizardState.SharePointPnp }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $ALM4DataverseRef
+                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $documentationRef
                     if ($null -eq $result) {
                         & $requestSetupWizardBackCommand
                         return
@@ -1423,10 +1537,40 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure Power BI and Fabric workspaces'
+                Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
+                HelpDocRelativePath = 'docs/setup/fabric.md'
+                IsOptional = $true
+                UnavailableReason = $fabricGate.Reason
+                UnavailableWarning = $fabricGate.Warning
+                InputSignature = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+                Summary = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+                Warning = {
+                    $issues = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) { "Fix $($issues.Count) Power BI and Fabric issue(s) before applying: $($issues[0].Message)" }
+                }
+                SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
+                Action = {
+                    param($menuTarget)
+                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $documentationRef
+                    if ($null -eq $result) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.Fabric = $result.Configuration
+                    if ($result.Changed) {
+                        $wizardState.FabricChanged = $true
+                        Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+                    }
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Configure classic Power Pages sites'
                 Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
                 HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
                 IsOptional = $true
+                UnavailableReason = $classicPowerPagesGate.Reason
+                UnavailableWarning = $classicPowerPagesGate.Warning
                 InputSignature = {
                     ConvertTo-SetupPowerShellDataLiteral -Value @($wizardState.ClassicPowerPagesSites)
                 }
@@ -1449,7 +1593,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -TenantId $TenantId `
                         -RepositoryBranch $DefaultBranch `
                         -HelpDocRelativePath 'docs/setup/classic-power-pages.md' `
-                        -HelpRef $ALM4DataverseRef `
+                        -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $editResult) {
                         & $requestSetupWizardBackCommand
@@ -1486,7 +1630,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
                 }
                 Warning = {
                     $warnings = @(
@@ -1494,6 +1638,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Configuration $wizardState.RuntimeDependencies `
                             -Defaults $wizardState.RuntimeDependencyDefaults
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                        Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
                         Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                     $warnings -join ' '
@@ -1507,12 +1652,84 @@ function Invoke-GitHubBranchAwareSetup {
                     }
 
                     $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
+                    $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
+                    $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
                     $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+                    $securityAssignmentStep = [pscustomobject]@{
+                        Name = 'Security assignments'
+                        IsComplete = $true
+                        IsOptional = $true
+                        Summary = {
+                            $roleCount = @($wizardState.SecurityAssignments.securityRoles).Count
+                            $profileCount = @($wizardState.SecurityAssignments.columnSecurityProfiles).Count
+                            $membershipCount = @($wizardState.SecurityAssignments.teamMemberships).Count
+                            $excludeCount = @($wizardState.SecurityAssignments.excludeEnvironments).Count
+                            "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
+                        }.GetNewClosure()
+                        Warning = {
+                            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+                        }.GetNewClosure()
+                        Action = {
+                            $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                                    $state = $_
+                                    $devEnvironment = $state.ExistingDevEnvironment
+                                    if ($null -eq $devEnvironment) {
+                                        $devEnvironment = $state.DevEnvironmentConfiguration
+                                    }
+                                    [string]$devEnvironment.Url
+                                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                            $result = & $securityAssignmentEditorCommand `
+                                -Configuration $wizardState.SecurityAssignments `
+                                -EnvironmentUrl $devEnvironmentUrl `
+                                -TenantId $TenantId `
+                                -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+                                -HelpRef $documentationRef
+                            if ($null -eq $result) { return }
+                            $wizardState.SecurityAssignments = $result.Configuration
+                            $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
+                        }.GetNewClosure()
+                    }
+                    $environmentValueSourcesStep = [pscustomobject]@{
+                        Name = 'Configure environment value sources'
+                        Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
+                        HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
+                        IsComplete = $true
+                        IsOptional = $true
+                        UnavailableReason = $environmentValueSourceGate.Reason
+                        UnavailableWarning = $environmentValueSourceGate.Warning
+                        Summary = {
+                            Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
+                        }
+                        Action = {
+                            $initialSources = if ($wizardState.ConfigurationSettings.Contains('environmentValueSources')) { $wizardState.ConfigurationSettings['environmentValueSources'] } else { @{} }
+                            $environmentNames = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) |
+                                    ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
+                                    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                                    Sort-Object -Unique)
+                            $secretVariableNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+                                    Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
+                                ))
+                            $updatedSources = Invoke-SetupEnvironmentValueSourceEditor `
+                                -InitialSources $initialSources `
+                                -EnvironmentNames $environmentNames `
+                                -SecretVariableNames $secretVariableNames `
+                                -DefaultBranch $DefaultBranch `
+                                -TenantId $TenantId `
+                                -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+                                -HelpRef $documentationRef
+                            if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
+                                Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                                $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
+                            }
+                        }
+                    }
                     $advancedSteps = @(
                         [pscustomobject]@{
                             Name = 'Configure job runners'
                             IsComplete = $true
                             IsOptional = $true
+                            UnavailableReason = $runnerGate.Reason
+                            UnavailableWarning = $runnerGate.Warning
                             Summary = {
                                 & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
                             }.GetNewClosure()
@@ -1521,7 +1738,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     -Provider GitHub `
                                     -InitialConfiguration $wizardState.RunnerConfiguration `
                                     -HelpDocRelativePath 'docs/config/alm-config.md' `
-                                    -HelpRef $ALM4DataverseRef
+                                    -HelpRef $documentationRef
                             }.GetNewClosure()
                         }
                     ) + @(
@@ -1546,7 +1763,7 @@ function Invoke-GitHubBranchAwareSetup {
                                         "Changelog: $immutableSubjectChangelogUrl"
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                                    -PromptGuidanceRef $ALM4DataverseRef
+                                    -PromptGuidanceRef $documentationRef
                                 if ($null -eq $selection) { return }
                                 $wizardState.UseImmutableWifSubject = ($selection -eq 0)
                                 $wizardState.UseImmutableWifSubjectChosen = $true
@@ -1569,7 +1786,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
                             }
                         }
-                    ) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
+                    ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
                     $null = Invoke-SetupWizard `
                         -Title 'Advanced GitHub settings' `
@@ -1578,7 +1795,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -ApplyActionName 'Back to setup' `
                         -ReturnToCaller `
                         -HelpDocRelativePath 'docs/config/github-secrets.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $documentationRef
                     if ($null -ne $ProviderOptions) {
                         $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
                     }
@@ -1616,6 +1833,29 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
                         return $false
                     }
+                    $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
+                    if ($securityAssignmentErrors.Count -gt 0) {
+                        Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
+                    $cmrErrors = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq 'Error')
+                    if ($cmrErrors.Count -gt 0) {
+                        Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
+                    $fabricErrors = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq 'Error')
+                    if ($fabricErrors.Count -gt 0) {
+                        Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
+
+                    $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
+                            -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
+                            -VersionProfile $setupVersionProfile)
+                    if ($unsupportedSetupKeys.Count -gt 0) {
+                        Write-Host "The configuration contains settings unsupported by ALM4Dataverse $($setupVersionProfile.Label): $(@($unsupportedSetupKeys | ForEach-Object { $_.Key }) -join ', '). Upgrade the ALM4Dataverse version or remove those settings before previewing." -ForegroundColor Yellow
+                        return $false
+                    }
 
                     Show-SetupConfigurationOwnershipForPath `
                         -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
@@ -1636,12 +1876,10 @@ function Invoke-GitHubBranchAwareSetup {
                             -Settings $wizardState.ConfigurationSettings `
                             -D365Apps @($wizardState.D365Apps) `
                             -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
-                        -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(
-                                Get-OptionalObjectPropertyValue `
-                                    -InputObject $wizardState.SolutionResult `
-                                    -PropertyName 'RuntimeValueRequirements'
-                            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($wizardState.Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $wizardState.Playwright)) | Select-Object -Unique) `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
+                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }) `
+                        -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($wizardState.Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $wizardState.Playwright)) | Select-Object -Unique) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1669,7 +1907,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
                                 -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
-                                -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements') `
+                                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
                                 -PlaywrightConfiguration $wizardState.Playwright `
                                 -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                                 -IsNewRepository:$IsNewRepository `
@@ -1687,22 +1925,36 @@ function Invoke-GitHubBranchAwareSetup {
 
                     $summaryAction = {
                         Write-Section -Message 'Review setup changes'
+                        # The same environment can serve as a deployment target and the
+                        # BUILD validation target, so show each short name once.
                         $allConfiguredEnvironments = @()
+                        $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                         foreach ($branchState in @($wizardState.BranchStates)) {
+                            $environmentCandidates = @()
                             if ($branchState.DevEnvironmentConfiguration) {
-                                $allConfiguredEnvironments += $branchState.DevEnvironmentConfiguration
+                                $environmentCandidates += $branchState.DevEnvironmentConfiguration
                             }
-                            $allConfiguredEnvironments += @($branchState.DeploymentEnvironments)
+                            $environmentCandidates += @($branchState.DeploymentEnvironments)
                             if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-                                $allConfiguredEnvironments += $branchState.BuildValidationEnvironmentConfiguration
+                                $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
+                            }
+                            foreach ($environmentCandidate in $environmentCandidates) {
+                                if ($null -eq $environmentCandidate) { continue }
+                                $candidateName = [string]$environmentCandidate.ShortName
+                                if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
+                                    $allConfiguredEnvironments += $environmentCandidate
+                                }
                             }
                         }
 
                         $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
                             [pscustomobject]@{
-                                BranchName                  = [string]$_.BranchName
-                                DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
-                                Environments                 = @($_.DeploymentEnvironments)
+                                BranchName                     = [string]$_.BranchName
+                                DevEnvironmentConfiguration    = $_.DevEnvironmentConfiguration
+                                Environments                   = @($_.DeploymentEnvironments)
+                                BuildValidationEnabled         = [bool]$_.BuildValidationEnabled
+                                BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
+                                BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
                             }
                         })
                         $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {
@@ -1726,6 +1978,8 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
+                            'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
+                            'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
@@ -1759,6 +2013,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Configuration $wizardState.RuntimeDependencies `
                             -Defaults $wizardState.RuntimeDependencyDefaults
                         Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
+                        Show-SetupCmrConfigurationTable -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults
                     }
                     Show-SetupChangeReview `
                         -FileChanges @($artifactPreview.FileChanges) `
@@ -1807,7 +2062,7 @@ function Invoke-GitHubBranchAwareSetup {
                     -DefaultPullRequestDescription $defaultPullRequestDescription `
                     -ExistingPlan $wizardState.PublishPlan `
                     -DocRelativePath 'docs/setup/automated-setup.md' `
-                    -Ref $ALM4DataverseRef
+                    -Ref $documentationRef
 
                 if ($wizardState.PublishPlan.Mode -eq 'PullRequest') {
                     $repoParts = $RepoFullName.Split('/', 2)
@@ -1817,6 +2072,17 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             }
         }
+        # The project dashboard is one of the prerequisite steps. Its settings actions
+        # reuse the branch editor so edits and setup state stay on the same path as the
+        # normal "Choose branches and environments" step.
+        $branchSettingsStep = @($branchSetupSteps | Where-Object { $_.Name -eq 'Choose branches and environments' }) | Select-Object -First 1
+        if ($null -ne $branchSettingsStep) {
+            $script:SetupDashboardOpenSettings = {
+                param($Target)
+                & $branchSettingsStep.Action $Target | Out-Null
+            }.GetNewClosure()
+        }
+
         $setupSteps = @($PrerequisiteSteps) +
             @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
             @($publicationPlanStep)
@@ -1870,7 +2136,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
+                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -1895,7 +2163,7 @@ function Invoke-GitHubBranchAwareSetup {
                 return [bool]$confirmation.Confirmed
             } `
             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-            -HelpRef $ALM4DataverseRef `
+            -HelpRef $documentationRef `
             -PreApplyAction $PreApplyAction `
             -ApplyAction {
             & $syncCloudConfigurationSetting
@@ -1913,7 +2181,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
+                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -1922,6 +2192,7 @@ function Invoke-GitHubBranchAwareSetup {
         return $setupResult
     }
     finally {
+        Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
         if ($upstreamClone -and (Test-Path -LiteralPath $upstreamClone)) {
             try { Remove-Item -LiteralPath $upstreamClone -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the upstream repository clone; continuing cleanup.' }
         }

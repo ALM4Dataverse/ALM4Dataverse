@@ -20,9 +20,9 @@ solutions, data hooks, and authentication before rolling them out across applica
 
 ## Update An Application
 
-1. Record the current shared ref, successful production build identities, target settings, and required backups. Retain artifacts needed for recovery/baseline validation.
+1. Record the current shared version, successful production build identities, target settings, and required backups. Retain artifacts needed for recovery/baseline validation.
 2. Review the [upgrade notes](upgrade-notes.md) and upstream [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releases), and compare changed workflows and pipelines, default settings, action/template inputs, and hook behavior.
-3. Update shared references and any required workflow, pipeline or configuration changes on a reviewable application branch.
+3. Update the shared version and any required workflow, pipeline or configuration changes on a reviewable application branch.
 4. Run EXPORT/IMPORT only against intended development targets. BUILD a new package and exercise checker/baseline validation where configured.
 5. Deploy the exact new build to a representative non-production target. Verify upgrades, data changes, connections, ownership, and a repeated deployment.
 6. Promote that same build through normal controls, then roll out the shared update to other applications.
@@ -47,8 +47,12 @@ For a fork, change the action/workflow owner consistently. Your shared workflow 
 can [track upstream releases](#track-upstream-releases) and open a pull request for each
 new one. Ensure dispatch-driven
 workflow definitions exist on the default branch. Review
-permissions, job environments, OIDC subjects, selected secret mappings, and promotion
-conditions when adopting newer workflows.
+permissions, job environments, OpenID Connect (OIDC) subjects, selected secret mappings,
+and promotion conditions when adopting newer workflows.
+
+Shared workflows pin third-party actions to reviewed commits. When you change action
+owners or adopt newer workflows, review the pinned actions and their versions as you
+would any other dependency.
 
 ### Azure DevOps
 
@@ -177,10 +181,26 @@ is created by that identity, so your branch policies apply to it as usual.
 Azure DevOps limits a pull-request description to 4,000 characters, so the file list and
 conflicts are posted as an *Upstream release details* comment.
 
+## Regenerate Callers With APPLY-CONFIG
+
+A repository configured to follow a branch such as `main` or `stable` receives shared
+updates automatically. When the branch moves to a newer template version than the one
+used for the generated workflows and pipelines, BUILD, EXPORT, DEPLOY and IMPORT stop
+before doing work with an outdated-caller error. The error identifies this as an upgrade
+signal: run `APPLY-CONFIG` with the now-current shared tooling to regenerate the callers,
+or run setup with the latest tooling at the chosen version. The repository keeps
+following the branch, so future shared updates continue through the same check.
+
+For a fixed version, upgrade or pin explicitly first, then regenerate callers.
+`./alm4d.ps1 version status` and guided setup report the compatibility profile, whether
+the repository follows a branch or uses a fixed version, and any available upgrades and
+pin choices without forcing them. Steps that the selected version does not support are
+marked unavailable.
+
 ## Re-Run Setup Carefully
 
 For routine configuration changes, [run the application launcher](../setup/automated-setup.md#re-running-setup)
-to open setup at the configured shared ref. Use a reviewed released setup script if
+to open setup for the configured shared version. Use a reviewed released setup script if
 the application does not have the launcher yet, or to change the shared version
 explicitly. Review generated diffs and keep custom hooks and settings under source control.
 
@@ -224,9 +244,10 @@ for workstation and hosted instructions.
 ## Rotate Credentials And Review Access
 
 Rotate client secrets before expiry and update the appropriate platform secret/service
-connection. Verify a non-production run before removing the old credential. WIF removes
-the client secret but still requires correct trust, application-user roles, and periodic
-access review. Branch or environment renames may require updated OIDC subjects and workflows or pipelines.
+connection. Verify a non-production run before removing the old credential. Workload
+identity federation (WIF) removes the client secret but still requires correct trust,
+application-user roles, and periodic access review. Branch or environment renames may
+require updated OIDC subjects and workflows or pipelines.
 
 Do not rebuild solely to rotate a runtime credential, and never add that credential to
 the artifact. Review process-owner accounts, connection access, approvals, tag-write

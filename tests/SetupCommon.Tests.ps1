@@ -1057,6 +1057,11 @@ Describe 'Setup access token preauthentication' {
         Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
             $ResourceUrl -eq 'https://test.example.com' -and $TenantId -eq 'example.com'
         }
+
+        Get-SetupAccessToken -ResourceUrl 'https://test.example.com' -SilentOnly | Should -Be 'fake-token'
+        Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
+            $ResourceUrl -eq 'https://test.example.com' -and $SilentOnly
+        }
     }
 
     It 'rejects invalid resources and missing access tokens' {
@@ -1508,7 +1513,7 @@ Describe 'Setup selector state transitions' {
         $solutionTable.Rows[0].Cells | Should -Be @(
             '1'
             'One (one)'
-            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
+            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; managed identities: 0; check: default'
         )
         $solutionTable.Rows[0].Actions.Name | Should -Contain 'Remove'
         @(Get-SetupWebContentQueue).Count | Should -Be 0
@@ -1813,7 +1818,7 @@ Describe 'Setup selector state transitions' {
         $solutionData.RuntimeValueRequirements.RuntimeName | Should -Be @('DataverseEnvVar_Example')
         (Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $solutionData.RuntimeValueRequirements |
             Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }).Label |
-            Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_Example)'
+            Should -Be 'Environment values: action needed (1 missing: DataverseEnvVar_Example)'
 
         $null = Update-SetupDataverseRuntimeValueRequirementState `
             -SolutionData $solutionData `
@@ -1923,11 +1928,11 @@ Describe 'Setup selector state transitions' {
         $menuItems = @(Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $requirements)
         $runtimeItems = @($menuItems | Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' })
         $runtimeItems.Count | Should -Be 2
-        $runtimeItems[0].Label | Should -Be 'Dataverse values: action needed (2 missing: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey)'
+        $runtimeItems[0].Label | Should -Be 'Environment values: action needed (2 missing: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[0].Depth | Should -Be 3
         $runtimeItems[0].Icon | Should -Be 'warning'
         $runtimeItems[0].Target.EnvironmentKind | Should -Be 'Dev'
-        $runtimeItems[1].Label | Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
+        $runtimeItems[1].Label | Should -Be 'Environment values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[1].Icon | Should -Be 'warning'
         $runtimeItems[1].Target.EnvironmentKind | Should -Be 'Deployment'
 
@@ -1947,7 +1952,7 @@ Describe 'Setup selector state transitions' {
                 Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }
         )
         $configuredRuntimeItems | ForEach-Object {
-            $_.Label | Should -Be 'Dataverse values: configured'
+            $_.Label | Should -Be 'Environment values: configured'
             $_.Icon | Should -Be 'runtimevalues'
         }
     }
@@ -2657,6 +2662,7 @@ Describe 'Setup wizard navigation menu' {
         $result.Url | Should -Be 'https://test.example.com'
         $result.Credentials | Should -Be $credential
         $result.ServiceAccountUPN | Should -Be 'service@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be ''
         $result.BaselineRelease | Should -Be '@PROD'
         $script:wizardMenuItems[0] | Should -Contain '• Target name - Not configured'
         $script:wizardMenuItems[1] | Should -Contain '✓ Dataverse environment - Test (https://test.example.com)'
@@ -2699,6 +2705,50 @@ Describe 'Setup wizard navigation menu' {
         finally {
             Set-SetupEnvironmentPeerProvider -Provider $null
         }
+    }
+
+    It 'keeps version-gated steps unavailable and explains why' {
+        $script:gatedActionCalls = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Gated feature'
+                IsOptional = $true
+                UnavailableReason = { 'Requires a newer shared version.' }
+                Action = { $script:gatedActionCalls++ }
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:gatedActionCalls | Should -Be 0
+        $script:wizardMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        $script:wizardDimMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        ($script:wizardPromptGuidanceLines[0] -join ' ') | Should -Not -Match 'Requires a newer shared version\.'
+        ($script:wizardPromptGuidanceLines[1] -join ' ') | Should -Match 'Requires a newer shared version\.'
+    }
+
+    It 'warns about an unavailable feature only when it has custom configuration' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configured feature'
+                IsOptional = $true
+                UnavailableReason = 'Requires a newer shared version.'
+                UnavailableWarning = 'Configured feature has custom configuration in alm-config.psd1.'
+                Action = {}
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(1)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        ($script:wizardMenuItems[0] -join ' ') | Should -Match 'Configured feature - Configured feature has custom configuration in alm-config\.psd1\. - Unavailable - Not configured'
+        $script:wizardPromptGuidanceLines[0] -join ' ' | Should -Match 'Configured feature has custom configuration in alm-config.psd1\.'
     }
 
     It 'shows the help of the next incomplete step in the console guidance' {
@@ -2779,6 +2829,61 @@ Describe 'Setup wizard navigation menu' {
         $script:wizardSelections.Count | Should -Be 0
     }
 
+    It 'adds an optional service account business unit step that accepts root and named values' {
+        $script:capturedSteps = @()
+        $script:seenBusinessUnit = 'not-called'
+        Mock Invoke-SetupWizard {
+            $script:capturedSteps = @($Steps)
+            $businessUnitStep = @($Steps | Where-Object { $_.Name -eq 'Service account business unit' })[0]
+            $script:businessUnitStep = $businessUnitStep
+            $null = & $businessUnitStep.Action
+            return & $ApplyAction
+        }
+        $initialConfiguration = [pscustomobject]@{
+            ShortName                  = 'TEST'
+            FriendlyName               = 'Test'
+            Url                        = 'https://test.example.com'
+            Credentials                = [pscustomobject]@{ ApplicationId = 'app'; TenantId = 't'; AuthType = 'WIF' }
+            ServiceAccountUPN          = 'service@example.com'
+            ServiceAccountBusinessUnit = ''
+        }
+
+        $result = Invoke-SetupEnvironmentConfigurationWizard `
+            -Title 'Configure deployment environment' `
+            -InitialConfiguration $initialConfiguration `
+            -SelectDataverseEnvironmentAction { throw 'No Dataverse selection should be needed.' } `
+            -SelectCredentialsAction { $initialConfiguration.Credentials } `
+            -SelectServiceAccountAction { $initialConfiguration.ServiceAccountUPN } `
+            -SelectServiceAccountBusinessUnitAction {
+                param($environmentState)
+                $script:seenBusinessUnit = $environmentState.ServiceAccountBusinessUnit
+                ' Contoso '
+            }
+
+        $script:capturedSteps.Name | Should -Contain 'Service account business unit'
+        $script:seenBusinessUnit | Should -Be ''
+        $result.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+
+        & $script:businessUnitStep.Summary | Should -Be 'Contoso'
+        $script:businessUnitStep.IsComplete | Should -BeTrue
+        $script:businessUnitStep = $null
+
+        Mock Invoke-SetupWizard {
+            $businessUnitStep = @($Steps | Where-Object { $_.Name -eq 'Service account business unit' })[0]
+            & $businessUnitStep.Summary | Should -Be 'Root business unit (default)'
+            return & $ApplyAction
+        }
+        $rootConfiguration = [pscustomobject]@{ ShortName = 'TEST'; ServiceAccountUPN = 'service@example.com'; ServiceAccountBusinessUnit = '' }
+        $rootResult = Invoke-SetupEnvironmentConfigurationWizard `
+            -Title 'Configure deployment environment' `
+            -InitialConfiguration $rootConfiguration `
+            -SelectDataverseEnvironmentAction { throw 'No Dataverse selection should be needed.' } `
+            -SelectCredentialsAction { $initialConfiguration.Credentials } `
+            -SelectServiceAccountAction { $initialConfiguration.ServiceAccountUPN } `
+            -SelectServiceAccountBusinessUnitAction { '' }
+        $rootResult.ServiceAccountBusinessUnit | Should -Be ''
+    }
+
     It 'returns null when the DEV enable step is declined' {
         $script:wizardSelections.Enqueue(0)
         $script:wizardSelections.Enqueue(1)
@@ -2853,6 +2958,7 @@ Describe 'Setup wizard navigation menu' {
             Url = 'https://old.example.com'
             Credentials = $oldCredential
             ServiceAccountUPN = 'old-service@example.com'
+            ServiceAccountBusinessUnit = 'OldBU'
         }
 
         $result = Invoke-SetupEnvironmentConfigurationWizard `
@@ -2875,6 +2981,7 @@ Describe 'Setup wizard navigation menu' {
         $result.Url | Should -Be 'https://new.example.com'
         $result.Credentials | Should -Be $newCredential
         $result.ServiceAccountUPN | Should -Be 'new-service@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be ''
         $script:wizardSelections.Count | Should -Be 0
     }
 
@@ -3620,6 +3727,12 @@ Describe 'Setup menu branch items' {
         } -Compact | Should -Be 'service account: CoreUpn; code apps: 1; publish: pac; check: disabled'
     }
 
+    It 'includes managed identity counts in compact solution summaries' {
+        Get-SetupSolutionAdvancedSettingsSummary -Entry @{
+            managedIdentities = @(@{ name = 'contoso-keyvault' })
+        } -Compact | Should -Be 'managed identities: 1'
+    }
+
     It 'creates solution subitems with typed icons, advanced summaries and a direct add action' {
         $solutionData = [pscustomobject]@{
             Solutions = @(
@@ -3886,7 +3999,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         Write-SetupPromptFrame -PromptText Help -PromptKind Text
         Show-SetupStatusBarAtBottom -PromptKind Text
 
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         $script:capturedHelpOverlay | Should -Match 'F1 for help'
         $script:capturedHelpOverlay | Should -Not -Match '\[link='
@@ -3899,7 +4012,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -GuidanceLines @('Choose the deployment targets for this branch.') `
             -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -GuidanceRef 'selected-ref'
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
 
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         Write-SetupPromptFrame `
@@ -3919,7 +4032,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef 'selected-ref'
         Write-SetupPromptFrame -PromptText Help -PromptKind Text
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/config/alm-config.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/config/alm-config/'
         $script:openedHelpUrls = [System.Collections.Generic.List[string]]::new()
         $script:SetupHelpLauncher = [System.Action[string]]{
             param([string]$url)
@@ -3969,7 +4082,7 @@ Describe 'Shared setup prompt and rendering contracts' {
 
         $script:openedHelpUrls | Should -HaveCount 1
         $script:openedHelpUrls[0] |
-            Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+            Should -Be 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
         [Spectre.Console.AnsiConsole]::Keys.Count | Should -Be 0
     }
 
@@ -4083,9 +4196,11 @@ Describe 'Shared setup prompt and rendering contracts' {
 
     It 'uses Spectre multi-selection and returns selected labels with cancellation state' {
         $script:capturedMultiSelectionPrompt = $null
+        $script:multiSelectionPreservedResult = $false
         Mock Show-SetupPromptWithInterruptHandling {
             $script:capturedMultiSelectionPrompt = $Prompt
-            [string[]]@('Second')
+            $script:multiSelectionPreservedResult = [bool]$PreserveResultObject
+            [pscustomobject]@{ Value = [string[]]@('Second') }
         }
 
         $selection = Select-MultipleFromMenu `
@@ -4095,6 +4210,7 @@ Describe 'Shared setup prompt and rendering contracts' {
 
         $selection.Items | Should -Be @('Second')
         $selection.Cancelled | Should -BeFalse
+        $script:multiSelectionPreservedResult | Should -BeTrue
         $script:capturedMultiSelectionPrompt.GetType().Name | Should -BeLike 'MultiSelectionPrompt*'
         $script:capturedMultiSelectionPrompt.Choices | Should -Be @('First', 'Second')
         $script:capturedMultiSelectionPrompt.SelectedChoices | Should -Be @('First')
@@ -4112,6 +4228,36 @@ Describe 'Shared setup prompt and rendering contracts' {
         $selection.Cancelled | Should -BeTrue
         { Resolve-SetupMultiSelectionChoice -Items @('Same', 'Same') } | Should -Throw '*labels must be unique*'
         { Resolve-SetupMultiSelectionChoice -Items @('First') -SelectedItems @('Unknown') } | Should -Throw '*not present*'
+    }
+
+    It 'clears assignments when an accepted multi-selection object holds an empty result' {
+        Mock Show-SetupPromptWithInterruptHandling {
+            [pscustomobject]@{ Value = [string[]]@() }
+        }
+
+        $selection = Select-MultipleFromMenu `
+            -Title 'Choose environments' `
+            -Items @('First', 'Second') `
+            -SelectedItems @('First')
+
+        @($selection.Items).Count | Should -Be 0
+        $selection.Cancelled | Should -BeFalse
+    }
+
+    It 'preserves an empty prompt result object instead of enumerating it to null' {
+        Mock Invoke-SetupPromptWithEscapeNavigation {
+            & $ScriptBlock @ArgumentList
+        }
+        # Stands in for a Spectre multi-selection prompt that accepted no choices.
+        $prompt = [pscustomobject]@{}
+        $prompt | Add-Member -MemberType ScriptMethod -Name ShowAsync -Value {
+            [System.Threading.Tasks.Task]::FromResult([System.Collections.Generic.List[string]]::new())
+        }
+
+        $result = Show-SetupPromptWithInterruptHandling -Prompt $prompt -PreserveResultObject
+
+        $null -ne $result | Should -BeTrue
+        @($result.Value).Count | Should -Be 0
     }
 
     It 'renders multiple ordered menu sections and preserves item indexes' {
@@ -4724,6 +4870,34 @@ Describe 'Setup repository change review' {
         }
     }
 
+    It 'warns about unassessed Dataverse writes in the Apply confirmation' {
+        Mock Read-YesNo {
+            param($Prompt, $PromptGuidanceLines)
+            $script:unassessedApplyPrompt = $Prompt
+            $script:unassessedApplyGuidance = @($PromptGuidanceLines)
+            $true
+        }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'owner/repo' `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action   = 'Review'
+                    Resource = 'Dataverse environment access'
+                    Target   = 'E2E (https://e2e-unlisted.invalid)'
+                    Details  = 'Could not inspect Dataverse users and roles.'
+                }
+            )
+
+        $confirmation.Confirmed | Should -BeTrue
+        $confirmation.ActionCount | Should -Be 0
+        $confirmation.UnassessedDataverseAccessCount | Should -Be 1
+        $script:unassessedApplyPrompt | Should -Be 'Apply these 0 reviewed actions and attempt the unassessed Dataverse writes now?'
+        $guidance = $script:unassessedApplyGuidance -join "`n"
+        $guidance | Should -Match 'Preview could not assess Dataverse user and role changes for 1 environment \(E2E \(https://e2e-unlisted\.invalid\)\)'
+        $guidance | Should -Match 'not included in the reviewed action count'
+    }
+
     It 'counts the pull-request action from the reviewed publication target' {
         Mock Read-YesNo { $true }
         $confirmation = Confirm-SetupApplyPlan `
@@ -4792,6 +4966,17 @@ Describe 'Setup repository change review' {
             Should -Contain 'You are responsible for being able to roll back any changes if needed; check your backups before proceeding.'
         $script:setupApplyGuidance |
             Should -Contain 'Secret values are intentionally omitted.'
+    }
+
+    It 'reports an unavailable preview before the review plan is initialized' {
+        Set-StrictMode -Version Latest
+        Remove-Variable -Name SetupReviewOutcomePlan -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name SetupReviewOutcomeFallback -Scope Script -ErrorAction SilentlyContinue
+
+        $report = Get-SetupReviewOutcomeReport
+
+        @($report.Items).Count | Should -Be 0
+        $report.Message | Should -Match 'Preview was not completed'
     }
 
     It 'reports completed, not-run, and uncertain outcomes without hiding prior work' {
@@ -4890,6 +5075,12 @@ Describe 'Setup repository change review' {
                 Details = "Grant the System Administrator role to the existing application user 'example-app-id'."
             }
             [pscustomobject]@{
+                Action = 'Grant'
+                Resource = 'Dataverse System Customizer role'
+                Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Grant the System Customizer role to the existing application user 'example-app-id'."
+            }
+            [pscustomobject]@{
                 Action = 'Create'
                 Resource = 'Dataverse service-account user'
                 Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
@@ -4904,7 +5095,8 @@ Describe 'Setup repository change review' {
         )
 
         $applicationUser = @($plan.Items | Where-Object Resource -eq 'Dataverse application user')[0]
-        $applicationRole = @($plan.Items | Where-Object { $_.Details -like '*existing application user*' })[0]
+        $applicationRole = @($plan.Items | Where-Object { $_.Resource -eq 'Dataverse System Administrator role' -and $_.Details -like '*existing application user*' })[0]
+        $customizerRole = @($plan.Items | Where-Object Resource -eq 'Dataverse System Customizer role')[0]
         $serviceAccount = @($plan.Items | Where-Object Resource -eq 'Dataverse service-account user')[0]
         $serviceAccountRole = @($plan.Items | Where-Object { $_.Details -like '*existing service-account user*' })[0]
         $applicationRole.ParentName | Should -Be $applicationUser.ParentName
@@ -4912,6 +5104,9 @@ Describe 'Setup repository change review' {
         $applicationUser.GroupName | Should -Be $applicationRole.GroupName
         $serviceAccount.GroupName | Should -Be $serviceAccountRole.GroupName
         $applicationRole.OperationName | Should -Be 'Grant System Administrator role'
+        $customizerRole.ParentName | Should -Be $applicationUser.ParentName
+        $customizerRole.Icon | Should -Be 'shield'
+        $customizerRole.OperationName | Should -Be 'Grant System Customizer role'
         $serviceAccountRole.OperationName | Should -Be 'Grant System Administrator role'
     }
 
@@ -5071,6 +5266,95 @@ Describe 'Setup repository change review' {
         ($changes | Where-Object Path -eq 'pipelines/EXPORT.yml').Status | Should -Be Added
         $changes.Path | Should -Not -Contain 'outside-scope.txt'
         $changes.Path | Should -Not -Contain '.github/workflows/unchanged.yml'
+    }
+
+    It 'ignores line-ending-only differences when planning file changes' {
+        $repositoryRoot = Join-Path $TestDrive 'line-ending/repository'
+        $previewRoot = Join-Path $TestDrive 'line-ending/preview'
+        foreach ($root in @($repositoryRoot, $previewRoot)) {
+            New-Item -ItemType Directory -Path (Join-Path $root '.github/workflows') -Force | Out-Null
+        }
+
+        [System.IO.File]::WriteAllText((Join-Path $repositoryRoot '.github/workflows/BUILD.yml'), "name: BUILD`r`n`r`non: push`r`n")
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot '.github/workflows/BUILD.yml'), "name: BUILD`n`non: push`n")
+
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('.github'))
+
+        $changes.Count | Should -Be 0
+    }
+
+    It 'writes generated text only when content meaning changes' {
+        $path = Join-Path $TestDrive 'generated-workflow.yml'
+        [System.IO.File]::WriteAllText($path, "name: BUILD`r`non: push`r`n")
+        $originalContent = [System.IO.File]::ReadAllText($path)
+
+        Set-SetupGeneratedTextFile -Path $path -Content "name: BUILD`non: push`n" | Should -BeFalse
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly $originalContent
+
+        Set-SetupGeneratedTextFile -Path $path -Content "name: CHANGED`non: push`n" | Should -BeTrue
+        [System.IO.File]::ReadAllText($path) | Should -Match 'name: CHANGED'
+    }
+
+    It 'ignores alm-config.psd1 changes that only reorder or requote the same data' {
+        $repositoryRoot = Join-Path $TestDrive 'config-order/repository'
+        $previewRoot = Join-Path $TestDrive 'config-order/preview'
+        foreach ($root in @($repositoryRoot, $previewRoot)) {
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+        }
+
+        [System.IO.File]::WriteAllText((Join-Path $repositoryRoot 'alm-config.psd1'), @'
+@{
+    # Application-owned comment.
+    solutionCheck = @{
+        enabled = $true
+        failThreshold = 'High'
+    }
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@)
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot 'alm-config.psd1'), @'
+@{
+    d365Apps = @(
+        @{
+            'minimumVersion' = '1.0.0.0'
+            'uniqueName' = 'msdyn_SalesApp'
+        }
+    )
+    solutionCheck = @{
+        'failThreshold' = 'High'
+        'enabled' = $true
+    }
+}
+'@)
+
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('alm-config.psd1'))
+        $changes.Count | Should -Be 0
+
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot 'alm-config.psd1'), @'
+@{
+    solutionCheck = @{
+        enabled = $false
+        failThreshold = 'High'
+    }
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@)
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('alm-config.psd1'))
+        $changes.Count | Should -Be 1
+        $changes[0].Status | Should -Be Modified
     }
 
     It 'aligns shared context and pairs changed lines for a side-by-side diff' {
@@ -5250,11 +5534,25 @@ Describe 'Dataverse principal change planning' {
         }
         Test-SetupDataversePrincipalsChanged -Configuration $changedApplication -ExistingConfiguration $existing | Should -BeTrue
 
+        $existingWithBusinessUnit = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $existingWithBusinessUnit -ExistingConfiguration $existing | Should -BeTrue
+
         $changedServiceAccount = [pscustomobject]@{
             Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
             ServiceAccountUPN = 'different@example.com'
         }
         Test-SetupDataversePrincipalsChanged -Configuration $changedServiceAccount -ExistingConfiguration $existing | Should -BeTrue
+
+        $sameBusinessUnit = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+            ServiceAccountBusinessUnit = ' contoso '
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $sameBusinessUnit -ExistingConfiguration $existingWithBusinessUnit | Should -BeFalse
     }
 
     It 'plans missing application and service-account users and their role grants' {
@@ -5262,12 +5560,19 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         return $null
                     }
-                    [pscustomobject]@{ systemuserid = 'service-account-user' }
+                    [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
                 }
                 'systemuserroles' { return $null }
             }
@@ -5280,14 +5585,59 @@ Describe 'Dataverse principal change planning' {
                 -ServiceAccountUPN automation@example.com `
                 -TenantId example.com)
 
-        $changes.Count | Should -Be 3
+        $changes.Count | Should -Be 4
         $changes[0].Resource | Should -Be 'Dataverse application user'
         $changes[0].Action | Should -Be Create
         $changes[0].Details | Should -Match "application user 'app-id' in the root business unit"
         $changes[1].Resource | Should -Be 'Dataverse System Administrator role'
         $changes[1].Details | Should -Match "new application user 'app-id'"
-        $changes[2].Resource | Should -Be 'Dataverse System Administrator role'
-        $changes[2].Details | Should -Match "existing service-account user 'automation@example.com'"
+        $changes[2].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[2].Details | Should -Match "new application user 'app-id'"
+        $changes[3].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[3].Details | Should -Match "existing service-account user 'automation@example.com'"
+    }
+
+    It 'plans a missing System Customizer role for an existing application user' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    }
+                }
+                'systemuserroles' {
+                    if ($FilterValues.roleid -eq 'system-customizer-role') {
+                        return $null
+                    }
+                    [pscustomobject]@{ systemuserid = $FilterValues.systemuserid }
+                }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be Grant
+        $changes[0].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[0].Details | Should -Match "root-business-unit System Customizer role.*existing application user 'app-id'"
     }
 
     It 'plans no changes when both users already have the role' {
@@ -5295,13 +5645,20 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
-                'systemuser' {
-                    if ($FilterValues.ContainsKey('applicationid')) {
-                        [pscustomobject]@{ systemuserid = 'application-user' }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
                     }
                     else {
-                        [pscustomobject]@{ systemuserid = 'service-account-user' }
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
                     }
                 }
                 'systemuserroles' { [pscustomobject]@{ systemuserid = $FilterValues.systemuserid } }
@@ -5361,6 +5718,323 @@ Describe 'Dataverse principal change planning' {
                 -ServiceAccountUPN automation@example.com `
                 -TenantId example.com
         } | Should -Throw '*System Administrator role was not found*'
+    }
+
+    It 'fails closed when the System Customizer role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Administrator') {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*System Customizer role was not found*'
+    }
+
+    It 'plans named business unit creation, movement, and role lookup for the service account' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        $script:serviceAccountInNamedBusinessUnit = $true
+        $script:principalQueries = [System.Collections.Generic.List[object]]::new()
+        Mock Get-DataverseRecord {
+            $script:principalQueries.Add([pscustomobject]@{ Table = $TableName; Filter = $FilterValues })
+            switch ($TableName) {
+                'businessunit' {
+                    if ($FilterValues.ContainsKey('name') -and $FilterValues.name -eq 'Contoso') {
+                        [pscustomobject]@{ businessunitid = 'contoso-business-unit'; name = 'Contoso' }
+                    }
+                    else {
+                        [pscustomobject]@{ businessunitid = 'root-business-unit'; name = 'Root' }
+                    }
+                }
+                'role' {
+                    if ($FilterValues.businessunitid -eq 'contoso-business-unit') {
+                        [pscustomobject]@{ roleid = 'contoso-admin-role' }
+                    }
+                    elseif ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'root-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    elseif ($script:serviceAccountInNamedBusinessUnit) {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    }
+                }
+                'systemuserroles' {
+                    if (
+                        ($FilterValues.systemuserid -eq 'service-account-user' -and $FilterValues.roleid -eq 'contoso-admin-role') -or
+                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -in @('root-admin-role', 'root-customizer-role'))
+                    ) {
+                        [pscustomobject]@{ systemuserroleid = 'association-id' }
+                    }
+                }
+            }
+        }
+
+        $existingChanges = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com)
+        $existingChanges.Count | Should -Be 1
+        $existingChanges[0].Action | Should -Be 'Update'
+        $existingChanges[0].Resource | Should -Be 'Dataverse service-account user'
+        $existingChanges[0].Details | Should -Be "Move existing service-account user 'automation@example.com' to business unit 'Contoso'."
+        ($script:principalQueries | Where-Object { $_.Table -eq 'role' -and $_.Filter.businessunitid -eq 'contoso-business-unit' }).Count | Should -Be 1
+        ($script:principalQueries | Where-Object { $_.Table -eq 'systemuserroles' -and $_.Filter.roleid -eq 'contoso-admin-role' }).Count | Should -Be 1
+
+        $script:serviceAccountInNamedBusinessUnit = $false
+        $script:principalQueries.Clear()
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com)
+        $createChange = @($changes | Where-Object Resource -eq 'Dataverse service-account user')[0]
+        $createChange.Action | Should -Be 'Create'
+        $createChange.Details | Should -Be "Create service-account user 'automation@example.com' in business unit 'Contoso'."
+        $roleChange = @($changes | Where-Object { $_.Resource -eq 'Dataverse System Administrator role' -and $_.Details -like '*service-account user*' })[0]
+        $roleChange.Details | Should -Be "Assign the System Administrator role in business unit 'Contoso' to the new service-account user 'automation@example.com'."
+    }
+
+    It 'fails closed when the named service account business unit role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' {
+                    if ($FilterValues.ContainsKey('name')) {
+                        [pscustomobject]@{ businessunitid = 'contoso-business-unit'; name = 'Contoso' }
+                    }
+                    else {
+                        [pscustomobject]@{ businessunitid = 'root-business-unit'; name = 'Root' }
+                    }
+                }
+                'role' {
+                    if ($FilterValues.businessunitid -eq 'root-business-unit') {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com
+        } | Should -Throw "*System Administrator role for business unit 'Contoso' was not found*"
+    }
+}
+
+Describe 'Service account business unit selection' {
+    It 'resolves root and named business units and rejects missing or ambiguous names' {
+        Mock Get-DataverseRecord {
+            if ($TableName -ne 'businessunit') { return }
+            if ($FilterValues.ContainsKey('name')) {
+                switch ($FilterValues.name) {
+                    'Missing' { return }
+                    'Duplicate' {
+                        [pscustomobject]@{ businessunitid = 'bu-1'; name = 'Duplicate' }
+                        [pscustomobject]@{ businessunitid = 'bu-2'; name = 'Duplicate' }
+                        return
+                    }
+                    'Contoso' { return [pscustomobject]@{ businessunitid = 'bu-contoso'; name = 'Contoso' } }
+                }
+            }
+            [pscustomobject]@{ businessunitid = 'bu-root'; name = 'Root' }
+        }
+
+        $root = Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName ''
+        $root.Id | Should -Be 'bu-root'
+        $root.Name | Should -Be 'Root'
+        $root.IsRoot | Should -BeTrue
+        $root.DisplayName | Should -Be 'the root business unit'
+
+        $named = Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName ' Contoso '
+        $named.Id | Should -Be 'bu-contoso'
+        $named.Name | Should -Be 'Contoso'
+        $named.IsRoot | Should -BeFalse
+        $named.DisplayName | Should -Be "business unit 'Contoso'"
+
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName 'Missing' } | Should -Throw "*business unit 'Missing' was not found*"
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName 'Duplicate' } | Should -Throw "*Multiple business units named 'Duplicate' were found*"
+
+        Mock Get-DataverseRecord { }
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName '' } | Should -Throw '*root business unit was not found*'
+    }
+
+    It 'selects kept, root, and manually entered service account business units' {
+        Mock Select-FromMenu { 0 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue 'Contoso' | Should -Be 'Contoso'
+
+        Mock Select-FromMenu { 1 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue 'Contoso' | Should -Be ''
+
+        Mock Select-FromMenu { 0 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' | Should -Be ''
+
+        Mock Select-FromMenu { 1 }
+        Mock Read-TextWithDefault { ' Fabrikam ' }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' | Should -Be 'Fabrikam'
+
+        Mock Select-FromMenu { $null }
+        { Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' } | Should -Throw '*No service account business unit selected*'
+    }
+}
+
+Describe 'Dataverse access warnings during preview planning' {
+    It 'shows the requirements and retries until environment inspection succeeds' {
+        $script:inspectionAttempts = 0
+        Mock Get-SetupDataversePrincipalChanges {
+            $script:inspectionAttempts++
+            if ($script:inspectionAttempts -eq 1) { throw 'HTTP 403 Forbidden' }
+            [pscustomobject]@{
+                Action   = 'Create'
+                Resource = 'Dataverse application user'
+                Target   = "$EnvironmentName ($EnvironmentUrl)"
+                Details  = 'Create the missing application user.'
+            }
+        }
+        Mock Select-FromMenu { 0 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit Contoso `
+                -TenantId example.com)
+
+        $script:inspectionAttempts | Should -Be 2
+        $changes.Count | Should -Be 1
+        $changes[0].Resource | Should -Be 'Dataverse application user'
+        Should -Invoke Get-SetupDataversePrincipalChanges -ParameterFilter { $ServiceAccountBusinessUnit -eq 'Contoso' }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { $SilentOnly }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { -not $SilentOnly }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -like 'Warning:*' -and
+            @($Items).Count -eq 2 -and
+            ($PromptGuidanceLines -join ' ') -match 'HTTP 403 Forbidden' -and
+            ($PromptGuidanceLines -join ' ') -match 'read access' -and
+            ($PromptGuidanceLines -join ' ') -match 'deployment application user \(service principal\)' -and
+            ($PromptGuidanceLines -join ' ') -match 'System Administrator and System Customizer roles' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account must be an enabled licensed user' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account.*System Administrator role'
+        }
+    }
+
+    It 'continues with a review-only warning item when the user chooses not to retry' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'HTTP 403 Forbidden' }
+        Mock Select-FromMenu { 1 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be 'Review'
+        $changes[0].Resource | Should -Be 'Dataverse environment access'
+        $changes[0].Target | Should -Be 'PROD (https://prod.example.com)'
+        $changes[0].Details | Should -Match 'HTTP 403 Forbidden'
+        $changes[0].Details | Should -Match 'read access'
+        $changes[0].Details | Should -Match 'deployment application user \(service principal\)'
+        $changes[0].Details | Should -Match 'System Administrator and System Customizer roles'
+        $changes[0].Details | Should -Match 'service account must be an enabled licensed user'
+        $changes[0].Details | Should -Match 'service account.*System Administrator role'
+    }
+
+    It 'checks the environment on every call and continues without prompting when headless' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'Environment unavailable' }
+        Mock Select-FromMenu { throw 'A headless run must not show the access warning menu.' }
+        $script:headlessMode = $true
+        try {
+            $first = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+            $second = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+        }
+        finally {
+            Remove-Variable -Name headlessMode -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 2 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        $first[0].Action | Should -Be 'Review'
+        $second[0].Action | Should -Be 'Review'
+    }
+
+    It 'accepts a valid environment URL and re-prompts after invalid input' {
+        $script:environmentUrlInputs = [System.Collections.Generic.Queue[string]]::new()
+        @('not-a-url', 'ftp://contoso.example.com', 'http://contoso.example.com', 'https://example-user@contoso.example.com', 'https://example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
+            ForEach-Object { $script:environmentUrlInputs.Enqueue($_) }
+        $script:environmentUrlPromptGuidance = [System.Collections.Generic.List[object]]::new()
+        Mock Read-TextWithDefault {
+            $script:environmentUrlPromptGuidance.Add(@($PromptGuidanceLines))
+            $script:environmentUrlInputs.Dequeue()
+        }
+
+        Read-SetupDataverseEnvironmentUrl -PromptGuidanceLines @('Example guidance') | Should -Be 'https://contoso.crm.dynamics.com'
+        Should -Invoke Read-TextWithDefault -Times 6 -Exactly
+        @($script:environmentUrlPromptGuidance[0]) | Should -Contain 'Example guidance'
+        @($script:environmentUrlPromptGuidance[0]) | Should -Not -Contain 'Enter a full HTTPS Dataverse environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Enter a full HTTPS Dataverse environment URL without embedded credentials'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Example guidance'
+    }
+
+    It 'allows only supported Dataverse environment hosts' {
+        foreach ($hostName in @(
+                'contoso.crm.dynamics.com'
+                'contoso.crm11.dynamics.com'
+                'contoso.crm9.dynamics.com'
+                'contoso.crm.microsoftdynamics.us'
+                'contoso.crm.appsplatform.us'
+                'contoso.crm.dynamics.cn'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeTrue -Because $hostName
+        }
+        foreach ($hostName in @(
+                'globaldisco.crm.dynamics.com'
+                'contoso.crm.dynamics.com.example.invalid'
+                'contoso.crm.evil.dynamics.com'
+                'example.com'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeFalse -Because $hostName
+        }
     }
 }
 
@@ -5626,6 +6300,37 @@ Describe 'Setup configuration and validation helpers' {
         Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
     }
 
+    It 'leaves nested settings byte-identical when only key order would change' {
+        $configPath = Join-Path $TestDrive 'nested-order-settings.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@
+        $originalContent = Get-Content -LiteralPath $configPath -Raw
+        $configuration = Get-AlmConfigForSetup -ConfigPath $configPath
+        $settings = @{
+            d365Apps = @(Get-SetupD365AppConfiguration -Configuration $configuration)
+        }
+
+        Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
+
+        (Get-Content -LiteralPath $configPath -Raw) | Should -BeExactly $originalContent
+    }
+
+    It 'rejects non-string dictionary keys instead of losing or merging their values' {
+        { ConvertTo-SetupPowerShellDataLiteral -Value @{ 1 = 'one' } } |
+            Should -Throw '*Dictionary keys must be strings*'
+
+        $collidingKeys = @{}
+        $collidingKeys[1] = 'one'
+        $collidingKeys['1'] = 'uno'
+        { ConvertTo-SetupPowerShellDataLiteral -Value $collidingKeys } |
+            Should -Throw '*Dictionary keys must be strings*'
+    }
+
     It 'rejects unsupported setup setting values and returns empty state for a missing config' {
         $missingConfigPath = Join-Path $TestDrive 'missing-setup-config.psd1'
         (Get-AlmConfigForSetup -ConfigPath $missingConfigPath).Count | Should -Be 0
@@ -5683,7 +6388,11 @@ Describe 'Setup configuration and validation helpers' {
         Test-IsValidTenantIdentifier ' ' | Should -BeFalse
         { Assert-ValidTenantIdentifier -TenantIdentifier invalid -Source TestTenant } | Should -Throw '*TestTenant*is invalid*'
         Assert-ValidTenantIdentifier -TenantIdentifier example.com
-        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' -Ref main | Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/main/docs/config'
+        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' -Ref main | Should -Be 'https://alm4dataverse.github.io/latest/config/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' -Ref stable | Should -Be 'https://alm4dataverse.github.io/stable/setup/automated-setup/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' -Ref v1.38.0 | Should -Be 'https://alm4dataverse.github.io/v1.38.0/setup/automated-setup/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/config/alm-config.md#hooks' -Ref 1.37.1 | Should -Be 'https://alm4dataverse.github.io/v1.37.1/config/alm-config/#hooks'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/README.md' -Ref v1.38.0 | Should -Be 'https://alm4dataverse.github.io/v1.38.0/'
         Get-Alm4DataverseDocumentationRef | Should -Be stable
         Get-DefaultSetupBranchName -BaseBranch '///' -Context '///' | Should -Match '^alm4dataverse/setup-main-\d{14}$'
     }
@@ -5814,6 +6523,383 @@ Describe 'Setup configuration and validation helpers' {
                 @{ name = 'Example'; codeAppPublishMethod = 'invalid' }
             )
         } | Should -Throw '*codeAppPublishMethod*invalid*'
+    }
+
+    It 'writes managed identity entries and preserves an explicit empty assertion' {
+        $configPath = Join-Path $TestDrive 'managed-identities-solutions.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            customSolution = 'keep'
+            managedIdentities = @(
+                @{
+                    name = 'old'
+                    applicationId = '$(OLD_APP_ID)'
+                }
+            )
+        }
+    )
+}
+'@
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{
+                name = 'Example'
+                managedIdentities = @(
+                    @{
+                        name = 'contoso-keyvault'
+                        applicationId = '$(CONTOSO_KEYVAULT_APP_ID)'
+                        certificatePath = 'certs/signing.cer'
+                        component = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins' }
+                    }
+                )
+            }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.customSolution | Should -Be keep
+        $solution.managedIdentities.Count | Should -Be 1
+        $solution.managedIdentities[0].name | Should -Be contoso-keyvault
+        $solution.managedIdentities[0].applicationId | Should -Be '$(CONTOSO_KEYVAULT_APP_ID)'
+        $solution.managedIdentities[0].certificatePath | Should -Be certs/signing.cer
+        $solution.managedIdentities[0].component.type | Should -Be PluginPackage
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; managedIdentities = @() }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.ContainsKey('managedIdentities') | Should -BeTrue
+        $solution.managedIdentities.Count | Should -Be 0
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; managedIdentities = $null }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.ContainsKey('managedIdentities') | Should -BeFalse
+    }
+
+    It 'adds a managed identity through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example' } }
+        $script:managedIdentityMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityMenuCalls++
+            if ($script:managedIdentityMenuCalls -eq 1) {
+                return [array]::IndexOf(@($Items), 'Add a managed identity')
+            }
+            if ($script:managedIdentityMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Save and return')
+            }
+            if ($script:managedIdentityMenuCalls -eq 3) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+        Mock Read-TextWithDefault { 'contoso-keyvault' }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].managedIdentities.Count | Should -Be 1
+        $settings['Example'].managedIdentities[0].name | Should -Be contoso-keyvault
+        $settings['Example'].managedIdentities[0].applicationId | Should -Be '$(CONTOSO_KEYVAULT_APP_ID)'
+    }
+
+    It 'edits a managed identity name and application ID through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{
+                        name = 'old'
+                        applicationId = '$(OLD_APP_ID)'
+                        customIdentity = 'keep'
+                        component = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins'; customComponent = 'keep' }
+                    }) } }
+        $script:managedIdentityEditMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityEditMenuCalls++
+            switch ($script:managedIdentityEditMenuCalls) {
+                1 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'old*' } | Select-Object -First 1)) }
+                2 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Name:*' } | Select-Object -First 1)) }
+                3 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Application ID:*' } | Select-Object -First 1)) }
+                4 { return [array]::IndexOf(@($Items), 'Save and return') }
+                5 { return [array]::IndexOf(@($Items), 'Done') }
+                default { throw 'Unexpected managed identity editor menu call.' }
+            }
+        }
+        $script:managedIdentityEditAnswers = [System.Collections.Queue]::new()
+        $script:managedIdentityEditAnswers.Enqueue('renamed')
+        $script:managedIdentityEditAnswers.Enqueue('$(NEW_APP_ID)')
+        Mock Read-TextWithDefault { $script:managedIdentityEditAnswers.Dequeue() }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].managedIdentities[0].name | Should -Be renamed
+        $settings['Example'].managedIdentities[0].applicationId | Should -Be '$(NEW_APP_ID)'
+        $settings['Example'].managedIdentities[0].customIdentity | Should -Be keep
+        $settings['Example'].managedIdentities[0].component.customComponent | Should -Be keep
+    }
+
+    It 'asserts that a solution has no managed identities through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{ name = 'old'; applicationId = '$(OLD)' }) } }
+        $script:managedIdentityAssertMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityAssertMenuCalls++
+            if ($script:managedIdentityAssertMenuCalls -eq 1) {
+                return [array]::IndexOf(@($Items), 'Assert this solution has no managed identities')
+            }
+            if ($script:managedIdentityAssertMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].Contains('managedIdentities') | Should -BeTrue
+        @($settings['Example'].managedIdentities).Count | Should -Be 0
+    }
+
+    It 'hides managed identity setup controls when the target version does not support them' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.28.0'
+            $items = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) } -ManagedIdentityWarningCount 2)
+            @($items | Where-Object { $_ -like 'Managed identities:*' }).Count | Should -Be 0
+            $summary = Get-SetupSolutionAdvancedSettingsSummary -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) }
+            $summary | Should -Not -Match 'managed identities'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeFalse
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeTrue
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'renders configured managed identities as a table with row actions' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{
+                        name                     = 'contoso-keyvault'
+                        applicationId            = '$(KEYVAULT_APP_ID)'
+                        version                  = 2
+                        federatedCredentialCheck = 'error'
+                        component                = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins' }
+                    }) } }
+        $script:managedIdentityTableSections = @()
+        Mock Select-FromMenu {
+            $script:managedIdentityTableSections = @($MenuSections)
+            return [array]::IndexOf(@($Items), 'Done')
+        }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $table = @($script:managedIdentityTableSections | Where-Object { $_.Title -eq 'Configured identities' })
+        $table.Count | Should -Be 1
+        $table[0].Columns | Should -Be @('Identity', 'Application ID', 'Component', 'Version', 'FIC check', 'Warnings')
+        @($table[0].Rows[0].Cells)[0..4] | Should -Be @('contoso-keyvault', '$(KEYVAULT_APP_ID)', "PluginPackage 'contoso_Contoso.Plugins'", '2', 'error')
+        $table[0].Rows[0].Cells[5] | Should -Match '^\d+$'
+        $table[0].Rows[0].Actions.Name | Should -Contain 'Remove'
+    }
+
+    It 'removes a managed identity through the table row action' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(
+                    @{ name = 'old'; applicationId = '$(OLD)' }
+                    @{ name = 'keep'; applicationId = '$(KEEP)' }
+                ) } }
+        $script:managedIdentityRemoveMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityRemoveMenuCalls++
+            if ($script:managedIdentityRemoveMenuCalls -eq 1) {
+                # Row-action indexes address the full menu, where item 0 is the Add
+                # action, so index 1 is the first configured identity.
+                return [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
+            }
+            if ($script:managedIdentityRemoveMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+        Mock Read-YesNo { $true }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $remaining = @($settings['Example'].managedIdentities)
+        $remaining.Count | Should -Be 1
+        $remaining[0].name | Should -Be 'keep'
+    }
+
+    Describe 'Managed identity setup diagnostics' {
+        BeforeAll {
+            function New-SetupManagedIdentitySourceFixture {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fixture writes only under the Pester TestDrive.')]
+                param(
+                    [Parameter(Mandatory)][string]$RepositoryRoot,
+                    [string]$RecordName = 'contoso-keyvault',
+                    [switch]$SkipRecord,
+                    [switch]$SkipBinding
+                )
+
+                $solutionRoot = Join-Path $RepositoryRoot 'solutions/Example'
+                $identityRoot = Join-Path $solutionRoot 'managedidentities'
+                $packageRoot = Join-Path $solutionRoot 'pluginpackages/contoso_Contoso.Plugins'
+                New-Item -ItemType Directory -Path $identityRoot, $packageRoot -Force | Out-Null
+                if (-not $SkipRecord) {
+                    Set-Content -LiteralPath (Join-Path $identityRoot "$RecordName.meta.xml") -Value @"
+<?xml version="1.0" encoding="utf-8"?>
+<managedidentity managedidentityid="9d01f8c0-84c3-4d48-b430-ed8c6e64647e">
+  <name>$RecordName</name>
+</managedidentity>
+"@
+                }
+                if (-not $SkipBinding) {
+                    Set-Content -LiteralPath (Join-Path $packageRoot 'pluginpackage.xml') -Value @'
+<?xml version="1.0" encoding="utf-8"?>
+<pluginpackage uniquename="contoso_Contoso.Plugins">
+  <managedidentityid><managedidentityid>9d01f8c0-84c3-4d48-b430-ed8c6e64647e</managedidentityid></managedidentityid>
+</pluginpackage>
+'@
+                }
+                Set-Content -LiteralPath (Join-Path $RepositoryRoot 'alm-config.psd1') -Value @'
+@{
+    branches = @{
+        main = @{
+            developmentEnvironment = 'DEV'
+            deploymentEnvironments = @('TEST', 'PROD')
+        }
+    }
+}
+'@
+            }
+
+            function New-SetupManagedIdentityTestEntry {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper returns an in-memory hashtable and changes no state.')]
+                param(
+                    [string]$ApplicationId = '$(CONTOSO_KEYVAULT_APP_ID)',
+                    [string]$CheckMode = 'warn',
+                    [string]$CertificatePath = '',
+                    [switch]$NoComponent
+                )
+
+                $identity = @{
+                    name          = 'contoso-keyvault'
+                    applicationId = $ApplicationId
+                }
+                if ($CheckMode -ne 'warn') {
+                    $identity['federatedCredentialCheck'] = $CheckMode
+                }
+                if (-not [string]::IsNullOrWhiteSpace($CertificatePath)) {
+                    $identity['certificatePath'] = $CertificatePath
+                }
+                if (-not $NoComponent) {
+                    $identity['component'] = @{
+                        type = 'PluginPackage'
+                        name = 'contoso_Contoso.Plugins'
+                    }
+                }
+                return @{
+                    name              = 'Example'
+                    managedIdentities = @($identity)
+                }
+            }
+        }
+
+        BeforeEach {
+            $script:managedIdentityRepositoryRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-SetupManagedIdentitySourceFixture -RepositoryRoot $script:managedIdentityRepositoryRoot
+        }
+
+        It 'lists required environment variables with configured targets' {
+            $entry = New-SetupManagedIdentityTestEntry
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $script:managedIdentityRepositoryRoot)
+            $variableDiagnostics = @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentityEnvironmentVariable' })
+            $variableDiagnostics.Count | Should -Be 1
+            $variableDiagnostics[0].Message | Should -Match 'CONTOSO_KEYVAULT_APP_ID'
+            $variableDiagnostics[0].Message | Should -Match 'DEV'
+            $variableDiagnostics[0].Message | Should -Match 'TEST'
+            $variableDiagnostics[0].Message | Should -Match 'PROD'
+        }
+
+        It 'warns when every environment would share a literal application ID' {
+            $entry = New-SetupManagedIdentityTestEntry -ApplicationId '11111111-1111-1111-1111-111111111111'
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $script:managedIdentityRepositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentitySharedApplicationId' }).Count | Should -Be 1
+        }
+
+        It 'warns when error FIC verification has no certificate' {
+            $entry = New-SetupManagedIdentityTestEntry -CheckMode 'error'
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $script:managedIdentityRepositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentityErrorCheckWithoutCertificate' }).Count | Should -Be 1
+        }
+
+        It 'warns when the record is missing from the solution source' {
+            $repositoryRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-SetupManagedIdentitySourceFixture -RepositoryRoot $repositoryRoot -RecordName 'other-identity'
+            $entry = New-SetupManagedIdentityTestEntry
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $repositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentityRecordMissing' }).Count | Should -Be 1
+        }
+
+        It 'warns when the component is not bound in the solution source' {
+            $repositoryRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-SetupManagedIdentitySourceFixture -RepositoryRoot $repositoryRoot -SkipBinding
+            $entry = New-SetupManagedIdentityTestEntry
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $repositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentityComponentUnbound' }).Count | Should -Be 1
+        }
+
+        It 'warns when the source contains an identity but the setting is absent' {
+            $entry = @{ name = 'Example' }
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $script:managedIdentityRepositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -eq 'ManagedIdentitySettingMissing' }).Count | Should -Be 1
+        }
+
+        It 'reports no source warnings for a valid entry' {
+            $entry = New-SetupManagedIdentityTestEntry
+            $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName Example -SolutionEntry $entry -RepositoryRoot $script:managedIdentityRepositoryRoot)
+            @($diagnostics | Where-Object { $_.Code -ne 'ManagedIdentityEnvironmentVariable' }).Count | Should -Be 0
+        }
+
+        It 'includes the required variable in the setup map warning summary' {
+            $entry = New-SetupManagedIdentityTestEntry
+            $summary = Get-SetupManagedIdentityWarningSummary -Solutions @($entry) -RepositoryRoot $script:managedIdentityRepositoryRoot
+            $summary | Should -Match 'CONTOSO_KEYVAULT_APP_ID'
+            $summary | Should -Match 'Open Advanced settings'
+        }
+
+        It 'shows the managed identity warning count in the advanced settings menu' {
+            $items = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) } -ManagedIdentityWarningCount 2)
+            $items | Should -Contain 'Managed identities: 1 (2 warning(s))'
+        }
+
+        It 'renders the managed identity diagnostics table' {
+            $diagnostics = @(
+                [pscustomobject]@{
+                    Severity     = 'Warning'
+                    IdentityName = 'contoso-keyvault'
+                    Message      = 'Set CONTOSO_KEYVAULT_APP_ID in TEST.'
+                }
+            )
+            { Show-SetupManagedIdentityDiagnostics -SolutionName Example -Diagnostics $diagnostics } | Should -Not -Throw
+        }
     }
 
     It 'creates configuration from a template and toggles checker configuration idempotently' {
@@ -7273,7 +8359,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(4) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -7286,9 +8372,10 @@ Describe 'Setup data configuration' {
         $result.Entries[0].ContainsKey('dependsOn') | Should -BeFalse
         $script:dataTableCalls | Should -Be 0
         $script:dataMainMenuItems[0] | Should -Be 'Add a data entry'
-        $script:dataMainMenuItems[1] | Should -Match 'contact'
-        $script:dataMainMenuItems[1] | Should -Match 'removal: Delete'
-        $script:dataMainMenuItems[1] | Should -Match 'depends on: Previous entries'
+        $script:dataMainMenuItems[1] | Should -Be 'Convert a CMT schema'
+        $script:dataMainMenuItems[2] | Should -Match 'contact'
+        $script:dataMainMenuItems[2] | Should -Match 'removal: Delete'
+        $script:dataMainMenuItems[2] | Should -Match 'depends on: Previous entries'
         $script:dataMainMenuItems[-1] | Should -Be 'Done'
     }
 
@@ -7358,13 +8445,13 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry to the top and bottom' {
-        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(4) # Select the third entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(2) # To the top
-        $script:dataMenuSelections.Enqueue(1) # Select queue, now first
+        $script:dataMenuSelections.Enqueue(2) # Select queue, now first
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(3) # To the bottom
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7375,11 +8462,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry above another entry' {
-        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(4) # Select the third entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(0) # Above another entry
         $script:dataMenuSelections.Enqueue(0) # Above the first entry
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7391,11 +8478,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry below another entry' {
-        $script:dataMenuSelections.Enqueue(1) # Select the first entry
+        $script:dataMenuSelections.Enqueue(2) # Select the first entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(1) # Below another entry
         $script:dataMenuSelections.Enqueue(0) # Below the first remaining entry
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7407,8 +8494,8 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry directly from its table row action' {
-        $script:dataMenuSelections.Enqueue(@{ Kind = 'RowAction'; Index = 2; Action = 'MoveUp' })
-        $script:dataMenuSelections.Enqueue(4) # Done after the order changes
+        $script:dataMenuSelections.Enqueue(@{ Kind = 'RowAction'; Index = 3; Action = 'MoveUp' })
+        $script:dataMenuSelections.Enqueue(5) # Done after the order changes
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }) `
@@ -7438,9 +8525,9 @@ Describe 'Setup data configuration' {
     It 'shows one data entry as text without changing it' {
         $script:showPreviewPath = ''
         Mock Show-SetupFilePreview { $script:showPreviewPath = $Path }
-        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(2) # Select first entry
         $script:dataMenuSelections.Enqueue(3) # Show entry as text
-        $script:dataMenuSelections.Enqueue(3) # Done
+        $script:dataMenuSelections.Enqueue(4) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -7456,9 +8543,9 @@ Describe 'Setup data configuration' {
             }
             return $DefaultValue
         }
-        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(2) # Select first entry
         $script:dataMenuSelections.Enqueue(4) # Advanced editing
-        $script:dataMenuSelections.Enqueue(3) # Done
+        $script:dataMenuSelections.Enqueue(4) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -7469,7 +8556,7 @@ Describe 'Setup data configuration' {
     }
 
     It 'returns an unchanged result for Done and null for Cancel' {
-        $script:dataMenuSelections.Enqueue(2) # Done with no entries
+        $script:dataMenuSelections.Enqueue(3) # Done with no entries
         $done = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
         $done.Changed | Should -BeFalse
         $done.Entries.Count | Should -Be 0
@@ -7487,7 +8574,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(1) # Select Contact
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(4) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @() `
@@ -7683,14 +8770,16 @@ public class AlmSetupDataTestConnection : System.IDisposable
                 @{ tableName = 'account' }
             ))
 
-        $items.Count | Should -Be 4
-        $items.Icon | Should -Be @('data', 'data', 'settings', 'plus')
+        $items.Count | Should -Be 5
+        $items.Icon | Should -Be @('data', 'data', 'file', 'settings', 'plus')
         $items[0].Target.Kind | Should -Be 'DataEntry'
         $items[0].Target.Label | Should -Be $items[0].Label
-        $items[2].Label | Should -Be 'Advanced settings - max parallel data jobs: 2 (default)'
-        $items[2].Target.Kind | Should -Be 'DataAdvancedSettings'
-        $items[3].Label | Should -Be 'Add a data entry'
-        $items[3].Target.Kind | Should -Be 'AddDataEntry'
+        $items[2].Label | Should -Be 'Convert a CMT schema'
+        $items[2].Target.Kind | Should -Be 'ConvertCmtSchema'
+        $items[3].Label | Should -Be 'Advanced settings - max parallel data jobs: 2 (default)'
+        $items[3].Target.Kind | Should -Be 'DataAdvancedSettings'
+        $items[4].Label | Should -Be 'Add a data entry'
+        $items[4].Target.Kind | Should -Be 'AddDataEntry'
     }
 
     It 'reads default, explicit and invalid dataJobs.maxParallel values' {
@@ -7875,6 +8964,236 @@ public class AlmSetupDataTestConnection : System.IDisposable
         $result.JobSettings.MaxParallel | Should -Be 6
         $result.Entries[0].tableName | Should -Be 'contact'
     }
+
+    It 'converts a complex CMT schema with filters, matching, order and write flags' {
+        $schemaPath = Join-Path $TestDrive 'complex-cmt-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities dateMode="absolute">
+  <entityImportOrder>
+    <entityName>contoso_category</entityName>
+    <entityName>missing_table</entityName>
+    <entityName>contoso_setting</entityName>
+  </entityImportOrder>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name" disableplugins="true" skipupdate="true">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" updateCompare="true" />
+      <field name="contoso_value" displayname="Value" type="string" />
+      <field name="contoso_categoryid" displayname="Category" type="lookup" lookupType="contoso_category" />
+    </fields>
+    <filter>&lt;fetch distinct="true"&gt;
+  &lt;entity name="contoso_setting"&gt;
+    &lt;filter type="or"&gt;
+      &lt;filter type="and"&gt;
+        &lt;condition attribute="contoso_name" operator="eq" value="Main" /&gt;
+      &lt;/filter&gt;
+      &lt;link-entity name="contoso_category" from="contoso_categoryid" to="contoso_categoryid" alias="category"&gt;
+        &lt;filter&gt;&lt;condition attribute="contoso_name" operator="eq" value="Core" /&gt;&lt;/filter&gt;
+      &lt;/link-entity&gt;
+    &lt;/filter&gt;
+  &lt;/entity&gt;
+&lt;/fetch&gt;</filter>
+    <relationships>
+      <relationship name="contoso_setting_category" manyToMany="true" isreflexive="false" relatedEntityName="contoso_category" m2mTargetEntity="contoso_category" m2mTargetEntityPrimaryKey="contoso_categoryid" />
+    </relationships>
+  </entity>
+  <entity name="contoso_category" displayname="Category" etc="2" primaryidfield="contoso_categoryid" primarynamefield="contoso_name" disableplugins="false" forcecreate="true">
+    <fields>
+      <field name="contoso_categoryid" displayname="Category" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" updateCompare="true" />
+    </fields>
+  </entity>
+</entities>
+'@
+
+        $result = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+
+        $result.Entries.Count | Should -Be 2
+        $result.Entries[0].tableName | Should -Be 'contoso_category'
+        $result.Entries[1].tableName | Should -Be 'contoso_setting'
+        $result.Entries[0].columns | Should -Be @('contoso_categoryid', 'contoso_name')
+        $result.Entries[0].matchOn | Should -Be @('contoso_name')
+        $result.Entries[0].createOnly | Should -BeTrue
+        $result.Entries[0].onDelete | Should -Be 'none'
+
+        $convertedSetting = $result.Entries[1]
+        $convertedSetting.Contains('columns') | Should -BeFalse
+        $convertedSetting.noUpdate | Should -BeTrue
+        $convertedSetting.matchOn | Should -Be @('contoso_name')
+        $convertedSetting.onDelete | Should -Be 'none'
+        [xml]$fetchDocument = $convertedSetting.fetchXml
+        $fetchDocument.fetch.distinct | Should -Be 'true'
+        $queryEntity = $fetchDocument.fetch.entity
+        $queryEntity.name | Should -Be 'contoso_setting'
+        @($queryEntity.attribute | ForEach-Object { $_.name }) |
+            Should -Be @('contoso_settingid', 'contoso_name', 'contoso_value', 'contoso_categoryid')
+        @($queryEntity.SelectNodes('.//condition')).Count | Should -Be 2
+        @($queryEntity.SelectNodes('.//link-entity')).Count | Should -Be 1
+        $result.Warnings.Count | Should -Be 3
+        $result.Warnings | Should -Contain "entityImportOrder references unknown entity 'missing_table'; it was ignored."
+    }
+
+    It 'converts bare CMT filters into FetchXML and rejects invalid schema shapes' {
+        $schemaPath = Join-Path $TestDrive 'bare-filter-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" />
+    </fields>
+    <filter>
+      <filter type="and">
+        <condition attribute="contoso_name" operator="eq" value="Main" />
+      </filter>
+    </filter>
+  </entity>
+</entities>
+'@
+        $converted = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+        [xml]$fetchDocument = $converted.Entries[0].fetchXml
+        $fetchDocument.fetch.entity.name | Should -Be 'contoso_setting'
+        @($fetchDocument.fetch.entity.attribute).Count | Should -Be 2
+        $fetchDocument.fetch.entity.filter.condition.attribute | Should -Be 'contoso_name'
+
+        { ConvertFrom-SetupDataCmtSchema -Path (Join-Path $TestDrive 'missing.xml') } | Should -Throw '*not found*'
+        $rootPath = Join-Path $TestDrive 'wrong-root.xml'
+        Set-Content -LiteralPath $rootPath -Value '<schema />'
+        { ConvertFrom-SetupDataCmtSchema -Path $rootPath } | Should -Throw '*<entities> root*'
+
+        $invalidOrEmpty = @(
+            @{ Name = 'empty'; Content = '<entities />'; Pattern = '*no <entity>*' }
+            @{ Name = 'bad-table'; Content = '<entities><entity name="a-b" /></entities>'; Pattern = '*valid table logical name*' }
+            @{ Name = 'duplicate'; Content = '<entities><entity name="contact" /><entity name="contact" /></entities>'; Pattern = '*more than once*' }
+            @{ Name = 'no-fields'; Content = '<entities><entity name="contact" /></entities>'; Pattern = '*no <fields>*' }
+            @{ Name = 'no-field-items'; Content = '<entities><entity name="contact"><fields /></entity></entities>'; Pattern = '*no <field>*' }
+            @{ Name = 'bad-boolean'; Content = '<entities><entity name="contact" skipupdate="yes"><fields><field name="contactid" /></fields></entity></entities>'; Pattern = '*invalid Boolean*' }
+            @{ Name = 'wrong-filter-table'; Content = '<entities><entity name="contact"><fields><field name="contactid" /></fields><filter>&lt;fetch&gt;&lt;entity name="account" /&gt;&lt;/fetch&gt;</filter></entity></entities>'; Pattern = '*targets table*' }
+            @{ Name = 'invalid-filter'; Content = '<entities><entity name="contact"><fields><field name="contactid" /></fields><filter>&lt;not-xml</filter></entity></entities>'; Pattern = '*invalid <filter>*' }
+        )
+        foreach ($case in $invalidOrEmpty) {
+            $casePath = Join-Path $TestDrive "invalid-$($case.Name).xml"
+            Set-Content -LiteralPath $casePath -Value $case.Content
+            { ConvertFrom-SetupDataCmtSchema -Path $casePath } | Should -Throw $case.Pattern
+        }
+    }
+
+    It 'preserves direct CMT filter wrappers and attributes in FetchXML' {
+        $schemaPath = Join-Path $TestDrive 'direct-filter-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" />
+    </fields>
+    <filter type="and">
+      <condition attribute="contoso_name" operator="eq" value="Main" />
+    </filter>
+  </entity>
+</entities>
+'@
+        $converted = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+        [xml]$fetchDocument = $converted.Entries[0].fetchXml
+        $fetchDocument.fetch.entity.filter.type | Should -Be 'and'
+        $fetchDocument.fetch.entity.filter.condition.attribute | Should -Be 'contoso_name'
+        @($fetchDocument.fetch.entity.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'condition'
+            }).Count | Should -Be 0
+    }
+
+    It 'appends converted CMT entries through the editor without changing record files' {
+        $repositoryRoot = Join-Path $TestDrive 'cmt-repo'
+        New-Item -ItemType Directory -Path (Join-Path $repositoryRoot 'cmt') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $repositoryRoot 'data/contoso_category') -Force | Out-Null
+        $recordPath = Join-Path $repositoryRoot 'data/contoso_category/keep.json'
+        Set-Content -LiteralPath $recordPath -Value '{"Id":"record-1"}'
+        $recordHash = (Get-FileHash -LiteralPath $recordPath).Hash
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'cmt/schema.xml') -Value @'
+<entities>
+  <entity name="contoso_category" displayname="Category" etc="1" primaryidfield="contoso_categoryid" primarynamefield="contoso_name">
+    <fields><field name="contoso_categoryid" type="guid" /><field name="contoso_name" type="string" /></fields>
+  </entity>
+  <entity name="contoso_setting" displayname="Setting" etc="2" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields><field name="contoso_settingid" type="guid" /><field name="contoso_name" type="string" /></fields>
+  </entity>
+</entities>
+'@
+        Mock Read-SetupDeploymentRepositoryPath { return 'cmt/schema.xml' }
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -RepositoryBranch 'main' `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' })
+
+        $result.EntriesChanged | Should -BeTrue
+        @($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('contact', 'contoso_category', 'contoso_setting')
+        $result.Entries[1].onDelete | Should -Be 'none'
+        (Get-FileHash -LiteralPath $recordPath).Hash | Should -Be $recordHash
+        Test-Path -LiteralPath (Join-Path $repositoryRoot 'data/contoso_setting') | Should -BeFalse
+        Should -Invoke Read-SetupDeploymentRepositoryPath -Times 1 -Exactly -ParameterFilter {
+            $RequireFile -and $UploadExtensions -contains '.xml' -and $Title -eq 'Choose a CMT schema XML file' -and $RepositoryBranch -eq 'main' -and $RepositoryRoot -eq $repositoryRoot
+        }
+    }
+
+    It 'skips already configured CMT tables and keeps entries unchanged when conversion fails' {
+        $repositoryRoot = Join-Path $TestDrive 'cmt-existing-repo'
+        New-Item -ItemType Directory -Path $repositoryRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'schema.xml') -Value @'
+<entities>
+  <entity name="contact" displayname="Contact" etc="2" primaryidfield="contactid" primarynamefield="fullname">
+    <fields><field name="contactid" type="guid" /><field name="fullname" type="string" /></fields>
+  </entity>
+</entities>
+'@
+        Mock Read-SetupDeploymentRepositoryPath { return 'schema.xml' }
+        $skipped = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' })
+        $skipped.Entries.Count | Should -Be 1
+        $skipped.EntriesChanged | Should -BeFalse
+
+        $script:dataMenuSelections.Enqueue(1) # Convert from the main menu
+        $script:dataMenuSelections.Enqueue(4) # Done after conversion fails
+        Mock Read-SetupDeploymentRepositoryPath { return 'missing.xml' }
+        $failed = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+        $failed.EntriesChanged | Should -BeFalse
+        $failed.Entries.Count | Should -Be 1
+    }
+
+    It 'browses for a CMT schema XML file and rejects other file types' {
+        $script:cmtSelectionQueue = [System.Collections.Generic.Queue[string]]::new()
+        $script:cmtSelectionQueue.Enqueue('docs/readme.md')
+        $script:cmtSelectionQueue.Enqueue('cmt/schema.xml')
+        Mock Read-SetupDeploymentRepositoryPath { return $script:cmtSelectionQueue.Dequeue() }
+
+        $selected = Read-SetupDataCmtSchemaFile `
+            -RepositoryRoot $TestDrive `
+            -RepositoryBranch 'main' `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $selected | Should -Be 'cmt/schema.xml'
+        Should -Invoke Read-SetupDeploymentRepositoryPath -Times 2 -Exactly -ParameterFilter {
+            $RequireFile -and $UploadExtensions -contains '.xml' -and $Title -eq 'Choose a CMT schema XML file' -and $RepositoryBranch -eq 'main'
+        }
+
+        Mock Read-SetupDeploymentRepositoryPath { return $null }
+        Read-SetupDataCmtSchemaFile `
+            -RepositoryRoot $TestDrive `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Setup deployment assets and hooks' {
@@ -8013,6 +9332,41 @@ Describe 'Setup deployment assets and hooks' {
         $changes.ChangedHookStages.Count | Should -Be 0
     }
 
+    It 'loads marked hook entries and validates them without losing the skip marker' {
+        $config = @{
+            assets = @('scripts')
+            hooks  = @{
+                postDeploy = @(
+                    'scripts/post.ps1'
+                    @{ path = 'scripts/pre.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
+        }
+
+        $configuration = Get-SetupDeploymentAssetAndHookConfiguration -Config $config
+
+        @($configuration.Hooks['postDeploy'])[1].path | Should -Be 'scripts/pre.ps1'
+        @($configuration.Hooks['postDeploy'])[1].skipWhenDataverseDisabled | Should -BeTrue
+        @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration) | Should -BeNullOrEmpty
+    }
+
+    It 'reports malformed hook entry shapes and markers' -ForEach @(
+        @{ Entry = @{ path = 'scripts/post.ps1'; requiresDataverse = $true }; Pattern = 'unsupported properties: requiresDataverse' }
+        @{ Entry = @{ path = 'scripts/post.ps1'; skipWhenDataverseDisabled = 'yes' }; Pattern = 'skipWhenDataverseDisabled must be' }
+        @{ Entry = @{ skipWhenDataverseDisabled = $true }; Pattern = 'non-empty path' }
+        @{ Entry = 42; Pattern = 'script path string or a hashtable' }
+    ) {
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{ postDeploy = @($Entry) }
+        }
+
+        $issues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration)
+
+        $issues.Count | Should -Be 1
+        $issues[0].Message | Should -Match $Pattern
+    }
+
     It 'writes assets and hooks while preserving unrelated configuration and comments' {
         $path = Join-Path $TestDrive 'write-assets.psd1'
         Set-Content -LiteralPath $path -Value @'
@@ -8041,6 +9395,27 @@ Describe 'Setup deployment assets and hooks' {
         $written.assets | Should -Be @('scripts')
         $written.hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
         $written.hooks['preBuild'] | Should -Be @('[alm]/custom-hooks/build.ps1')
+    }
+
+    It 'writes marked hook entries with skipWhenDataverseDisabled' {
+        $path = Join-Path $TestDrive 'write-marked-hooks.psd1'
+        Set-Content -LiteralPath $path -Value "@{ hooks = @{ postDeploy = @() }; assets = @() }"
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{
+                postDeploy = @(
+                    'scripts/post.ps1'
+                    [ordered]@{ path = 'scripts/pre.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
+        }
+
+        Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $path -Configuration $configuration | Should -BeTrue
+
+        $written = Import-PowerShellDataFile -LiteralPath $path
+        $written.hooks['postDeploy'][0] | Should -Be 'scripts/post.ps1'
+        $written.hooks['postDeploy'][1].path | Should -Be 'scripts/pre.ps1'
+        $written.hooks['postDeploy'][1].skipWhenDataverseDisabled | Should -BeTrue
     }
 
     It 'does not write when WhatIf is requested' {
@@ -8283,6 +9658,49 @@ Describe 'Setup deployment assets and hooks' {
             -Title 'Choose an asset' `
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef 'test' | Should -Be 'scripts'
+    }
+
+    It 'toggles skipWhenDataverseDisabled from the hook stage script menu and shows it in the table' {
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:assetMenuQueue.Enqueue(1) # Select the configured script row
+        $script:assetMenuQueue.Enqueue(1) # Skip when Dataverse is disabled (after Edit)
+        $script:assetMenuQueue.Enqueue(3) # Back
+        $script:capturedStageMenuSections = $null
+        Mock Write-Section {}
+        Mock Select-FromMenu {
+            if ($Title -eq 'Hook stage: postDeploy' -and $null -eq $script:capturedStageMenuSections) {
+                $script:capturedStageMenuSections = @($MenuSections)
+            }
+            $script:assetMenuQueue.Dequeue()
+        }
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1') }
+        }
+
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $script:capturedStageMenuSections[1].Columns | Should -Be @('Repository path', 'Skipped without Dataverse')
+        $script:capturedStageMenuSections[1].Rows[0].Cells[1] | Should -Be 'No'
+        $configuration.Hooks['postDeploy'][0].path | Should -Be 'scripts/post.ps1'
+        $configuration.Hooks['postDeploy'][0].skipWhenDataverseDisabled | Should -BeTrue
+
+        $script:assetMenuQueue.Enqueue(1) # Select the script row
+        $script:assetMenuQueue.Enqueue(1) # Run when Dataverse is disabled (after Edit)
+        $script:assetMenuQueue.Enqueue(3) # Back
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $configuration.Hooks['postDeploy'][0] | Should -Be 'scripts/post.ps1'
     }
 
     It 'removes and clears assets after confirmation' {
@@ -9391,7 +10809,17 @@ Describe 'Configuration ownership reporting' {
             ref                 = 'main'
             GitHubUseEnvironments = $true
             cloud            = 'test'
-            cmrApps             = @()
+            requiresDataverse = $false
+            dataverseDependentModules = @('solutions')
+            cmrApps             = @(@{
+                    key                          = 'contacts'
+                    connectionReferenceOverrides = @{}
+                    appSettings                  = @{}
+                    configurationFiles           = @()
+                    customAppSetting             = 'keep'
+                })
+            cmrCliVersion       = '1.2.0'
+            cmrNodeVersion      = '24.11.1'
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
             branches            = @{
                 main = @{
@@ -9408,6 +10836,14 @@ Describe 'Configuration ownership reporting' {
                     legacySetting = 'keep'
                     mappings      = @(
                         @{ type = 'Folder'; source = 'web'; destination = 'WebResources'; customMapping = 'keep' }
+                    )
+                    managedIdentities = @(
+                        @{
+                            name          = 'contoso-keyvault'
+                            applicationId = '$(KEYVAULT_APP_ID)'
+                            customIdentity = 'keep'
+                            component     = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins'; customComponent = 'keep' }
+                        }
                     )
                 }
             )
@@ -9437,11 +10873,23 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'd365Apps').Description | Should -Match 'EXPORT fills omitted minimum versions'
         ($ownership | Where-Object Path -eq 'd365Apps[msdyn_SalesApp].futureProperty').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'cloud').Status | Should -Be 'Managed'
-        ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'requiresDataverse').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'dataverseDependentModules').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'cmrApps[contacts].customAppSetting').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].connectionReferenceOverrides').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].appSettings').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].configurationFiles').Count | Should -Be 0
+        ($ownership | Where-Object Path -eq 'cmrCliVersion').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'cmrNodeVersion').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].customIdentity').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.customComponent').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].name').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.type').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'data[contact].unknownDataKey').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'sharepointpnp.customPnpOption').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'
@@ -9925,78 +11373,827 @@ Describe 'SharePoint PnP setup configuration' {
     }
 }
 
-Describe 'Playwright UI test setup values' {
-    It 'adds selected account values and the environment URL to the provider write set' {
-        $environment = [pscustomobject]@{
-            ShortName             = 'TEST'
-            Url                   = 'https://contoso-test.crm.dynamics.com'
-            DataverseRuntimeValues = @{
-                ALM_TEST_MAKER_USERNAME    = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
-                ALM_TEST_MAKER_PASSWORD    = [pscustomobject]@{ Value = 'password-value'; IsConfigured = $true; IsSensitive = $true }
-                ALM_TEST_MAKER_TOTP_SECRET = [pscustomobject]@{ Value = 'JBSWY3DPEHPK3PXP'; IsConfigured = $true; IsSensitive = $true }
-            }
-        }
-
-        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker')
-
-        $writeSet.Variables['ALM_TEST_MAKER_USERNAME'] | Should -Be 'maker@contoso.com'
-        $writeSet.Variables['DATAVERSE_URL'] | Should -Be 'https://contoso-test.crm.dynamics.com'
-        $writeSet.SecretVariables['ALM_TEST_MAKER_PASSWORD'] | Should -Be 'password-value'
-        $writeSet.SecretVariables['ALM_TEST_MAKER_TOTP_SECRET'] | Should -Be 'JBSWY3DPEHPK3PXP'
-        $writeSet.VariablesToDelete | Should -Not -Contain 'ALM_TEST_MAKER_USERNAME'
-        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_PASSWORD'
+Describe 'Setup documentation source resolution' {
+    BeforeEach {
+        Remove-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue
     }
 
-    It 'does not erase missing test account secrets during an unrelated apply' {
-        $environment = [pscustomobject]@{
-            ShortName              = 'TEST'
-            Url                    = 'https://contoso-test.crm.dynamics.com'
-            DataverseRuntimeValues = @{}
-        }
-
-        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker')
-
-        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_PASSWORD'
-        $writeSet.VariablesToDelete | Should -Not -Contain 'ALM_TEST_MAKER_USERNAME'
+    AfterEach {
+        Remove-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue
     }
 
-    It 'writes certificate values and removes password credentials when certificate authentication is selected' {
-        $environment = [pscustomobject]@{
-            ShortName              = 'TEST'
-            Url                    = 'https://contoso-test.crm.dynamics.com'
-            DataverseRuntimeValues = @{
-                ALM_TEST_MAKER_USERNAME              = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
-                ALM_TEST_MAKER_PASSWORD              = [pscustomobject]@{ Value = 'password-value'; IsConfigured = $true; IsSensitive = $true }
-                ALM_TEST_MAKER_TOTP_SECRET           = [pscustomobject]@{ Value = 'JBSWY3DPEHPK3PXP'; IsConfigured = $true; IsSensitive = $true }
-                ALM_TEST_MAKER_CERTIFICATE           = [pscustomobject]@{ Value = 'YmFzZTY0LXBmeA=='; IsConfigured = $true; IsSensitive = $true }
-                ALM_TEST_MAKER_CERTIFICATE_PASSWORD  = [pscustomobject]@{ Value = 'pfx-password-value'; IsConfigured = $true; IsSensitive = $true }
-            }
-        }
-
-        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker') -PlaywrightAuthentication Certificate
-
-        $writeSet.SecretVariables['ALM_TEST_MAKER_CERTIFICATE'] | Should -Be 'YmFzZTY0LXBmeA=='
-        $writeSet.SecretVariables['ALM_TEST_MAKER_CERTIFICATE_PASSWORD'] | Should -Be 'pfx-password-value'
-        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_PASSWORD'
-        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_TOTP_SECRET'
-        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+    It 'falls back to the public repository and stable ref when no source is known' {
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'stable'
+        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' | Should -Be 'https://alm4dataverse.github.io/stable/config/'
     }
 
-    It 'removes certificate credentials when password authentication is selected' {
-        $environment = [pscustomobject]@{
-            ShortName              = 'TEST'
-            Url                    = 'https://contoso-test.crm.dynamics.com'
-            DataverseRuntimeValues = @{
-                ALM_TEST_MAKER_USERNAME             = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
-                ALM_TEST_MAKER_CERTIFICATE          = [pscustomobject]@{ Value = 'YmFzZTY0LXBmeA=='; IsConfigured = $true; IsSensitive = $true }
-                ALM_TEST_MAKER_CERTIFICATE_PASSWORD = [pscustomobject]@{ Value = 'pfx-password-value'; IsConfigured = $true; IsSensitive = $true }
-            }
+    It 'uses a custom fork repository and running ref, then updates after repository selection' {
+        $script:ALM4DataverseRef = 'feature/setup-guide'
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref $script:ALM4DataverseRef
+
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'contoso/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'feature/setup-guide'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/setup-guide/docs/setup/automated-setup.md'
+
+        Set-Alm4DataverseDocumentationSource -Repository 'fabrikam/shared-alm' -Ref 'release/2026.12'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' |
+            Should -Be 'https://github.com/fabrikam/shared-alm/tree/release/2026.12/docs/usage/deploying.md'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Repository 'explicit/fork' -Ref 'main' |
+            Should -Be 'https://github.com/explicit/fork/tree/main/docs/usage/deploying.md'
+    }
+
+    It 'prefers the resolved documentation ref over the initial setup ref in prompt help links' {
+        $script:ALM4DataverseRef = 'stable'
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'main'
+
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'stable' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/main/docs/setup/automated-setup.md'
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'release/1.x' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/release/1.x/docs/setup/automated-setup.md'
+    }
+
+    It 'uses the setup ref fallback and validates explicit repository values' {
+        $script:ALM4DataverseRef = 'v1.2.3'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'v1.2.3'
+        Get-Alm4DataverseDocumentationRef -Ref 'explicit' | Should -Be 'explicit'
+        Get-Alm4DataverseDocumentationRepository -Repository 'not-a-repository' | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRepository -Repository 'https://evil.example/owner/repo' | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'main'
+        Set-Alm4DataverseDocumentationSource -Repository 'evil.example/owner?next=1'
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'main'
+
+        Set-Alm4DataverseDocumentationSource -Ref ''
+        Get-Alm4DataverseDocumentationRef | Should -Be 'v1.2.3'
+    }
+
+    It 'encodes ref and path segments so values cannot inject URL structure' {
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'feature/a#frag?query'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/a b/c#d' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/a%23frag%3Fquery/docs/a%20b/c%23d'
+    }
+
+    It 'resolves a documentation repository from repository text, GitHub URL and local origin' {
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'contoso/ALM4Dataverse' |
+            Should -Be 'contoso/ALM4Dataverse'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com/fabrikam/alm.git' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com/fabrikam/alm' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'git@github.com:fabrikam/alm.git' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://evil.example/github.com/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com.evil.example/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'not valid' |
+            Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'invalid/owner?next=1' |
+            Should -Be 'ALM4Dataverse/ALM4Dataverse'
+
+        $localRepository = Join-Path $TestDrive 'documentation-source-origin'
+        New-Item -ItemType Directory -Path $localRepository -Force | Out-Null
+        & git -C $localRepository init --quiet
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to initialize the documentation source test repository.' }
+        & git -C $localRepository remote add origin 'https://github.com/contoso/local-fork.git'
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to add the documentation source test origin.' }
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $localRepository |
+            Should -Be 'contoso/local-fork'
+    }
+}
+
+Describe 'Setup CMR configuration' {
+    BeforeEach {
+        Mock Write-Section {}
+        Mock Write-Host {}
+    }
+
+    It 'reads CMR settings, normalizes apps and rejects invalid shapes' {
+        $defaults = Get-SetupCmrConfiguration -Config @{}
+        $defaults.RequiresDataverse | Should -BeTrue
+        $defaults.CmrCliVersion | Should -BeNullOrEmpty
+        $defaults.CmrNodeVersion | Should -BeNullOrEmpty
+        @($defaults.Apps).Count | Should -Be 0
+
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.3'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(
+                'contacts'
+                @{
+                    key               = 'portal'
+                    sourceNamePattern = '^Customer Portal(?: \(Legacy\))?$'
+                    displayName       = 'Customer Portal - $(ALM_ENVIRONMENT_NAME)'
+                    deploymentMode    = 'source'
+                    customProperty    = 'keep'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = 'alice@example.com'; customRule = 'keep' }
+                    )
+                }
+            )
         }
 
-        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker') -PlaywrightAuthentication Password
+        $configuration.RequiresDataverse | Should -BeFalse
+        $configuration.CmrCliVersion | Should -Be '1.2.3'
+        @($configuration.Apps)[0].key | Should -Be 'contacts'
+        @($configuration.Apps)[1].sourceNamePattern | Should -Be '^Customer Portal(?: \(Legacy\))?$'
+        @($configuration.Apps)[1].displayName | Should -Be 'Customer Portal - $(ALM_ENVIRONMENT_NAME)'
+        @($configuration.Apps)[1].customProperty | Should -Be 'keep'
+        @(@($configuration.Apps)[1].roleAssignments)[0].customRule | Should -Be 'keep'
+        @(@($configuration.Apps)[1].roleAssignments)[0].principals | Should -Be @('alice@example.com')
 
-        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE'
-        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
-        $writeSet.SecretVariables.Keys | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+        { Get-SetupCmrConfiguration -Config @{ requiresDataverse = 'no' } } | Should -Throw '*requiresDataverse must be `$true or `$false*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @{} } } | Should -Throw '*cmrApps must be an array*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(42) } } | Should -Throw '*must be an app key string or a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ roleAssignments = 'bad' }) } } | Should -Throw '*roleAssignments must be an array*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ roleAssignments = @('bad') }) } } | Should -Throw '*roleAssignments rule 1 must be a hashtable*'
+    }
+
+    It 'derives per-environment CMR prerequisites from configuration and exported source metadata' {
+        $dataverseConfiguration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    displayName       = 'Contacts - $(CMR_SUFFIX)'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', '$(CMR_READERS)') })
+                })
+        }
+        $dataverseRequirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $dataverseConfiguration -RepositoryRoot $TestDrive)
+        $dataverseRequirements.RuntimeName | Should -Not -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        $dataverseRequirements.RuntimeName | Should -Contain 'CMR_READERS'
+        $dataverseRequirements.RuntimeName | Should -Contain 'CMR_SUFFIX'
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_READERS').PassAsSecret | Should -BeTrue
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_READERS').AllowSecret | Should -BeTrue
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_SUFFIX').DisplayName | Should -Match 'Display name placeholder'
+
+        $repoRoot = Join-Path $TestDrive 'cmr-prerequisite-repo'
+        $sourcePath = Join-Path $repoRoot (Join-Path 'cmr-apps' 'contacts')
+        New-Item -ItemType Directory -Path $sourcePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $sourcePath 'ms.config.json') -Value (@{
+                appId                = '11111111-2222-3333-4444-555555555555'
+                connectionReferences = @{
+                    'shared-ref'    = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; sharedConnectionId = 'source-id' }
+                    'credentialref' = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; displayName = 'Dataverse' }
+                }
+            } | ConvertTo-Json -Depth 10)
+        $offlineConfiguration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrApps           = @(
+                @{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    deploymentMode    = 'source'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('$(CMR_READERS)', '$(CMR_READERS | upcase)', 'bob@example.com') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CMR_ADMINS)') }
+                    )
+                }
+            )
+        }
+        $requirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $offlineConfiguration -RepositoryRoot $repoRoot)
+        $requirements.RuntimeName | Should -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        $requirements.RuntimeName | Should -Contain 'CMR_READERS'
+        $requirements.RuntimeName | Should -Contain 'CMR_ADMINS'
+        $requirements.RuntimeName | Should -Contain 'CMR_CONNECTION_REF_contacts'
+        @($requirements | Where-Object RuntimeName -eq 'CMR_READERS').Count | Should -Be 1
+        @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').Count | Should -Be 1
+        @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').DisplayName | Should -Be "CMR target connection IDs for app 'contacts' (JSON object keyed by connection reference name)"
+        @($requirements | Where-Object RuntimeName -eq 'POWER_PLATFORM_ENVIRONMENT_ID').DisplayName | Should -Be 'Power Platform environment ID'
+
+        $combined = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData ([pscustomobject]@{
+                    RuntimeValueRequirements = @([pscustomobject]@{ RuntimeName = 'CMR_READERS'; Kind = 'Environment variable'; DisplayName = 'Existing'; IsSensitive = $false })
+                }) -CmrConfiguration $offlineConfiguration -RepositoryRoot $repoRoot)
+        @($combined | Where-Object RuntimeName -eq 'CMR_READERS').Count | Should -Be 1
+        ($combined | Where-Object RuntimeName -eq 'CMR_READERS').DisplayName | Should -Be 'Existing'
+        $combined.RuntimeName | Should -Contain 'CMR_CONNECTION_REF_contacts'
+
+        $environmentWithConnection = [pscustomobject]@{ ShortName = 'TEST'; DataverseRuntimeValues = @{} }
+        @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environmentWithConnection -Requirements $requirements) |
+            Should -Contain 'CMR_CONNECTION_REF_contacts'
+        Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environmentWithConnection -RuntimeName 'CMR_CONNECTION_REF_contacts' -Value '{"shared-ref":"target-connection-id"}' -IsConfigured:$true -IsSensitive:$false
+        @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environmentWithConnection -Requirements $requirements) |
+            Should -Not -Contain 'CMR_CONNECTION_REF_contacts'
+
+        Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $repoRoot | Should -Be ''
+        $missingWarning = Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $TestDrive
+        $missingWarning | Should -Match 'cmr-apps/contacts/ms\.config\.json'
+        Set-Content -LiteralPath (Join-Path $sourcePath 'ms.config.json') -Value '{ not valid json'
+        Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $repoRoot | Should -Match 'could not be read'
+        @(Get-SetupCmrRuntimeValueRequirement -Configuration $offlineConfiguration -RepositoryRoot $repoRoot).RuntimeName | Should -Not -Contain 'CMR_CONNECTION_REF_contacts'
+        $withoutApps = Get-SetupCmrConfiguration -Config @{}
+        @(Get-SetupCmrRuntimeValueRequirement -Configuration $withoutApps -RepositoryRoot $TestDrive).Count | Should -Be 0
+    }
+
+    It 'validates CMR versions, apps, modes and role assignment rules' {
+        $validConfiguration = Get-SetupCmrConfiguration -Config @{
+            cmrCliVersion  = '1.2.0'
+            cmrNodeVersion = 'v24'
+            cmrApps        = @(
+                @{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts(?: \(Legacy\))?$'
+                    displayName       = 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+                    deploymentMode    = 'source'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_READERS)', 'bob@example.com') }
+                    )
+                }
+            )
+        }
+        @(Test-SetupCmrConfiguration -Configuration $validConfiguration) | Should -BeNullOrEmpty
+        { Assert-SetupCmrConfiguration -Configuration $validConfiguration } | Should -Not -Throw
+
+        $invalidConfiguration = [pscustomobject]@{
+            RequiresDataverse = 'yes'
+            CmrCliVersion     = 'not-a-version'
+            CmrNodeVersion    = 'node'
+            Apps              = @(
+                [ordered]@{ key = 'bad key!'; sourceNamePattern = '['; deploymentMode = 'bad' }
+                [ordered]@{
+                    key               = 'duplicate'
+                    sourceNamePattern = '^Contacts$'
+                    deploymentMode    = 'artifact'
+                    displayName       = 'Duplicate'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('ok@example.com'); extra = 'bad' }
+                        @{ role = 'RepositoryContributor'; principals = @('ok@example.com') }
+                        @{ role = 'MicrosoftAppReader'; principals = @('not a principal') }
+                    )
+                }
+                [ordered]@{
+                    key               = 'DUPLICATE'
+                    sourceNamePattern = 42
+                    deploymentMode    = 'artifact'
+                    displayName       = 'Duplicate'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('not a principal') }
+                        @{ role = 'OtherRole'; principals = @('alice@example.com') }
+                        @{ role = 'MicrosoftAppContributor'; principals = 42 }
+                        @{ role = 'MicrosoftAppOwner' }
+                    )
+                }
+                [ordered]@{
+                    key             = ''
+                    displayName     = 42
+                    roleAssignments = 'bad'
+                }
+                [ordered]@{
+                    key            = 'customer-contacts'
+                    deploymentMode = 'artifact'
+                }
+                [ordered]@{
+                    key            = 'customer_contacts'
+                    deploymentMode = 'artifact'
+                }
+            )
+        }
+        $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
+        ($issues.Message -join "`n") | Should -Match 'requiresDataverse must be'
+        ($issues.Message -join "`n") | Should -Match "cmrCliVersion 'not-a-version' is invalid"
+        ($issues.Message -join "`n") | Should -Match "cmrNodeVersion 'node' is invalid"
+        ($issues.Message -join "`n") | Should -Match 'must specify a valid key'
+        ($issues.Message -join "`n") | Should -Match 'is not a valid regular expression'
+        ($issues.Message -join "`n") | Should -Match 'sourceNamePattern must be a string'
+        ($issues.Message -join "`n") | Should -Match "deploymentMode must be 'artifact' or 'source'"
+        ($issues.Message -join "`n") | Should -Match "CMR displayName 'Duplicate' is duplicated"
+        ($issues.Message -join "`n") | Should -Match 'displayName must be a string'
+        ($issues.Message -join "`n") | Should -Match "CMR app key 'DUPLICATE' is duplicated"
+        ($issues.Message -join "`n") | Should -Match "CMR app keys 'customer-contacts' and 'customer_contacts' both use provider variable 'CMR_CONNECTION_REF_customer_contacts'"
+        ($issues.Message -join "`n") | Should -Match 'has unknown properties: extra'
+        ($issues.Message -join "`n") | Should -Match "repository role 'RepositoryContributor' with artifact deploymentMode"
+        ($issues.Message -join "`n") | Should -Match 'more than once'
+        ($issues.Message -join "`n") | Should -Match 'must use an actual platform role name'
+        ($issues.Message -join "`n") | Should -Match 'principals must be a string or an array'
+        ($issues.Message -join "`n") | Should -Match 'must specify principals'
+        ($issues.Message -join "`n") | Should -Match "principal 'not a principal' must be"
+        ($issues.Message -join "`n") | Should -Match 'roleAssignments must be an array'
+        { Assert-SetupCmrConfiguration -Configuration $invalidConfiguration } | Should -Throw 'CMR configuration is invalid:*'
+
+        $ruleErrors = @(
+            @{ role = ''; principals = @() }
+            @{ role = 'MicrosoftAppReader'; principals = @(@{ name = 'object' }) }
+            @{ role = 'MicrosoftAppReader'; principals = @('') }
+        )
+        foreach ($rule in $ruleErrors) {
+            $candidate = [pscustomobject]@{ RequiresDataverse = $true; Apps = @([ordered]@{ key = 'contacts'; sourceNamePattern = '^Contacts$'; roleAssignments = @($rule) }) }
+            @(Test-SetupCmrConfiguration -Configuration $candidate).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    It 'formats CMR versions and summaries and synchronizes edited settings' {
+        Get-SetupCmrVersionDisplay -Value $null -Default '1.2.0' | Should -Be 'shared default (1.2.0)'
+        Get-SetupCmrVersionDisplay -Value '' -Default '1.2.0' | Should -Be 'latest stable'
+        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.11.1' | Should -Be '24'
+        Get-SetupCmrVersionDisplay -Value $null -Default '' | Should -Be 'not set'
+        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.11.1\)'
+
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.3'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    displayName       = 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+                    custom            = 'keep'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $data = ConvertTo-SetupCmrConfigurationData -Configuration $configuration
+        $data.requiresDataverse | Should -BeFalse
+        $data.cmrApps[0].custom | Should -Be 'keep'
+        $data.cmrApps[0].displayName | Should -Be 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+        $data.cmrApps[0].roleAssignments[0].principals | Should -Be @('alice@example.com')
+
+        $settings = [ordered]@{ REQUIRESDATAVERSE = $true; other = 'keep'; CMRAPPS = @(); 'cmrCliVersion' = 'old'; 'cmrNodeVersion' = 'old' }
+        Set-SetupCmrConfigurationSetting -Settings $settings -Configuration $configuration
+        @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 0
+        @($settings.Keys | Where-Object { $_ -ceq 'CMRAPPS' }).Count | Should -Be 0
+        @($settings.Keys) | Should -Contain 'requiresDataverse'
+        $settings.requiresDataverse | Should -BeFalse
+        $settings.other | Should -Be 'keep'
+        $settings.cmrCliVersion | Should -Be '1.2.3'
+        $settings.cmrNodeVersion | Should -Be '24.11.1'
+        @($settings.cmrApps).Count | Should -Be 1
+
+        $messages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { param($Object); $messages.Add([string]$Object) }
+        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        ($messages -join "`n") | Should -Match 'Requires Dataverse: No'
+        ($messages -join "`n") | Should -Match 'App contacts \[artifact\] -> Contacts - \$\(ALM_ENVIRONMENT_NAME\) with 1 role assignment rule'
+        Show-SetupCmrConfigurationTable -Configuration (Get-SetupCmrConfiguration -Config @{}) -Defaults $null
+    }
+
+    It 'edits the Dataverse requirement and CMR runtime versions in the main editor' {
+        $menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        $textQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($text in @('1.2.3', '24.11.1')) { $textQueue.Enqueue($text) }
+        Mock Select-FromMenu { $menuQueue.Dequeue() }
+        Mock Read-TextWithDefault { $textQueue.Dequeue() }
+        Mock Read-YesNo { $false }
+
+        $result = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $result.Configuration.RequiresDataverse | Should -BeFalse
+        $result.Configuration.CmrCliVersion | Should -Be '1.2.3'
+        $result.Configuration.CmrNodeVersion | Should -Be '24.11.1'
+        @($result.Issues).Count | Should -Be 0
+    }
+
+    It 'resets CMR runtime versions and returns unchanged when the editor is cancelled' {
+        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.11.1' }
+        $menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        Mock Select-FromMenu { $menuQueue.Dequeue() }
+        Mock Read-TextWithDefault { '--reset--' }
+        Mock Read-YesNo { $true }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result.Configuration.CmrCliVersion | Should -BeNullOrEmpty
+        $result.Configuration.CmrNodeVersion | Should -BeNullOrEmpty
+        $result.Changed | Should -BeTrue
+
+        Mock Select-FromMenu { $null }
+        $unchanged = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $unchanged.Changed | Should -BeFalse
+        @($unchanged.Configuration.Apps).Count | Should -Be 0
+        Mock Read-YesNo { $true }
+        $dateResult = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $dateResult.Changed | Should -BeFalse
+    }
+
+    It 'adds a CMR app from the initial edit target and rejects invalid input' {
+        $newKey = 'portal'
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 1 }
+            return 5
+        }
+        $script:addAnswers = @{
+            'CMR app key' = $newKey
+            'Source app display name pattern' = '^Customer Portal(?: \(Legacy\))?$'
+            'Display name template' = 'Portal - $(ALM_ENVIRONMENT_NAME)'
+        }
+        Mock Read-TextWithDefault {
+            foreach ($pattern in $script:addAnswers.Keys) {
+                if ($Prompt -match [regex]::Escape($pattern)) { return $script:addAnswers[$pattern] }
+            }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        @($result.Configuration.Apps).Count | Should -Be 1
+        $result.Configuration.Apps[0].key | Should -Be $newKey
+        $result.Configuration.Apps[0].sourceNamePattern | Should -Be '^Customer Portal(?: \(Legacy\))?$'
+        $result.Configuration.Apps[0].deploymentMode | Should -Be 'source'
+        $result.Configuration.Apps[0].displayName | Should -Be 'Portal - $(ALM_ENVIRONMENT_NAME)'
+
+        $script:addAttempts = [System.Collections.Generic.Queue[string]]::new()
+        $script:addAttempts.Enqueue('not a key')
+        Mock Read-TextWithDefault { $script:addAttempts.Dequeue() }
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 4
+        }
+        $invalidAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $invalidAttempt.Changed | Should -BeFalse
+        @($invalidAttempt.Configuration.Apps).Count | Should -Be 0
+
+        $script:addAttempts.Enqueue($newKey)
+        $script:addAttempts.Enqueue('[')
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 4
+        }
+        $invalidPatternAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $invalidPatternAttempt.Changed | Should -BeFalse
+        @($invalidPatternAttempt.Configuration.Apps).Count | Should -Be 0
+
+        $script:addAttempts.Enqueue($newKey)
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 5
+        }
+        $duplicateAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = $newKey; sourceNamePattern = '^Portal$' }) }) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $duplicateAttempt.Changed | Should -BeFalse
+        @($duplicateAttempt.Configuration.Apps).Count | Should -Be 1
+    }
+
+    It 'toggles requiresDataverse off and back on from the main editor' {
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
+        Mock Select-FromMenu { $mainQueue.Dequeue() }
+        Mock Read-YesNo { $false }
+        $off = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $true }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $off.Changed | Should -BeTrue
+        $off.Configuration.RequiresDataverse | Should -BeFalse
+
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
+        Mock Read-YesNo { $true }
+        $on = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $on.Configuration.RequiresDataverse | Should -BeTrue
+        $on.Changed | Should -BeTrue
+    }
+
+    It 'edits app key, source pattern, display name, and an existing role rule in the app editor' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Old Contacts$'
+                    displayName       = 'Old Target'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        $appQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @('Key', 'SourceNamePattern', 'DisplayName', 'Rule', 'Done')) { $appQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') { return $mainQueue.Dequeue() }
+            if ($Title -like "CMR app '*'") {
+                $choice = $appQueue.Dequeue()
+                switch ($choice) {
+                    'Key' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Key:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'SourceNamePattern' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Source name pattern:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'DisplayName' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Display name:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'Rule' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Role rule:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    default { return [array]::IndexOf($Items, 'Done') }
+                }
+            }
+            return $null
+        }
+        $rolePromptCount = 0
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'CMR app key') { return 'renamed-contacts' }
+            if ($Prompt -match 'Source app display name pattern') { return '^Contacts(?: \(Legacy\))?$' }
+            if ($Prompt -match 'Actual platform role name') { $rolePromptCount++; return 'MicrosoftAppContributor' }
+            if ($Prompt -match '^Principals') { return 'carol@example.com' }
+            if ($Prompt -match 'Display name template') { return '' }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $app = @($result.Configuration.Apps)[0]
+        $app.key | Should -Be 'renamed-contacts'
+        $app.sourceNamePattern | Should -Be '^Contacts(?: \(Legacy\))?$'
+        $app.Contains('displayName') | Should -BeFalse
+        @($app.roleAssignments)[0].role | Should -Be 'MicrosoftAppContributor'
+        @(@($app.roleAssignments)[0].principals) | Should -Be @('carol@example.com')
+    }
+
+    It 'blocks Done while the CMR editor has validation errors' {
+        $script:menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:menuQueue.Enqueue(4)
+        $script:menuQueue.Enqueue($null)
+        Mock Select-FromMenu { $script:menuQueue.Dequeue() }
+        $configuration = [pscustomobject]@{
+            RequiresDataverse = $true
+            CmrCliVersion     = 'bad'
+            CmrNodeVersion    = '24.11.1'
+            Apps              = @()
+        }
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result.Changed | Should -BeFalse
+    }
+
+    It 'edits an existing CMR app, adds a role rule and changes deployment mode' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        $appQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(2, 3, 'AddRule', 'Done')) { $appQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') { return $mainQueue.Dequeue() }
+            if ($Title -like "CMR app '*'") {
+                $choice = $appQueue.Dequeue()
+                if ($choice -eq 'AddRule') { return [array]::IndexOf($Items, 'Add role assignment rule') }
+                if ($choice -eq 'Done') { return [array]::IndexOf($Items, 'Done') }
+                return $choice
+            }
+            if ($Title -eq 'CMR deployment mode') { return 1 }
+            return $null
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Display name template') { return 'Updated $(ALM_ENVIRONMENT_NAME)' }
+            if ($Prompt -match 'Actual platform role name') { return 'RepositoryContributor' }
+            if ($Prompt -match '^Principals') { return 'bob@example.com, $(CONTRIBUTORS)' }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $app = @($result.Configuration.Apps)[0]
+        $app.deploymentMode | Should -Be 'source'
+        $app.displayName | Should -Be 'Updated $(ALM_ENVIRONMENT_NAME)'
+        @($app.roleAssignments).Count | Should -Be 2
+        @($app.roleAssignments)[1].role | Should -Be 'RepositoryContributor'
+        @(@($app.roleAssignments)[1].principals) | Should -Be @('bob@example.com', '$(CONTRIBUTORS)')
+    }
+
+    It 'reads, validates and synchronizes per-environment CMR override configuration' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            authenticationType = '$(CMR_AUTH_TYPE)'
+                            allowedActions     = @('get')
+                            dataSets           = @{
+                                current = @{
+                                    datasetName = '$(CMR_DATASET_NAME)'
+                                    dataSources = @{ contact = @{ tableName = '$(CMR_TABLE)' } }
+                                }
+                            }
+                        }
+                    }
+                    appSettings                = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                    configurationFiles         = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+                    custom                     = 'keep'
+                })
+        }
+        $app = @($configuration.Apps)[0]
+        $app.connectionReferenceOverrides['shared-ref'].dataSets.current.dataSources.contact.tableName | Should -Be '$(CMR_TABLE)'
+        $app.appSettings.showHeader | Should -Be '$(CMR_SHOW_HEADER)'
+        $app.configurationFiles[0].buildPath | Should -Be 'settings.json'
+        @(Test-SetupCmrConfiguration -Configuration $configuration) | Should -BeNullOrEmpty
+
+        $invalidConfiguration = [pscustomobject]@{
+            RequiresDataverse = $true
+            Apps              = @(
+                [ordered]@{
+                    key = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            id                 = '/changed'
+                            sharedConnectionId = 'changed'
+                            dataSets           = @{ missing = @{ dataSources = @{ contact = @{ tableName = 'x' } } } }
+                            allowedActions     = @()
+                        }
+                    }
+                    appSettings = @{ handler = { 'not executed' } }
+                    configurationFiles = @(
+                        @{ path = '../outside.json'; buildPath = 'settings.json' }
+                        @{ path = 'public/settings.json'; buildPath = 'settings.json' }
+                        @{ path = 'public/settings.json'; buildPath = 'settings-2.json' }
+                    )
+                }
+            )
+        }
+        $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
+        ($issues.Message -join "`n") | Should -Match "cannot override field 'id'"
+        ($issues.Message -join "`n") | Should -Match "cannot override field 'sharedConnectionId'"
+        ($issues.Message -join "`n") | Should -Match 'contain a scriptblock'
+        ($issues.Message -join "`n") | Should -Match 'must not contain empty'
+        ($issues.Message -join "`n") | Should -Match 'lists build output path ''settings.json'' more than once'
+        ($issues.Message -join "`n") | Should -Match 'lists source path ''public/settings.json'' more than once'
+
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; connectionReferenceOverrides = 'bad' }) } } |
+            Should -Throw '*connectionReferenceOverrides must be a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; appSettings = 'bad' }) } } |
+            Should -Throw '*appSettings must be a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; configurationFiles = @{} }) } } |
+            Should -Throw '*configurationFiles must be an array*'
+
+        $data = ConvertTo-SetupCmrConfigurationData -Configuration $configuration
+        $data.cmrApps[0].custom | Should -Be 'keep'
+        $data.cmrApps[0].connectionReferenceOverrides['shared-ref'].dataSets.current.datasetName | Should -Be '$(CMR_DATASET_NAME)'
+        $data.cmrApps[0].appSettings.showHeader | Should -Be '$(CMR_SHOW_HEADER)'
+        $data.cmrApps[0].configurationFiles[0].path | Should -Be 'public/settings.json'
+    }
+
+    It 'derives CMR runtime requirements from overrides, app settings and configuration files' {
+        $repoRoot = Join-Path $TestDrive 'cmr-override-prereq-repo'
+        $sourcePath = Join-Path $repoRoot (Join-Path 'cmr-apps' 'contacts')
+        New-Item -ItemType Directory -Path (Join-Path $sourcePath 'public') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $sourcePath 'public/settings.json') -Value '{"table":"$(CMR_TABLE)","api":"$(CMR_API | default: ''none'')"}'
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrApps           = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{ dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_TABLE)' } } } } }
+                    }
+                    appSettings                = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                    configurationFiles         = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+                })
+        }
+        $requirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $configuration -RepositoryRoot $repoRoot)
+        $requirements.RuntimeName | Should -Contain 'CMR_TABLE'
+        $requirements.RuntimeName | Should -Contain 'CMR_SHOW_HEADER'
+        $requirements.RuntimeName | Should -Contain 'CMR_API'
+        ($requirements | Where-Object RuntimeName -eq 'CMR_SHOW_HEADER').DisplayName | Should -Match 'App setting placeholder'
+        ($requirements | Where-Object RuntimeName -eq 'CMR_API').DisplayName | Should -Match "Configuration file placeholder in 'public/settings\.json'"
+        $missingRoot = Join-Path $TestDrive 'cmr-override-missing-repo'
+        New-Item -ItemType Directory -Path (Join-Path $missingRoot (Join-Path 'cmr-apps' 'contacts')) -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $missingRoot (Join-Path 'cmr-apps/contacts' 'ms.config.json')) -Value @{ appId = [guid]::NewGuid().ToString(); connectionReferences = @{} } | ConvertTo-Json
+        Get-SetupCmrConfigurationWarning -Configuration $configuration -RepositoryRoot $missingRoot | Should -Match "configurationFiles source path 'public/settings\.json' does not exist"
+    }
+
+    It 'edits connection reference metadata overrides in the app editor' {
+        $app = [ordered]@{
+            key = 'contacts'
+            connectionReferenceOverrides = [ordered]@{
+                'shared-ref' = [ordered]@{
+                    dataSets = [ordered]@{
+                        current = [ordered]@{
+                            dataSources = [ordered]@{ contact = [ordered]@{ tableName = 'contacts' } }
+                        }
+                    }
+                }
+            }
+        }
+        $script:cmrMenuQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($choice in @(
+                'Connection reference override: shared-ref'
+                'Authentication type override:'
+                'Data set overrides:'
+                'Dataset override: current'
+                'Target dataset name:'
+                'Data source overrides:'
+                'Metadata override: contact.tableName'
+                'Done'
+                'Done'
+                'Done'
+                'Done'
+                'Done'
+            )) { $script:cmrMenuQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            $choice = $script:cmrMenuQueue.Dequeue()
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Authentication type override') { return 'ServicePrincipalOauth' }
+            if ($Prompt -match 'Target dataset name') { return 'target-current' }
+            if ($Prompt -match "Value for data source 'contact' field 'tableName'") { return "'`$(CMR_TABLE)'" }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrConnectionReferenceOverridesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $override = $app.connectionReferenceOverrides['shared-ref']
+        $override.authenticationType | Should -Be 'ServicePrincipalOauth'
+        $override.dataSets.current.datasetName | Should -Be 'target-current'
+        $override.dataSets.current.dataSources.contact.tableName | Should -Be '$(CMR_TABLE)'
+    }
+
+    It 'edits app settings overrides and configuration files in the app editor' {
+        $app = [ordered]@{ key = 'contacts' }
+        $script:cmrMenuQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($choice in @('Add app setting override', 'Done')) { $script:cmrMenuQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            $choice = $script:cmrMenuQueue.Dequeue()
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'CMR app setting name') { return 'showHeader' }
+            if ($Prompt -match "Value for CMR app setting 'showHeader'") { return '$false' }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrAppSettingsEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $app.appSettings.showHeader | Should -BeFalse
+
+        $script:cmrMenuResponses = [System.Collections.Generic.Queue[object]]::new()
+        $script:cmrMenuResponses.Enqueue(@{ Pattern = '^CMR app .* configuration files$'; Choice = 'Add configuration file' })
+        $script:cmrMenuResponses.Enqueue(@{ Pattern = '^CMR app .* configuration files$'; Choice = 'Done' })
+        Mock Select-FromMenu {
+            $response = $script:cmrMenuResponses.Dequeue()
+            $choice = [string]$response.Choice
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Configuration file source path') { return 'public/settings.json' }
+            if ($Prompt -match 'Build output path') { return 'settings.json' }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrConfigurationFilesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        @($app.configurationFiles).Count | Should -Be 1
+        $app.configurationFiles[0].path | Should -Be 'public/settings.json'
+        $app.configurationFiles[0].buildPath | Should -Be 'settings.json'
+    }
+
+    It 'exposes override editors as rows in the CMR app form' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{ 'shared-ref' = @{ authenticationType = 'Oauth' } }
+                    appSettings                = @{ showHeader = $true }
+                    configurationFiles         = @('public/settings.json')
+                })
+        }
+        $script:cmrMainMenuCalls = 0
+        $script:cmrAppForm = $null
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') {
+                $script:cmrMainMenuCalls++
+                if ($script:cmrMainMenuCalls -eq 1) {
+                    $match = @($Items | Where-Object { ([string]$_).StartsWith('CMR app: contacts') } | Select-Object -First 1)
+                    return [array]::IndexOf($Items, $match[0])
+                }
+                return [array]::IndexOf($Items, 'Done')
+            }
+            if ($Title -like "CMR app '*'") {
+                $script:cmrAppForm = $MenuSections[0]
+                return [array]::IndexOf($Items, 'Done')
+            }
+            throw "Unexpected menu '$Title'."
+        }
+        Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test' | Out-Null
+        $labels = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[0] })
+        $values = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[1] })
+        $labels | Should -Contain 'Connection reference overrides'
+        $labels | Should -Contain 'App settings overrides'
+        $labels | Should -Contain 'Configuration files'
+        ($values[$labels.IndexOf('Connection reference overrides')]) | Should -Be '1 connection reference(s)'
+        ($values[$labels.IndexOf('App settings overrides')]) | Should -Be '1 app setting(s)'
+        ($values[$labels.IndexOf('Configuration files')]) | Should -Be '1 file(s)'
     }
 }

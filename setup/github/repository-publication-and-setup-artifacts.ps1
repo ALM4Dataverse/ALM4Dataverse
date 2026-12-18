@@ -154,6 +154,7 @@ function Publish-GitHubRepoChange {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
+        Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $RepoRoot
         & git add -A
         if ($LASTEXITCODE -ne 0) { throw 'Git add failed.' }
 
@@ -313,6 +314,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -344,6 +346,14 @@ function Invoke-GitHubSetupArtifactGeneration {
         -BuildExportTuning $BuildExportTuning `
         -Modules $Modules | Out-Null
 
+    if ($BranchStates.Count -gt 0 -and $SetupSettings -and $SetupSettings.Contains('environmentValueSources')) {
+        [void](Write-SetupEnvironmentVariablesFiles `
+                -RepositoryRoot $RepoRoot `
+                -BranchStates $BranchStates `
+                -Sources $SetupSettings['environmentValueSources'] `
+                -PublishBranch $ConfiguredBranch)
+    }
+
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
         -RepoRoot $RepoRoot `
@@ -365,6 +375,13 @@ function Invoke-GitHubSetupArtifactGeneration {
         -SharedWorkflowRepository $SharedWorkflowRepository `
         -SharedWorkflowRef $SharedWorkflowReference `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
+
+    Update-TestWorkflowInRepoClone `
+        -RepoRoot $RepoRoot `
+        -SharedWorkflowRepository $SharedWorkflowRepository `
+        -SharedWorkflowRef $SharedWorkflowReference `
+        -Playwright $Playwright `
+        -DefaultBranch $ConfiguredBranch | Out-Null
 
     if (-not $SkipDeployWorkflow) {
         $effectiveDeployWorkflowDefinitions = @()
@@ -405,13 +422,6 @@ function Invoke-GitHubSetupArtifactGeneration {
             -SharedWorkflowRef $SharedWorkflowReference `
             -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
     }
-
-    Update-TestWorkflowInRepoClone `
-        -RepoRoot $RepoRoot `
-        -SharedWorkflowRepository $SharedWorkflowRepository `
-        -SharedWorkflowRef $SharedWorkflowReference `
-        -Playwright $Playwright `
-        -DefaultBranch $ConfiguredBranch | Out-Null
 }
 
 function Publish-GitHubBranchSetupChange {
@@ -454,6 +464,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -573,6 +584,7 @@ function Publish-GitHubBranchSetupChange {
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
             -Playwright $Playwright `
+            -BranchStates $BranchStates `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -747,7 +759,8 @@ function Get-GitHubSetupArtifactsPreview {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
-            -Playwright $Playwright
+            -Playwright $Playwright `
+            -BranchStates $BranchStates
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -789,6 +802,22 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $CloneRoot
     }
+    $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    if ($null -ne $cmrConfiguration) {
+        Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'CmrChanged')) {
+            Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
+        }
+    }
+    $fabricConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Fabric'
+    if ($null -ne $fabricConfiguration) {
+        Assert-SetupFabricConfiguration -Configuration $fabricConfiguration -RepositoryRoot $CloneRoot
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'FabricChanged')) {
+            Set-SetupFabricConfigurationSetting -Settings $ConfigurationSettings -Configuration $fabricConfiguration -PersistCliVersion
+        }
+    }
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $CloneRoot)
 
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
@@ -821,10 +850,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
-    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
-    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
-                Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
@@ -921,7 +947,8 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -BuildExportTuning $buildExportTuning `
                 -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
-        -Playwright $playwrightConfiguration
+                -Playwright $playwrightConfiguration `
+                -BranchStates $branchStates
         }
 
     $publishResults += [pscustomobject]@{
@@ -936,7 +963,9 @@ function Invoke-GitHubBranchAwareSetupApply {
     $enabledBuildBranches = @($branchStates | Where-Object { $_.BuildValidationEnabled -and $_.BuildValidationEnvironmentConfiguration })
     return [pscustomobject]@{
         BranchStates                              = $branchStates
+        EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
         SolutionResult                            = $WizardState.SolutionResult
+        RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
         BuildValidationEnabled                    = $buildValidationEnabled
         BuildValidationEnvironmentName            = $buildValidationEnvironmentName
@@ -1219,6 +1248,7 @@ function Get-GitHubSetupResourceChange {
         $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+        $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         $hasClientSecret = -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret'))
         $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
         $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
@@ -1302,6 +1332,7 @@ function Get-GitHubSetupResourceChange {
             $desiredVariables['AZURE_TENANT_ID'] = [string]$tenantId
             $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
             $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
+            $desiredVariables['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = $serviceAccountBusinessUnit
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $desiredVariables[$runtimeVariableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
             }
@@ -1317,6 +1348,7 @@ function Get-GitHubSetupResourceChange {
             $desiredVariables["${prefix}AZURE_TENANT_ID"] = [string]$tenantId
             $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
             $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
+            $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"] = $serviceAccountBusinessUnit
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $variableName = if ($UseRepositoryVariablePrefix) { "${prefix}$runtimeVariableName" } else { $runtimeVariableName }
                 $desiredVariables[$variableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
@@ -1335,7 +1367,9 @@ function Get-GitHubSetupResourceChange {
                 $variableParameters.EnvironmentName = $variableEnvironmentName
             }
             $existingValue = Get-GitHubActionsVariableValue @variableParameters
-            if (-not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
+            # A missing variable must still be created when the desired value is empty
+            # (for example the root business-unit override that shadows a stale fallback).
+            if ($null -eq $existingValue -or -not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
                 $valueDisplay = ConvertTo-Json -InputObject ([string]$desiredVariables[$variableName]) -Compress
                 $changes.Add([pscustomobject]@{
                         Action   = if ($null -eq $existingValue) { 'Create' } else { 'Update' }
@@ -1446,11 +1480,12 @@ function Get-GitHubSetupResourceChange {
             }
         }
 
-        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
                 -EnvironmentUrl ([string]$environment.Url) `
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `
                 -ServiceAccountUPN $serviceAccountUPN `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
                 -TenantId $tenantId)
         foreach ($principalChange in $principalChanges) {
             $changes.Add($principalChange)
@@ -1486,8 +1521,18 @@ function Invoke-GitHubSetupPostApply {
     )
 
     $branchStates = @($SetupResult.BranchStates)
+    $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
+    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
+    if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
+        $publishBranch = [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch')
+    }
+    $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
-    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
+    if ($null -eq $runtimeValueRequirements) {
+        $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
+    }
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Playwright'
     $playwrightAccounts = @(Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'accounts')
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
@@ -1547,7 +1592,10 @@ function Invoke-GitHubSetupPostApply {
                         -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
-                        -EnableApprovals:$false
+                        -EnableApprovals:$false `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1592,7 +1640,10 @@ function Invoke-GitHubSetupPostApply {
                         -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
-                        -EnableApprovals:$false
+                        -EnableApprovals:$false `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } `
                 -StatusMessage "Applying BUILD validation environment '$environmentName'..." `
                 -CaptureOutputInPanel | Out-Null
@@ -1637,7 +1688,10 @@ function Invoke-GitHubSetupPostApply {
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `
-                            -RequiredReviewerIds $RequiredReviewerIds
+                            -RequiredReviewerIds $RequiredReviewerIds `
+                            -EnvironmentValueSources $environmentValueSources `
+                            -PublishBranch $publishBranch `
+                            -PreserveProviderValues:$preserveProviderValues
                     } `
                     -StatusMessage "Applying configuration for environment '$($environment.ShortName)'..." `
                     -CaptureOutputInPanel | Out-Null

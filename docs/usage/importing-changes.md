@@ -59,17 +59,19 @@ The `IMPORT` pipeline for each repo is used:
 
 ## What Happens
 
-The script connects to the development target, runs the normal build process, then
-deploys every solution with `UseUnmanagedSolutions`. That switch overrides individual
-`deployUnmanaged` settings. Enabled checker rules and `preBuild`/`postBuild` hooks run,
-followed by `preDeploy`, `dataMigrations`, configured
+IMPORT connects to the development target, runs the normal build process, then
+deploys every solution as an unmanaged package. IMPORT always uses unmanaged packages,
+regardless of each solution's `deployUnmanaged` setting. Enabled checker rules and
+`preBuild`/`postBuild` hooks run, followed by `preDeploy`, `dataMigrations`, configured
 [`data`](versioning-configuration-data.md) deployment, and `postDeploy`. There
 are no separate `preImport` or `postImport` hooks.
 
 Code Apps are built and published exactly as in BUILD and DEPLOY, so a configured app
 needs a committed npm lock file and must already be in its solution. See
 [Power Apps Code Apps](adding-dataverse-components.md#power-apps-code-apps) and the
-[`codeApps` setting](../config/alm-config.md#solutions).
+[`codeApps` setting](../config/alm-config.md#solutions). Configured
+[Power BI and Fabric workspaces](powerbi-fabric.md) also deploy during IMPORT using the
+pinned Fabric CLI and the development target's provider-supplied workspace GUID.
 
 > [!NOTE]
 > **Advanced: import behavior.** Unmanaged imports use `NoUpgrade` mode and do not set
@@ -80,7 +82,7 @@ needs a committed npm lock file and must already be in its solution. See
 
 Target settings come from the [Azure DevOps development variable group](../config/azdo-environment-variable-group.md)
 or [GitHub environment/prefixed configuration](../setup/github-variables.md). Secrets
-must be explicitly mapped into the script/action environment.
+must be explicitly mapped into the pipeline or workflow environment.
 
 IMPORT does not create a BUILD Release, change source versions, commit changes, or update
 the successful deployment pointer used for baseline validation. It does publish

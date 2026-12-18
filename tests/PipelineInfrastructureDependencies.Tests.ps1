@@ -162,6 +162,35 @@ Describe 'Azure CLI infrastructure dependency' {
         }
     }
 
+    It 'installs the locked Fabric CLI in infrastructure-only mode without configured modules' {
+        $python = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $python) {
+            Set-ItResult -Skipped -Because 'Python is required to build the cached Fabric CLI fixture.'
+            return
+        }
+        $fabricDirectory = Join-Path $script:homePath '.alm4dataverse/tools/fabric-cli/1.9.0'
+        & $python.Source -I -m venv $fabricDirectory
+        $venvPython = Join-Path $fabricDirectory $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+        $sitePackages = [string](& $venvPython -I -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+        $distInfo = Join-Path $sitePackages.Trim() 'ms_fabric_cli-1.9.0.dist-info'
+        New-Item -ItemType Directory -Path $distInfo -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $distInfo 'METADATA') -Value "Metadata-Version: 2.1`nName: ms-fabric-cli`nVersion: 1.9.0`n"
+        $fabricExecutableDirectory = Join-Path $fabricDirectory $(if ($IsWindows) { 'Scripts' } else { 'bin' })
+        New-Item -ItemType Directory -Path $fabricExecutableDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $fabricExecutableDirectory $(if ($IsWindows) { 'fab.exe' } else { 'fab' })) -Value 'cached'
+        Set-Content -LiteralPath (Join-Path $script:homePath 'alm-config.psd1') -Value "@{ azureCliVersion = ''; bicepCliVersion = ''; terraformCliVersion = ''; fabricCliVersion = 'invalid'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        @{ fabricCliVersion = '1.9.0' } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $script:homePath 'scriptDependencies.lock.json')
+        Push-Location $script:homePath
+        try {
+            { & $source -InfrastructureOnly } | Should -Not -Throw
+            ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
+                Should -Be $fabricExecutableDirectory
+            (Get-Content -LiteralPath $env:GITHUB_PATH) | Should -Contain $fabricExecutableDirectory
+        }
+        finally { Pop-Location }
+    }
+
     It 'selects the baseline lock using current defaults, then restores candidate CLI versions' {
         $baseline = Join-Path $script:homePath 'baseline'
         $candidate = Join-Path $script:homePath 'candidate'

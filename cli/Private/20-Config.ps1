@@ -1,0 +1,365 @@
+function Copy-Alm4dValue {
+    [CmdletBinding()]
+    [OutputType([hashtable], [object[]])]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [scriptblock]) { return $Value }
+    if ($Value -is [string] -or $Value -is [ValueType]) { return $Value }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $copy = @{}
+        foreach ($key in @($Value.Keys)) { $copy[$key] = Copy-Alm4dValue -Value $Value[$key] }
+        return $copy
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        $list = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $list.Add((Copy-Alm4dValue -Value $item)) }
+        return , $list.ToArray()
+    }
+    return $Value
+}
+
+function Merge-Alm4dConfigValue {
+    param([AllowNull()][object]$Default, [AllowNull()][object]$Override)
+
+    if ($null -eq $Override) { return Copy-Alm4dValue -Value $Default }
+    if ($Default -is [System.Collections.IDictionary] -and $Override -is [System.Collections.IDictionary]) {
+        $merged = @{}
+        foreach ($key in @($Default.Keys)) { $merged[$key] = Copy-Alm4dValue -Value $Default[$key] }
+        foreach ($key in @($Override.Keys)) {
+            if ($merged.ContainsKey($key)) { $merged[$key] = Merge-Alm4dConfigValue -Default $merged[$key] -Override $Override[$key] }
+            else { $merged[$key] = Copy-Alm4dValue -Value $Override[$key] }
+        }
+        return $merged
+    }
+    if ($Default -is [System.Collections.IList] -and $Default -isnot [string] -and $Override -is [System.Collections.IList] -and $Override -isnot [string]) {
+        return @(@($Default) + @($Override))
+    }
+    return Copy-Alm4dValue -Value $Override
+}
+
+function Get-Alm4dSharedDefaults {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults map.')]
+    param()
+    $path = Join-Path $script:Alm4dRepoRoot 'alm-config-defaults.psd1'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @{} }
+    return Import-PowerShellDataFile -LiteralPath $path
+}
+
+function Get-Alm4dEffectiveConfig {
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Config)
+    $defaults = Get-Alm4dSharedDefaults
+    if ($null -eq $Config) { return $defaults }
+    return Merge-Alm4dConfigValue -Default $defaults -Override $Config
+}
+
+function ConvertTo-Alm4dConfigText {
+    <#
+    .SYNOPSIS
+        Updates selected root keys of an alm-config.psd1 document without touching unrelated text.
+    .DESCRIPTION
+        Replaces only root values named in Settings and removes root keys in RemoveKeys.
+        Comments and formatting outside those values are preserved, matching the writers
+        used by guided setup.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()][string]$OriginalText = '',
+        [Parameter()][System.Collections.IDictionary]$Settings = @{},
+        [AllowEmptyCollection()][string[]]$RemoveKeys = @()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OriginalText)) { $OriginalText = "@{`n}`n" }
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($OriginalText, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        Stop-Alm4d -ExitCode 2 -Code 'config_invalid' -Message "Could not parse existing alm-config.psd1: $($parseErrors[0].Message)"
+    }
+    $root = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
+    if (-not $root) {
+        Stop-Alm4d -ExitCode 2 -Code 'config_invalid' -Message 'Could not find the root hashtable in alm-config.psd1.'
+    }
+
+    $lineEnding = if ($OriginalText -match "`r`n") { "`r`n" } else { "`n" }
+    $replacements = [System.Collections.Generic.List[object]]::new()
+    $insertions = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($setting in @($Settings.GetEnumerator() | Sort-Object { [string]$_.Key })) {
+        $keyName = [string]$setting.Key
+        $serialized = ConvertTo-SetupPowerShellDataLiteral -Value $setting.Value -Indent 4
+        $entry = $root.KeyValuePairs | Where-Object {
+            $text = $_.Item1.Extent.Text.Trim().Trim("'").Trim('"')
+            $text -ieq $keyName
+        } | Select-Object -First 1
+        if ($entry) {
+            $replacements.Add([pscustomobject]@{ Start = $entry.Item2.Extent.StartOffset; End = $entry.Item2.Extent.EndOffset; Value = $serialized })
+        }
+        else {
+            $keyText = if ($keyName -match '^[A-Za-z_][A-Za-z0-9_]*$') { $keyName } else { "'" + $keyName.Replace("'", "''") + "'" }
+            $insertions.Add("    $keyText = $serialized")
+        }
+    }
+
+    foreach ($removeName in @($RemoveKeys)) {
+        $entry = $root.KeyValuePairs | Where-Object {
+            $text = $_.Item1.Extent.Text.Trim().Trim("'").Trim('"')
+            $text -ieq [string]$removeName
+        } | Select-Object -First 1
+        if (-not $entry) { continue }
+        $start = $entry.Item1.Extent.StartOffset
+        $previousLineEnd = $OriginalText.LastIndexOf("`n", [Math]::Max(0, $start - 1))
+        $lineStart = if ($previousLineEnd -ge 0) { $previousLineEnd + 1 } else { 0 }
+        if ($OriginalText.Substring($lineStart, $start - $lineStart) -match '^[ \t]*$') { $start = $lineStart }
+        $end = $entry.Item2.Extent.EndOffset
+        while ($end -lt $OriginalText.Length -and $OriginalText[$end] -in @(' ', "`t")) { $end++ }
+        if ($end -lt $OriginalText.Length -and $OriginalText[$end] -eq '#') {
+            $commentEnd = $OriginalText.IndexOf("`n", $end)
+            $end = if ($commentEnd -lt 0) { $OriginalText.Length } else { $commentEnd }
+        }
+        if ($end -lt $OriginalText.Length -and $OriginalText[$end] -in @(',', ';')) { $end++ }
+        while ($end -lt $OriginalText.Length -and $OriginalText[$end] -in @(' ', "`t")) { $end++ }
+        if ($end -lt $OriginalText.Length -and $OriginalText[$end] -eq "`r") { $end++ }
+        if ($end -lt $OriginalText.Length -and $OriginalText[$end] -eq "`n") { $end++ }
+        $replacements.Add([pscustomobject]@{ Start = $start; End = $end; Value = '' })
+    }
+
+    $updated = $OriginalText
+    if ($insertions.Count -gt 0) {
+        $insertOffset = $root.Extent.EndOffset - 1
+        $prefix = if ($insertOffset -gt 0 -and $updated.Substring(0, $insertOffset).EndsWith($lineEnding)) { '' } else { $lineEnding }
+        $text = $prefix + ($insertions -join $lineEnding) + $lineEnding
+        $replacements.Add([pscustomobject]@{ Start = $insertOffset; End = $insertOffset; Value = $text })
+    }
+    foreach ($replacement in @($replacements | Sort-Object Start -Descending)) {
+        $updated = $updated.Substring(0, $replacement.Start) + $replacement.Value + $updated.Substring($replacement.End)
+    }
+    return $updated
+}
+
+function Test-Alm4dConfigData {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter()][hashtable]$VersionProfile = $null
+    )
+    $issues = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $Config) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = '$'; Message = 'Configuration is empty or missing.' })
+        return @($issues)
+    }
+    if ($null -ne $VersionProfile) {
+        if ($VersionProfile.Supported) {
+            foreach ($unsupportedKey in @(Get-AlmUnsupportedConfigKey -Config $Config -VersionProfile $VersionProfile)) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = [string]$unsupportedKey.Key; Message = "Setting '$($unsupportedKey.Key)' is not supported by ALM4Dataverse $($VersionProfile.Label). Upgrade the shared version to use it, or remove the setting." })
+            }
+        }
+        else {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = '$version'; Message = "The configured ALM4Dataverse version '$($VersionProfile.Ref)' is not supported." })
+        }
+    }
+    $provider = [string]$Config['provider']
+    if ($provider -and $provider -notin @('GitHub', 'azDO')) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'provider'; Message = "Provider must be 'GitHub' or 'azDO'." })
+    }
+    if ($provider -and [string]::IsNullOrWhiteSpace([string]$Config['repository'])) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'repository'; Message = 'A shared repository is required when provider is set.' })
+    }
+    if ($provider -and [string]::IsNullOrWhiteSpace([string]$Config['ref'])) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'ref'; Message = 'A shared source ref is required when provider is set.' })
+    }
+    if ($Config.Contains('cloud') -and [string]$Config['cloud']) {
+        $allowedClouds = @('public', 'test', 'preprod', 'usgov', 'usgovhigh', 'usgovdod', 'china')
+        if ([string]$Config['cloud'] -notin $allowedClouds) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'cloud'; Message = "Cloud '$($Config['cloud'])' is not supported." })
+        }
+    }
+    if ($Config.Contains('branches') -and $null -ne $Config['branches'] -and $Config['branches'] -isnot [System.Collections.IDictionary]) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'branches'; Message = 'branches must be a hashtable keyed by branch name.' })
+    }
+    elseif ($Config.Contains('branches') -and $Config['branches'] -is [System.Collections.IDictionary]) {
+        $owners = @{}
+        foreach ($branchName in @($Config['branches'].Keys)) {
+            $branch = $Config['branches'][$branchName]
+            if ($branch -isnot [System.Collections.IDictionary]) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "branches.$branchName"; Message = 'Branch configuration must be a hashtable.' })
+                continue
+            }
+            if ($branch.Contains('deploymentEnvironments') -and $null -ne $branch['deploymentEnvironments']) {
+                if ($branch['deploymentEnvironments'] -isnot [System.Collections.IList] -or $branch['deploymentEnvironments'] -is [string]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "branches.$branchName.deploymentEnvironments"; Message = 'deploymentEnvironments must be an array.' })
+                }
+                else {
+                    foreach ($environmentName in @($branch['deploymentEnvironments'])) {
+                        $name = [string]$environmentName
+                        if ([string]::IsNullOrWhiteSpace($name)) {
+                            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "branches.$branchName.deploymentEnvironments"; Message = 'Deployment environment names cannot be empty.' })
+                        }
+                        elseif ($owners.ContainsKey($name) -and $owners[$name] -ine [string]$branchName) {
+                            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "branches.$branchName.deploymentEnvironments"; Message = "Deployment environment '$name' is already assigned to branch '$($owners[$name])'." })
+                        }
+                        else { $owners[$name] = [string]$branchName }
+                    }
+                }
+            }
+        }
+    }
+    if ($Config.Contains('solutions') -and $null -ne $Config['solutions']) {
+        if ($Config['solutions'] -isnot [System.Collections.IList] -or $Config['solutions'] -is [string]) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'solutions'; Message = 'solutions must be an array.' })
+        }
+        else {
+            $seen = @{}
+            $index = 0
+            foreach ($solution in @($Config['solutions'])) {
+                $index++
+                if ($solution -isnot [System.Collections.IDictionary]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "solutions[$index]"; Message = 'Each solution must be a hashtable.' })
+                    continue
+                }
+                $name = [string]$solution['name']
+                if ([string]::IsNullOrWhiteSpace($name)) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "solutions[$index].name"; Message = 'Each solution needs a unique name.' })
+                }
+                elseif ($seen.ContainsKey($name)) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "solutions[$index].name"; Message = "Solution '$name' is listed more than once." })
+                }
+                else { $seen[$name] = $true }
+            }
+        }
+    }
+    if ($Config.Contains('d365Apps') -and $null -ne $Config['d365Apps']) {
+        $seen = @{}
+        foreach ($app in @($Config['d365Apps'])) {
+            $name = if ($app -is [System.Collections.IDictionary]) { [string]$app['uniqueName'] } else { '' }
+            if ([string]::IsNullOrWhiteSpace($name)) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'd365Apps'; Message = 'Each Dynamics 365 app entry needs uniqueName.' })
+            }
+            elseif ($seen.ContainsKey($name)) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'd365Apps'; Message = "Dynamics 365 app '$name' is listed more than once." })
+            }
+            else { $seen[$name] = $true }
+        }
+    }
+    if ($Config.Contains('cmrApps') -and $null -ne $Config['cmrApps']) {
+        try {
+            $cmrConfiguration = Get-SetupCmrConfiguration -Config $Config
+            foreach ($issue in @(Test-SetupCmrConfiguration -Configuration $cmrConfiguration)) {
+                $issues.Add([pscustomobject]@{
+                        Severity = if ([string]$issue.Severity -eq 'Error') { 'error' } else { 'warning' }
+                        Path     = 'cmrApps'
+                        Message  = [string]$issue.Message
+                    })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'cmrApps'; Message = $_.Exception.Message })
+        }
+    }
+    if ($Config.Contains('modules') -and $null -ne $Config['modules']) {
+        $seen = @{}
+        foreach ($module in @($Config['modules'])) {
+            if ($module -isnot [System.Collections.IDictionary]) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'modules'; Message = 'Each infrastructure module must be a hashtable.' })
+                continue
+            }
+            $type = [string]$module['type']
+            if ($type -and $type -notin @('bicep', 'terraform')) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'modules'; Message = "Infrastructure module type '$type' must be bicep or terraform." })
+            }
+            $path = [string]$module['path']
+            if ([string]::IsNullOrWhiteSpace($path)) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'modules'; Message = 'Each infrastructure module needs a path.' })
+            }
+            elseif ($seen.ContainsKey($path)) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'modules'; Message = "Infrastructure module path '$path' is listed more than once." })
+            }
+            else { $seen[$path] = $true }
+        }
+    }
+    if ($Config.Contains('solutionCheck') -and $Config['solutionCheck'] -is [System.Collections.IDictionary] -and $Config['solutionCheck'].Contains('failThreshold')) {
+        $threshold = [string]$Config['solutionCheck']['failThreshold']
+        if ($threshold -and $threshold -notin @('Critical', 'High', 'Medium', 'Low', 'Informational')) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'solutionCheck.failThreshold'; Message = "Unknown Solution Checker threshold '$threshold'." })
+        }
+    }
+    if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
+        $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'dataMigrations')
+        foreach ($stage in @($Config['hooks'].Keys)) {
+            if ([string]$stage -notin $validStages) {
+                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = "hooks.$stage"; Message = "Hook stage '$stage' is not recognized by the runtime and is preserved." })
+                continue
+            }
+            foreach ($entry in @($Config['hooks'][$stage])) {
+                if ($null -eq $entry -or $entry -is [string]) { continue }
+                if ($entry -isnot [System.Collections.IDictionary]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Each hook entry must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled.' })
+                    continue
+                }
+                $unknown = @($entry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
+                if ($unknown.Count -gt 0) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = "Hook entry has unsupported properties: $($unknown -join ', '). Supported properties: path, skipWhenDataverseDisabled." })
+                }
+                elseif (-not $entry.Contains('path') -or $entry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($entry['path'])) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry must specify a non-empty path.' })
+                }
+                elseif ($entry.Contains('skipWhenDataverseDisabled') -and $null -ne $entry['skipWhenDataverseDisabled'] -and $entry['skipWhenDataverseDisabled'] -isnot [bool]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry skipWhenDataverseDisabled must be $true or $false.' })
+                }
+            }
+        }
+    }
+    if ($Config.Contains('fabric') -or $Config.Contains('fabricCliVersion')) {
+        try {
+            $fabricConfiguration = Get-SetupFabricConfiguration -Config $Config
+            foreach ($issue in @(Test-SetupFabricConfiguration -Configuration $fabricConfiguration)) {
+                $issues.Add([pscustomobject]@{ Severity = ([string]$issue.Severity).ToLowerInvariant(); Path = 'fabric'; Message = [string]$issue.Message })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'fabric'; Message = $_.Exception.Message })
+        }
+    }
+    if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
+        try {
+            $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config
+            if ($playwrightConfiguration.Enabled -and @($playwrightConfiguration.Accounts).Count -eq 0) {
+                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = 'playwright.accounts'; Message = 'Playwright UI tests are enabled but no account slots are configured.' })
+            }
+            if ($playwrightConfiguration.Enabled -and $playwrightConfiguration.EnvironmentMode -eq 'OptIn' -and @($playwrightConfiguration.Environments).Count -eq 0) {
+                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = 'playwright.environments'; Message = 'Playwright UI tests are enabled in OptIn mode but no environments are selected.' })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'playwright'; Message = $_.Exception.Message })
+        }
+    }
+    if ($Config.Contains('environmentValueSources') -and $null -ne $Config['environmentValueSources']) {
+        foreach ($issue in @(Get-SetupEnvironmentValueSourceIssue -Sources $Config['environmentValueSources'])) {
+            $issues.Add([pscustomobject]@{
+                    Severity = if ([string]$issue.Severity -eq 'Error') { 'error' } else { 'warning' }
+                    Path     = 'environmentValueSources'
+                    Message  = [string]$issue.Message
+                })
+        }
+    }
+    return @($issues)
+}
+
+function Get-Alm4dConfigFileHash {
+    param([AllowEmptyString()][string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$Text)
+    $hash = [System.Security.Cryptography.SHA256]::HashData($bytes)
+    return [Convert]::ToHexString($hash).ToLowerInvariant()
+}
+
+function Read-Alm4dConfigValue {
+    param([Parameter(Mandatory)][string]$Path, [object]$Default = $null)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $Default }
+    $target = @{ Path = Split-Path -Parent $Path; ConfigPath = $Path; ConfigText = (Get-Content -LiteralPath $Path -Raw); Config = (Get-AlmConfigForSetup -ConfigPath $Path) }
+    return $target.Config
+}

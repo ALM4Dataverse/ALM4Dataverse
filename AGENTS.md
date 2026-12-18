@@ -7,11 +7,26 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 ## Orientation
 
 - Read the [source map](docs/maintainers.md#source-map) to find where a behavior lives.
+- **Guided setup UI and screenshots.** Use the shared setup menu layouts: tables with
+  row actions for collections, two-column forms with action sections for editors, and
+  tables for diagnostics. Add a capture scene and regenerate the affected screenshots
+  for every new or changed setup screen. See
+  [guided setup UI and screenshots](docs/maintainers.md#guided-setup-ui-and-screenshots).
 - A user-visible contract usually spans the runtime script under `pipelines/scripts`,
   the Azure DevOps template under `pipelines/templates`, the GitHub action under
   `.github/actions`, the setup entrypoints (`setup-azdo.ps1`, `setup-github.ps1`) and
-  shared helper modules under `setup/`, plus the reference in `docs/config`. Change
+  shared helper modules under `setup/`, the `alm4d` command module under `cli/`, the
+  reference in `docs/config` and the matching `docs/cli` command group page. Change
   them together.
+- **Features exposed in setup also require the CLI and CLI docs.** When a
+  configuration setting, provider operation or workflow capability is exposed in
+  guided setup, add or update the equivalent `alm4d` command, automatic schema/help
+  entries, validation and ownership handling, applicable version capability gates
+  and tests in the same change. Do not leave a setup capability without a deliberate
+  CLI contract. Keep one structured documentation page per top-level command group
+  in `docs/cli/` using the pattern in
+  [CLI documentation](docs/maintainers.md#cli-documentation), and update it whenever
+  commands, options, arguments, metadata or behavior change.
 - **Deployment analysis coverage.** Whenever deployment behavior is added or changed,
   consider whether Environment Analysis can compare its effects and deployment impact.
   Add or update the comparison and report when possible. If a surface cannot be
@@ -36,12 +51,15 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
-- **Configuration format changes require guided setup exposure.** A new, renamed or
-  removed `alm-config.psd1` key is not complete until setup can read, validate and
-  write it. Update the runtime reader, the template, a setup editor, the ownership
-  classification, both provider flows, the configuration reference and the focused
-  setup guide in the same change. When a key stays manual on purpose, classify it as
-  preserved in setup and explain why in the docs. See
+- **Configuration format changes require guided setup and CLI exposure.** A new,
+  renamed or removed `alm-config.psd1` key is not complete until setup can read,
+  validate and write it and the `alm4d` CLI exposes the matching read/edit commands,
+  schema and help entries, validation, ownership handling, applicable version gates
+  and tests. Update the runtime reader, the template, a setup editor, the ownership
+  classification, both provider flows, the CLI, the configuration reference, the
+  focused setup guide and the matching `docs/cli` command group page in the same
+  change. When a key stays manual on purpose, classify it as preserved in setup and
+  explain why in the docs. See
   [configuration format changes](docs/maintainers.md#configuration-format-changes).
 
 ## Checks
@@ -52,7 +70,8 @@ Run from the repository root in PowerShell 7.2 or newer, without platform creden
   suite (including workflow and pipeline schema validation), then the coverage gate:
   every added or modified PowerShell helper source file needs at least 65% command
   coverage across the whole file. The two root setup entrypoints are syntax- and
-  release-tested, but are excluded from command coverage.
+  release-tested, but are excluded from command coverage. CI enforces coverage on pull
+  requests only, excluding automated `upstream-release` pull requests.
 - `./.github/scripts/test-documentation.ps1` checks Markdown links and anchors, fenced
   PowerShell, YAML and JSON, and that every configuration key, hook, action input and
   template parameter is documented in `docs/config`.
@@ -82,8 +101,10 @@ Maintain a generated screenshot for every guided setup step, whether or not it a
 in a guide. Add capture scenes for new steps and update affected scenes and screenshots
 when setup changes. Include screenshots in documentation selectively: show a meaningful
 decision or orientation point, not every prompt, provider variation, or error. Prefer
-one representative image and clear text when screens are similar. Tests may verify
-capture coverage, but must not require every generated screenshot to appear in the docs.
+one representative image and clear text when screens are similar. Seed capture state so
+collection and editor screenshots show real rows, values and actions; an empty menu is
+not useful evidence. Tests may verify capture coverage, but must not require every
+generated screenshot to appear in the docs.
 
 Add only breaking changes that force action when upgrading to
 [upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that
@@ -114,6 +135,36 @@ captures the page with a pinned Playwright Chromium build. It requires PowerShel
 browser capture downloads the pinned Playwright browser.
 Pass `-Console` to capture the console setup instead. Do not add `.cs` or `.csproj`
 files to the screenshot workflow.
+
+### User documentation style
+
+README files, getting-started pages, setup/usage guides, FAQs, CLI/config references and other
+user-facing pages must be written for the person completing the task, not for maintainers:
+
+- Lead with the user's goal and recommended path. State prerequisites, permissions, defaults and
+  expected results plainly, and recommend a choice when several options exist.
+- Use short, task-focused sections and descriptive headings. Prefer complete, copy-and-run examples
+  with clearly marked placeholder values; do not present examples that fail until manually edited.
+- Use plain language. Expand acronyms and explain necessary technical terms on first use. Keep
+  internal script/function/class names, workflow YAML conditions, provider/API/protocol details,
+  implementation notes and maintainer test observations out of user guides unless the user must act
+  on them; put maintainer detail in `docs/maintainers.md`, `docs/development/` or the relevant
+  reference instead.
+- Keep guides, references and generated summaries consistent. Remove contradictions, repeated
+  instructions and stale commands or UI labels. Check option names, anchors and commands against the
+  implementation instead of relying on “above”/“below”.
+- Keep safety and side effects prominent: explain what happens before confirmation, what cannot be
+  rolled back, and how to recover. Do not hide essential steps or warnings in expandable sections.
+- Keep each fact in one canonical place and link to it from other pages (for example connection
+  contracts, defaults, CLI options, pricing/limits and shared options). Do not repeat long tables or
+  implementation contracts across pages.
+- Keep READMEs and other published guides user-focused. Do not put maintainer steps, build/test
+  instructions or maintainer links on landing pages or in marketplace/user overviews.
+- Package metadata, generated release notes and user-facing links must point at the documentation for
+  the matching release tag (for example `/vX.Y.Z/`), never a floating `latest` or unversioned URL.
+- When behavior, defaults, UI text, commands, packaging or release metadata changes, update every
+  affected README, guide, reference, example and landing-page source in the same change. Validate
+  Markdown links, heading anchors, fenced examples and commands before merging.
 
 ## Comments and Help
 

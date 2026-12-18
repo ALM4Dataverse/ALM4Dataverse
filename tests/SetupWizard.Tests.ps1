@@ -92,7 +92,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-BranchEnvironmentMappingTable {
             $script:previewBranchMappings = @($BranchMappings)
         }
-        Mock Show-EnvironmentConfigurationTable {}
+        $script:previewEnvironments = @()
+        Mock Show-EnvironmentConfigurationTable {
+            $script:previewEnvironments = @($EnvironmentConfigurations)
+        }
         Mock Show-SetupSolutionCheckerSettings {}
         Mock Show-SetupRuntimeDependencyTable {}
         Mock Show-SetupBuildExportTuningTable {}
@@ -107,6 +110,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupSharePointPnpEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupCmrEditor {
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
+        Mock Invoke-SetupFabricEditor {
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
@@ -117,6 +126,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
         Mock Invoke-SetupWizard {
+            if ($ReturnToCaller) {
+                $script:nestedWizardSteps = @($Steps)
+            }
             if ($ReturnToCaller -and $script:captureRunnerConfigurationSummary) {
                 $runnerStep = $Steps | Where-Object Name -eq 'Configure job runners' | Select-Object -First 1
                 if ($runnerStep) {
@@ -152,7 +164,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
             }
             foreach ($step in $Steps) {
-                if ($step.Name -in @('Configure job runners', 'Configure Dynamics 365 apps')) {
+                if ($step.Name -in @('Configure job runners', 'Configure Dynamics 365 apps', 'Security assignments')) {
                     continue
                 }
                 try {
@@ -202,6 +214,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
         Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
+        Mock Invoke-SetupEnvironmentValueSourceEditor { $InitialSources }
         # Advanced dependency and tuning steps bind their editors before creating
         # closures. Return the current values so the setup menu never waits for
         # terminal input.
@@ -343,6 +356,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:allSetupWizardSteps = $null
         $script:captureRunnerConfigurationSummary = $false
         $script:runnerConfigurationSummary = $null
+        $script:nestedWizardSteps = @()
         $script:dataEditorChanged = $false
         $script:dataJobSettingsChanged = $false
         $script:assetsAndHooksEditorChanged = $false
@@ -402,6 +416,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     'DATAVERSE_URL' { if ($EnvironmentName -eq 'Dev-main') { 'https://dev.example.com' } else { 'https://test.example.com' } }
                     'DATAVERSESERVICEACCOUNTUPN' { 'service@example.com' }
                     'DATAVERSE_SERVICE_ACCOUNT_UPN' { 'service@example.com' }
+                    'DATAVERSESERVICEACCOUNTBUSINESSUNIT' { '' }
+                    'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' { '' }
                     default { $null }
                 }
             }
@@ -608,6 +624,30 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $script:previewBranchMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-main'
         $script:previewBranchSummary.Keys | Should -Not -Contain 'Publish mode'
+    }
+
+    It 'shows BUILD validation in preview branch mappings and lists a shared environment once' {
+        $script:existingState.BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnvironmentName = 'TEST'
+        $script:existingState.BranchStates[0].BuildValidationBaselineRelease = '@TEST'
+        $script:existingState.BranchStates[0].ExistingBuildValidationEnvironment = $script:target
+        $script:mappings[0].BuildValidationEnabled = $true
+        $script:mappings[0].BuildValidationEnvironmentName = 'TEST'
+        $script:mappings[0].BuildValidationBaselineRelease = '@TEST'
+        $script:mappings[0].ExistingBuildValidationEnvironment = $script:target
+        $script:validationEnabled = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $previewMapping = $script:previewBranchMappings[0]
+        $previewMapping.BranchName | Should -Be 'main'
+        $previewMapping.BuildValidationEnabled | Should -BeTrue
+        $previewMapping.BuildValidationEnvironmentName | Should -Be 'TEST'
+        $previewMapping.BuildValidationBaselineRelease | Should -Be '@TEST'
+        $previewEnvironmentNames = @($script:previewEnvironments | ForEach-Object { [string]$_.ShortName })
+        $previewEnvironmentNames.Count | Should -Be 2
+        @($previewEnvironmentNames | Where-Object { $_ -ieq 'TEST' }).Count | Should -Be 1
     }
 
     It 'skips Azure branch-policy lookup for a repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
@@ -1003,6 +1043,18 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardSteps | Should -Contain 'Advanced'
         $script:setupWizardSteps | Should -Not -Contain 'Configure GitHub OIDC identity'
         $script:allSetupWizardSteps | Should -Contain 'GitHub OIDC subject format'
+    }
+
+    It 'moves environment value source configuration into the Advanced submenu' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:setupWizardSteps | Should -Not -Contain 'Configure environment value sources'
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        $script:allSetupWizardSteps | Should -Contain 'Configure environment value sources'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'environment value sources'
+        $environmentValueSourcesStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure environment value sources' })[0]
+        $environmentValueSourcesStep | Should -Not -BeNullOrEmpty
+        $environmentValueSourcesStep.IsOptional | Should -BeTrue
     }
 
     It 'exposes runtime dependency editors in the Advanced submenu' {
@@ -1747,6 +1799,61 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure environment settings'))
     }
 
+    It 'gates feature steps from the target version profile and explains the upgrade' {
+        if ($Provider -eq 'GitHub') {
+            $script:wizardParameters.SharedWorkflowRepositoryState = [ordered]@{ Repository = 'owner/shared'; Reference = 'v1.26.1' }
+            $script:wizardParameters.SharedWorkflowReference = 'v1.26.1'
+        }
+        else {
+            $script:wizardParameters.SharedRepositoryState.Ref = 'v1.26.1'
+            $script:wizardParameters.SharedRepositoryRef = 'v1.26.1'
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        foreach ($stepName in @(
+                'Configure Dynamics 365 apps',
+                'Configure Solution Checker',
+                'Configure SharePoint PnP templates',
+                'Configure classic Power Pages sites'
+            )) {
+            $step = $script:setupWizardStepByName[$stepName]
+            $reason = Get-SetupWizardStepUnavailableReason -Step $step
+            $reason | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+            $reason | Should -Match 'Upgrade the ALM4Dataverse version to v1\.(27|37)\.\d or later'
+            (Get-SetupWizardStepUnavailableWarning -Step $step) | Should -Be ''
+        }
+        $supportedStep = $script:setupWizardStepByName['Configure data']
+        (Get-SetupWizardStepUnavailableReason -Step $supportedStep) | Should -Be ''
+        $runnerStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure job runners' })[0]
+        $runnerStep | Should -Not -BeNullOrEmpty
+        (Get-SetupWizardStepUnavailableReason -Step $runnerStep) | Should -Match 'job runner configuration.*v1\.37\.1'
+        $runtimeStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'PAC CLI version' })[0]
+        (Get-SetupWizardStepUnavailableReason -Step $runtimeStep) | Should -Be ''
+    }
+
+    It 'warns for an unavailable feature only when its configuration has custom values' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value "@{ d365Apps = @(@{ uniqueName = 'CustomerService'; minimumVersion = '9.2.0' }) }"
+        if ($Provider -eq 'GitHub') {
+            $script:wizardParameters.SharedWorkflowRepositoryState = [ordered]@{ Repository = 'owner/shared'; Reference = 'v1.26.1' }
+            $script:wizardParameters.SharedWorkflowReference = 'v1.26.1'
+        }
+        else {
+            $script:wizardParameters.SharedRepositoryState.Ref = 'v1.26.1'
+            $script:wizardParameters.SharedRepositoryRef = 'v1.26.1'
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $configuredStep = $script:setupWizardStepByName['Configure Dynamics 365 apps']
+        (Get-SetupWizardStepUnavailableReason -Step $configuredStep) | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+        (Get-SetupWizardStepUnavailableWarning -Step $configuredStep) | Should -Match 'custom configuration in alm-config\.psd1'
+        $plainStep = $script:setupWizardStepByName['Configure Solution Checker']
+        (Get-SetupWizardStepUnavailableReason -Step $plainStep) | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+        (Get-SetupWizardStepUnavailableWarning -Step $plainStep) | Should -Be ''
+    }
+
     It 'preloads configured solutions before the optional step is opened' {
         $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
         Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'SavedSolution' }) }"
@@ -1802,7 +1909,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             }).Target.EnvironmentName | Should -Be 'Dev-main'
         ($branchMenuItems | Where-Object {
                 $_.Target.Kind -eq 'DataverseRuntimeValues'
-                }).Label | Should -Contain 'Dataverse values: action needed (1 missing: DataverseEnvVar_SavedSolution)'
+                }).Label | Should -Contain 'Environment values: action needed (1 missing: DataverseEnvVar_SavedSolution)'
         $script:setupWizardStepSummary['Configure solutions'] | Should -Match 'SavedSolution'
         ($script:setupWizardStepSubItems['Configure solutions'] | ForEach-Object { $_.Label }) |
             Should -Contain 'SavedSolution'
@@ -1970,6 +2077,31 @@ Describe 'Provider setup artifact preview scopes' {
         [System.IO.File]::ReadAllText((Join-Path $fixture.RepositoryRoot 'README.md')) | Should -Be 'outside comparison scope'
     }
 
+    It 'keeps existing scaffold bytes when content only differs by line endings' {
+        $sourceRoot = Join-Path $TestDrive 'scaffold-line-ending/source'
+        $targetRoot = Join-Path $TestDrive 'scaffold-line-ending/target'
+        foreach ($root in @($sourceRoot, $targetRoot, (Join-Path $sourceRoot '.github/workflows'), (Join-Path $targetRoot '.github/workflows'))) {
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText((Join-Path $sourceRoot '.github/workflows/SCAFFOLD.yml'), "name: SCAFFOLD`non: push`n")
+        $workflowPath = Join-Path $targetRoot '.github/workflows/SCAFFOLD.yml'
+        [System.IO.File]::WriteAllText($workflowPath, "name: SCAFFOLD`r`non: push`r`n")
+        $originalWorkflowContent = [System.IO.File]::ReadAllText($workflowPath)
+        [System.IO.File]::WriteAllText((Join-Path $sourceRoot 'edit-alm-config.ps1'), "param()`nWrite-Host 'setup'`n")
+        $scriptPath = Join-Path $targetRoot 'edit-alm-config.ps1'
+        [System.IO.File]::WriteAllText($scriptPath, "param()`r`nWrite-Host 'setup'`r`n")
+        $originalScriptContent = [System.IO.File]::ReadAllText($scriptPath)
+
+        Copy-WorkflowTemplatesToRepo `
+            -SourceRoot $sourceRoot `
+            -TargetRoot $targetRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable'
+
+        [System.IO.File]::ReadAllText($workflowPath) | Should -BeExactly $originalWorkflowContent
+        [System.IO.File]::ReadAllText($scriptPath) | Should -BeExactly $originalScriptContent
+    }
+
     It 'compares the complete Azure DevOps scaffold scope without changing the source repository' {
         $repositoryRoot = Join-Path $TestDrive 'azdo-preview/repository'
         $copyRoot = Join-Path $TestDrive 'azdo-preview/scaffold'
@@ -2033,7 +2165,12 @@ Describe 'Provider setup artifact preview scopes' {
         Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
         Mock Get-GitHubActionsVariableValue { return $script:githubVariableValues[$VariableName] }
         Mock Test-GitHubActionSecretExistence { return $false }
+        $script:previewServiceAccountBusinessUnits = @()
         Mock Get-SetupDataversePrincipalChanges {
+            $script:previewServiceAccountBusinessUnits += [pscustomobject]@{
+                Environment  = $EnvironmentName
+                BusinessUnit = $ServiceAccountBusinessUnit
+            }
             return @(
                 [pscustomobject]@{
                     Action = 'Create'
@@ -2084,6 +2221,7 @@ Describe 'Provider setup artifact preview scopes' {
                         Url = 'https://prod.example.invalid'
                         Credentials = $secretCredentials
                         ServiceAccountUPN = 'automation@example.invalid'
+                        ServiceAccountBusinessUnit = 'Contoso'
                     })
             })
 
@@ -2106,6 +2244,13 @@ Describe 'Provider setup artifact preview scopes' {
         $environmentChanges.Resource | Should -Contain 'Dataverse System Administrator role'
         ($environmentChanges | Where-Object { $_.Target -eq 'owner/repo/PROD' -and $_.Resource -eq 'GitHub environment' }).Details | Should -Match 'reviewer ID'
         ($environmentChanges | Where-Object { $_.Target -eq 'owner/repo/PROD' -and $_.Resource -eq 'GitHub environment secret' }).Action | Should -Be 'Create'
+        ($environmentChanges | Where-Object {
+                $_.Target -eq 'owner/repo/PROD' -and
+                $_.Resource -eq 'GitHub environment variable' -and
+                $_.Details -like '*DATAVERSESERVICEACCOUNTBUSINESSUNIT*'
+            }).Details | Should -Be 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "Contoso".'
+        ($script:previewServiceAccountBusinessUnits | Where-Object { $_.Environment -eq 'PROD' -and $_.BusinessUnit -eq 'Contoso' }).Count |
+            Should -BeGreaterThan 0
 
         $repositoryVariableChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates $branchStates `
@@ -2217,6 +2362,7 @@ Describe 'Provider setup artifact preview scopes' {
             AZURE_TENANT_ID = 'example.invalid'
             DATAVERSE_URL = 'https://previous.example.invalid'
             DATAVERSESERVICEACCOUNTUPN = 'automation@example.invalid'
+            DATAVERSESERVICEACCOUNTBUSINESSUNIT = ''
         }
         $singleVariableChange = @(Get-GitHubSetupResourceChange `
                 -BranchStates @([pscustomobject]@{
@@ -2391,7 +2537,12 @@ Describe 'Provider setup artifact preview scopes' {
             Id = '20'
             Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
         }
+        $script:previewServiceAccountBusinessUnits = @()
         Mock Get-SetupDataversePrincipalChanges {
+            $script:previewServiceAccountBusinessUnits += [pscustomobject]@{
+                Environment  = $EnvironmentName
+                BusinessUnit = $ServiceAccountBusinessUnit
+            }
             return @(
                 [pscustomobject]@{
                     Action = 'Create'
@@ -2449,6 +2600,7 @@ Describe 'Provider setup artifact preview scopes' {
                         Url = 'https://prod.example.invalid'
                         Credentials = $secretCredentials
                         ServiceAccountUPN = 'automation@example.invalid'
+                        ServiceAccountBusinessUnit = 'Contoso'
                     })
             })
 
@@ -2517,6 +2669,10 @@ Describe 'Provider setup artifact preview scopes' {
             Should -Match 'DATAVERSECONNREF_example_uniquename.*connectionid'
         $productionVariableGroupChange.Details |
             Should -Match 'DataverseServiceAccountUPN.*automation@example\.invalid'
+        $productionVariableGroupChange.Details |
+            Should -Match 'DataverseServiceAccountBusinessUnit.*Contoso'
+        ($script:previewServiceAccountBusinessUnits | Where-Object { $_.Environment -eq 'PROD' -and $_.BusinessUnit -eq 'Contoso' }).Count |
+            Should -BeGreaterThan 0
         ($changes | Where-Object { $_.Resource -eq 'Azure DevOps YAML pipeline' -and $_.Target -like '*DEPLOY-main' }).Details |
             Should -Match 'pipelines/DEPLOY-main.yml'
         ($changes | Where-Object { $_.Target -eq 'example-project/Build-main' -and $_.Resource -eq 'Azure DevOps service connection' }).Action |
@@ -2547,6 +2703,11 @@ Describe 'Provider setup artifact preview scopes' {
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps variable group'
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps ExclusiveLock check'
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps approval check'
+        ($existingGroupChanges | Where-Object {
+                $_.Target -eq 'example-project/Environment-PROD' -and
+                $_.Resource -eq 'Azure DevOps variable group variable' -and
+                $_.Details -like '*DataverseServiceAccountBusinessUnit*'
+            }).Details | Should -Be 'Set variable ''DataverseServiceAccountBusinessUnit'' to "Contoso".'
 
         $sharedRepositoryChanges = @(Get-AzDoSetupResourceChange `
                 -BranchStates $branchStates `

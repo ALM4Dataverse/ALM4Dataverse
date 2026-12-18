@@ -45,7 +45,11 @@ Assets are repository files or folders copied verbatim into the build artifact. 
 their repository layout. Choose **Add an asset** to browse the application repository and
 select a file or folder. The browser refreshes from disk, so files added in another window
 can be selected without leaving setup, and it can fast-forward the branch from the remote
-when that is safe.
+when that is safe. In browser setup, **Upload file** adds a local file to the current
+repository folder and selects it; uploads are limited to 8 MB, existing files are not
+overwritten and files ignored by `.gitignore` are rejected because they would not be
+published. Uploaded files are included when setup publishes the repository. Console
+setup continues to use files and paths already in the checkout.
 
 ![Browsing the repository for an asset](./screenshots/assets-and-hooks-asset-source.png)
 
@@ -55,15 +59,24 @@ not include credentials, environment-specific values or build output in assets.
 ## Configure hooks
 
 Hook scripts run at fixed lifecycle stages. Select a stage, then choose **Add a script**.
-Repository scripts are selected from the same repository browser and must be files. The
-shared `[alm]` option accepts a typed path to a script supplied by the ALM4Dataverse
-checkout, which is not available to the repository browser.
+Repository scripts are selected from the same repository browser and must be files.
+**Advanced:** if you need a script supplied by the shared ALM4Dataverse repository rather
+than your application repository, the `[alm]` option accepts a typed path to it because
+those scripts are not shown in the repository browser. See
+[hooks](../config/alm-config.md#hooks).
 
 ![Hook stage menu with script actions](./screenshots/assets-and-hooks-hook-stage.png)
 
 Hooks run in the listed order. Use **Move a script up** and **Move a script down** to
 change that order before applying. Removing a script or clearing a stage asks for
 confirmation.
+
+The stage table shows each script's **Skipped without Dataverse** value. Select a script
+and choose **Skip when Dataverse is disabled** to mark it with
+`skipWhenDataverseDisabled = $true`; choose **Run when Dataverse is disabled** to remove
+the marker. Marked scripts are skipped when `requiresDataverse = $false` and run normally
+when it is `$true`. Unmarked scripts run in both modes and receive no Dataverse connection
+when Dataverse is disabled.
 
 > [!IMPORTANT]
 > Listing a hook does not package its script. Add the script, or a folder containing it, to

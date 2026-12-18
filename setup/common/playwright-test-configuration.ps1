@@ -41,7 +41,8 @@ function Get-SetupPlaywrightTestConfiguration {
 
     $result.enabled = [bool]$result.enabled
     $result.path = ([string]$result.path).Trim().Replace('\', '/').TrimEnd('/')
-    $result.runOn = @($result.runOn | ForEach-Object { [string]$_ })
+    $result.runOn = @(@($result.runOn) | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+    if ($result.runOn.Count -eq 0) { $result.runOn = @('preExport', 'preDeploy') }
     $result.failOperation = [bool]$result.failOperation
     $result.timeoutMinutes = [int]$result.timeoutMinutes
     $result.accounts = @(

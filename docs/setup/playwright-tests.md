@@ -105,6 +105,21 @@ the setup notice.
 > folder to copy the current files, or merge the certificate handling into your
 > existing helper.
 
+## Configure from the CLI
+
+`alm4d` exposes the same settings and account slots without the interactive wizard:
+
+```powershell
+./alm4d.ps1 playwright set --enabled on --environments Dev-main --yes
+./alm4d.ps1 playwright account add maker --yes
+./alm4d.ps1 playwright account list
+```
+
+Use `alm4d value set` to store each slot's username and password, TOTP seed or
+certificate in provider storage. See the
+[Playwright CLI commands](../cli/playwright.md) for every option and the provider
+variable names.
+
 ## Run locally
 
 From the test folder:

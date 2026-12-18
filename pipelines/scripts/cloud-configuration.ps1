@@ -55,7 +55,9 @@ function Get-AlmCloudConfiguration {
     .OUTPUTS
         PSCustomObject with Name, PowerPlatformApiUrl, EnvironmentApiHost, BapApiUrl,
         DiscoveryServiceUrl, AuthorityHost, AuthorityHostWithSlash, GraphApiUrl,
-        GraphApiBaseUrl, AzureEnvironment, PacCloud and PowerAppsServiceResource.
+        GraphApiBaseUrl, AzureEnvironment, PacCloud, PowerAppsServiceResource,
+        FabricApiUrl and FabricApiScope. Fabric endpoints are populated only for the
+        public cloud until other cloud endpoints are verified.
     #>
     [OutputType([pscustomobject])]
     param(
@@ -72,6 +74,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -84,6 +87,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -96,6 +100,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -108,6 +113,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGov'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -120,6 +126,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGovHigh'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -132,6 +139,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGovDod'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -144,12 +152,15 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.chinacloudapi.cn'
                 GraphApiUrl = 'https://microsoftgraph.chinacloudapi.cn'
                 AzureEnvironment = 'AzureChinaCloud'
+                KeyVaultDnsSuffix = 'vault.azure.cn'
                 PacCloud = 'China'
                 PowerAppsServiceResource = 'https://service.powerapps.cn/'
             }
         }
     }
 
+    # Fabric workspace deployment is currently verified only for the public cloud.
+    $fabricApiUrl = if ($name -eq 'public') { 'https://api.fabric.microsoft.com' } else { '' }
     return [pscustomobject]@{
         Name                     = $name
         PowerPlatformApiUrl      = $values.PowerPlatformApiUrl
@@ -163,8 +174,11 @@ function Get-AlmCloudConfiguration {
         GraphApiUrl              = $values.GraphApiUrl
         GraphApiBaseUrl          = "$($values.GraphApiUrl)/v1.0"
         AzureEnvironment         = $values.AzureEnvironment
+        KeyVaultDnsSuffix        = $values.KeyVaultDnsSuffix
         PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
+        FabricApiUrl             = $fabricApiUrl
+        FabricApiScope           = if ($fabricApiUrl) { "$fabricApiUrl/.default" } else { '' }
     }
 }
 

@@ -29,6 +29,8 @@ x86/
 bld/
 [Bb]in/
 [Oo]bj/
+!cli/bin/
+!cli/bin/**
 [Ll]og/
 [Ll]ogs/
 

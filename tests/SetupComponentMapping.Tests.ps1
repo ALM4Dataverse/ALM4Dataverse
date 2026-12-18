@@ -487,6 +487,102 @@ Describe 'Component mapping status and configuration persistence' {
         Save-SetupConfiguredSourcePath -RepositoryRoot $TestDrive -Solutions @(@{ name = 'Empty' }) | Should -BeNullOrEmpty
     }
 
+    It 'writes uploaded files atomically and preserves them through publication cleanup' {
+        $root = Join-Path $TestDrive 'upload-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
+
+        $written = Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'config/empty.xml' -Content @()
+        $written | Should -Be 'config/empty.xml'
+        $uploadedFile = Join-Path $root 'config/empty.xml'
+        Test-Path -LiteralPath $uploadedFile -PathType Leaf | Should -BeTrue
+        (Get-Item -LiteralPath $uploadedFile).Length | Should -Be 0
+        @(Get-SetupUploadedRepositoryFile -RepositoryRoot $root) | Should -Contain 'config/empty.xml'
+
+        Set-Content -LiteralPath (Join-Path $root 'config/existing.xml') -Value '<entities />' -NoNewline
+        { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'config/existing.xml' -Content ([byte[]]@(1, 2, 3)) } |
+            Should -Throw '*already exists*'
+        Get-Content -LiteralPath (Join-Path $root 'config/existing.xml') -Raw | Should -Be '<entities />'
+
+        $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root
+        Remove-Item -LiteralPath (Join-Path $root 'config') -Recurse -Force
+        Restore-SetupConfiguredSourcePath -RepositoryRoot $root -PreservationRoot $snapshot
+        Test-Path -LiteralPath $uploadedFile -PathType Leaf | Should -BeTrue
+        Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
+    }
+
+    It 'rejects uploads ignored by git before publishing' {
+        $root = Join-Path $TestDrive 'upload-ignored-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'assets') -Force | Out-Null
+        & git -C $root init --quiet 2>&1 | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.zip'
+
+        { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.zip' -Content ([byte[]]@(1, 2)) } |
+            Should -Throw '*ignored by .gitignore*'
+        Test-Path -LiteralPath (Join-Path $root 'assets/package.zip') | Should -BeFalse
+
+        $written = Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.json' -Content ([byte[]]@(1, 2))
+        $written | Should -Be 'assets/package.json'
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.json'
+        { Save-SetupConfiguredSourcePath -RepositoryRoot $root } | Should -Throw '*ignored by .gitignore*'
+    }
+
+    It 'rechecks ignored uploads against the checked-out publication branch' {
+        $root = Join-Path $TestDrive 'upload-branch-ignore-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'assets') -Force | Out-Null
+        & git -C $root init --quiet 2>&1 | Out-Null
+        & git -C $root config user.name 'Fixture'
+        & git -C $root config user.email 'fixture@example.invalid'
+        $defaultBranch = (& git -C $root symbolic-ref --short HEAD).Trim()
+        Set-Content -LiteralPath (Join-Path $root 'README.md') -Value 'fixture'
+        & git -C $root add README.md
+        & git -C $root commit --quiet -m 'Initial commit'
+        & git -C $root branch release
+        & git -C $root checkout --quiet release
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.zip'
+        & git -C $root add .gitignore
+        & git -C $root commit --quiet -m 'Ignore archives on release'
+        & git -C $root checkout --quiet $defaultBranch
+
+        Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.zip' -Content ([byte[]]@(1, 2)) |
+            Should -Be 'assets/package.zip'
+        $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root
+        try {
+            & git -C $root checkout --quiet release
+            { Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $root } | Should -Throw '*ignored by .gitignore*'
+        }
+        finally {
+            Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
+        }
+    }
+
+    It 'rejects uploads through linked folders that leave the repository' {
+        $root = Join-Path $TestDrive 'upload-link-repo'
+        $outside = Join-Path $TestDrive 'upload-link-outside'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        $link = Join-Path $root 'linked'
+        try {
+            if ($IsWindows) {
+                $null = New-Item -ItemType Junction -Path $link -Target $outside -ErrorAction Stop
+            }
+            else {
+                $null = New-Item -ItemType SymbolicLink -Path $link -Target $outside -ErrorAction Stop
+            }
+        }
+        catch {
+            Set-ItResult -Skipped -Because 'creating directory links is not supported on this runner'
+            return
+        }
+        try {
+            { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'linked/escaped.xml' -Content ([byte[]]@(1, 2, 3)) } |
+                Should -Throw '*symbolic links or reparse points*'
+            Test-Path -LiteralPath (Join-Path $outside 'escaped.xml') | Should -BeFalse
+        }
+        finally {
+            Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'never preserves configured source paths that escape the repository' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null

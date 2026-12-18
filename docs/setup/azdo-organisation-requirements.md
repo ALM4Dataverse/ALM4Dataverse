@@ -1,51 +1,50 @@
-# Azure DevOps Organisation Requirements
+# Azure DevOps Organization Requirements
 
-Before setting up ALM4Dataverse, your Azure DevOps organisation needs to be properly configured.
+Before setting up ALM4Dataverse, your Azure DevOps organization needs to be configured.
+The supplied setup targets **Azure DevOps Services** on the commercial Azure public cloud
+with Microsoft-hosted Windows agents. Azure DevOps Server, sovereign clouds, and
+custom/self-hosted pools require separate validation and are not automatically configured
+by these guides.
 
-The supplied setup targets **Azure DevOps Services**, commercial Azure, and
-Microsoft-hosted Windows agents. Azure DevOps Server, sovereign-cloud authentication,
-and custom/self-hosted pools require separate validation and are not automatically
-configured by these guides.
+## Create An Azure DevOps Organization
 
-## Creating an Azure DevOps Organisation
-
-If you don't have an existing Azure DevOps organisation, follow [the instructions provided by Microsoft](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/create-organization?view=azure-devops#create-an-organization-1) to create one.
+If you do not have an Azure DevOps organization, follow
+[Microsoft's instructions to create one](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/create-organization?view=azure-devops#create-an-organization-1).
 
 > [!TIP]
-> Name the organization after your company or division, not a specific project or phase.
+> Name the organization after your company or division, not a specific project or stage.
 
-## Pipeline Capabilities
+## Pipeline Capacity
 
-Your organisation will need to be configured with pipeline capabilities. You have two options:
+Your organization must be able to run Microsoft-hosted pipelines. Choose free limited
+usage for short jobs, or purchase hosted parallel jobs for longer deployments:
 
-### Option A: Free Limited Pipelines Usage
+- **Free limited pipelines usage:** if your organization qualifies, you can request the
+  free tier with limited pipeline parallel jobs. This is suitable for short runs only.
+- **Paid parallel jobs (recommended for long imports or upgrades):** purchase
+  Microsoft-hosted parallel-job capacity to allow jobs up to 6 hours and remove the
+  monthly hosted-minute cap on purchased capacity. It does not provide unlimited
+  concurrency or unlimited job duration.
 
-If you qualify, you can use the free tier with limited pipeline parallel jobs.
-
-[Follow the instructions provided by Microsoft to request free limited pipeline usage](https://learn.microsoft.com/en-us/azure/devops/pipelines/get-started/what-is-azure-pipelines?view=azure-devops#azure-pipelines-pricing)
-
-### Option B: Paid Parallel Jobs
-
-Alternatively, purchase Microsoft-hosted parallel-job capacity for longer jobs and no
-monthly hosted-minute cap on that purchased capacity. This does not mean unlimited
-concurrency or unlimited job duration.
-
-[See the Microsoft documentation for information on configuring parallel jobs](https://learn.microsoft.com/en-us/azure/devops/pipelines/licensing/concurrent-jobs?view=azure-devops&tabs=ms-hosted)
+[Request free limited pipeline usage](https://learn.microsoft.com/en-us/azure/devops/pipelines/get-started/what-is-azure-pipelines?view=azure-devops#azure-pipelines-pricing)
+or
+[configure paid parallel jobs](https://learn.microsoft.com/en-us/azure/devops/pipelines/licensing/concurrent-jobs?view=azure-devops&tabs=ms-hosted).
 
 > [!IMPORTANT]
 > Free private hosted jobs are limited to 60 minutes; paid hosted jobs can run up to
 > 360 minutes. ALM4Dataverse requests 360 minutes but cannot raise your capacity limit.
 > Check current grants and limits rather than assuming a public project receives a
-> particular entitlement. Microsoft maintains the [hosted-agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations).
+> particular entitlement. Microsoft maintains the
+> [hosted-agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations).
 
 Ensure hosted agents can reach Dataverse and the required package feeds. Private network
-endpoints or restrictive IP rules may need a different runner/network arrangement.
+endpoints or restrictive IP rules may need a different runner or network arrangement.
 
 ## Permissions
 
-Arrange permission to create repositories, pipelines, variable groups, environments,
-and service connections. Installing extensions can require organization-level access.
-Entra app and Dataverse application-user permissions are separate from Azure DevOps
+Arrange permission to create repositories, pipelines, variable groups, environments, and
+service connections. Installing extensions can require organization-level access. Entra
+app and Dataverse application-user permissions are separate from Azure DevOps
 permissions. After setup, authorize the runtime Build Service only for the resources
 each pipeline needs; see [pipeline permissions](azdo-manual-setup.md#9-pipeline-permissions).
 
@@ -56,30 +55,32 @@ each pipeline needs; see [pipeline permissions](azdo-manual-setup.md#9-pipeline-
 The Power Platform Build Tools extension is required for the pipelines to work.
 
 > [!NOTE]
-> **Advanced: PAC version selection.** ALM4Dataverse installs PAC through its dependency
-> installer and pins the version using `pacCliVersion` from the application/shared defaults.
-> The templates set `PowerPlatformToolInstaller@2` to `AddToolsToPath: false` so the
-> Microsoft tool installer does not override that pinned version.
+> **Advanced: PAC version selection.** ALM4Dataverse installs the Power Platform CLI
+> (PAC) through its dependency installer and pins it to the version configured for your
+> application or the shared defaults. To choose a version, see
+> [runtime and dependency versions](runtime-dependencies.md#pac-cli-version).
 
-1. Navigate to the Azure DevOps Marketplace: [Power Platform Build Tools](https://marketplace.visualstudio.com/items?itemName=microsoft-IsvExpTools.PowerPlatform-BuildTools)
-2. Click "Get it free"
-3. Select your Azure DevOps organization
-4. Click "Install"
+1. Go to the Azure DevOps Marketplace: [Power Platform Build Tools](https://marketplace.visualstudio.com/items?itemName=microsoft-IsvExpTools.PowerPlatform-BuildTools)
+2. Select **Get it free**.
+3. Select your Azure DevOps organization.
+4. Select **Install**.
 
-📖 **Reference**: [Install extensions](https://learn.microsoft.com/en-us/azure/devops/marketplace/install-extension)
+Reference: [Install extensions](https://learn.microsoft.com/en-us/azure/devops/marketplace/install-extension).
 
-## ALM4Dataverse AzDO Extensions
+## ALM4Dataverse Azure DevOps Extension
 
-Install this extension unless you have a specific reason not to. The supplied
-pipelines use it by default (`useAlm4DataverseExtension: true`).
+Install the [ALM4Dataverse Azure DevOps extension](https://marketplace.visualstudio.com/items?itemName=ALM4Dataverse.alm4dataverse-azdo-extensions)
+unless you have a specific reason not to. ALM4Dataverse uses it by default, and the
+extension is required for workload identity federation (WIF).
 
-- **Required** with the default `useAlm4DataverseExtension: true`
-- **Required** when using Workload Identity Federation (WIF)
-- **Not needed** only if you set `useAlm4DataverseExtension: false` in every pipeline and deployment stage; pipelines then use the Power Platform Build Tools Set Connection Variables task and support client-secret authentication only
+If you must use Microsoft's Power Platform Build Tools connection task instead, set
+`azDOUseAlm4DataverseExtension = $false` in `alm-config.psd1` and regenerate the pipeline
+files with APPLY-CONFIG. In that mode, only client-secret authentication is supported;
+WIF is not available.
 
-1. Navigate to the Azure DevOps Marketplace: [ALM4Dataverse Azure DevOps Extensions](https://marketplace.visualstudio.com/items?itemName=ALM4Dataverse.alm4dataverse-azdo-extensions)
-2. Click "Get it free"
-3. Select your Azure DevOps organization
-4. Click "Install"
+1. Go to the Azure DevOps Marketplace: [ALM4Dataverse Azure DevOps Extensions](https://marketplace.visualstudio.com/items?itemName=ALM4Dataverse.alm4dataverse-azdo-extensions)
+2. Select **Get it free**.
+3. Select your Azure DevOps organization.
+4. Select **Install**.
 
-📖 **Reference**: [Install extensions](https://learn.microsoft.com/en-us/azure/devops/marketplace/install-extension)
+Reference: [Install extensions](https://learn.microsoft.com/en-us/azure/devops/marketplace/install-extension).

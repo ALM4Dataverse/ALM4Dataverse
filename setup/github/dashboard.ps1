@@ -172,6 +172,77 @@ function Get-GitHubDashboardEnvironmentPointer {
     }
 }
 
+function Get-GitHubDashboardAnalysisStatusMap {
+    <#
+    .SYNOPSIS
+        Finds the latest COMPARE job for each branch/environment target.
+    .DESCRIPTION
+        The generated COMPARE workflow names each job 'Compare <branch> / <environment>'.
+        Jobs for recent runs are checked newest first so the dashboard can show a compact
+        last-analysis status without downloading report artifacts. Missing workflows and
+        provider errors leave targets unassessed rather than failing the dashboard.
+    .OUTPUTS
+        System.Collections.Hashtable keyed by '<branch> / <environment>'.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter()][AllowEmptyCollection()][string[]]$Targets = @()
+    )
+
+    $statusByTarget = @{}
+    if (@($Targets).Count -eq 0) { return $statusByTarget }
+    $remainingTargets = @($Targets)
+    $runResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/actions/workflows/COMPARE.yml/runs?per_page=10" -AllowNotFound
+    $runs = @((Get-OptionalObjectPropertyValue -InputObject $runResponse -PropertyName 'workflow_runs') | Where-Object { $null -ne $_ })
+    $checkedRuns = 0
+    foreach ($run in $runs) {
+        if ($checkedRuns -ge 8 -or $remainingTargets.Count -eq 0) { break }
+        $runId = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($runId)) { continue }
+        $checkedRuns++
+        try {
+            $jobResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/actions/runs/$runId/jobs?per_page=100" -AllowNotFound
+        }
+        catch {
+            Write-Verbose "Could not read COMPARE jobs for run '$runId': $($_.Exception.Message)"
+            continue
+        }
+        foreach ($job in @((Get-OptionalObjectPropertyValue -InputObject $jobResponse -PropertyName 'jobs') | Where-Object { $null -ne $_ })) {
+            $jobName = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'name')
+            $match = [regex]::Match($jobName, '^Compare (?<target>.+)$')
+            if (-not $match.Success) { continue }
+            $target = $match.Groups['target'].Value
+            if ($statusByTarget.ContainsKey($target)) { continue }
+
+            $jobStatus = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'status')
+            $conclusion = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'conclusion')
+            $normalizedStatus = if ($jobStatus -ne 'completed') {
+                'running'
+            }
+            elseif ($conclusion -eq 'success') {
+                'succeeded'
+            }
+            elseif ($conclusion -in @('failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure')) {
+                'failed'
+            }
+            else {
+                'unknown'
+            }
+            $statusByTarget[$target] = [pscustomobject]@{
+                Status      = $normalizedStatus
+                Detail      = if ($conclusion) { $conclusion } else { $jobStatus }
+                CompletedAt = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'completed_at')
+                StartedAt   = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'started_at')
+                Url         = [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'html_url')
+            }
+            $remainingTargets = @($remainingTargets | Where-Object { $_ -ne $target })
+        }
+    }
+    return $statusByTarget
+}
+
 function Get-GitHubDashboardSnapshot {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -260,6 +331,7 @@ function Get-GitHubDashboardSnapshot {
                         Tag = if ($buildStatus -eq 'success') {
                             [string]$releaseByBuildRun[[string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'id')]
                         } else { '' }
+                        RunId = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'id')
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'html_url')
                     }
                 }
@@ -267,6 +339,7 @@ function Get-GitHubDashboardSnapshot {
                 $author = Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'author'
                 [pscustomobject]@{
                     Id      = $sha.Substring(0, [Math]::Min(8, $sha.Length))
+                    Sha     = $sha
                     Message = (([string](Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'message')) -split "`r?`n")[0]
                     CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $author -PropertyName 'date')
                     Url     = "https://github.com/$Repository/commit/$sha"
@@ -340,6 +413,25 @@ function Get-GitHubDashboardSnapshot {
             })
     }
 
+    # COMPARE jobs are named per target, so one bounded scan of recent runs can show a
+    # last-analysis status for every deployment environment without fetching artifacts.
+    $analysisTargets = @(foreach ($branch in $branches) {
+            foreach ($environment in $branch.Environments) {
+                if (-not $environment.IsDevelopment) { "$($branch.Name) / $($environment.Name)" }
+            }
+        })
+    $analysisStatusByTarget = Get-GitHubDashboardAnalysisStatusMap -Repository $Repository -Targets $analysisTargets
+    foreach ($branch in $branches) {
+        foreach ($environment in $branch.Environments) {
+            $target = "$($branch.Name) / $($environment.Name)"
+            $analysisStatus = if ($analysisStatusByTarget.ContainsKey($target)) { $analysisStatusByTarget[$target] } else { $null }
+            $environment | Add-Member -NotePropertyName 'CompareStatus' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Status } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareDetail' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Detail } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareAt' -NotePropertyValue $(if ($analysisStatus) { if (-not [string]::IsNullOrWhiteSpace($analysisStatus.CompletedAt)) { [string]$analysisStatus.CompletedAt } else { [string]$analysisStatus.StartedAt } } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareUrl' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Url } else { '' }) -Force
+        }
+    }
+
     $approvals = @(foreach ($branch in $branches) {
             foreach ($environment in $branch.Environments) {
                 if ($environment.PendingApproval) {
@@ -381,13 +473,17 @@ function Get-GitHubDashboardEnvironment {
             $deployments = @($EnvironmentHistoryCache[$environmentCacheKey])
         }
         else {
-            $deployments = @(Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/deployments?environment=$([uri]::EscapeDataString($name))&per_page=20" -AllowNotFound)
+            $deployments = @(Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/deployments?environment=$([uri]::EscapeDataString($name))&per_page=10" -AllowNotFound)
             $EnvironmentHistoryCache[$environmentCacheKey] = @($deployments)
         }
         $latest = $null
         $failures = [System.Collections.Generic.List[object]]::new()
+        $deploymentHistory = [System.Collections.Generic.List[object]]::new()
         $latestSuccessfulDeploymentFound = $false
+        $processedDeployments = 0
         foreach ($deployment in $deployments | Sort-Object { Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'created_at' } -Descending) {
+            if ($processedDeployments -ge 10) { break }
+            $processedDeployments++
             $deploymentId = Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'id'
             $deploymentSha = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'sha')
             $deploymentIdKey = [string]$deploymentId
@@ -406,14 +502,15 @@ function Get-GitHubDashboardEnvironment {
                 Status = if ($status) { [string](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'state') } else { 'unknown' }
                 DisplayName = $deploymentSha
                 Tag = ''
+                SourceCommit = $deploymentSha
                 CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'created_at')
                 Branch = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'ref')
                 Url = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'html_url')
             }
             if ($item.Status -eq 'success') {
-                $latest = $item
+                if ($null -eq $latest) { $latest = $item }
+                $deploymentHistory.Add($item)
                 $latestSuccessfulDeploymentFound = $true
-                break
             }
             elseif (-not $latestSuccessfulDeploymentFound -and $item.Status -in @('failure', 'error')) {
                 $failures.Add($item)
@@ -448,6 +545,7 @@ function Get-GitHubDashboardEnvironment {
                 $pendingDeployments.Add([pscustomobject]@{
                         Tag = if ($buildRunId) { [string]$ReleaseByBuildRun[$buildRunId] } else { '' }
                         DisplayName = $pendingSha
+                        SourceCommit = $pendingSha
                         CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'created_at')
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'html_url')
                         RunId = $runId
@@ -481,10 +579,14 @@ function Get-GitHubDashboardEnvironment {
                 }
             }
         }
+        $isDevelopment = ([string]$name -eq [string]$development)
         [pscustomobject]@{
             Name = $name
-            IsDevelopment = ([string]$name -eq [string]$development)
+            IsDevelopment = $isDevelopment
+            CompareAvailable = -not $isDevelopment
+            ScheduledAnalysis = (Test-SetupDashboardScheduledAnalysis -BranchConfiguration $BranchConfiguration -EnvironmentName $name)
             LatestDeployment = $latest
+            DeploymentHistory = @($deploymentHistory)
             SubsequentFailures = @($failures)
             PendingApproval = $pendingDeployments.Count -gt 0
             ApprovalId = $null
@@ -502,8 +604,51 @@ function Invoke-GitHubDashboardAction {
             [Parameter()][string]$ExportCommitMessage,
             [Parameter()][string]$SelectedCommit,
             [Parameter()][string]$RunId,
-            [Parameter()][string]$EnvironmentId
+            [Parameter()][string]$EnvironmentId,
+            [Parameter()][string]$Environment,
+            [Parameter()][string]$Ref,
+            [Parameter()][string]$Build
         )
+
+        if ($Operation -eq 'deploy') {
+            if ([string]::IsNullOrWhiteSpace($Environment) -or [string]::IsNullOrWhiteSpace($Build)) {
+                throw 'Choose a build and deployment environment before starting a deployment.'
+            }
+            # DEPLOY-<branch> accepts a Release tag, exact BUILD name or numeric run ID.
+            # The target environment keeps the provider's configured approval gate.
+            $workflowFile = "DEPLOY-$Branch.yml"
+            $workflowRef = if ([string]::IsNullOrWhiteSpace($Ref)) { $Branch } else { $Ref }
+            Invoke-GitHubDashboardApi `
+                -Endpoint "repos/$Repository/actions/workflows/$([uri]::EscapeDataString($workflowFile))/dispatches" `
+                -Method 'POST' `
+                -Body @{
+                    ref    = $workflowRef
+                    inputs = @{
+                        'build-run-name'     = $Build
+                        'target-environment' = $Environment
+                    }
+                } | Out-Null
+            return
+        }
+
+        if ($Operation -eq 'compare') {
+            if ([string]::IsNullOrWhiteSpace($Environment)) {
+                throw 'Choose a deployment environment before starting environment analysis.'
+            }
+            # The workflow target label is the same branch / environment pair that setup
+            # writes into COMPARE.yml, so the manual dispatch selects exactly that stage.
+            # Prefer the default branch so a branch created before COMPARE.yml existed can
+            # still start analysis.
+            $workflowRef = if ([string]::IsNullOrWhiteSpace($Ref)) { $Branch } else { $Ref }
+            Invoke-GitHubDashboardApi `
+                -Endpoint "repos/$Repository/actions/workflows/COMPARE.yml/dispatches" `
+                -Method 'POST' `
+                -Body @{
+                    ref    = $workflowRef
+                    inputs = @{ target = "$Branch / $Environment" }
+                } | Out-Null
+            return
+        }
 
         if ($Operation -eq 'approve') {
             [long]$numericRunId = 0

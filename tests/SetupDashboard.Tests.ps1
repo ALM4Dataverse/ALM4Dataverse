@@ -17,6 +17,23 @@ Describe 'setup dashboard' {
         $snapshot.Branches[1].Environments[1].SubsequentFailures.Count | Should -Be 1
         $snapshot.Branches[2].Environments[2].PendingApproval | Should -BeTrue
         $snapshot.Branches[2].Environments[2].PendingDeployments.Count | Should -Be 2
+        $snapshot.Branches[0].Environments[0].CompareAvailable | Should -BeFalse
+        $snapshot.Branches[0].Environments[1].CompareAvailable | Should -BeTrue
+        $snapshot.Branches[1].Environments[1].ScheduledAnalysis | Should -BeTrue
+        $snapshot.Branches[2].Environments[1].ScheduledAnalysis | Should -BeFalse
+        $snapshot.Branches[1].Environments[1].CompareStatus | Should -Be 'failed'
+        $snapshot.Branches[0].Environments[1].CompareStatus | Should -Be 'succeeded'
+        $snapshot.Branches[0].Commits[0].Sha | Should -Be 'a81f2c9e'
+        $snapshot.Branches[0].Environments[1].DeploymentHistory.Count | Should -Be 2
+        $snapshot.Branches[2].Environments[1].DeploymentHistory[1].Tag | Should -Be '1.0.180-hotfix'
+    }
+
+    It 'reads scheduled analysis participation case-insensitively' {
+        $branchConfiguration = @{ scheduledAnalysisEnvironments = @('test') }
+
+        Test-SetupDashboardScheduledAnalysis -BranchConfiguration $branchConfiguration -EnvironmentName 'TEST' | Should -BeTrue
+        Test-SetupDashboardScheduledAnalysis -BranchConfiguration $branchConfiguration -EnvironmentName 'PROD' | Should -BeFalse
+        Test-SetupDashboardScheduledAnalysis -BranchConfiguration @{} -EnvironmentName 'TEST' | Should -BeFalse
     }
 
     It 'renders configured branches and their commits' {
@@ -653,6 +670,37 @@ Describe 'setup dashboard' {
         $environment.PendingApproval | Should -BeFalse
     }
 
+    It 'keeps Azure DevOps deployment history with build identity' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/distributedtask/environments?name=TEST*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 7; name = 'TEST' }) }
+            }
+            if ($Uri -like '*environmentdeploymentrecords*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 41 }; result = 'succeeded'; finishTime = '2026-01-05T00:00:00Z'; buildNumber = '2026.1'; sourceVersion = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; owner = [pscustomobject]@{ name = 'deployer' } }
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 41 }; result = 'succeeded'; finishTime = '2026-01-03T00:00:00Z'; buildNumber = '2026.0'; sourceVersion = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; owner = [pscustomobject]@{ name = 'deployer' } }
+                    )
+                }
+            }
+        }
+
+        $environment = Get-AzDoDashboardEnvironment `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -BranchName 'main' `
+            -BranchConfiguration @{ deploymentEnvironments = @('TEST') } `
+            -DeploymentDefinitionId '41' `
+            -AccessToken 'token'
+
+        $environment.LatestDeployment.DisplayName | Should -Be '2026.1'
+        $environment.LatestDeployment.Tag | Should -Be '2026.1'
+        $environment.LatestDeployment.SourceCommit | Should -Be 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        $environment.DeploymentHistory.Count | Should -Be 2
+        $environment.DeploymentHistory[1].Tag | Should -Be '2026.0'
+    }
+
     It 'shows failed deployments after the latest successful deployment' {
         Mock Invoke-GhApi {
             param($Endpoint)
@@ -968,6 +1016,79 @@ Describe 'setup dashboard' {
         } -Times 1
     }
 
+    It 'dispatches GitHub COMPARE for one branch and environment pair' {
+        Mock Invoke-GhApi
+
+        Invoke-GitHubDashboardAction `
+            -Repository 'contoso/app' `
+            -Branch 'develop' `
+            -Environment 'TEST' `
+            -Operation compare
+
+        Should -Invoke Invoke-GhApi -ParameterFilter {
+            $Endpoint -eq 'repos/contoso/app/actions/workflows/COMPARE.yml/dispatches' -and
+            $Method -eq 'POST' -and
+            $Body.ref -eq 'develop' -and
+            $Body.inputs.target -eq 'develop / TEST'
+        } -Times 1
+    }
+
+    It 'dispatches GitHub DEPLOY for a selected build and environment' {
+        Mock Invoke-GhApi
+
+        Invoke-GitHubDashboardAction `
+            -Repository 'contoso/app' `
+            -Branch 'develop' `
+            -Environment 'TEST' `
+            -Build '12345' `
+            -Ref 'main' `
+            -Operation deploy
+
+        Should -Invoke Invoke-GhApi -ParameterFilter {
+            $Endpoint -eq 'repos/contoso/app/actions/workflows/DEPLOY-develop.yml/dispatches' -and
+            $Method -eq 'POST' -and
+            $Body.ref -eq 'main' -and
+            $Body.inputs.'build-run-name' -eq '12345' -and
+            $Body.inputs.'target-environment' -eq 'TEST'
+        } -Times 1
+    }
+
+    It 'maps the latest GitHub COMPARE job to its target' {
+        Mock Invoke-GhApi {
+            param($Endpoint)
+            if ($Endpoint -like '*/actions/workflows/COMPARE.yml/runs*') {
+                return [pscustomobject]@{ workflow_runs = @([pscustomobject]@{ id = 77 }) }
+            }
+            if ($Endpoint -like '*/actions/runs/77/jobs*') {
+                return [pscustomobject]@{
+                    jobs = @([pscustomobject]@{
+                            name         = 'Compare main / TEST'
+                            status       = 'completed'
+                            conclusion   = 'success'
+                            started_at   = '2026-01-01T10:00:00Z'
+                            completed_at = '2026-01-01T10:05:00Z'
+                            html_url     = 'https://github.com/contoso/app/actions/runs/77'
+                        })
+                }
+            }
+        }
+
+        $map = Get-GitHubDashboardAnalysisStatusMap -Repository 'contoso/app' -Targets @('main / TEST')
+
+        $map['main / TEST'].Status | Should -Be 'succeeded'
+        $map['main / TEST'].Url | Should -Be 'https://github.com/contoso/app/actions/runs/77'
+    }
+
+    It 'rejects GitHub COMPARE without a deployment environment' {
+        Mock Invoke-GhApi
+
+        {
+            Invoke-GitHubDashboardAction -Repository 'contoso/app' -Branch 'develop' -Operation compare
+        } | Should -Throw '*deployment environment*'
+
+        Should -Invoke Invoke-GhApi -Times 0
+    }
+
     It 'approves a specific GitHub pending deployment by run and environment ID' {
         $script:dashboardGithubApprovalEndpoint = ''
         $script:dashboardGithubApprovalMethod = ''
@@ -1059,6 +1180,118 @@ Describe 'setup dashboard' {
             $Method -eq 'Post' -and $Uri -like '*_apis/build/builds*' -and
             $Body -like '*"templateParameters":{"commitMessage":"Export selected solutions"}*'
         } -Times 1
+    }
+
+    It 'queues Azure DevOps COMPARE for one branch and environment pair' {
+        Mock Invoke-RestMethod {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 44; name = 'repo-COMPARE' }) }
+            }
+            [pscustomobject]@{ id = 99 }
+        }
+
+        Invoke-AzDoDashboardAction `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryName 'repo' `
+            -Branch 'develop' `
+            -AccessToken 'token' `
+            -Operation compare `
+            -Environment 'TEST'
+
+        Should -Invoke Invoke-RestMethod -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -like '*_apis/build/builds*' -and
+            $Body -like '*"id":44*' -and
+            $Body -like '*"analysisTarget":"develop|TEST"*'
+        } -Times 1
+    }
+
+    It 'queues Azure DevOps DEPLOY for a selected build and only the target stage' {
+        Mock Invoke-RestMethod {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 45; name = 'repo-DEPLOY-main' }) }
+            }
+            [pscustomobject]@{ id = 99 }
+        }
+
+        Invoke-AzDoDashboardAction `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryName 'repo' `
+            -Branch 'main' `
+            -AccessToken 'token' `
+            -Operation deploy `
+            -Environment 'TEST' `
+            -BuildRunId '123' `
+            -StagesToSkip @('Deploy_PROD')
+
+        Should -Invoke Invoke-RestMethod -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -like '*_apis/pipelines/45/runs*' -and
+            $Body -like '*"runId":123*' -and
+            $Body -like '*stagesToSkip*Deploy_PROD*'
+        } -Times 1
+    }
+
+    It 'maps the latest Azure DevOps COMPARE stage to its target' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 55; name = 'repo-COMPARE' }) }
+            }
+            if ($Uri -like '*_apis/build/builds?definitions=55*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                            id    = 88
+                            status = 'completed'
+                            result = 'failed'
+                            finishTime = '2026-01-01T10:00:00Z'
+                        })
+                }
+            }
+            if ($Uri -like '*_apis/build/builds/88/timeline*') {
+                return [pscustomobject]@{
+                    records = @([pscustomobject]@{
+                            type        = 'Stage'
+                            name        = 'Analyze main / TEST'
+                            state       = 'completed'
+                            result      = 'failed'
+                            finishTime  = '2026-01-01T10:05:00Z'
+                            startTime   = '2026-01-01T10:00:00Z'
+                        })
+                }
+            }
+        }
+
+        $map = Get-AzDoDashboardAnalysisStatusMap `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryName 'repo' `
+            -AccessToken 'token' `
+            -Targets @('main / TEST')
+
+        $map['main / TEST'].Status | Should -Be 'failed'
+        $map['main / TEST'].Url | Should -Be 'https://dev.azure.com/contoso/app/_build/results?buildId=88'
+    }
+
+    It 'fails Azure DevOps COMPARE when the analysis pipeline is missing' {
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{ value = @() }
+        }
+
+        {
+            Invoke-AzDoDashboardAction `
+                -Organization 'contoso' `
+                -Project 'app' `
+                -RepositoryName 'repo' `
+                -Branch 'develop' `
+                -AccessToken 'token' `
+                -Operation compare `
+                -Environment 'TEST'
+        } | Should -Throw "*repo-COMPARE*"
+
+        Should -Invoke Invoke-RestMethod -ParameterFilter { $Method -eq 'Post' } -Times 0
     }
 
     It 'updates Azure DevOps approvals through the documented collection endpoint with an array body' {

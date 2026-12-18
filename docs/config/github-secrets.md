@@ -187,6 +187,129 @@ and `id-token: write`. DEPLOY declares `actions: read`, `contents: write`, and
 
 ---
 
+## Shared Per-Solution Values
+
+Connection references and Dataverse environment variables use the same runtime names and
+resolution rules for every authentication and storage approach. Only where you store
+the values differs by approach.
+
+### Per-solution connection references
+
+For each connection reference used in your solutions, provide a **value** for
+`DataverseConnRef_<schema_name>`:
+
+| Runtime variable | Value |
+| --- | --- |
+| `DataverseConnRef_<schema_name>` | Connection ID for the named connection reference in the target environment. |
+
+Connection references can also be supplied as one JSON object in
+`DATAVERSE_CONNECTION_REFS` or its `DATAVERSE_CONN_REFS` alias. DEPLOY and Environment
+Analysis use the same resolver: individual `DataverseConnRef_*` values are applied first,
+then JSON values override matching names, and `DATAVERSE_CONNECTION_REFS` takes precedence
+over `DATAVERSE_CONN_REFS` when both are non-empty. Avoid conflicting values for the same
+connection reference. Supplying an ID does not create the connection or grant access to
+it; the connection must already exist in the target environment.
+
+Guided setup can discover selected solutions' connection references, edit values per
+environment, and generate the required mappings. See
+[Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
+
+### Per-solution environment variable values
+
+For each non-sensitive Dataverse environment variable, provide a value for
+`DataverseEnvVar_<schema_name>`:
+
+| Runtime variable | Value |
+| --- | --- |
+| `DataverseEnvVar_<schema_name>` | Value for the named Dataverse environment variable. |
+
+Selected environments can instead use the optional `environmentValueSources` setting to
+read non-sensitive variables from a repository JSON file and secrets from Azure Key Vault
+by configurable convention or per-variable mapping. Provider storage above remains the
+recommended default; see [Environment value sources](../setup/environment-value-sources.md).
+
+Store sensitive values as secrets and map each one explicitly to its
+`DataverseEnvVar_<schema_name>` runtime name in the action's `secrets-json` input. Only
+entries explicitly listed there are passed; the resolver never enumerates the GitHub
+`secrets` context. Add the authentication secret and any other secrets a stage needs to
+that stage's `secrets-json` mapping.
+
+```yaml
+secrets-json: >-
+  {
+    "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+    "DataverseEnvVar_contoso_APIKey": ${{ toJSON(secrets.DATAVERSE_API_KEY) }}
+  }
+```
+
+Each key is the runtime variable name and each value is the selected secret value,
+serialized with `toJSON(...)` so quotes and newlines remain valid. GitHub does not
+automatically forward every secret to a composite action. The resolver skips null,
+empty, and whitespace-only values; this mechanism is not a general way to clear an
+existing Dataverse value with an empty string. See
+[credentials and value precedence](#how-credentials-flow-to-the-powershell-scripts)
+for how selected secrets, environment values, and fallbacks are applied.
+
+### CMR app connection references and role assignments
+
+Experimental CMR apps use one non-sensitive provider variable per app instead of the
+solution connection-reference variables. Configure it per environment, either directly
+with the runtime name or with the environment prefix, for example
+`TEST_MAIN_CMR_CONNECTION_REF_customer_contacts`:
+
+| Variable name | Description |
+| --- | --- |
+| `CMR_CONNECTION_REF_<app-key>` | JSON object mapping connection reference names to target connection IDs for one app |
+
+Characters other than letters, digits and underscores in the app key are replaced with
+underscores, so app key `customer-contacts` uses
+`CMR_CONNECTION_REF_customer_contacts`. For example:
+
+```text
+CMR_CONNECTION_REF_customer_contacts = {"shared-ref":"<target-connection-id>"}
+```
+
+The variable supplies only the target connection IDs for references that use a shared
+connection in the source app. Connection metadata, datasets and app settings default to
+the exported source app from the development environment and can be overridden per
+environment with `$(ENV_VAR)` placeholders in `connectionReferenceOverrides`,
+`appSettings` and `configurationFiles`. Missing IDs or placeholder values fail DEPLOY.
+See [CMR connection references](../config/alm-config.md#connection-references),
+[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides)
+and [configuration files](../config/alm-config.md#configuration-files).
+
+Role assignment principal values, display-name placeholders, connection reference
+override placeholders, app setting placeholders and configuration file placeholders are
+configured in each `cmrApps` entry. Supply each placeholder name as an ordinary provider
+variable or explicitly selected secret mapped to that exact runtime name (for example
+`CONTOSO_CMR_ADMINS`). Missing placeholder variables fail DEPLOY; an existing empty
+variable contributes no principals. Guided setup checks each environment's
+variables and secrets and can create or update these values in its **Environment values**
+item. See [CMR role assignments](../config/alm-config.md#role-assignments). When
+`requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each GitHub
+environment or as a prefixed repository variable so Dataverse-independent EXPORT, BUILD
+and DEPLOY can resolve the target environment without `DATAVERSE_URL`. Connections must
+exist in the target environment; the variables supply IDs, not credentials.
+
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
+> or incorrect. Verify
+> important findings in the target environment; see the
+> [deployment guide](../usage/deploying.md#review-the-environment-analysis-report).
+
+Environment Analysis compares supplied environment-variable values and connection IDs
+with Dataverse without including the values in the report. The generated analysis
+workflow reads non-sensitive proposed values from the selected GitHub environment's
+variables; add any sensitive values it needs to that workflow's `secrets-json` mapping.
+
+> [!NOTE]
+> **Advanced: custom process owners.** For `serviceAccountUpnConfigKey = 'ContosoFlowOwner'`,
+> supply `CONTOSOFLOWOWNER` in the workflow's `env` mapping, as a repository variable, or
+> as an environment variable. Prefix the variable with the active environment name (for
+> example, `TEST_MAIN_CONTOSOFLOWOWNER`) to override an unprefixed repository value.
+
+---
+
 ## Approach 1: Workload Identity Federation (OIDC)
 
 Store the following in each GitHub environment (Settings > Environments > {Environment Name}).
@@ -205,6 +328,7 @@ Store the following in each GitHub environment (Settings > Environments > {Envir
 | `AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. Guided setup writes and reads this value and does not require it at deployment runtime. | `Contoso Sales` |
 
 BUILD only resolves these action inputs when `environment-name` is nonempty.
 EXPORT requires the client ID, tenant ID, and URL. IMPORT, DEPLOY, and authenticated
@@ -216,10 +340,8 @@ user with the required licensing, roles, and connection access, not the app regi
 for `DATAVERSE_URL`, not a maker-portal URL. These identifiers and URLs normally belong
 in variables; genuine secrets belong in Secrets.
 
-Store each sensitive Dataverse environment-variable value as an individual secret and
-map it to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`. The
-environment-analysis action uses the same mapping to compare the proposed runtime
-value with Dataverse; values are never included in the report.
+The environment-analysis action uses the same `DataverseEnvVar_<schema_name>` runtime
+names and never includes the values in the report.
 
 ### Playwright test accounts
 
@@ -286,94 +408,17 @@ change the setting.
 > remove `environment` from a custom job, configure the corresponding branch or PR
 > subject instead. Changing only secret locations does not change the OIDC subject.
 
-**Approach 3 (repository variables with optional prefixes) — WIF subject:**
-
-The copied workflows still run in a GitHub environment context when using
-repository variables:
-
-- `EXPORT.yml` / `IMPORT.yml`: default environment is `Dev-{branch}`
-- `DEPLOY-main.yml`: uses the target environment name (for example `TEST-main`, `PROD`)
-
-So for WIF, use the same environment-based subject format:
-
-| Field | Value |
-| --- | --- |
-| Issuer | `https://token.actions.githubusercontent.com` |
-| Subject identifier | `repo:{owner}@{owner-id}/{repo}@{repo-id}:environment:{environment-name}` |
-| Audience | `api://AzureADTokenExchange` |
-
-Create one federated credential per GitHub environment you deploy against
-(for example `Dev-main`, `TEST-main`, `PROD`).
-
-When BUILD validation is enabled, include its named validation environment as well.
-Repository dispatch runs execute the workflow from the default branch, even when the
-payload identifies another source branch; account for that when using branch-based
-OIDC or environment deployment-branch policies in a custom setup.
-
-You can use one App Registration (and one set of federated credentials) for all
-environments, or create separate App Registrations per environment for stronger
-isolation.
-
-**References**:
-
-- [Workload identity federation](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation)
-- [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
-
-### Per-solution connection references
-
-For each connection reference used in your solutions, add a GitHub environment **variable**:
-
-| Variable name | Description |
-| --- | --- |
-| `DataverseConnRef_<schema_name>` | Connection ID for the named connection reference |
-
-### Per-solution environment variable values
-
-For each non-sensitive Dataverse environment variable, add a GitHub environment
-**variable**:
-
-| Variable name | Description |
-| --- | --- |
-| `DataverseEnvVar_<schema_name>` | Value for the named Dataverse environment variable |
-
-Guided setup can discover selected solutions' connection references and environment
-variables, edit values per environment, and generate the required explicit secret
-mappings. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
-
-For each sensitive value, add its target name such as `DataverseEnvVar_contoso_APIKey`
-to the `secrets-json` object with the corresponding individual GitHub secret reference.
-Only entries explicitly listed there are passed. The generated analysis workflow
-already includes the authentication secret; add other secrets there when the
-environment analysis needs them. Non-sensitive proposed values are supplied through
-the selected GitHub environment's variables.
+Variables and secrets in the GitHub environment supply values to the actions. Store
+non-sensitive connection-reference IDs and environment-variable values as environment
+variables using the runtime names in [Shared per-solution values](#shared-per-solution-values).
+Store each sensitive environment-variable value as an individual environment secret and
+map it to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`.
 
 > [!WARNING]
 > **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
 > or incorrect. Verify
 > important findings in the target environment; see the
 > [deployment guide](../usage/deploying.md#review-the-environment-analysis-report).
-
-To select an individual secret, add it to the action's `secrets-json` input. This is
-a field inside the existing action `with` mapping:
-
-```yaml
-secrets-json: >-
-    {
-      "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
-      "DataverseEnvVar_contoso_APIKey": ${{ toJSON(secrets.DATAVERSE_API_KEY) }}
-    }
-```
-
-GitHub does not automatically forward every secret to a composite action. Use JSON
-serialization for each value, including empty values, so quotes and newlines remain valid.
-The resolver skips null, empty, and whitespace-only values; this mechanism is not a
-general way to clear an existing Dataverse value with an empty string.
-
-> [!NOTE]
-> **Advanced: custom process owners.** For `serviceAccountUpnConfigKey = 'ContosoFlowOwner'`,
-> supply `CONTOSOFLOWOWNER` in the workflow's `env` mapping or as a repository variable.
-> Prefix the variable with the active environment name (for example,
-> `TEST_MAIN_CONTOSOFLOWOWNER`) to override an unprefixed repository value.
 
 ### Example: complete Dev-main environment (WIF)
 
@@ -410,12 +455,15 @@ in each location that supplies them and validate the new credential before delet
 | `AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. | `Contoso Sales` |
 
 ### Per-solution connection references and environment variables
 
-Same as Approach 1 — add `DataverseConnRef_*` and non-sensitive `DataverseEnvVar_*`
-values in the GitHub environment. Store sensitive environment-variable values as
-individual secrets and explicitly map them in `secrets-json`.
+Store non-sensitive connection-reference IDs and environment-variable values as GitHub
+environment variables using the runtime names in
+[Shared per-solution values](#shared-per-solution-values). Store sensitive
+environment-variable values as individual secrets in the same GitHub environment and
+map each to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`.
 
 ### Example: complete Dev-main environment (client secret)
 
@@ -435,9 +483,11 @@ individual secrets and explicitly map them in `secrets-json`.
 
 Store non-sensitive configuration as repository variables and genuine secrets as
 repository secrets (Settings > Secrets and variables > Actions). This manual approach
-does not require storing values in GitHub environments. Variable names may be unprefixed
-or use an environment-specific prefix; when both are defined, the active environment's
-prefixed value takes precedence.
+does not require storing the values themselves in GitHub environments, but the shipped
+jobs still use GitHub environments for OIDC subjects and protection; see
+[WIF subject for repository-variable setups](#wif-subject-for-repository-variable-setups).
+Variable names may be unprefixed or use an environment-specific prefix; when both are
+defined, the active environment's prefixed value takes precedence.
 
 The composite actions automatically map repository variables to runtime variables
 expected by the PowerShell scripts. Environment-specific prefixes are optional and are
@@ -462,6 +512,7 @@ Examples in the tables below use `TEST_MAIN_` (for `TEST-main` environment) and
 | `{PREFIX}AZURE_CLIENT_ID` | Azure app registration (client) ID | `00000000-0000-0000-0000-000000000001` |
 | `{PREFIX}AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_UPN` | Dataverse service account UPN | `svc-dataverse@contoso.com` |
+| `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT` | Optional Dataverse business unit name for the service account; empty means the root business unit | `Contoso Sales` |
 | `{PREFIX}DATAVERSE_URL` | Dataverse environment URL | `https://yourorg-test.crm.dynamics.com` |
 | `{PREFIX}DATAVERSE_CONN_REFS` | JSON — connection reference values | See below |
 | `{PREFIX}DataverseConnRef_<schema_name>` | Individual connection reference value | `12345678-1234-1234-1234-123456789abc` |
@@ -481,14 +532,47 @@ object that maps each connection reference schema name to its connection ID:
 
 ### Individual Dataverse environment-variable values
 
-Store non-sensitive values in individual repository variables, optionally using an
-environment prefix such as `TEST_MAIN_DataverseEnvVar_contoso_APIEndpoint`. Store sensitive values in individual
-prefixed repository secrets and map each one to its `DataverseEnvVar_<schema_name>`
-runtime name in `secrets-json`.
+Each non-sensitive connection-reference or environment-variable value can be an
+individual prefixed repository variable or part of the JSON maps described in
+[Shared per-solution values](#shared-per-solution-values). Use the runtime names there,
+for example `TEST_MAIN_DataverseEnvVar_contoso_APIEndpoint`. Store sensitive values in
+individual prefixed repository secrets and map each one in `secrets-json` as described
+under [Secrets](#secrets).
 
 > [!TIP]
 > Client IDs, tenant IDs, URLs, connection IDs, and service-account UPNs are not
 > credentials; store them as variables, not GitHub Secrets.
+
+### WIF subject for repository-variable setups
+
+Repository variables do not remove the shipped workflows' use of GitHub environments.
+The copied workflows still run in a GitHub environment context for OIDC subjects and
+environment protection:
+
+- `EXPORT.yml` / `IMPORT.yml`: default environment is `Dev-{branch}`
+- `DEPLOY-<branch>.yml`: uses the target environment name (for example `TEST-main`, `PROD`)
+- BUILD validation, when enabled, also uses its named validation environment
+
+For WIF, use the same environment-based subject format documented in
+[Entra ID federated credential setup](#entra-id-federated-credential-setup) (the legacy
+format if immutable subjects are not enabled). Create one federated credential per
+GitHub environment you deploy against. Repository dispatch runs execute the workflow
+from the default branch, even when the payload identifies another source branch; account
+for that when using branch-based OIDC or environment deployment-branch policies in a
+custom setup. You can use one App Registration (and one set of federated credentials)
+for all environments, or create separate App Registrations per environment for stronger
+isolation.
+
+> [!IMPORTANT]
+> Repository variables only change where values are stored. Keep the generated jobs'
+> GitHub environments, or deliberately adapt both the workflows and their OIDC subjects
+> and protection together. Without supported environments, WIF and approval protection
+> are unavailable.
+
+**References**:
+
+- [Workload identity federation](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation)
+- [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
 
 ### Example: complete set of secrets/variables for two environments
 
@@ -514,12 +598,28 @@ runtime name in `secrets-json`.
 | `PROD_DATAVERSE_CONN_REFS` | Variable | `{"contoso_sharedsharepointonline":"def..."}` |
 | `PROD_DataverseEnvVar_contoso_APIEndpoint` | Variable | `https://api.contoso.com` |
 
----
+### Secrets
 
 Store `{PREFIX}AZURE_CLIENT_SECRET` (for client-secret authentication) and sensitive
-Dataverse values as individual repository secrets, such as
-`TEST_MAIN_DATAVERSE_API_KEY`. Map each sensitive value to its runtime name, such as
-`DataverseEnvVar_contoso_APIKey`, in `secrets-json` for each workflow stage.
+Dataverse environment-variable values as individual repository secrets, such as
+`TEST_MAIN_AZURE_CLIENT_SECRET` or `TEST_MAIN_DATAVERSE_API_KEY`. Repository secrets are
+not auto-discovered: in every workflow stage that needs one, add its runtime name to the
+action's `secrets-json` input and read the stored secret with
+`toJSON(secrets.<SECRET_NAME>)`:
+
+```yaml
+secrets-json: >-
+  {
+    "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.TEST_MAIN_AZURE_CLIENT_SECRET) }},
+    "DataverseEnvVar_contoso_APIKey": ${{ toJSON(secrets.TEST_MAIN_DATAVERSE_API_KEY) }}
+  }
+```
+
+The key is the runtime name the scripts read (for example
+`DataverseEnvVar_contoso_APIKey`), and the value is the stored secret. The stage resolves
+the stored name with any environment prefix first, then the unprefixed name according to
+[Mapping Order And Aliases](#mapping-order-and-aliases). Keep every mapping current when
+renaming a secret or changing an environment prefix.
 
 ## How credentials flow to the PowerShell scripts
 
@@ -531,7 +631,9 @@ The ALM4Dataverse PowerShell scripts use the following OS environment variables:
 | `AZURE_TENANT_ID` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `AZURE_CLIENT_SECRET` | Explicitly passed in `secrets-json` from the selected repository or GitHub environment secret |
 | `DATAVERSE_URL` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | Optional target Power Platform environment ID, auto-mapped from an unprefixed or environment-prefixed repository variable or supplied directly as a GitHub environment variable. Required for Dataverse-independent operations when `requiresDataverse = $false` and `DATAVERSE_URL` is not used. |
 | `DATAVERSESERVICEACCOUNTUPN` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Guided setup environment variable, or discovered from an unprefixed or environment-prefixed repository variable. Deployment scripts do not require it; setup uses it to place the service account and assign its business-unit role. |
 | `DataverseConnRef_<name>` | GitHub environment variable (direct), repository variable auto-mapped, **or** expanded from connection-reference JSON |
 | `DataverseEnvVar_<name>` | Direct or repository variable (unprefixed or environment-prefixed), or explicitly selected secret |
 
@@ -562,13 +664,16 @@ For prefixed variables, `DATAVERSE_SERVICE_ACCOUNT_UPN` also populates
 
 > [!TIP]
 > Configure each connection reference in either JSON or an individual variable, not both.
-> The calling action expands JSON before deployment. This supplies connection IDs; it
-> does not create Power Platform connections or grant sharing permissions.
+> DEPLOY and Environment Analysis resolve both sources directly; the calling action also
+> expands JSON for compatibility. If both specify the same name, the JSON value wins. This
+> supplies connection IDs; it does not create Power Platform connections or grant sharing
+> permissions.
 
 The environment-analysis action compares any supplied `DataverseEnvVar_*`,
-`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS` proposed values with the current
-environment. It omits the values from the report. Solution-package defaults are not
-used as substitutes for target-specific runtime values.
+`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS`/`DATAVERSE_CONN_REFS` proposed values
+with the current environment, using the same connection-reference precedence as DEPLOY.
+It omits the values from the report. Solution-package defaults are not used as
+substitutes for target-specific runtime values.
 
 `WORKFLOW_DISPATCH_TOKEN` is the runtime name for the optional EXPORT dispatch token.
 The copied EXPORT mapping also accepts the stored secret name `GH_WORKFLOW_TOKEN` as

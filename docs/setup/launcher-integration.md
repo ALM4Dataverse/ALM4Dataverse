@@ -26,7 +26,7 @@ While the browser host is running, setup writes:
 <working folder>/.alm4dataverse/setup-host.json
 ```
 
-It contains the provider, setup version, shared ref, loopback URL and token, port, process id,
+It contains the provider, setup version, shared version information, loopback URL and token, port, process id,
 working folder, repository when known, start and update times, and the terminal state. The launcher
 polls the file and loads the URL into its embedded browser.
 
@@ -87,7 +87,7 @@ Only prerelease tags are marked for clients to hide by default. A launcher can r
 `signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
 For GitHub, add `-SwitchAccount` to `SignIn` to choose among cached GitHub CLI accounts or
 sign in with another account. For Azure DevOps, pass `-PreferredUsername` to repository listing,
-shared-ref listing, and full setup to reuse the selected cached Azure account consistently;
+shared-version listing, and full setup to reuse the selected cached Azure account consistently;
 full setup carries that identity through later token requests and rejects an interactive
 authentication result for a different account rather than silently switching identities.
 

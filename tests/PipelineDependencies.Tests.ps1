@@ -59,6 +59,7 @@ Describe 'Dependency installation' {
             GITHUB_PATH = $env:GITHUB_PATH
             TF_BUILD = $env:TF_BUILD
             ALM4DATAVERSE_NUGET_CACHE = $env:ALM4DATAVERSE_NUGET_CACHE
+            FAKE_FABRIC_PYTHON_LOG = $env:FAKE_FABRIC_PYTHON_LOG
         }
         $script:savedHome = $HOME
         $script:savedExitCode = $global:LASTEXITCODE
@@ -289,9 +290,69 @@ Describe 'Dependency installation' {
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed package version could not be resolved*'
     }
 
+    It 'skips Dataverse PowerShell modules and unneeded tools when requiresDataverse is false' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ requiresDataverse = $false; pacCliVersion = "invalid"; scriptDependencies = @{ "Rnwood.Dataverse.Data.PowerShell" = "1.0.0"; "PnP.PowerShell" = "3.5.0" } }'
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') -ForBuild } | Should -Not -Throw
+        Should -Invoke Install-Module -Times 0 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Az.Accounts' }
+        Should -Invoke dotnet -Times 0 -Exactly
+    }
+
     It 'fails when the installed PowerShell module cannot be located' {
         Mock Get-InstalledModule { $null }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*Failed to find installed module*'
+    }
+
+    It 'rejects an invalid Fabric CLI version before installing packages' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabricCliVersion = 'invalid'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*fabricCliVersion*invalid*'
+    }
+
+    It 'prepares an isolated Fabric CLI virtual environment when workspaces are configured' {
+        $fakePython = Join-Path $script:dependencyDirectory 'fake-python.ps1'
+        Set-Content -LiteralPath $fakePython -Value @'
+$args | Set-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG
+$global:LASTEXITCODE = 0
+'@
+        Mock Get-Command { [pscustomobject]@{ Source = $fakePython } } -ParameterFilter { @($Name) -contains 'python' }
+        $env:FAKE_FABRIC_PYTHON_LOG = Join-Path $script:dependencyDirectory 'fabric-python-args.txt'
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        $fabricToolsDirectory = Join-Path $script:dependencyDirectory '.alm4dataverse/tools/fabric-cli/1.9.0'
+        New-Item -ItemType Directory -Path $fabricToolsDirectory -Force | Out-Null
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabricCliVersion = '1.9.0'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw
+        (Get-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG -Raw) | Should -Match '-m\s+venv'
+    }
+
+    It 'reinstalls cached Fabric CLI environments for floating selector <Selector>' -ForEach @(
+        @{ Selector = ''; CacheKey = 'latest' }
+        @{ Selector = 'prerelease'; CacheKey = 'prerelease' }
+    ) {
+        $fakePython = Join-Path $script:dependencyDirectory 'fake-python.ps1'
+        Set-Content -LiteralPath $fakePython -Value @'
+$args | Set-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG
+$global:LASTEXITCODE = 0
+'@
+        Mock Get-Command { [pscustomobject]@{ Source = $fakePython } } -ParameterFilter { @($Name) -contains 'python' }
+        $env:FAKE_FABRIC_PYTHON_LOG = Join-Path $script:dependencyDirectory 'fabric-python-args.txt'
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        $fabricToolsDirectory = Join-Path $script:dependencyDirectory ".alm4dataverse/tools/fabric-cli/$CacheKey"
+        New-Item -ItemType Directory -Path $fabricToolsDirectory -Force | Out-Null
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabricCliVersion = '$Selector'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw
+        $arguments = Get-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG -Raw
+        $arguments | Should -Match '-m\s+venv'
+        $arguments | Should -Match ("fabric-cli[\\/]" + [regex]::Escape($CacheKey))
+    }
+
+    It 'fails Fabric CLI setup when Python is unavailable' {
+        Mock Get-Command { $null } -ParameterFilter { @($Name) -contains 'python' }
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        $fabricToolsDirectory = Join-Path $script:dependencyDirectory '.alm4dataverse/tools/fabric-cli/1.9.0'
+        New-Item -ItemType Directory -Path $fabricToolsDirectory -Force | Out-Null
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*Python is required*'
     }
 }

@@ -264,6 +264,30 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.pacCliVersion | Should -Be '2.16.1'
     }
 
+    It 'locks the resolved Fabric CLI version in Dataverse builds' {
+        $fabricItem = Join-Path $script:sourceDirectory 'fabric/sales/Sales.Notebook'
+        New-Item -ItemType Directory -Path $fabricItem -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $fabricItem 'notebook-content.py') -Value '# Fabric notebook source'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    fabricCliVersion = 'prerelease'
+    fabric = @{
+        workspaces = @(
+            @{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }
+        )
+    }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        . (Join-Path $repoRoot 'pipelines/scripts/fabric.ps1')
+        Mock Get-AlmFabricCliInstalledVersion { '1.10.0-rc.1' } -ParameterFilter { $Selector -eq 'prerelease' }
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        $lock = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') -Raw | ConvertFrom-Json -AsHashtable
+        $lock.fabricCliVersion | Should -Be '1.10.0-rc.1'
+    }
+
     It 'packages declarative data folders without listing them in assets' {
         New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'config/records/deletions') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'config/records/one.json') -Value '{}'
@@ -281,6 +305,78 @@ Describe 'Build artifacts and solution-check helpers' {
 
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/one.json') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
+    }
+
+    It 'builds Dataverse-independent hooks, assets and SharePoint PnP templates without Dataverse' {
+        $eventLog = Join-Path $TestDrive 'non-dataverse-build-events.txt'
+        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'sharepoint/core'), (Join-Path $script:sourceDirectory 'hooks') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'sharepoint/core/site.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'hooks/record.ps1') -Value "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value `$Context.HookType"
+        $savedEventLog = $env:ALM4DATAVERSE_TEST_EVENT_LOG
+        $env:ALM4DATAVERSE_TEST_EVENT_LOG = $eventLog
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    cmrApps = @()
+    assets = @('hooks')
+    sharepointpnp = @{
+        sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+    }
+    hooks = @{
+        preBuild = @('hooks/record.ps1', @{ path = 'hooks/record.ps1'; skipWhenDataverseDisabled = $true })
+        postBuild = @('hooks/record.ps1')
+    }
+}
+'@
+        try {
+            Push-Location $script:sourceDirectory
+            try {
+                & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+            }
+            finally {
+                Pop-Location
+            }
+
+            @(Get-Content -LiteralPath $eventLog) | Should -Be @('preBuild', 'postBuild')
+            Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'hooks/record.ps1') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'sharepoint/core/site.xml') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'alm-config.psd1') | Should -BeTrue
+            Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+        }
+        finally {
+            $env:ALM4DATAVERSE_TEST_EVENT_LOG = $savedEventLog
+        }
+    }
+
+    It 'packages Fabric workspaces and locks the resolved Fabric CLI version in independent builds' {
+        $fabricItem = Join-Path $script:sourceDirectory 'fabric/sales/Sales.Notebook'
+        New-Item -ItemType Directory -Path $fabricItem -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $fabricItem 'notebook-content.py') -Value '# Fabric notebook source'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    cmrApps = @()
+    fabricCliVersion = ''
+    fabric = @{
+        workspaces = @(
+            @{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }
+        )
+    }
+    hooks = @{}
+}
+'@
+        . (Join-Path $repoRoot 'pipelines/scripts/fabric.ps1')
+        Mock Get-AlmFabricCliInstalledVersion { '1.9.0' } -ParameterFilter { $Selector -eq '' }
+        Push-Location $script:sourceDirectory
+        try {
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        }
+        finally {
+            Pop-Location
+        }
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'fabric/sales/Sales.Notebook/notebook-content.py') | Should -BeTrue
+        $lock = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') -Raw | ConvertFrom-Json -AsHashtable
+        $lock.fabricCliVersion | Should -Be '1.9.0'
     }
 
     It 'rejects SharePoint PnP set folders without XML templates before packing' {

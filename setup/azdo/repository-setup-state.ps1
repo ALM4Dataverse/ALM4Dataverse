@@ -261,9 +261,10 @@ function Update-AlmConfigInWorkingTree {
     # unless SolutionCheckerSettings is supplied, in which case the reviewed global
     # checker settings, including enabled, win. A non-null RuntimeDependencies writes
     # explicit versions and removes reset keys. BuildExportTuning writes changed build,
-    # export and deployment overrides and removes reset keys. Returns whether any helper
-    # changed the file, or false under WhatIf; shared helpers preserve unrelated
-    # configuration.
+    # export and deployment overrides and removes reset keys. When the generated data is
+    # equivalent, the original text is restored so a no-op run stays byte-identical.
+    # Returns whether any helper changed the file, or false under WhatIf; shared helpers
+    # preserve unrelated configuration.
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
@@ -286,6 +287,18 @@ function Update-AlmConfigInWorkingTree {
 
     $configPath = Join-Path $RepoRoot 'alm-config.psd1'
     $templatePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'copy-to-your-repo\alm-config.psd1' } else { $null }
+    $originalConfigContent = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllText($configPath)
+    }
+    else {
+        $null
+    }
+    $originalConfigBytes = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllBytes($configPath)
+    }
+    else {
+        $null
+    }
     $solutionsChanged = $false
     $dataJobsChanged = $false
     if ($null -ne $Solutions) {
@@ -331,8 +344,11 @@ function Update-AlmConfigInWorkingTree {
         $solutionCheckChanged = (Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath) -or $solutionCheckChanged
     }
     $changed = ($solutionsChanged -or $solutionCheckChanged -or $dataJobsChanged -or $tuningChanged)
-
-    if ($changed) {
+    if (Restore-SetupAlmConfigIfUnchanged -ConfigPath $configPath -OriginalContent $originalConfigContent -OriginalBytes $originalConfigBytes) {
+        $changed = $false
+        Write-Host 'alm-config.psd1 already describes the selected settings; its existing text was retained.' -ForegroundColor Green
+    }
+    elseif ($changed) {
         Write-Host 'Updated alm-config.psd1 in the working tree.' -ForegroundColor Green
     }
     else {
@@ -416,7 +432,7 @@ stages:
         if (-not (Test-Path -LiteralPath $buildPipelineDirectory)) {
             New-Item -ItemType Directory -Path $buildPipelineDirectory -Force | Out-Null
         }
-        Set-Content -LiteralPath $buildPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+        return Set-SetupGeneratedTextFile -Path $buildPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Update-AzDoExportPipelineInWorkingTree {
@@ -495,7 +511,7 @@ stages:
     if (-not (Test-Path -LiteralPath $exportPipelineDirectory)) {
         New-Item -ItemType Directory -Path $exportPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $exportPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    return Set-SetupGeneratedTextFile -Path $exportPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Update-AzDoImportPipelineInWorkingTree {
@@ -568,7 +584,7 @@ stages:
     if (-not (Test-Path -LiteralPath $importPipelineDirectory)) {
         New-Item -ItemType Directory -Path $importPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $importPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    return Set-SetupGeneratedTextFile -Path $importPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Update-AzDoTestPipelineInWorkingTree {
@@ -738,13 +754,17 @@ function Initialize-DataverseApplicationUser {
 }
 
 function Initialize-DataverseServiceAccountUser {
-    # Resolve/create the UPN systemuser in the root BU and add System Administrator
-    # if absent. This provisions Dataverse records/roles, not an Entra account or license.
+    # Resolve the service account's target business unit (empty means root), find or
+    # create the UPN systemuser there, move an existing user to it when needed, and add
+    # that business unit's System Administrator role when absent. This provisions
+    # Dataverse records and roles, not an Entra account or license; missing or ambiguous
+    # business units, roles, connection or write failures throw.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$EnvironmentUrl,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
-        [Parameter(Mandatory)][string]$TenantId
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][AllowEmptyString()][string]$BusinessUnitName = ''
     )
 
     Write-Host "Ensuring service account '$ServiceAccountUPN' has System Administrator role in '$EnvironmentUrl'..." -ForegroundColor DarkGray
@@ -756,32 +776,33 @@ function Initialize-DataverseServiceAccountUser {
         throw "Failed to connect to Dataverse."
     }
 
-    # 1. Get Root Business Unit
-    $rootBu = Get-DataverseRecord -Connection $conn -TableName "businessunit" -FilterValues @{ parentbusinessunitid = $null } -Columns "businessunitid" | Select-Object -First 1
-    if (-not $rootBu) { throw "Could not find root business unit." }
-    $rootBuId = $rootBu.businessunitid
+    $targetBusinessUnit = Resolve-SetupDataverseBusinessUnit -Connection $conn -BusinessUnitName $BusinessUnitName
+    $targetBusinessUnitId = $targetBusinessUnit.Id
 
-    # 2. Get System Administrator Role
+    # Role IDs are business-unit-specific, so resolve the role from the target BU.
     $roleName = "System Administrator"
-    $role = Get-DataverseRecord -Connection $conn -TableName "role" -FilterValues @{ name = $roleName; businessunitid = $rootBuId } -Columns "roleid" | Select-Object -First 1
-    if (-not $role) { throw "Could not find '$roleName' role in root business unit." }
+    $role = Get-DataverseRecord -Connection $conn -TableName "role" -FilterValues @{ name = $roleName; businessunitid = $targetBusinessUnitId } -Columns "roleid" | Select-Object -First 1
+    if (-not $role) { throw "Could not find '$roleName' role in $($targetBusinessUnit.DisplayName)." }
     $roleId = $role.roleid
 
-    # 3. Find the System User by UPN
     $user = Get-DataverseRecord -Connection $conn -TableName "systemuser" -FilterValues @{
         domainname = $ServiceAccountUPN
-    } -Columns "systemuserid","fullname" | Select-Object -First 1
+    } -Columns "systemuserid","fullname","businessunitid" | Select-Object -First 1
 
     $userId = $null
     if ($user) {
         $userId = $user.systemuserid
         Write-Host "Found service account user: $($user.fullname) (ID: $userId)"
+        if (-not [string]::Equals([string]$user.businessunitid, [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "Moving service account '$ServiceAccountUPN' to $($targetBusinessUnit.DisplayName)..."
+            Move-SetupDataverseSystemUser -Connection $conn -UserId $userId -BusinessUnitId $targetBusinessUnitId
+        }
     }
     else {
         Write-Host "Service account user '$ServiceAccountUPN' not found. Creating..."
         $userAttributes = @{
             "domainname" = $ServiceAccountUPN
-            "businessunitid" = $rootBuId
+            "businessunitid" = $targetBusinessUnitId
             "internalemailaddress" = $ServiceAccountUPN
             "firstname" = "Service"
             "lastname" = "Account"
@@ -791,7 +812,6 @@ function Initialize-DataverseServiceAccountUser {
         Write-Host "Service account user created. ID: $userId"
     }
 
-    # 4. Associate User with Role
     $existingAssociation = Get-DataverseRecord -Connection $conn -TableName "systemuserroles" -FilterValues @{ systemuserid = $userId; roleid = $roleId } -Top 1
     if (-not $existingAssociation) {
         Write-Host "Associating service account with '$roleName' role..."
@@ -838,6 +858,28 @@ function Get-AzDoExistingEnvironmentServiceAccountUPN {
     return $null
 }
 
+function Get-AzDoExistingEnvironmentServiceAccountBusinessUnit {
+    # A missing group or variable yields null, which callers treat as the root default.
+    # Permission or transient lookup failures propagate so discovery never silently
+    # replaces a configured named unit with root.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    $existingVarGroup = Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName "Environment-$EnvironmentName" -ErrorAction Stop
+    if (
+        $existingVarGroup -and
+        $existingVarGroup.variables -and
+        $existingVarGroup.variables.PSObject.Properties.Name -contains 'DataverseServiceAccountBusinessUnit'
+    ) {
+        return $existingVarGroup.variables.DataverseServiceAccountBusinessUnit.value
+    }
+
+    return $null
+}
+
 function Get-AzDoExistingEnvironmentState {
     <#
     .SYNOPSIS
@@ -856,6 +898,7 @@ function Get-AzDoExistingEnvironmentState {
     )
 
     $serviceAccountUPN = Get-AzDoExistingEnvironmentServiceAccountUPN -ProjectName $ProjectName -EnvironmentName $EnvironmentName
+    $serviceAccountBusinessUnit = Get-AzDoExistingEnvironmentServiceAccountBusinessUnit -ProjectName $ProjectName -EnvironmentName $EnvironmentName
     $endpoint = $null
     try {
         $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
@@ -922,11 +965,12 @@ function Get-AzDoExistingEnvironmentState {
     }
 
     return [pscustomobject]@{
-        ShortName         = $EnvironmentName
-        FriendlyName      = $friendlyName
-        Url               = $environmentUrl
-        Credentials       = $credentials
-        ServiceAccountUPN = $serviceAccountUPN
+        ShortName                 = $EnvironmentName
+        FriendlyName              = $friendlyName
+        Url                       = $environmentUrl
+        Credentials               = $credentials
+        ServiceAccountUPN         = $serviceAccountUPN
+        ServiceAccountBusinessUnit = $serviceAccountBusinessUnit
     }
 }
 
@@ -1313,11 +1357,12 @@ function Get-AzDoRepositoryExistingSetupState {
                 }
                 if (-not $existingDevEnvironment) {
                     $existingDevEnvironment = [pscustomobject]@{
-                        ShortName         = $devEnvironmentName
-                        FriendlyName      = $devEnvironmentName
-                        Url               = $null
-                        Credentials       = $null
-                        ServiceAccountUPN = $null
+                        ShortName                  = $devEnvironmentName
+                        FriendlyName               = $devEnvironmentName
+                        Url                        = $null
+                        Credentials                = $null
+                        ServiceAccountUPN          = $null
+                        ServiceAccountBusinessUnit = $null
                     }
                 }
             }
@@ -1348,11 +1393,12 @@ function Get-AzDoRepositoryExistingSetupState {
                 }
                 if (-not $environmentState) {
                     $environmentState = [pscustomobject]@{
-                        ShortName         = $environmentName
-                        FriendlyName      = $environmentName
-                        Url               = $null
-                        Credentials       = $null
-                        ServiceAccountUPN = $null
+                        ShortName                  = $environmentName
+                        FriendlyName               = $environmentName
+                        Url                        = $null
+                        Credentials                = $null
+                        ServiceAccountUPN          = $null
+                        ServiceAccountBusinessUnit = $null
                     }
                 }
                 $deploymentEnvironments += (Copy-DeploymentEnvironmentWithScheduledAnalysis `
@@ -1386,11 +1432,12 @@ function Get-AzDoRepositoryExistingSetupState {
                 }
                 if (-not $existingBuildValidationEnvironment) {
                     $existingBuildValidationEnvironment = [pscustomobject]@{
-                        ShortName         = $buildEnvironmentName
-                        FriendlyName      = $buildEnvironmentName
-                        Url               = $null
-                        Credentials       = $null
-                        ServiceAccountUPN = $null
+                        ShortName                  = $buildEnvironmentName
+                        FriendlyName               = $buildEnvironmentName
+                        Url                        = $null
+                        Credentials                = $null
+                        ServiceAccountUPN          = $null
+                        ServiceAccountBusinessUnit = $null
                     }
                 }
             }

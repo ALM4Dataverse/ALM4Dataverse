@@ -1,0 +1,3 @@
+#!/bin/sh
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec pwsh -NoLogo -NoProfile -File "$SCRIPT_DIR/alm4d.ps1" "$@"

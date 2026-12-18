@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -38,6 +38,7 @@ jobs:
           {
             echo "SETUP_AZDO_FILE=release/setup-azdo.ps1"
             echo "SETUP_GITHUB_FILE=release/setup-github.ps1"
+            echo "CLI_FILE=release/alm4d-cli.zip"
           } >> "$GITHUB_OUTPUT"
 
       - name: Update stable tag
@@ -78,17 +79,17 @@ jobs:
           \`\`\`
           
           📚 **Documentation:**
-          - [Quickstart: GitHub Actions](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-github.md) and [Quickstart: Azure DevOps](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-azdo.md) - First deployment, step by step
-          - [Upgrade Notes](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/usage/upgrade-notes.md) - Breaking changes that need action when upgrading
-          - [Automated Setup Guide](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/setup/automated-setup.md) - GitHub Actions and Azure DevOps guided setup
-          - [Azure DevOps Manual Setup Guide](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/setup/azdo-manual-setup.md) - Step-by-step manual configuration
-          - [Getting Started](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/README.md#getting-started) - Overview and documentation
+          - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
+          - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
+          - [Automated Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - GitHub Actions and Azure DevOps guided setup
+          - [Azure DevOps Manual Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/azdo-manual-setup/) - Step-by-step manual configuration
+          - [Documentation Home](https://alm4dataverse.github.io/${TAG_NAME}/) - Overview and documentation for this version
           EOF
           
           echo "RELEASE_NOTES_FILE=release_notes.md" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const fs = require('fs');
@@ -156,6 +157,7 @@ jobs:
             const setupFiles = [
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_GITHUB_FILE }}', name: 'setup-github.ps1' },
+              { path: '${{ steps.prepare_setup.outputs.CLI_FILE }}',         name: 'alm4d-cli.zip' },
             ];
 
             // Listing/deletion failures are warned; a later upload can still fail.

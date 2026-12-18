@@ -25,14 +25,18 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][object]$DeployPipeline,
         [Parameter()][object]$AnalysisPipeline,
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources,
+        [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
-        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password'
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password',
+        [Parameter()][switch]$PreserveProviderValues
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
 
     $creds = $EnvironmentConfiguration.Credentials
     $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
     $isDevelopmentEnvironment = $false
     if ($EnvironmentConfiguration.PSObject.Properties.Name -contains 'IsDevelopmentEnvironment') {
         $isDevelopmentEnvironment = [bool]$EnvironmentConfiguration.IsDevelopmentEnvironment
@@ -181,10 +185,10 @@ function Set-AzDoEnvironmentConfiguration {
     }
 
     Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $creds.TenantId
-    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId
+    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId -BusinessUnitName $serviceAccountBusinessUnit
 
     $groupName = "Environment-$($EnvironmentConfiguration.ShortName)"
-    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN
+    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
 
     $varGroup = Initialize-AzDoVariableGroup `
         -Organization $OrganizationName `
@@ -202,18 +206,80 @@ function Set-AzDoEnvironmentConfiguration {
         $runtimeValueWriteSetParameters.PlaywrightAuthentication = $PlaywrightAuthentication
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    $valueSource = $null
+    if ($null -ne $EnvironmentValueSources -and $EnvironmentValueSources.Count -gt 0) {
+        $valueSource = Get-SetupEffectiveEnvironmentValueSource -Sources $EnvironmentValueSources -EnvironmentName ([string]$EnvironmentConfiguration.ShortName)
+    }
+    $variablesFileActive = $null -ne $valueSource -and $valueSource.Variables.Mode -eq 'repository'
+    $variablesFileBranchMismatch = $false
+    if ($variablesFileActive) {
+        $fileBranch = [string](Get-OptionalObjectPropertyValue -InputObject $valueSource.Variables.File -PropertyName 'Branch')
+        if (-not [string]::IsNullOrWhiteSpace($fileBranch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $fileBranch -ine $PublishBranch) {
+            $variablesFileBranchMismatch = $true
+            $variablesFileActive = $false
+        }
+    }
+    $keyVaultDefinition = if ($null -ne $valueSource -and $valueSource.Secrets.Mode -eq 'keyVault') { $valueSource.Secrets.KeyVault } else { $null }
+    if ($variablesFileActive -and -not $PreserveProviderValues) {
+        $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
+        foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
+        $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
+    }
+    $vaultSecretCandidates = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
+    if ($null -ne $keyVaultDefinition -and $vaultSecretCandidates.Count -gt 0 -and -not $variablesFileBranchMismatch) {
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'TenantId')
+        $disabledVaultSecretNames = @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault $keyVaultDefinition)
+        $vaultSecretValues = @{}
+        foreach ($vaultSecretCandidate in $vaultSecretCandidates) {
+            $vaultSecretValues[[string]$vaultSecretCandidate] = $runtimeValueWriteSet.SecretVariables[$vaultSecretCandidate]
+        }
+        Set-SetupEnvironmentKeyVaultSecrets `
+            -KeyVault $keyVaultDefinition `
+            -Secrets $vaultSecretValues `
+            -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
+            -TenantId $tenantId `
+            -Confirm:$false
+        if (-not $PreserveProviderValues) {
+            $vaultSecretNames = @($vaultSecretCandidates | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
+            foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
+            $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
+        }
+    }
+    $variableUpdates = @{}
+    if ($PreserveProviderValues -or $variablesFileBranchMismatch) {
+        $runtimeValueWriteSet.VariablesToDelete = @()
+        $runtimeValueWriteSet.SecretsToDelete = @()
+    }
+    foreach ($runtimeVariableName in $runtimeValueWriteSet.Variables.Keys) {
+        $variableUpdates[[string]$runtimeVariableName] = $runtimeValueWriteSet.Variables[$runtimeVariableName]
+    }
+    if ($null -ne $varGroup -and $varGroup.PSObject.Properties.Name -contains 'variables') {
+        $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $varGroup -VariableName 'DataverseServiceAccountBusinessUnit'
+        $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
+        $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
+        $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+            -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+        }
+        else {
+            $existingBusinessUnitIsSecret -or
+            -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+        }
+        if ($businessUnitVariableChanged) {
+            $variableUpdates['DataverseServiceAccountBusinessUnit'] = $serviceAccountBusinessUnit
+        }
+    }
+    $variableGroupDeletions = @(@($runtimeValueWriteSet.VariablesToDelete) + @($runtimeValueWriteSet.SecretsToDelete) | Sort-Object -Unique)
     if (
-        $runtimeValueWriteSet.Variables.Count -gt 0 -or
+        $variableUpdates.Count -gt 0 -or
         $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
-        $runtimeValueWriteSet.VariablesToDelete.Count -gt 0 -or
-        $runtimeValueWriteSet.SecretsToDelete.Count -gt 0
+        $variableGroupDeletions.Count -gt 0
     ) {
         $updatedVariableGroup = Update-AzDoVariableGroup `
             -ProjectName $ProjectName `
             -GroupName $groupName `
-            -Variables $runtimeValueWriteSet.Variables `
+            -Variables $variableUpdates `
             -SecretVariables $runtimeValueWriteSet.SecretVariables `
-            -VariablesToDelete $runtimeValueWriteSet.VariablesToDelete `
+            -VariablesToDelete $variableGroupDeletions `
             -Confirm:$false
         if ($null -eq $updatedVariableGroup) {
             throw "Could not save Dataverse runtime values to variable group '$groupName'."
@@ -252,6 +318,8 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
+        [Parameter()][AllowNull()][pscustomobject]$CmrConfiguration,
+        [Parameter()][AllowNull()][object]$FabricConfiguration = $null,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -269,9 +337,7 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
-    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
-                Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Playwright)) | Select-Object -Unique)
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $SolutionData -CmrConfiguration $CmrConfiguration -FabricConfiguration $FabricConfiguration -RepositoryRoot $RepoRoot)) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Playwright)) | Select-Object -Unique)
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -317,6 +383,7 @@ function Get-AzDoSetupArtifactsPreview {
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
             -Playwright $Playwright `
+            -BranchStates $BranchStates `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -365,6 +432,22 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $MainRepoWorkingRoot
     }
+    $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    if ($null -ne $cmrConfiguration) {
+        Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'CmrChanged')) {
+            Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
+        }
+    }
+    $fabricConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Fabric'
+    if ($null -ne $fabricConfiguration) {
+        Assert-SetupFabricConfiguration -Configuration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'FabricChanged')) {
+            Set-SetupFabricConfigurationSetting -Settings $ConfigurationSettings -Configuration $fabricConfiguration -PersistCliVersion
+        }
+    }
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot)
 
     $branchStates = @($WizardState.BranchStates)
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $branchStates
@@ -454,10 +537,7 @@ function Invoke-AzDoBranchAwareSetupApply {
             DeploymentEnvironments = @($_.DeploymentEnvironments)
         }
     })
-    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
-    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
-                Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -493,6 +573,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -BuildExportTuning $buildExportTuning `
                 -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
                 -Playwright $playwrightConfiguration `
+                -BranchStates $branchStates `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 
@@ -508,7 +589,9 @@ function Invoke-AzDoBranchAwareSetupApply {
     $enabledBuildBranches = @($branchStates | Where-Object { $_.BuildValidationEnabled -and $_.BuildValidationEnvironmentConfiguration })
     return [pscustomobject]@{
         BranchStates                              = $branchStates
+        EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
         SolutionData                              = $WizardState.SolutionData
+        RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
         BuildValidationEnabled                    = $buildValidationEnabled
         BuildValidationEnvironmentName            = $buildValidationEnvironmentName
@@ -877,8 +960,8 @@ function Get-AzDoSetupResourceChange {
         [Parameter()][System.Collections.IDictionary]$SharedRepositoryState,
         [Parameter()][AllowEmptyCollection()][string[]]$InstalledExtensionsDuringSetup = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
-        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][AllowNull()][System.Collections.IDictionary]$PlaywrightConfiguration,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][bool]$IsNewRepository = $false
     )
 
@@ -1103,6 +1186,7 @@ function Get-AzDoSetupResourceChange {
         $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+        $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         $serviceEndpointPlan = Get-AzDoSetupServiceEndpointPlan `
             -ProjectName $SelectedProject.Name `
             -EnvironmentConfiguration $environment
@@ -1192,11 +1276,10 @@ function Get-AzDoSetupResourceChange {
         if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
             $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
         }
-        if (@($PlaywrightAccounts).Count -gt 0) {
+        if (@($PlaywrightAccounts).Count -gt 0 -and
+            (Test-SetupPlaywrightEnvironmentSelected -Configuration $PlaywrightConfiguration -EnvironmentName $environmentName)) {
             $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
-            if ($null -ne $PlaywrightConfiguration) {
-                $runtimeValueWriteSetParameters.PlaywrightAuthentication = Get-SetupPlaywrightAuthentication -Configuration $PlaywrightConfiguration
-            }
+            $runtimeValueWriteSetParameters.PlaywrightAuthentication = Get-SetupPlaywrightAuthentication -Configuration $PlaywrightConfiguration
         }
         $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
         $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
@@ -1204,7 +1287,9 @@ function Get-AzDoSetupResourceChange {
         $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $existingVariableGroup = @(Get-AzDoVariableGroupByName -ProjectName $SelectedProject.Name -GroupName $variableGroupName -ErrorAction Stop | Select-Object -First 1)
         if ($existingVariableGroup.Count -eq 0) {
-            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN'))
+            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables `
+                -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')) `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
             $seedValuesDisplay = ($seedVariables.Keys | Sort-Object | ForEach-Object {
                     $valueDisplay = ConvertTo-Json -InputObject ([string]$seedVariables[$_]) -Compress
                     "'$_' = $valueDisplay"
@@ -1215,6 +1300,27 @@ function Get-AzDoSetupResourceChange {
                     Target   = "$($SelectedProject.Name)/$variableGroupName"
                     Details  = "Create variable group '$variableGroupName' with seed values: $seedValuesDisplay. Runtime variable and secret changes are listed separately."
                 })
+        }
+        else {
+            $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName 'DataverseServiceAccountBusinessUnit'
+            $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
+            $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
+            $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+                -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+            }
+            else {
+                $existingBusinessUnitIsSecret -or
+                -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+            }
+            if ($businessUnitVariableChanged) {
+                $valueDisplay = ConvertTo-Json -InputObject ([string]$serviceAccountBusinessUnit) -Compress
+                $changes.Add([pscustomobject]@{
+                        Action   = if ($null -eq $existingBusinessUnitVariable) { 'Create' } else { 'Update' }
+                        Resource = 'Azure DevOps variable group variable'
+                        Target   = "$($SelectedProject.Name)/$variableGroupName"
+                        Details  = "Set variable 'DataverseServiceAccountBusinessUnit' to $valueDisplay."
+                    })
+            }
         }
         foreach ($runtimeVariableName in $runtimeVariableNames) {
             $existingVariable = if ($existingVariableGroup.Count -gt 0) {
@@ -1315,11 +1421,12 @@ function Get-AzDoSetupResourceChange {
         foreach ($permissionChange in $variableGroupPermissionChanges) {
             $changes.Add($permissionChange)
         }
-        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
                 -EnvironmentUrl ([string]$environment.Url) `
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `
                 -ServiceAccountUPN $serviceAccountUPN `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
                 -TenantId $tenantId)
         foreach ($principalChange in $principalChanges) {
             $changes.Add($principalChange)
@@ -1349,8 +1456,18 @@ function Invoke-AzDoSetupPostApply {
     )
 
     $branchStates = @($SetupResult.BranchStates)
+    $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
+    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
+    if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
+        $publishBranch = [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch')
+    }
+    $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
-    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
+    if ($null -eq $runtimeValueRequirements) {
+        $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
+    }
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Playwright'
     $playwrightAccounts = @(Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'accounts')
     $buildValidationEnabled = @($branchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0
@@ -1467,7 +1584,10 @@ function Invoke-AzDoSetupPostApply {
                         -AnalysisPipeline $analysisPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $branchState.DevEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
-                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1509,7 +1629,10 @@ function Invoke-AzDoSetupPostApply {
                         -DeployPipeline $buildPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
-                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1539,7 +1662,10 @@ function Invoke-AzDoSetupPostApply {
                             -AnalysisPipeline $analysisPipeline `
                             -RuntimeValueRequirements $runtimeValueRequirements `
                             -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $deploymentEnvironment.ShortName) { $playwrightAccounts } else { @() }) `
-                            -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
+                            -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
+                            -EnvironmentValueSources $environmentValueSources `
+                            -PublishBranch $publishBranch `
+                            -PreserveProviderValues:$preserveProviderValues
                     } | Out-Null
             }
         }

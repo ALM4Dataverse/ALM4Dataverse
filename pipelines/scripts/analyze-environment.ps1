@@ -34,6 +34,13 @@
 .PARAMETER ReportPath
     JSON report output path. A Markdown job-summary report is written beside it.
     Defaults to environment-analysis-report.json.
+.PARAMETER UseUnmanagedSolutions
+    Forces the unmanaged package for every analyzed solution, overriding per-solution
+    deployUnmanaged settings. The compared artifacts are otherwise selected like
+    DEPLOY: default managed name_managed.zip, or name.zip when deployUnmanaged is
+    true. Generated COMPARE workflows do not set this switch because they compare
+    DEPLOY outputs; use it only for a direct comparison that matches an unmanaged
+    deployment selection.
 .NOTES
     Requires a connected default Dataverse connection with read access to
     solution, solutioncomponent, component type/entity metadata and
@@ -50,10 +57,13 @@
     require EnvironmentManagement.Settings.Read permission. Configured Dynamics 365
     app versions require EnvironmentManagement.Environments.Read and
     AppManagement.ApplicationPackages.Read to resolve and read the target environment.
-    Candidate runtime
-    values must be supplied as DataverseEnvVar_* or DataverseConnRef_* process
-    environment variables, or as DATAVERSE_CONNECTION_REFS JSON; solution-package
-    defaults are not treated as target-specific runtime values.
+    Candidate and baseline configurations are loaded through the same merged
+    configuration path as DEPLOY, including fork defaults and inherited hooks.
+    Candidate runtime values must be supplied as DataverseEnvVar_* or
+    DataverseConnRef_* process environment variables, or as DATAVERSE_CONNECTION_REFS
+    (or legacy DATAVERSE_CONN_REFS) JSON; connection-reference resolution matches
+    DEPLOY, with JSON values overriding same-named prefixed variables.
+    Solution-package defaults are not treated as target-specific runtime values.
 .EXAMPLE
     .\analyze-environment.ps1 -BaselineArtifactsPath .\baseline -CandidateArtifactsPath .\candidate -EnvironmentName TEST
 #>
@@ -65,23 +75,29 @@ param(
     [Parameter()][AllowEmptyString()][string]$BaselineBuildId = '',
     [Parameter()][AllowEmptyString()][string]$CandidateBuildId = '',
     [Parameter()][ValidateSet('', 'Available', 'NoDeploymentRecorded')][string]$BaselineState = '',
-    [Parameter()][string]$ReportPath = (Join-Path (Get-Location).Path 'environment-analysis-report.json')
+    [Parameter()][string]$ReportPath = (Join-Path (Get-Location).Path 'environment-analysis-report.json'),
+    [Parameter()][switch]$UseUnmanagedSolutions
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
+. (Join-Path $PSScriptRoot 'security-assignments.ps1')
 $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'shared.ps1')
+. (Join-Path $analysisModuleRoot 'security-assignments.ps1')
 . (Join-Path $analysisModuleRoot 'data.ps1')
 . (Join-Path $analysisModuleRoot 'environment-settings.ps1')
 . (Join-Path $analysisModuleRoot 'runtime-values.ps1')
 . (Join-Path $analysisModuleRoot 'power-pages.ps1')
 . (Join-Path $analysisModuleRoot 'code-apps.ps1')
+. (Join-Path $analysisModuleRoot 'deployment-hooks.ps1')
 . (Join-Path $analysisModuleRoot 'solutions.ps1')
 . (Join-Path $analysisModuleRoot 'configured-items.ps1')
 . (Join-Path $analysisModuleRoot 'infrastructure.ps1')
 . (Join-Path $analysisModuleRoot 'sharepoint-pnp.ps1')
+. (Join-Path $analysisModuleRoot 'fabric.ps1')
 . (Join-Path $analysisModuleRoot 'd365-apps.ps1')
 . (Join-Path $analysisModuleRoot 'report\common.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-impact.ps1')
@@ -90,11 +106,14 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\runtime-value-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\power-pages-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\code-app-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\deployment-hook-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-component-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\configured-items-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\sharepoint-pnp-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\fabric-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\d365-apps-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\security-assignment-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\summary.ps1')
 
 
@@ -178,19 +197,30 @@ foreach ($directory in $artifactDirectories) {
 if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
     throw 'EnvironmentName must not be empty.'
 }
-if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
-    throw 'DATAVERSE_URL is not set. Connect to the intended Dataverse environment before running environment analysis.'
-}
 if (-not [string]::IsNullOrWhiteSpace($env:ALM_ENVIRONMENT_NAME) -and $env:ALM_ENVIRONMENT_NAME -cne $EnvironmentName) {
     throw "EnvironmentName '$EnvironmentName' does not match ALM_ENVIRONMENT_NAME '$($env:ALM_ENVIRONMENT_NAME)'."
 }
 
-$baselineSolutions = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
-    @()
+$baselineConfiguration = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+    $null
 }
 else {
-    @(Get-AnalysisSolutionName -ArtifactsPath $BaselineArtifactsPath)
+    Get-AnalysisArtifactConfiguration -ArtifactsPath $BaselineArtifactsPath
 }
+$candidateConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $CandidateArtifactsPath
+$requiresDataverse = Test-AlmRequiresDataverse -Config $candidateConfiguration
+# Get-AlmConfig updates the process-wide configured cloud; the candidate is the
+# deployment target, so keep its cloud active after loading the baseline.
+$script:AlmCloudConfiguration = Get-AlmConfiguredCloud -Config $candidateConfiguration
+if ($requiresDataverse -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+    throw 'DATAVERSE_URL is not set. Connect to the intended Dataverse environment before running environment analysis.'
+}
+$baselineSolutions = @(if (-not $requiresDataverse -or [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+        @()
+    }
+    else {
+        Get-AnalysisSolutionName -ArtifactsPath $BaselineArtifactsPath -Config $baselineConfiguration
+    })
 $resolvedBaselineState = if (-not [string]::IsNullOrWhiteSpace($BaselineState)) {
     $BaselineState
 }
@@ -200,84 +230,156 @@ elseif (-not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
 else {
     'NoDeploymentRecorded'
 }
-$candidateSolutions = @(Get-AnalysisSolutionName -ArtifactsPath $CandidateArtifactsPath)
+$candidateSolutions = @(if (-not $requiresDataverse) { @() } else { Get-AnalysisSolutionName -ArtifactsPath $CandidateArtifactsPath -Config $candidateConfiguration })
 $solutionNames = @(
     @($baselineSolutions) + @($candidateSolutions) |
         Sort-Object -Unique |
         ForEach-Object { [string]$_ }
 )
-$connection = Get-DataverseConnection -GetDefault
-if ($null -eq $connection) {
-    throw 'No default Dataverse connection is available. Connect to the target before running environment analysis.'
+$connection = $null
+if ($requiresDataverse) {
+    $connection = Get-DataverseConnection -GetDefault
+    if ($null -eq $connection) {
+        throw 'No default Dataverse connection is available. Connect to the target before running environment analysis.'
+    }
 }
 $script:analysisComponentTypeCatalog = @{}
-$componentTypeMetadata = Get-DataverseAttributeMetadata `
-    -EntityName 'solutioncomponent' `
-    -AttributeName 'componenttype' `
-    -Connection $connection
-$componentTypeOptions = @($componentTypeMetadata.OptionSet.Options)
-if ($componentTypeOptions.Count -eq 0) {
-    throw 'Dataverse returned no component type options for solutioncomponent.componenttype.'
-}
-foreach ($option in $componentTypeOptions) {
-    Register-AnalysisComponentType `
-        -TypeId ([string]$option.Value) `
-        -Name ([string]$option.Label.UserLocalizedLabel.Label) `
-        -Source 'solutioncomponent.componenttype metadata' `
-        -KnownToDataverse
-}
-$entityMetadata = @(
-    Get-DataverseEntityMetadata `
-        -Connection $connection `
-        -ExcludeAttributes `
-        -ExcludeRelationships `
-        -ExcludePrivileges
-)
+$entityMetadata = @()
 $availableEntityNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-foreach ($entity in $entityMetadata) {
-    if (-not [string]::IsNullOrWhiteSpace([string]$entity.LogicalName)) {
-        [void]$availableEntityNames.Add([string]$entity.LogicalName)
-    }
-}
 $componentTypeCountRows = @()
 $componentDefinitionRows = @()
-if ($availableEntityNames.Contains('solutioncomponentdefinition')) {
-    $componentDefinitionRows = @(
-        Get-AnalysisComponentDefinitionRow -Connection $connection
-    )
-    foreach ($row in $componentDefinitionRows) {
+if ($requiresDataverse) {
+    $componentTypeMetadata = Get-DataverseAttributeMetadata `
+        -EntityName 'solutioncomponent' `
+        -AttributeName 'componenttype' `
+        -Connection $connection
+    $componentTypeOptions = @($componentTypeMetadata.OptionSet.Options)
+    if ($componentTypeOptions.Count -eq 0) {
+        throw 'Dataverse returned no component type options for solutioncomponent.componenttype.'
+    }
+    foreach ($option in $componentTypeOptions) {
         Register-AnalysisComponentType `
-            -TypeId ([string]$row.solutioncomponenttype) `
-            -Source 'solutioncomponentdefinition' `
-            -Name ([string]$row.name)
+            -TypeId ([string]$option.Value) `
+            -Name ([string]$option.Label.UserLocalizedLabel.Label) `
+            -Source 'solutioncomponent.componenttype metadata' `
+            -KnownToDataverse
+    }
+    $entityMetadata = @(
+        Get-DataverseEntityMetadata `
+            -Connection $connection `
+            -ExcludeAttributes `
+            -ExcludeRelationships `
+            -ExcludePrivileges
+    )
+    foreach ($entity in $entityMetadata) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$entity.LogicalName)) {
+            [void]$availableEntityNames.Add([string]$entity.LogicalName)
+        }
+    }
+    if ($availableEntityNames.Contains('solutioncomponentdefinition')) {
+        $componentDefinitionRows = @(
+            Get-AnalysisComponentDefinitionRow -Connection $connection
+        )
+        foreach ($row in $componentDefinitionRows) {
+            Register-AnalysisComponentType `
+                -TypeId ([string]$row.solutioncomponenttype) `
+                -Source 'solutioncomponentdefinition' `
+                -Name ([string]$row.name)
+        }
+    }
+    if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
+        $componentTypeCountRows = @(
+            Get-AnalysisOptionalMsdynComponentRow -Connection $connection -TableName 'msdyn_solutioncomponentcountsummary'
+        )
+        foreach ($row in $componentTypeCountRows) {
+            Register-AnalysisComponentType `
+                -TypeId ([string]$row.msdyn_componenttype) `
+                -Source 'msdyn_solutioncomponentcountsummary'
+        }
     }
 }
-if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
-    $componentTypeCountRows = @(
-        Get-AnalysisMsdynComponentRow -Connection $connection -TableName 'msdyn_solutioncomponentcountsummary'
-    )
-    foreach ($row in $componentTypeCountRows) {
-        Register-AnalysisComponentType `
-            -TypeId ([string]$row.msdyn_componenttype) `
-            -Source 'msdyn_solutioncomponentcountsummary'
+$securityAssignmentConfiguration = $candidateConfiguration
+$dataImpact = if ($requiresDataverse) {
+    Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection -Config $candidateConfiguration
+}
+else {
+    [pscustomobject]@{
+        Status               = 'NotConfigured'
+        ConfiguredEntryCount = 0
+        ConfiguredPaths      = @()
+        Counts               = [pscustomobject]@{ Create = 0; Update = 0; Delete = 0; Deactivate = 0; Unassessed = 0 }
+        Operations           = @()
+        UnsupportedItems     = @()
     }
 }
-$dataImpact = Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection
-$candidateConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $CandidateArtifactsPath 'alm-config.psd1')
+$securityAssignmentImpact = if ($requiresDataverse) {
+    Get-AnalysisSecurityAssignmentImpact `
+        -Config $securityAssignmentConfiguration `
+        -Connection $connection `
+        -EnvironmentName $EnvironmentName
+}
+else {
+    $securityAssignmentConfigurationInfo = Get-AlmSecurityAssignmentConfiguration -Config $candidateConfiguration
+    if ($securityAssignmentConfigurationInfo.RuleCount -eq 0) {
+        Get-AnalysisSecurityAssignmentImpact `
+            -Config $securityAssignmentConfiguration `
+            -Connection $null `
+            -EnvironmentName $EnvironmentName
+    }
+    else {
+        $offlinePlan = [pscustomobject]@{
+            EnvironmentName = $EnvironmentName
+            Excluded        = $false
+            ExcludedBy      = ''
+            Status          = 'NotAssessed'
+            RuleCount       = $securityAssignmentConfigurationInfo.RuleCount
+            MaxParallel     = $securityAssignmentConfigurationInfo.MaxParallel
+            Rules           = @()
+            Groups          = @()
+            ChangeCounts    = [pscustomobject]@{ Add = 0; Remove = 0; NoChange = 0 }
+        }
+        [pscustomobject]@{
+            Plan             = $offlinePlan
+            UnsupportedItems = @(
+                [pscustomobject]@{
+                    Type       = 'SecurityAssignment'
+                    ConfigPath = 'securityAssignments'
+                    Name       = 'Security assignment rules'
+                    Status     = 'NotCompared'
+                    Reason     = 'requiresDataverse is false, so Dataverse security assignments cannot be compared.'
+                }
+            )
+        }
+    }
+}
+$securityAssignmentPlan = $securityAssignmentImpact.Plan
 $candidateD365Apps = @(Get-AlmD365AppConfiguration -Config $candidateConfiguration -RequireMinimumVersion)
+$hasD365AppBaseline = $null -ne $baselineConfiguration
 $baselineD365Apps = @()
-$hasD365AppBaseline = -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath) -and
-    (Test-Path -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1') -PathType Leaf)
-if ($hasD365AppBaseline) {
-    $baselineConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
+if ($null -ne $baselineConfiguration) {
     $baselineD365Apps = @(Get-AlmD365AppConfiguration -Config $baselineConfiguration -RequireMinimumVersion)
 }
 $d365AppsAnalysis = Get-AnalysisD365AppsImpact `
     -CandidateApplications $candidateD365Apps `
     -BaselineApplications $baselineD365Apps `
     -HasBaseline $hasD365AppBaseline
-$configuredSettingImpact = Get-AnalysisConfiguredSettingImpact -Config $candidateConfiguration -Connection $connection
-$runtimeValueImpact = Get-AnalysisRuntimeValueImpact -Connection $connection
+$hookImpact = Get-AnalysisDeploymentHookImpact `
+    -BaselineArtifactsPath $BaselineArtifactsPath `
+    -CandidateArtifactsPath $CandidateArtifactsPath `
+    -BaselineConfig $baselineConfiguration `
+    -CandidateConfig $candidateConfiguration
+$configuredSettingImpact = if ($requiresDataverse) {
+    Get-AnalysisConfiguredSettingImpact -Config $candidateConfiguration -Connection $connection
+}
+else {
+    [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
+}
+$runtimeValueImpact = if ($requiresDataverse) {
+    Get-AnalysisRuntimeValueImpact -Connection $connection
+}
+else {
+    [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
+}
 $unsupportedConfiguredComponents = [System.Collections.Generic.List[object]]::new()
 $unsupportedConfiguredComponents.AddRange([object[]]@(
         Get-AnalysisUnsupportedConfiguredComponent -Config $candidateConfiguration -DataUnsupportedItems $dataImpact.UnsupportedItems
@@ -286,23 +388,64 @@ $unsupportedConfiguredComponents.AddRange([object[]]$configuredSettingImpact.Uns
 $unsupportedConfiguredComponents.AddRange([object[]]$runtimeValueImpact.UnsupportedItems)
 $infrastructureImpact = Get-AnalysisInfrastructureImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
 $sharePointPnpImpact = Get-AnalysisSharePointPnpImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
+$fabricImpact = Get-AnalysisFabricImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
 $unsupportedConfiguredComponents.AddRange([object[]]$infrastructureImpact.UnsupportedItems)
 $unsupportedConfiguredComponents.AddRange([object[]]$sharePointPnpImpact.UnsupportedItems)
+$unsupportedConfiguredComponents.AddRange([object[]]$fabricImpact.UnsupportedItems)
+$unsupportedConfiguredComponents.AddRange([object[]]$securityAssignmentImpact.UnsupportedItems)
 
 $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-analysis-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
 try {
-    $solutionImpact = Get-AnalysisSolutionImpact `
-        -BaselineArtifactsPath $BaselineArtifactsPath `
-        -CandidateArtifactsPath $CandidateArtifactsPath `
-        -SolutionNames $solutionNames `
-        -Connection $connection `
-        -TemporaryDirectory $temporaryDirectory `
-        -CandidateConfiguration $candidateConfiguration `
-        -AvailableEntityNames $availableEntityNames `
-        -EntityMetadata $entityMetadata `
-        -ComponentTypeCountRows $componentTypeCountRows `
-        -ComponentDefinitionRows $componentDefinitionRows
+    if ($requiresDataverse) {
+        $solutionImpact = Get-AnalysisSolutionImpact `
+            -BaselineArtifactsPath $BaselineArtifactsPath `
+            -CandidateArtifactsPath $CandidateArtifactsPath `
+            -SolutionNames $solutionNames `
+            -Connection $connection `
+            -TemporaryDirectory $temporaryDirectory `
+            -CandidateConfiguration $candidateConfiguration `
+            -BaselineConfiguration $baselineConfiguration `
+            -UseUnmanagedSolutions:$UseUnmanagedSolutions `
+            -AvailableEntityNames $availableEntityNames `
+            -EntityMetadata $entityMetadata `
+            -ComponentTypeCountRows $componentTypeCountRows `
+            -ComponentDefinitionRows $componentDefinitionRows
+    }
+    else {
+        $offlineSolutionUnsupportedItems = [System.Collections.Generic.List[object]]::new()
+        if ($candidateConfiguration.Contains('solutions') -and $null -ne $candidateConfiguration['solutions']) {
+            foreach ($solutionEntry in @($candidateConfiguration['solutions'])) {
+                if ($solutionEntry -isnot [System.Collections.IDictionary]) { continue }
+                $offlineSolutionUnsupportedItems.Add([pscustomobject]@{
+                        Type       = 'Solutions'
+                        ConfigPath = 'solutions'
+                        Name       = [string]$solutionEntry['name']
+                        Status     = 'NotCompared'
+                        Reason     = 'requiresDataverse is false, so Dataverse solution packages and environment drift cannot be compared.'
+                    })
+            }
+        }
+        $solutionImpact = [pscustomobject]@{
+            Solutions                      = @()
+            CodeApps                       = @()
+            CodeAppStatus                  = 'NotConfigured'
+            UnsupportedItems               = @($offlineSolutionUnsupportedItems.ToArray())
+            DriftSolutions                 = @()
+            ImpactSolutions                = @()
+            DriftStatus                    = 'NotAssessed'
+            HasUnassessedSolutionImpact    = $false
+            DriftFindingCount              = 0
+            DriftRiskCount                 = 0
+            ImpactRiskCount                = 0
+            ManifestMappings               = @()
+            ComparableManifestComponentCount = 0
+            IdentityCoveragePercent        = 100.0
+            TargetComparedCount            = 0
+            TargetComparisonCoveragePercent = 100.0
+            ComponentSummaryRowCount       = 0
+        }
+    }
     $solutionReports = $solutionImpact.Solutions
     $codeAppImpacts = $solutionImpact.CodeApps
     $codeAppStatus = $solutionImpact.CodeAppStatus
@@ -325,19 +468,29 @@ try {
     $allTargetComparedCount = $solutionImpact.TargetComparedCount
     $overallTargetComparisonCoveragePercent = $solutionImpact.TargetComparisonCoveragePercent
     $allComponentSummaryRowCount = $solutionImpact.ComponentSummaryRowCount
-    $siteImpact = Get-AnalysisConfiguredSiteImpact `
-        -Config $candidateConfiguration `
-        -ArtifactsPath $CandidateArtifactsPath `
-        -Connection $connection `
-        -EnvironmentName $EnvironmentName `
-        -TemporaryDirectory $temporaryDirectory
+    $siteImpact = if ($requiresDataverse) {
+        Get-AnalysisConfiguredSiteImpact `
+            -Config $candidateConfiguration `
+            -ArtifactsPath $CandidateArtifactsPath `
+            -Connection $connection `
+            -EnvironmentName $EnvironmentName `
+            -TemporaryDirectory $temporaryDirectory
+    }
+    else {
+        [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
+    }
     $unsupportedConfiguredComponents.AddRange([object[]]$siteImpact.UnsupportedItems)
 
     $hasDeploymentImpactInput = $candidateSolutions.Count -gt 0 -or
         $dataImpact.ConfiguredEntryCount -gt 0 -or
         $candidateD365Apps.Count -gt 0 -or
+        $configuredSettingImpact.Status -ne 'NotConfigured' -or
+        $runtimeValueImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -ne 'NotConfigured' -or
-        $sharePointPnpImpact.Status -ne 'NotConfigured'
+        $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $fabricImpact.Status -ne 'NotConfigured' -or
+        $hookImpact.Status -ne 'NotConfigured' -or
+        ($candidateConfiguration.Contains('cmrApps') -and $null -ne $candidateConfiguration['cmrApps'] -and @($candidateConfiguration['cmrApps']).Count -gt 0)
     $impactStatus = if (-not $hasDeploymentImpactInput) {
         'NotAssessed'
     }
@@ -346,8 +499,11 @@ try {
         $runtimeValueImpact.Status -eq 'PartiallyAssessed' -or
         $d365AppsAnalysis.DeploymentImpact.Status -eq 'PartiallyAssessed' -or
         $siteImpact.Status -eq 'PartiallyAssessed' -or
+        $hookImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $fabricImpact.Status -ne 'NotConfigured' -or
+        $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
         $unsupportedConfiguredComponents.Count -gt 0 -or
         $hasUnassessedSolutionImpact) {
         'PartiallyAssessed'
@@ -388,10 +544,13 @@ try {
             Sites = $siteImpact
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact
+            Fabric = $fabricImpact
+            SecurityAssignments = $securityAssignmentPlan
             CodeApps = [pscustomobject]@{
                 Status = $codeAppStatus
-                Operations = @($codeAppImpacts.ToArray())
+                Operations = @($codeAppImpacts)
             }
+            Hooks = $hookImpact
             ComponentUpdates = @(
                 foreach ($solutionReport in $solutionReports) {
                     foreach ($update in (@($solutionReport.MappedComponentUpdates) + @($solutionReport.UnassessedComponentUpdates))) {
@@ -483,7 +642,7 @@ try {
                 }
             }
         )
-        Solutions = @($solutionReports.ToArray())
+        Solutions = @($solutionReports)
     }
 
     $reportFullPath = [System.IO.Path]::GetFullPath($ReportPath)

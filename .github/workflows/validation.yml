@@ -16,9 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.x'
       - name: Validate GitHub Actions workflows
@@ -35,12 +35,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Set up Go for generated workflow validation
         if: runner.os == 'Linux'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.x'
       - name: Install actionlint for generated workflow validation
@@ -50,7 +50,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Set up Node.js for Azure Pipelines schema validation
         if: runner.os == 'Linux'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.x'
       - name: Install Microsoft Azure Pipelines language service
@@ -90,7 +90,22 @@ jobs:
           COVERAGE_HEAD_REF: ${{ github.sha }}
           ACTIONLINT_REQUIRED: ${{ runner.os == 'Linux' }}
           AZURE_PIPELINES_SCHEMA_REQUIRED: ${{ runner.os == 'Linux' }}
-        run: ./scripts/Test-PowerShell.ps1 -BaseRef $env:COVERAGE_BASE_REF -HeadRef $env:COVERAGE_HEAD_REF -AllFilesCoverage -ShardCount 0
+        run: |
+          . ./scripts/coverage.ps1
+          $parameters = @{
+            BaseRef = $env:COVERAGE_BASE_REF
+            HeadRef = $env:COVERAGE_HEAD_REF
+            ShardCount = 0
+          }
+          # Coverage runs for regular pull requests only; upstream release updates carry
+          # the upstream-release label set by scripts/upstream-release.
+          if (Test-CoverageEnforcementRequired -EventName $env:GITHUB_EVENT_NAME -EventPath $env:GITHUB_EVENT_PATH) {
+            $parameters.AllFilesCoverage = $true
+          }
+          else {
+            $parameters.SkipCoverage = $true
+          }
+          ./scripts/Test-PowerShell.ps1 @parameters
       - name: Generate setup installers for Windows PowerShell syntax checks
         if: runner.os == 'Windows'
         shell: pwsh
@@ -118,7 +133,7 @@ jobs:
           }
       - name: Publish test and coverage results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: validation-results-${{ matrix.os }}
           path: TestResults/

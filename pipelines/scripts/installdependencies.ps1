@@ -9,8 +9,11 @@
     code app or code site. Use -ForPlaywrightTests to install the configured nodeVersion
     before a UI test stage. Configured CMR apps install their pinned cmrNodeVersion for
     every pipeline phase.
-    Use -InfrastructureOnly to install only the configured infrastructure CLIs,
-    including when no infrastructure modules are configured in the current directory.
+    Use -InfrastructureOnly to install only the configured infrastructure CLIs and
+    the Fabric CLI when workspaces are configured, including when no infrastructure
+    modules are configured in the current directory.
+    Configured Power BI and Fabric workspaces install the pinned ms-fabric-cli package
+    in an isolated Python virtual environment under HOME/.alm4dataverse/tools.
 
     It supports version pinning via a scriptDependencies.lock.json file which is used
     for consistent dependency versions in the version that goes into artifacts.
@@ -25,8 +28,8 @@
 
     The PAC CLI and infrastructure CLI selectors are read from the merged
     alm-config.psd1 configuration.
-    When scriptDependencies.lock.json is present, its pacCliVersion value takes
-    precedence and pins the exact version recorded by BUILD.
+    When scriptDependencies.lock.json is present, its pacCliVersion and fabricCliVersion
+    values take precedence and pin the exact versions recorded by BUILD.
 .NOTES
     Run from the directory containing alm-config.psd1 and any lock file. Installs
     modules for CurrentUser, imports their exact installed manifests in this process,
@@ -56,6 +59,7 @@ $ErrorActionPreference = 'Stop'
 
 . $PSScriptRoot/common.ps1
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
 
 function Get-NodePlatform {
     $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
@@ -253,6 +257,98 @@ function Test-AzureCliEnvironment {
     }
     catch {
         return $false
+    }
+}
+
+function Test-FabricCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string]$Python,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Version
+    )
+
+    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'prerelease') { return $true }
+    try {
+        return (Get-AlmFabricCliPackageVersion -Python $Python) -eq $Version
+    }
+    catch {
+        return $false
+    }
+}
+
+function Initialize-FabricCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Version
+    )
+
+    $python = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python) { throw "Python is required to install the Fabric CLI." }
+    & $python.Source -I -m venv $Directory
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create a Python virtual environment for the Fabric CLI." }
+
+    $venvPython = Join-Path $Directory $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+    $installArgs = @('-m', 'pip', '--isolated', 'install', '--disable-pip-version-check', '--upgrade')
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        $installArgs += 'ms-fabric-cli'
+    }
+    elseif ($Version -eq 'prerelease') {
+        $installArgs += @('--pre', 'ms-fabric-cli')
+    }
+    else {
+        $installArgs += "ms-fabric-cli==$Version"
+    }
+    & $venvPython -I @installArgs
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install Fabric CLI selector '$Version'." }
+}
+
+function Install-ConfiguredFabricCli {
+    <#
+    .SYNOPSIS
+        Installs the pinned Microsoft Fabric CLI when Fabric workspaces are configured.
+    .DESCRIPTION
+        Uses an isolated Python virtual environment under the existing tools directory.
+        Exact package versions are verified before reusing the cache; floating
+        selectors ('latest' or prerelease) are reinstalled so cached tools cannot stay
+        stale across runs. Adds the environment's executable directory to PATH for
+        this process and the current CI job.
+    #>
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $workspaces = @(Get-AlmFabricConfiguration -Config $Config -BaseDirectory (Get-Location).Path)
+    if ($workspaces.Count -eq 0) { return }
+
+    $selectorValue = if ($Config.Contains('fabricCliVersion') -and $null -ne $Config['fabricCliVersion']) { [string]$Config['fabricCliVersion'] } else { '' }
+    $versionSelector = Resolve-AlmFabricCliVersion -Value $selectorValue
+    $cacheKey = if ([string]::IsNullOrWhiteSpace($versionSelector)) { 'latest' } else { $versionSelector }
+    $root = Join-Path $HOME '.alm4dataverse/tools'
+    $dir = Join-Path $root "fabric-cli/$cacheKey"
+    $executable = Join-Path $dir $(if ($IsWindows) { 'Scripts/fab.exe' } else { 'bin/fab' })
+    $venvPython = Join-Path $dir $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+    $verifyVersion = if ($versionSelector -match '^\d+\.\d+\.\d+') { $versionSelector } else { '' }
+    $reuseCache = -not [string]::IsNullOrWhiteSpace($verifyVersion) -and
+        (Test-FabricCliEnvironment -Executable $executable -Python $venvPython -Version $verifyVersion)
+
+    if (-not $reuseCache) {
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        try {
+            Initialize-FabricCliEnvironment -Directory $dir -Version $versionSelector
+            if (-not (Test-FabricCliEnvironment -Executable $executable -Python $venvPython -Version $verifyVersion)) {
+                throw "Installed Fabric CLI selector '$versionSelector' failed its version check."
+            }
+        }
+        catch {
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+            throw
+        }
+    }
+    Add-ToolDirectoryToPath -Directory (Split-Path -Parent $executable)
+    if ($reuseCache) {
+        Write-Host "Using Fabric CLI selector '$versionSelector' from cache"
+    }
+    else {
+        Write-Host "Installed Fabric CLI selector '$versionSelector'"
     }
 }
 
@@ -456,12 +552,13 @@ if ($InfrastructureOnly) {
     $lockFile = Join-Path $configDirectory 'scriptDependencies.lock.json'
     if (Test-Path $lockFile) {
         $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
-        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'fabricCliVersion')) {
             if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
         }
         Write-Host "Using pinned infrastructure CLI versions from lock file"
     }
     Install-ConfiguredInfrastructureTool -Config $config
+    Install-ConfiguredFabricCli -Config $config
     Write-Host "##[endgroup]"
     return
 }
@@ -470,7 +567,7 @@ $lockFile = 'scriptDependencies.lock.json'
 if (Test-Path $lockFile) {
     $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
     $config.scriptDependencies = $lockData.scriptDependencies
-    foreach ($name in @('pacCliVersion', 'cmrCliVersion', 'cmrNodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+    foreach ($name in @('pacCliVersion', 'cmrCliVersion', 'cmrNodeVersion', 'fabricCliVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
         if ($lockData.ContainsKey($name)) {
             $config[$name] = $lockData[$name]
         }
@@ -489,8 +586,10 @@ if ($configuredCmrApps.Count -gt 0) {
     Assert-CmrCliVersionSpecifier -VersionSpecifier ([string]$config.cmrCliVersion)
     Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.cmrNodeVersion)
 }
+Install-ConfiguredFabricCli -Config $config
 
-if ($ForBuild) {
+$requiresDataverse = Test-AlmRequiresDataverse -Config $config
+if ($ForBuild -and $requiresDataverse) {
     $configuredCodeApps = @()
     $configuredCodeSites = @()
     foreach ($solution in $config.solutions) {
@@ -526,6 +625,14 @@ if ($ForPlaywrightTests) {
 # with incompatible versions by other dependency modules. Keep Az modules ahead of
 # Dataverse dependencies to preserve their existing Azure assembly ordering.
 $dependencyModuleNames = @($config.scriptDependencies.Keys)
+if (-not $requiresDataverse) {
+    $skippedModuleNames = @(Get-AlmDataverseDependentPowerShellModules -Config $config)
+    $configuredSkippedModules = @($dependencyModuleNames | Where-Object { $_ -in $skippedModuleNames })
+    if ($configuredSkippedModules.Count -gt 0) {
+        Write-Host "requiresDataverse is `$false; skipping Dataverse PowerShell modules: $($configuredSkippedModules -join ', ')."
+    }
+    $dependencyModuleNames = @($dependencyModuleNames | Where-Object { $_ -notin $skippedModuleNames })
+}
 $dependencyModules = @(
     $dependencyModuleNames | Where-Object { $_ -eq 'PnP.PowerShell' }
     $dependencyModuleNames | Where-Object { $_ -eq 'Az.Accounts' }
@@ -584,6 +691,12 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
+if (-not $requiresDataverse) {
+    Write-Host 'requiresDataverse is $false; skipping PAC CLI and infrastructure dependency installation for Dataverse-independent operations.'
+    Write-Host 'Dependencies Installed'
+    Write-Host '##[endgroup]'
+    return
+}
 if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
     Install-ConfiguredInfrastructureTool -Config $config
 }

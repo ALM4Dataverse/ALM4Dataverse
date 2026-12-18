@@ -107,7 +107,7 @@ function Test-SetupEnvironmentConfigurationChanged {
         return $true
     }
 
-    foreach ($propertyName in @('ShortName', 'Url', 'ServiceAccountUPN')) {
+    foreach ($propertyName in @('ShortName', 'Url', 'ServiceAccountUPN', 'ServiceAccountBusinessUnit')) {
         $selectedValue = [string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName $propertyName)
         $existingValue = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName $propertyName)
         if (-not [string]::Equals($selectedValue.TrimEnd('/'), $existingValue.TrimEnd('/'), [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -206,14 +206,31 @@ function Test-SetupDataversePrincipalsChanged {
     $existingApplicationId = [string](Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials') -PropertyName 'ApplicationId')
     $serviceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'ServiceAccountUPN')
     $existingServiceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'ServiceAccountUPN')
+    $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+    $existingServiceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
 
     return (
         -not [string]::Equals($applicationId, $existingApplicationId, [System.StringComparison]::OrdinalIgnoreCase) -or
-        -not [string]::Equals($serviceAccount, $existingServiceAccount, [System.StringComparison]::OrdinalIgnoreCase)
+        -not [string]::Equals($serviceAccount, $existingServiceAccount, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($serviceAccountBusinessUnit, $existingServiceAccountBusinessUnit, [System.StringComparison]::OrdinalIgnoreCase)
     )
 }
 
 function Get-SetupDataversePrincipalChanges {
+    <#
+    .SYNOPSIS
+        Plans Dataverse application and service-account user and role changes.
+    .DESCRIPTION
+        Always targets the root business unit for the application user and checks both
+        its System Administrator and System Customizer role assignments. The service
+        account targets ServiceAccountBusinessUnit when supplied, otherwise the root
+        business unit, and checks its System Administrator role there. Existing
+        service-account users in another business unit plan a move before the target
+        business unit role association is checked. Missing or ambiguous business units
+        and missing roles throw rather than guessing.
+    .PARAMETER SilentOnly
+        Uses only a cached Dataverse token instead of prompting for interactive sign-in.
+    #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the pending principal and role changes for one environment.')]
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -222,91 +239,261 @@ function Get-SetupDataversePrincipalChanges {
         [Parameter(Mandatory)][string]$EnvironmentName,
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
-        [Parameter(Mandatory)][string]$TenantId
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = '',
+        [Parameter()][switch]$SilentOnly
     )
 
+    $tokenParameters = @{
+        ResourceUrl = $EnvironmentUrl
+        TenantId    = $TenantId
+    }
+    if ($SilentOnly) {
+        $tokenParameters.SilentOnly = $true
+    }
     $connection = Get-DataverseConnection `
         -Url $EnvironmentUrl `
-        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId)
+        -AccessToken (Get-SetupAccessTokenCallback @tokenParameters)
     if (-not $connection) {
         throw "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl); the review cannot determine the changes."
     }
 
-    $rootBusinessUnit = Get-DataverseRecord `
-        -Connection $connection `
-        -TableName 'businessunit' `
-        -FilterValues @{ parentbusinessunitid = $null } `
-        -Columns 'businessunitid' |
-        Select-Object -First 1
-    if (-not $rootBusinessUnit) {
-        throw "Could not inspect Dataverse users and roles in '$EnvironmentName': the root business unit was not found."
+    $inspectionPrefix = "Could not inspect Dataverse users and roles in '$EnvironmentName'"
+    try {
+        $rootBusinessUnit = Resolve-SetupDataverseBusinessUnit -Connection $connection -BusinessUnitName ''
+    }
+    catch {
+        throw "${inspectionPrefix}: $($_.Exception.Message)"
     }
 
-    $role = Get-DataverseRecord `
-        -Connection $connection `
-        -TableName 'role' `
-        -FilterValues @{ name = 'System Administrator'; businessunitid = $rootBusinessUnit.businessunitid } `
-        -Columns 'roleid' |
-        Select-Object -First 1
-    if (-not $role) {
-        throw "Could not inspect Dataverse users and roles in '$EnvironmentName': the root business unit System Administrator role was not found."
+    $serviceBusinessUnit = $rootBusinessUnit
+    if (-not [string]::IsNullOrWhiteSpace($ServiceAccountBusinessUnit)) {
+        try {
+            $serviceBusinessUnit = Resolve-SetupDataverseBusinessUnit -Connection $connection -BusinessUnitName $ServiceAccountBusinessUnit
+        }
+        catch {
+            throw "${inspectionPrefix}: $($_.Exception.Message)"
+        }
+    }
+
+    $rootRoles = @{}
+    foreach ($rootRoleName in @('System Administrator', 'System Customizer')) {
+        $rootRole = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'role' `
+            -FilterValues @{ name = $rootRoleName; businessunitid = $rootBusinessUnit.Id } `
+            -Columns 'roleid' |
+            Select-Object -First 1
+        if (-not $rootRole) {
+            throw "${inspectionPrefix}: the root business unit $rootRoleName role was not found."
+        }
+        $rootRoles[$rootRoleName] = $rootRole
+    }
+
+    $serviceRole = $rootRoles['System Administrator']
+    if (-not [string]::Equals($serviceBusinessUnit.Id, $rootBusinessUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $serviceRole = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'role' `
+            -FilterValues @{ name = 'System Administrator'; businessunitid = $serviceBusinessUnit.Id } `
+            -Columns 'roleid' |
+            Select-Object -First 1
+        if (-not $serviceRole) {
+            throw "${inspectionPrefix}: the System Administrator role for $($serviceBusinessUnit.DisplayName) was not found."
+        }
     }
 
     $changes = [System.Collections.Generic.List[object]]::new()
     $target = "$EnvironmentName ($EnvironmentUrl)"
     $principals = @(
         [pscustomobject]@{
-            Label      = 'application user'
-            Identifier = $ApplicationId
-            Filter     = @{ applicationid = $ApplicationId }
+            Label            = 'application user'
+            Identifier       = $ApplicationId
+            Filter           = @{ applicationid = $ApplicationId }
+            TargetUnit       = $rootBusinessUnit
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $rootRoles['System Administrator'] }
+                [pscustomobject]@{ Name = 'System Customizer'; Record = $rootRoles['System Customizer'] }
+            )
+            IsServiceAccount = $false
         }
         [pscustomobject]@{
-            Label      = 'service-account user'
-            Identifier = $ServiceAccountUPN
-            Filter     = @{ domainname = $ServiceAccountUPN }
+            Label            = 'service-account user'
+            Identifier       = $ServiceAccountUPN
+            Filter           = @{ domainname = $ServiceAccountUPN }
+            TargetUnit       = $serviceBusinessUnit
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $serviceRole }
+            )
+            IsServiceAccount = $true
         }
     )
 
     foreach ($principal in $principals) {
+        $targetUnit = $principal.TargetUnit
         $user = Get-DataverseRecord `
             -Connection $connection `
             -TableName 'systemuser' `
             -FilterValues $principal.Filter `
-            -Columns 'systemuserid' |
+            -Columns 'systemuserid', 'businessunitid' |
             Select-Object -First 1
+        $userExists = $null -ne $user
 
-        if (-not $user) {
+        if (-not $userExists) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create'
                     Resource = "Dataverse $($principal.Label)"
                     Target   = $target
-                    Details  = "Create $($principal.Label) '$($principal.Identifier)' in the root business unit."
+                    Details  = "Create $($principal.Label) '$($principal.Identifier)' in $($targetUnit.DisplayName)."
                 })
+        }
+        elseif (
+            $principal.IsServiceAccount -and
+            -not [string]::Equals([string]$user.businessunitid, [string]$targetUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)
+        ) {
             $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
+                    Action   = 'Update'
+                    Resource = 'Dataverse service-account user'
                     Target   = $target
-                    Details  = "Assign the root-business-unit System Administrator role to the new $($principal.Label) '$($principal.Identifier)'."
+                    Details  = "Move existing service-account user '$($principal.Identifier)' to $($targetUnit.DisplayName)."
                 })
-            continue
         }
 
-        $association = Get-DataverseRecord `
-            -Connection $connection `
-            -TableName 'systemuserroles' `
-            -FilterValues @{ systemuserid = $user.systemuserid; roleid = $role.roleid } `
-            -Top 1
-        if (-not $association) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
-                    Target   = $target
-                    Details  = "Assign the root-business-unit System Administrator role to existing $($principal.Label) '$($principal.Identifier)'."
-                })
+        foreach ($requiredRole in @($principal.Roles)) {
+            $roleName = [string]$requiredRole.Name
+            $roleDescription = if ($targetUnit.IsRoot) {
+                "the root-business-unit $roleName role"
+            }
+            else {
+                "the $roleName role in $($targetUnit.DisplayName)"
+            }
+
+            if (-not $userExists) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to the new $($principal.Label) '$($principal.Identifier)'."
+                    })
+                continue
+            }
+
+            $association = Get-DataverseRecord `
+                -Connection $connection `
+                -TableName 'systemuserroles' `
+                -FilterValues @{ systemuserid = $user.systemuserid; roleid = $requiredRole.Record.roleid } `
+                -Top 1
+            if (-not $association) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to existing $($principal.Label) '$($principal.Identifier)'."
+                    })
+            }
         }
     }
 
     return @($changes.ToArray())
+}
+
+function Get-SetupDataversePrincipalChangePlan {
+    <#
+    .SYNOPSIS
+        Plans Dataverse user and role changes, warning when a target environment cannot be inspected.
+    .DESCRIPTION
+        Calls Get-SetupDataversePrincipalChanges for one environment on every call; results
+        are not cached. The first attempt uses a cached Dataverse token; choosing Retry allows
+        interactive sign-in when no cached token exists. On any inspection error the user sees
+        the access and target-environment requirements and can retry or continue. Continuing
+        returns a Review resource change so Preview and Apply still disclose the unassessed
+        environment. Headless runs record the warning and continue without prompting.
+    .PARAMETER EnvironmentUrl
+        Dataverse environment URL to inspect.
+    .PARAMETER EnvironmentName
+        Short environment name used in warnings and the resource target.
+    .PARAMETER ApplicationId
+        Entra application ID planned as a Dataverse application user.
+    .PARAMETER ServiceAccountUPN
+        Service account UPN planned as a Dataverse user.
+    .PARAMETER ServiceAccountBusinessUnit
+        Optional business unit for the service account. Empty uses the root business unit.
+    .PARAMETER TenantId
+        Entra tenant used by setup authentication.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$ApplicationId,
+        [Parameter(Mandatory)][string]$ServiceAccountUPN,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
+    )
+
+    $requirementLines = @(
+        "The signed-in setup user needs access to '$EnvironmentName' ($EnvironmentUrl)."
+        'To assess changes, the user needs read access to business units, security roles, users and role assignments (System Administrator or equivalent).'
+        'To apply changes, the user needs permission to manage application users and assign the System Administrator and System Customizer roles.'
+        'In the target environment, the deployment application user (service principal) must exist or be creatable, with the System Administrator and System Customizer roles.'
+        'In the target environment, the service account must be an enabled licensed user that exists or can be created, with the System Administrator role in its target business unit.'
+    )
+    $requirementText = $requirementLines -join ' '
+    $silentOnly = $true
+    while ($true) {
+        $parameters = @{
+            EnvironmentUrl             = $EnvironmentUrl
+            EnvironmentName            = $EnvironmentName
+            ApplicationId              = $ApplicationId
+            ServiceAccountUPN          = $ServiceAccountUPN
+            ServiceAccountBusinessUnit = $ServiceAccountBusinessUnit
+            TenantId                   = $TenantId
+            SilentOnly                 = $silentOnly
+        }
+        try {
+            return @(Get-SetupDataversePrincipalChanges @parameters)
+        }
+        catch {
+            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                throw
+            }
+
+            $failure = "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl): $($_.Exception.Message)"
+            $guidanceLines = @($failure) + $requirementLines
+            $headlessMode = [bool](Get-Variable -Name 'headlessMode' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+            if ($headlessMode) {
+                Write-Host "Warning: $failure Continuing without checking this environment." -ForegroundColor Yellow
+            }
+            else {
+                Write-Host "Warning: $failure" -ForegroundColor Yellow
+                $choice = Select-FromMenu `
+                    -Title "Warning: could not check Dataverse access for '$EnvironmentName'" `
+                    -Items @('Retry', 'Continue without checking') `
+                    -PromptGuidanceLines $guidanceLines `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue) `
+                    -PreserveExistingContent
+                if ($null -eq $choice) {
+                    throw "Dataverse access check for '$EnvironmentName' was cancelled."
+                }
+                if ($choice -eq 0) {
+                    $silentOnly = $false
+                    continue
+                }
+                if ($choice -ne 1) {
+                    throw "Unrecognized Dataverse access warning choice: $choice"
+                }
+            }
+
+            return @([pscustomobject]@{
+                    Action   = 'Review'
+                    Resource = 'Dataverse environment access'
+                    Target   = "$EnvironmentName ($EnvironmentUrl)"
+                    Details  = "$failure $requirementText Setup will still attempt to create application and service-account users and assign roles when you apply. Grant access and preview again to include the exact Dataverse user and role changes in this plan."
+                })
+        }
+    }
 }
 
 function Get-RepoChangePublishPlan {
@@ -555,7 +742,8 @@ function Get-CredentialSummaryText {
 
 function Show-EnvironmentConfigurationTable {
     # Expected rows have ShortName, FriendlyName, Url and Credentials; only the
-    # ServiceAccountUPN field is optional here. Credential summaries omit secrets.
+    # ServiceAccountUPN and ServiceAccountBusinessUnit fields are optional here.
+    # Credential summaries omit secrets; an empty business unit displays as root.
     [CmdletBinding()]
     param(
         [Parameter()][array]$EnvironmentConfigurations
@@ -570,11 +758,15 @@ function Show-EnvironmentConfigurationTable {
     }
 
     [Spectre.Console.AnsiConsole]::MarkupLine('[bold yellow]Environment plan[/]')
-    $table = New-SpectreTable -Columns @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+    $table = New-SpectreTable -Columns @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
     foreach ($env in $items) {
         $serviceAccountUPN = ''
         if ($env.PSObject.Properties.Name -contains 'ServiceAccountUPN' -and -not [string]::IsNullOrWhiteSpace($env.ServiceAccountUPN)) {
             $serviceAccountUPN = [string]$env.ServiceAccountUPN
+        }
+        $serviceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $env -PropertyName 'ServiceAccountBusinessUnit')
+        if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+            $serviceAccountBusinessUnit = 'Root (default)'
         }
 
         Add-SpectreTableRow -Table $table -Cells @(
@@ -582,7 +774,8 @@ function Show-EnvironmentConfigurationTable {
             [string]$env.FriendlyName,
             [string]$env.Url,
             (Get-CredentialSummaryText -Credentials $env.Credentials),
-            $serviceAccountUPN
+            $serviceAccountUPN,
+            $serviceAccountBusinessUnit
         )
     }
 

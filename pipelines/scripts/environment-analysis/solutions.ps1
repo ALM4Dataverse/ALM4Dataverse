@@ -455,22 +455,55 @@ function Get-AnalysisMappedPackageUpdate {
     }
 }
 
-function Get-AnalysisSolutionName {
-    [OutputType([object[]])]
+function Get-AnalysisArtifactConfiguration {
+    <#
+    .SYNOPSIS
+        Loads a build artifact configuration through the same merged path DEPLOY uses.
+    .DESCRIPTION
+        Requires alm-config.psd1 in the artifact root and merges it with the shared
+        defaults. When the artifact packages its own alm/alm-config-defaults.psd1
+        snapshot, that build's fork defaults are used; otherwise the defaults beside
+        the running shared scripts apply. Returns the merged hashtable without logging
+        configuration values.
+    #>
     [CmdletBinding()]
+    [OutputType([hashtable])]
     param([Parameter(Mandatory)][string]$ArtifactsPath)
 
     $configPath = Join-Path $ArtifactsPath 'alm-config.psd1'
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
         throw "BUILD artifact configuration was not found: $configPath"
     }
-    $config = Import-PowerShellDataFile -LiteralPath $configPath
-    if ($config.solutions -isnot [array]) {
+    $arguments = @{
+        BaseDirectory = $ArtifactsPath
+        LogConfig     = $false
+    }
+    $artifactDefaultsPath = Join-Path $ArtifactsPath 'alm/alm-config-defaults.psd1'
+    if (Test-Path -LiteralPath $artifactDefaultsPath -PathType Leaf) {
+        $arguments['DefaultsPath'] = $artifactDefaultsPath
+    }
+    return Get-AlmConfig @arguments
+}
+
+function Get-AnalysisSolutionName {
+    [OutputType([object[]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ArtifactsPath,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
+    )
+
+    $configPath = Join-Path $ArtifactsPath 'alm-config.psd1'
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        throw "BUILD artifact configuration was not found: $configPath"
+    }
+    $resolvedConfig = if ($null -ne $Config) { $Config } else { Get-AnalysisArtifactConfiguration -ArtifactsPath $ArtifactsPath }
+    if (-not $resolvedConfig.Contains('solutions') -or $resolvedConfig['solutions'] -isnot [array]) {
         throw "BUILD artifact configuration '$configPath' must contain a solutions array."
     }
 
     return @(
-        foreach ($solution in $config.solutions) {
+        foreach ($solution in $resolvedConfig['solutions']) {
             $name = [string]$solution.name
             if ([string]::IsNullOrWhiteSpace($name)) {
                 throw "BUILD artifact configuration '$configPath' contains a solution without a name."
@@ -480,13 +513,61 @@ function Get-AnalysisSolutionName {
     )
 }
 
+function Get-AnalysisSolutionPackageSelection {
+    <#
+    .SYNOPSIS
+        Resolves the package DEPLOY imports for a solution in a build artifact.
+    .DESCRIPTION
+        Uses the artifact's merged configuration and the shared package selector so
+        per-solution deployUnmanaged and the global UseUnmanagedSolutions override
+        match DEPLOY. Returns the absolute Path and artifact-relative RelativePath for
+        reporting. A solution absent from that build's configuration defaults to the
+        managed package name unless the global override is set.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$ArtifactsPath,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter()][switch]$UseUnmanagedSolutions
+    )
+
+    $resolvedConfig = if ($null -ne $Config) { $Config } else { Get-AnalysisArtifactConfiguration -ArtifactsPath $ArtifactsPath }
+    $solutionConfig = $null
+    if ($resolvedConfig.Contains('solutions') -and $resolvedConfig['solutions'] -is [array]) {
+        $solutionConfig = @(
+            $resolvedConfig['solutions'] |
+                Where-Object { $_ -is [System.Collections.IDictionary] -and [string]$_['name'] -ieq $SolutionName }
+        ) | Select-Object -First 1
+    }
+    if ($null -eq $solutionConfig) {
+        $solutionConfig = @{ name = $SolutionName }
+    }
+    $selection = Get-AlmSolutionPackageSelection -SolutionConfig $solutionConfig -UseUnmanagedSolutions:$UseUnmanagedSolutions
+    return [pscustomobject]@{
+        Name            = $SolutionName
+        Kind            = $selection.Kind
+        DeployUnmanaged = $selection.DeployUnmanaged
+        FileName        = $selection.FileName
+        RelativePath    = "solutions/$($selection.FileName)"
+        Path            = Join-Path $ArtifactsPath "solutions/$($selection.FileName)"
+    }
+}
+
 function Get-AnalysisPackagePath {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ArtifactsPath,
-        [Parameter(Mandatory)][string]$SolutionName
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter()][switch]$UseUnmanagedSolutions
     )
-    return Join-Path $ArtifactsPath "solutions/$SolutionName.zip"
+    return (Get-AnalysisSolutionPackageSelection `
+            -ArtifactsPath $ArtifactsPath `
+            -SolutionName $SolutionName `
+            -Config $Config `
+            -UseUnmanagedSolutions:$UseUnmanagedSolutions).Path
 }
 
 function Get-AnalysisComponentLayer {
@@ -662,30 +743,60 @@ function Get-AnalysisMsdynComponentRow {
         [Parameter()][AllowEmptyString()][string]$SolutionId = ''
     )
 
+    # msdyn_solutionid is a lookup and is not used for matching. Leaving it out
+    # avoids resolving a lookup target from summary metadata that can be incomplete.
     $columns = if ($TableName -eq 'msdyn_solutioncomponentsummary') {
         @(
             'msdyn_componenttype', 'msdyn_componenttypename', 'msdyn_componentlogicalname',
             'msdyn_primaryentityname', 'msdyn_primaryidattribute', 'msdyn_objectid',
-            'msdyn_displayname', 'msdyn_name', 'msdyn_solutionid', 'msdyn_uniquename'
+            'msdyn_displayname', 'msdyn_name', 'msdyn_uniquename'
         )
     }
     else {
         @(
             'msdyn_componenttype', 'msdyn_componentlogicalname', 'msdyn_primaryentityname',
-            'msdyn_solutionid', 'msdyn_subtype', 'msdyn_total'
+            'msdyn_subtype', 'msdyn_total'
         )
     }
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $filterXml = if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
+    # Use the simple query form because module 4.1.0's FetchXml path failed against
+    # the TEST environment. Only pass FilterValues when there is a condition to apply:
+    # an empty hashtable becomes an empty filter group that Dataverse rejects.
+    $queryParameters = @{
+        Connection = $Connection
+        TableName  = $TableName
+        Columns    = $columns
+        Top        = 5000
+    }
+    if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
         -not [string]::IsNullOrWhiteSpace($SolutionId)) {
-        $escapedSolutionId = [System.Security.SecurityElement]::Escape($SolutionId)
-        "<filter><condition attribute='msdyn_solutionid' operator='eq' value='$escapedSolutionId' /></filter>"
+        $queryParameters['FilterValues'] = @{ msdyn_solutionid = $SolutionId }
     }
-    else {
-        ''
+    return @(Get-DataverseRecord @queryParameters)
+}
+
+function Get-AnalysisOptionalMsdynComponentRow {
+    <#
+    .SYNOPSIS
+        Reads optional summary rows, warning and continuing when unavailable.
+    .DESCRIPTION
+        Summary tables only enrich component mappings; missing or unreadable rows must
+        not stop the generic identity comparison from running.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][ValidateSet('msdyn_solutioncomponentsummary', 'msdyn_solutioncomponentcountsummary')][string]$TableName,
+        [Parameter()][AllowEmptyString()][string]$SolutionId = ''
+    )
+
+    try {
+        return @(Get-AnalysisMsdynComponentRow -Connection $Connection -TableName $TableName -SolutionId $SolutionId)
     }
-    $fetchXml = "<fetch top='5000'><entity name='$TableName'>$attributesXml$filterXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    catch {
+        Write-Warning "Optional component summary table '$TableName' could not be read ($($_.Exception.Message)); continuing without summary enrichment."
+        return @()
+    }
 }
 
 function Get-AnalysisComponentDefinitionRow {
@@ -699,9 +810,11 @@ function Get-AnalysisComponentDefinitionRow {
         'groupparentcomponenttype', 'viewabledescendentcomponenttype',
         'componentxpath', 'isviewable', 'isdisplayable', 'ismetadata'
     )
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $fetchXml = "<fetch top='5000'><entity name='solutioncomponentdefinition'>$attributesXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord `
+            -Connection $Connection `
+            -TableName 'solutioncomponentdefinition' `
+            -Columns $columns `
+            -Top 5000)
 }
 
 function Get-AnalysisComponentMapping {
@@ -948,6 +1061,8 @@ function Get-AnalysisSolutionImpact {
         [Parameter(Mandatory)]$Connection,
         [Parameter(Mandatory)][string]$TemporaryDirectory,
         [Parameter(Mandatory)][System.Collections.IDictionary]$CandidateConfiguration,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BaselineConfiguration,
+        [Parameter()][switch]$UseUnmanagedSolutions,
         [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$AvailableEntityNames,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$EntityMetadata,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$ComponentTypeCountRows,
@@ -958,21 +1073,29 @@ function Get-AnalysisSolutionImpact {
     $codeAppImpacts = [System.Collections.Generic.List[object]]::new()
     $codeAppStatuses = [System.Collections.Generic.List[string]]::new()
     $solutionUnsupportedItems = [System.Collections.Generic.List[object]]::new()
-    $baselineConfiguration = if (-not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
-        Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
-    }
-    else {
-        $null
+    $resolvedBaselineConfiguration = $BaselineConfiguration
+    if ($null -eq $resolvedBaselineConfiguration -and -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+        $resolvedBaselineConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $BaselineArtifactsPath
     }
     $allComponentSummaryRowCount = 0
     foreach ($solutionName in $solutionNames) {
-        $baselinePath = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
-            ''
+        $baselinePackage = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+            $null
         }
         else {
-            Get-AnalysisPackagePath -ArtifactsPath $BaselineArtifactsPath -SolutionName $solutionName
+            Get-AnalysisSolutionPackageSelection `
+                -ArtifactsPath $BaselineArtifactsPath `
+                -SolutionName $solutionName `
+                -Config $resolvedBaselineConfiguration `
+                -UseUnmanagedSolutions:$UseUnmanagedSolutions
         }
-        $candidatePath = Get-AnalysisPackagePath -ArtifactsPath $CandidateArtifactsPath -SolutionName $solutionName
+        $candidatePackage = Get-AnalysisSolutionPackageSelection `
+            -ArtifactsPath $CandidateArtifactsPath `
+            -SolutionName $solutionName `
+            -Config $CandidateConfiguration `
+            -UseUnmanagedSolutions:$UseUnmanagedSolutions
+        $baselinePath = if ($null -ne $baselinePackage) { $baselinePackage.Path } else { '' }
+        $candidatePath = $candidatePackage.Path
         $baselineSnapshot = if (-not [string]::IsNullOrWhiteSpace($baselinePath) -and (Test-Path -LiteralPath $baselinePath -PathType Leaf)) {
             Get-AnalysisPackageSnapshot -Path $baselinePath
         }
@@ -980,7 +1103,7 @@ function Get-AnalysisSolutionImpact {
             $null
         }
         $solutionMappings = @(
-            @(Get-AnalysisConfiguredSolutionMapping -Config $baselineConfiguration -SolutionName $solutionName -Source 'Baseline') +
+            @(Get-AnalysisConfiguredSolutionMapping -Config $resolvedBaselineConfiguration -SolutionName $solutionName -Source 'Baseline') +
             @(Get-AnalysisConfiguredSolutionMapping -Config $CandidateConfiguration -SolutionName $solutionName -Source 'Candidate')
         )
         $candidateSnapshot = if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
@@ -1021,7 +1144,7 @@ function Get-AnalysisSolutionImpact {
             $componentSummaryRows = @()
             if ($availableEntityNames.Contains('msdyn_solutioncomponentsummary')) {
                 $componentSummaryRows = @(
-                    Get-AnalysisMsdynComponentRow `
+                    Get-AnalysisOptionalMsdynComponentRow `
                         -Connection $connection `
                         -TableName 'msdyn_solutioncomponentsummary' `
                         -SolutionId ([string]$liveSolution.solutionid)
@@ -1112,6 +1235,9 @@ function Get-AnalysisSolutionImpact {
                     })
             }
         }
+        # A managed build package and an unmanaged live export have different package
+        # formats, so their file hashes are not comparable for candidate changes.
+        $liveToCandidatePackageAvailable = $livePackageAvailable -and $candidatePackage.Kind -eq 'Unmanaged'
 
         foreach ($source in @(
                 [pscustomobject]@{ Name = 'Baseline'; Snapshot = $baselineSnapshot }
@@ -1328,7 +1454,7 @@ function Get-AnalysisSolutionImpact {
                     $possibleRisks.Add((ConvertTo-AnalysisComponentFinding -Kind 'ComponentRemovedByCandidate' -Component $component))
                 }
                 $liveToCandidateEntries = @()
-                if ($livePackageAvailable) {
+                if ($liveToCandidatePackageAvailable) {
                     $liveToCandidateEntries = @(Compare-AnalysisPackageEntry -Expected $liveSnapshot.EntryHashes -Actual $candidateSnapshot.EntryHashes)
                 }
                 if ($liveToCandidateEntries.Count -gt 0) {
@@ -1408,7 +1534,7 @@ function Get-AnalysisSolutionImpact {
             -BaselineSnapshot $baselineSnapshot `
             -CandidateSnapshot $candidateSnapshot `
             -LiveSnapshot $liveSnapshot `
-            -LivePackageAvailable:$livePackageAvailable
+            -LivePackageAvailable:$liveToCandidatePackageAvailable
         $codeAppStatuses.Add([string]$codeAppImpact.Status)
         $codeAppImpacts.AddRange([object[]]$codeAppImpact.Operations)
         $solutionUnsupportedItems.AddRange([object[]]$codeAppImpact.UnsupportedItems)
@@ -1440,6 +1566,10 @@ function Get-AnalysisSolutionImpact {
                 CandidateVersion        = if ($null -ne $candidateSnapshot) { [string]$candidateSnapshot.Version } else { '' }
                 BaselineAvailable       = ($null -ne $baselineSnapshot)
                 CandidateAvailable      = ($null -ne $candidateSnapshot)
+                BaselinePackageKind     = if ($null -ne $baselinePackage) { [string]$baselinePackage.Kind } else { '' }
+                BaselinePackagePath     = if ($null -ne $baselinePackage) { [string]$baselinePackage.RelativePath } else { '' }
+                CandidatePackageKind    = [string]$candidatePackage.Kind
+                CandidatePackagePath    = [string]$candidatePackage.RelativePath
                 ConfirmedFindings       = @($confirmedFindings.ToArray())
                 PossibleRisks           = @($possibleRisks.ToArray())
                 UnsupportedComponentTypes = @($unsupportedComponentTypes)
@@ -1479,6 +1609,8 @@ function Get-AnalysisSolutionImpact {
             [pscustomobject]@{
                 Solution = $solutionReport.Name
                 Status = 'Assessed'
+                PackageKind = [string]$solutionReport.CandidatePackageKind
+                PackagePath = [string]$solutionReport.CandidatePackagePath
                 PossibleRisks = @($solutionReport.PossibleRisks | Where-Object { $_.Kind -ne 'LivePackageContentDiffersFromBaseline' })
             }
         }

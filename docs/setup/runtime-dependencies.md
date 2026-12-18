@@ -1,21 +1,15 @@
 # Configure runtime and dependency versions in guided setup
 
 Both provider choices in [automated setup](automated-setup.md) include an **Advanced**
-step for the runtime versions that pipelines resolve:
+step for the runtime versions and dependencies that jobs install: PAC CLI, Node.js,
+Azure CLI, Bicep CLI, Terraform CLI, PowerShell modules and NuGet packages.
 
-- `pacCliVersion`
-- `nodeVersion`
-- `azureCliVersion`
-- `bicepCliVersion`
-- `terraformCliVersion`
-- `scriptDependencies`
-- `nugetDependencies`
-
-The step edits application overrides only. Values you leave unset inherit
-[`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared default change
-still reaches every repository that did not override it. Closing the step without a change
-leaves the committed value in place, and nothing is written until setup publishes the
-repository change. `-ApplyConfig` reads the committed values without opening the editor.
+The step edits application overrides only. Values you leave unset inherit the shared
+defaults in [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared
+default change still reaches every repository that did not override it. Closing the step
+without a change leaves the committed value in place, and nothing is written until setup
+publishes the repository change. Applying a committed configuration uses the saved values
+without opening the editor.
 
 For the complete property rules, see
 [script dependencies](../config/alm-config.md#script-dependencies),
@@ -24,26 +18,34 @@ For the complete property rules, see
 [`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
 
 > [!NOTE]
-> The experimental Copilot Managed Runtime settings `cloud`, `cmrApps`,
-> `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup but edited manually.
-> Only the CMR `test` cloud is currently supported end to end. See
+> The Copilot Managed Runtime settings `requiresDataverse`, `cmrApps`,
+> `cmrCliVersion` and `cmrNodeVersion` are edited in the
+> [Copilot Managed Runtime apps step](cmr.md). `fabric` and `fabricCliVersion` are
+> edited in the [Power BI and Fabric workspaces step](fabric.md); `cloud` is edited by setup. Connection
+> IDs and role assignment rules use the variables or secrets named by their
+> configuration placeholders.
+> CMR app automation uses the Power Platform API with the pipeline identity. Connection
+> definitions come from the exported source app, while per-environment target connection
+> IDs come from one `CMR_CONNECTION_REF_<app-key>` JSON variable per app. Role
+> assignment rules are configured per app with actual
+> platform role names and static values or `$(ENV_VAR)` placeholders. This has been
+> validated on the public cloud. See
 > [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).
 
-## Which jobs resolve each dependency
+## Which Jobs Resolve Each Dependency
 
-Every job that runs `installdependencies.ps1` reads the merged application and shared
-configuration. A `scriptDependencies.lock.json` in a build artifact takes precedence over
-floating selectors for later jobs.
+Every job reads the merged application and shared configuration. A build artifact's
+dependency lock takes precedence over floating version selectors for later jobs.
 
-| Setting | Jobs that resolve it | Runtime effect |
+| Dependency | Used by jobs | Runtime effect |
 | --- | --- | --- |
-| `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Installs `Microsoft.PowerApps.CLI.Tool` under `HOME/.alm4dataverse/tools`. BUILD records the installed version in `scriptDependencies.lock.json`. |
-| `nodeVersion` | BUILD, IMPORT | Installs Node.js only when at least one solution configures `codeApps`. A major version accepts an installed compatible release or downloads the latest stable patch; an exact version pins it. |
-| `azureCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Azure CLI used by built-in infrastructure deployment. |
-| `bicepCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Bicep CLI used by built-in infrastructure deployment. |
-| `terraformCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Terraform CLI used by built-in infrastructure deployment. |
-| `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Installs PowerShell Gallery modules before pipeline scripts run. Default modules must remain at or above their shared version. BUILD records the exact loaded versions in the lock file. |
-| `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Downloads exact NuGet packages under `HOME/.alm4dataverse/tools/nuget`. DEPLOY and IMPORT load the assembly for filtered placeholders such as `$(NAME \| url_encode)`. |
+| PAC CLI | BUILD, EXPORT, DEPLOY, IMPORT | Installs the Power Platform CLI. BUILD records the installed version in the build dependency lock. |
+| Node.js | BUILD, IMPORT | Installed only when at least one solution configures code apps or Power Pages code sites. A major version accepts a compatible installed release or downloads the latest stable patch; an exact version pins it. |
+| Azure CLI | BUILD and DEPLOY when infrastructure modules are configured | Selects the Azure CLI used for infrastructure deployment. |
+| Bicep CLI | BUILD and DEPLOY when infrastructure modules are configured | Selects the Bicep CLI used for infrastructure deployment. |
+| Terraform CLI | BUILD and DEPLOY when infrastructure modules are configured | Selects the Terraform CLI used for infrastructure deployment. |
+| PowerShell modules | BUILD, EXPORT, DEPLOY, IMPORT | Installs configured PowerShell Gallery modules before jobs run. Shared default modules must remain at or above their required version. BUILD records the exact loaded versions in the dependency lock. |
+| NuGet packages | BUILD, EXPORT, DEPLOY, IMPORT | Downloads exact package versions. Deployment and import load the assembly for filtered placeholders such as `$(NAME \| url_encode)` in organization settings values. |
 
 ## Open the Advanced step
 
@@ -69,8 +71,8 @@ Select **Node.js version** to set a major version such as `26` or an exact versi
 `26.3.1`. A leading `v` is accepted and removed. Reset the item to inherit the shared
 default again.
 
-Node.js is installed only for BUILD and IMPORT that include code apps. A repository
-without code apps keeps the value but does not install Node.js.
+Node.js is installed only for BUILD and IMPORT that include code apps or Power Pages code
+sites. A repository without either keeps the value but does not install Node.js.
 
 ## PowerShell modules
 
@@ -87,6 +89,13 @@ as `2.12.1` or `1.0.0-beta.1`. A module that is also a shared default cannot be 
 below the shared version because dependency installation fails that job. Removing an
 override restores the shared default for that module; **Reset module overrides to shared
 defaults** removes every override after confirmation.
+
+When `requiresDataverse` is `$false`, the dependency installer skips only the modules
+named by the shared `dataverseDependentPowerShellModules` default list. By default that
+list contains `Rnwood.Dataverse.Data.PowerShell`; `Az.Accounts` and any other configured
+module, such as `PnP.PowerShell` or a module used by hooks, are still installed and
+loaded. Keep a custom Dataverse-only module out of Dataverse-independent runs by adding
+it to that shared default list in `alm-config-defaults.psd1`.
 
 ## NuGet packages
 
@@ -116,14 +125,14 @@ leaves the previous value intact. Apply and preview also reject a hand-edited
 The editor guidance and the preview summary call out the effects that remain valid
 choices:
 
-- **Compatibility.** Overriding a shared module below its minimum fails
-  `installdependencies.ps1`. A floating selector must still resolve to a release at or
+- **Compatibility.** Overriding a shared module below its required minimum fails
+  dependency installation. A floating selector must still resolve to a release at or
   above that minimum.
-- **Lock files.** BUILD records resolved versions in `scriptDependencies.lock.json`. Later
-  DEPLOY or IMPORT jobs use the lock from the build artifact, so changing a version
-  affects the next BUILD and that build's deployment, not an older artifact.
-- **Caching.** Modules, PAC and NuGet libraries are cached per version. The first job that
-  misses the cache downloads a changed version; hosted runners start without the cache.
+- **Lock files.** BUILD records the exact resolved versions in the build's dependency
+  lock. Later DEPLOY or IMPORT jobs use the lock from the build artifact, so changing a
+  version affects the next BUILD and that build's deployment, not an older artifact.
+- **Caching.** Modules, PAC CLI and NuGet libraries are cached per version. The first job
+  that needs a changed version downloads it; hosted runners start without the cache.
 
 ## Preview and reset behavior
 
@@ -135,5 +144,7 @@ Resetting an item removes its application key rather than writing today's defaul
 That keeps the repository aligned with future changes to `alm-config-defaults.psd1`.
 Overrides that remain in the file are preserved exactly unless you edit that item.
 
-Maintainers who need centralized control can keep using fork defaults in
-`alm-config-defaults.psd1` or edit `alm-config.psd1` directly.
+You can also edit dependency values directly in `alm-config.psd1`, commit the change, and
+apply the configuration with APPLY-CONFIG. If your organization uses a fork of the shared
+repository, its defaults file supplies the values your application inherits unless you
+override them here.

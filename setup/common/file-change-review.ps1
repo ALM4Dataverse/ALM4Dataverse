@@ -1,10 +1,96 @@
+function Test-SetupGeneratedFileContentUnchanged {
+    <#
+    .SYNOPSIS
+        Treats generated text as unchanged when only representation differs.
+    .DESCRIPTION
+        Line-ending differences are ignored for every text file. For alm-config.psd1
+        the complete data is compared semantically, so reordered keys, different
+        quoting and comments do not count as a configuration change. A file that
+        cannot be imported is compared as text so a broken or newly replaced
+        configuration is still reported.
+    .PARAMETER RelativePath
+        Repository-relative path that selects the comparison rules.
+    .PARAMETER BeforeContent
+        Existing file text.
+    .PARAMETER AfterContent
+        Generated file text.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter()][AllowNull()][string]$BeforeContent,
+        [Parameter()][AllowNull()][string]$AfterContent
+    )
+
+    $normalizeLineEnding = { param($Text) [regex]::Replace([string]$Text, "`r`n|`n|`r", "`n") }
+    $normalizedBefore = & $normalizeLineEnding $BeforeContent
+    $normalizedAfter = & $normalizeLineEnding $AfterContent
+    if ([string]::Equals($normalizedBefore, $normalizedAfter, [System.StringComparison]::Ordinal)) {
+        return $true
+    }
+
+    if ([System.IO.Path]::GetFileName($RelativePath) -ine 'alm-config.psd1') {
+        return $false
+    }
+
+    try {
+        $beforeConfiguration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $BeforeContent
+        $afterConfiguration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $AfterContent
+    }
+    catch {
+        Write-Verbose "Comparing '$RelativePath' as text because it could not be imported: $($_.Exception.Message)"
+        return $false
+    }
+
+    return Test-SetupConfigurationDataEqual -Left $beforeConfiguration -Right $afterConfiguration
+}
+
+function Set-SetupGeneratedTextFile {
+    <#
+    .SYNOPSIS
+        Writes generated text only when the existing content really differs.
+    .DESCRIPTION
+        Preview ignores line-ending-only differences, so Apply must do the same.
+        When the existing file already matches after line-ending normalization, its
+        bytes are left untouched and no change is staged. Returns true when the file
+        was written and false when it already matched.
+    .PARAMETER Path
+        Destination file path. The caller owns directory creation and ShouldProcess.
+    .PARAMETER Content
+        Generated text to write.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Callers own the approved setup mutation and this helper only skips representation-only writes.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Content
+    )
+
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $existingContent = [System.IO.File]::ReadAllText($Path)
+        if (Test-SetupGeneratedFileContentUnchanged `
+                -RelativePath ([System.IO.Path]::GetFileName($Path)) `
+                -BeforeContent $existingContent `
+                -AfterContent $Content) {
+            return $false
+        }
+    }
+
+    Set-Content -LiteralPath $Path -Value $Content -NoNewline
+    return $true
+}
+
 function Get-SetupRepositoryFileChange {
     <#
     .SYNOPSIS
         Compares generated setup files with the selected repository tree.
     .DESCRIPTION
         Only inspects the supplied relative paths and returns added, modified, and
-        deleted text files with their before and after contents.
+        deleted text files with their before and after contents. Line-ending-only
+        differences and an alm-config.psd1 that only reorders or requotes the same
+        data are not reported as changes.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -78,6 +164,16 @@ function Get-SetupRepositoryFileChange {
 
         $beforeContent = if ($hasBefore) { [System.IO.File]::ReadAllText($beforePath) } else { $null }
         $afterContent = if ($hasAfter) { [System.IO.File]::ReadAllText($afterPath) } else { $null }
+        # Git may check out text with different line endings than the generator emits,
+        # and a reordered alm-config.psd1 still describes the same configuration. Neither
+        # is a real change, so do not plan or display it as one.
+        if ($status -eq 'Modified' -and
+            (Test-SetupGeneratedFileContentUnchanged `
+                -RelativePath $relativePath `
+                -BeforeContent $beforeContent `
+                -AfterContent $afterContent)) {
+            continue
+        }
         $changes.Add([pscustomobject]@{
                 Path          = $relativePath
                 Status        = $status
@@ -728,7 +824,7 @@ function Get-SetupReviewActionPresentation {
     }
 
     switch -Wildcard ($Resource) {
-        '*System Administrator role*' { $type = 'Dataverse role'; $icon = 'shield'; break }
+        'Dataverse * role*' { $type = 'Dataverse role'; $icon = 'shield'; break }
         '*application user*' { $type = 'Application user'; $icon = 'identity'; break }
         '*service-account user*' { $type = 'Service-account user'; $icon = 'identity'; break }
         '*service account user*' { $type = 'Service-account user'; $icon = 'identity'; break }
@@ -1312,15 +1408,20 @@ function Get-SetupReviewActionPlan {
     $actionCount = @($items | Where-Object { -not $_.IsOptionalAction -and -not $_.IsReviewOnly }).Count
     $optionalActionCount = @($items | Where-Object { $_.IsOptionalAction }).Count
     $reviewOnlyCount = @($items | Where-Object { $_.IsReviewOnly }).Count
+    $unassessedDataverseAccessTargets = @($items | Where-Object {
+            $_.IsReviewOnly -and $_.Resource -eq 'Dataverse environment access'
+        } | ForEach-Object { [string]$_.Target } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     return [pscustomobject]@{
-        PublicationTarget   = $PublicationTarget
-        Items               = $items
-        AllItems            = $allItems.ToArray()
-        Groups              = $groups.ToArray()
-        ActionCount         = $actionCount
-        OptionalActionCount = $optionalActionCount
-        AlreadyAppliedItems = $alreadyAppliedItems
-        ReviewOnlyCount     = $reviewOnlyCount
+        PublicationTarget                  = $PublicationTarget
+        Items                              = $items
+        AllItems                           = $allItems.ToArray()
+        Groups                             = $groups.ToArray()
+        ActionCount                        = $actionCount
+        OptionalActionCount                = $optionalActionCount
+        AlreadyAppliedItems                = $alreadyAppliedItems
+        ReviewOnlyCount                    = $reviewOnlyCount
+        UnassessedDataverseAccessCount     = $unassessedDataverseAccessTargets.Count
+        UnassessedDataverseAccessTargets   = $unassessedDataverseAccessTargets
     }
 }
 
@@ -1333,6 +1434,7 @@ function Set-SetupReviewOutcomePlan {
 
     $script:SetupReviewOutcomePlan = $ActionPlan
     $script:SetupReviewOutcomeFallback = @()
+    $script:SetupReviewOutcomePublicationResults = @()
     $script:SetupReviewOutcomeState = 'NotRun'
     $script:SetupReviewOutcomeFailure = ''
 }
@@ -1382,6 +1484,31 @@ function Set-SetupReviewOutcomeState {
     $script:SetupReviewOutcomeFailure = $FailureMessage
 }
 
+function Set-SetupReviewOutcomePublicationResult {
+    <#
+    .SYNOPSIS
+        Records repository publication results for the completion action list.
+    .DESCRIPTION
+        Lets the completion screen link the open pull request and mark merging it as
+        an outstanding todo for the user.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores only in-memory completion state.')]
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$PublishResults)
+
+    $script:SetupReviewOutcomePublicationResults = @(
+        foreach ($result in @($PublishResults)) {
+            if ($null -eq $result) { continue }
+            [pscustomobject]@{
+                Mode           = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Mode')
+                TargetBranch   = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'TargetBranch')
+                BranchName     = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'BranchName')
+                PullRequestUrl = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'PullRequestUrl')
+            }
+        }
+    )
+}
+
 function Get-SetupReviewOutcomeReport {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1390,8 +1517,14 @@ function Get-SetupReviewOutcomeReport {
     $actionPlan = Get-Variable -Name 'SetupReviewOutcomePlan' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($null -eq $actionPlan) {
         $fallbackVariable = Get-Variable -Name 'SetupReviewOutcomeFallback' -Scope Script -ErrorAction SilentlyContinue
-        $fallbackItems = @(if ($null -ne $fallbackVariable) { $fallbackVariable.Value } else { @() })
-        if (@($fallbackItems).Count -gt 0) {
+        # Preview can fail before Set-SetupReviewOutcomePlan or
+        # Set-SetupReviewOutcomeFallback initializes this state. Treat that as an empty
+        # fallback list so the actionable failure message remains visible.
+        $fallbackItems = @()
+        if ($null -ne $fallbackVariable) {
+            $fallbackItems = @($fallbackVariable.Value)
+        }
+        if ($fallbackItems.Count -gt 0) {
             return [pscustomobject]@{
                 Items   = $fallbackItems
                 Message = 'Preview was not completed. Completed setup steps are shown; any changes they made are not rolled back.'
@@ -1405,8 +1538,13 @@ function Get-SetupReviewOutcomeReport {
 
     $state = [string](Get-Variable -Name 'SetupReviewOutcomeState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
     $failureMessage = [string](Get-Variable -Name 'SetupReviewOutcomeFailure' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $publicationResults = @(Get-Variable -Name 'SetupReviewOutcomePublicationResults' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
     $items = @(
         foreach ($item in $actionPlan.AllItems) {
+            $kind = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'Kind')
+            $summaryText = [string]$item.Summary
+            $detailsText = [string]$item.Details
+            $links = @($item.Links)
             $outcome = if ($item.IsAlreadyApplied) {
                 'Completed during setup'
             }
@@ -1417,7 +1555,11 @@ function Get-SetupReviewOutcomeReport {
                 'Optional; verify selection'
             }
             elseif ($state -eq 'Succeeded') {
-                'Completed'
+                if ($kind -eq 'Publication') {
+                    $pullRequestResult = @($publicationResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.TargetBranch) } | Select-Object -First 1)
+                    if ($pullRequestResult.Count -gt 0) { 'Todo for you' } else { 'Completed' }
+                }
+                else { 'Completed' }
             }
             elseif ($state -eq 'Failed') {
                 'Outcome not confirmed'
@@ -1425,8 +1567,26 @@ function Get-SetupReviewOutcomeReport {
             else {
                 'Not run'
             }
+            if ($kind -eq 'Publication' -and $outcome -eq 'Todo for you') {
+                $publicationResult = @($publicationResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.TargetBranch) } | Select-Object -First 1)
+                if ($publicationResult.Count -gt 0) {
+                    $prUrl = [string]$publicationResult[0].PullRequestUrl
+                    $target = [string]$publicationResult[0].TargetBranch
+                    $summaryText = "TODO: Merge the open pull request into '$target' so the setup changes take effect."
+                    if (-not [string]::IsNullOrWhiteSpace($prUrl)) {
+                        $existingLinks = @($links | Where-Object { [string]$_.Url -eq $prUrl })
+                        if ($existingLinks.Count -eq 0) {
+                            $links = @($links) + @([pscustomobject]@{ Label = 'Open pull request to merge'; Url = $prUrl })
+                        }
+                    }
+                }
+                else {
+                    $summaryText = 'TODO: Review and merge the open pull request so the setup changes take effect.'
+                }
+            }
 
             [pscustomobject]@{
+                Kind     = $kind
                 Action   = [string]$item.Action
                 Resource = [string]$item.Resource
                 Type     = [string]$item.Type
@@ -1439,10 +1599,10 @@ function Get-SetupReviewOutcomeReport {
                 GroupIcon = [string]$item.GroupIcon
                 Target   = [string]$item.Target
                 Label    = [string]$item.Label
-                Summary  = [string]$item.Summary
-                Details  = [string]$item.Details
+                Summary  = $summaryText
+                Details  = $detailsText
                 Outcome  = $outcome
-                Links    = @($item.Links)
+                Links    = $links
             }
         }
     )

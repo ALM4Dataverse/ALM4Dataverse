@@ -20,7 +20,9 @@
     to allow for custom pre- and post-export actions. Declarative data entries are
     exported after solutions are unpacked and versioned, before the postExport hook.
     SharePoint PnP templates are exported after the preExport hook so it can prepare
-    source-site state or refreshable federation credentials.
+    source-site state or refreshable federation credentials. Fabric workspace
+    configuration is validated, but Fabric item folders are not exported by this
+    script; commit them with Fabric Git integration or export them separately.
 
     Each classicPowerPagesSites entry is downloaded with pac pages download after the
     solutions. The download updates .portalconfig/manifest.yml (the record of deleted site
@@ -89,6 +91,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'parallel-export.ps1')
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
@@ -97,6 +100,49 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 
 # Read solutions configuration
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
+# Validate Fabric workspace declarations even though EXPORT does not write Fabric
+# items; workspace source is committed by Fabric Git integration or fab export.
+$null = @(Get-AlmFabricConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
+# Repositories with requiresDataverse false support EXPORT without a Dataverse connection and reject
+# Dataverse-dependent settings before any API or filesystem work starts.
+if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operation 'EXPORT') {
+    $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
+    $exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
+    foreach ($set in $exportableSharePointPnpSets) {
+        $siteUrl = [Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable)
+        if ([string]::IsNullOrWhiteSpace($siteUrl)) {
+            throw "SharePoint PnP set '$($set.Name)' requires non-empty environment variable '$($set.SiteUrlEnvironmentVariable)' for EXPORT."
+        }
+    }
+    if ($exportableSharePointPnpSets.Count -gt 0) {
+        Assert-AlmSharePointPnpPrerequisite -ForExport
+    }
+    $exportHookContext = @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+        TempDirectory = $TempDirectory
+        EnvironmentName = $EnvironmentName
+    }
+    Invoke-Hook -HookType "preExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext $exportHookContext
+    if ($exportableSharePointPnpSets.Count -gt 0) {
+        Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
+    }
+    Export-CmrApp -Config $solutionsConfig -SourceDirectory $SourceDirectory
+    Invoke-Hook -HookType "postExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext ($exportHookContext + @{
+        SolutionHookResults = @{}
+        ParallelExportSolutionHookResults = @{}
+    })
+    Write-Host "##[section]Export completed successfully!"
+    $exportClock.Stop()
+    if ($PassThru) {
+        [pscustomobject]@{
+            Parallel      = $false
+            TotalSeconds  = $exportClock.Elapsed.TotalSeconds
+            WorkerTimings = @()
+        }
+    }
+    return
+}
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
 $null = Export-AlmD365AppMinimumVersion -Config $solutionsConfig -SourceDirectory $SourceDirectory

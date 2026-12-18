@@ -7,8 +7,9 @@ the shared automation and detailed guides live in the ALM4Dataverse repository.
 
 ## Read The Docs For The Version In Use
 
-The links below point at `main`. This repository may use a different version of the
-shared code, and its behavior and settings can differ. Find the version in use:
+The links below point at the latest stable documentation site. This repository may use
+a different version of the shared code, and its behavior and settings can differ. Find
+the version in use:
 
 - **GitHub Actions:** the ref after `@` in `uses: ALM4Dataverse/ALM4Dataverse/...@<ref>`
   in `.github/workflows/*.yml`.
@@ -16,12 +17,13 @@ shared code, and its behavior and settings can differ. Find the version in use:
   `pipelines/*.yml`. Without a `ref`, it is the default branch of the shared repository
   in the same Azure DevOps project; read the `docs` folder there.
 
-To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
+To read a page for a release version, replace `/stable/` with `/<version>/` in its
+link, for example `/v1.38.0/`. Use `/latest/` for the main branch preview.
 
 ## Before Changing Anything
 
-1. Read the task guide for [adding solutions, plug-ins, web resources, and Code Apps](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/adding-dataverse-components.md).
-2. Check the [ALM configuration reference](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/config/alm-config.md) and the relevant [export](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/exporting-changes.md), [build](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/building-releases.md), or [deployment](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/deploying.md) guide.
+1. Read the task guide for [adding solutions, plug-ins, web resources, and Code Apps](https://alm4dataverse.github.io/stable/usage/adding-dataverse-components/).
+2. Check the [ALM configuration reference](https://alm4dataverse.github.io/stable/config/alm-config/) and the relevant [export](https://alm4dataverse.github.io/stable/usage/exporting-changes/), [build](https://alm4dataverse.github.io/stable/usage/building-releases/), or [deployment](https://alm4dataverse.github.io/stable/usage/deploying/) guide.
 3. Use and extend the solution list and mappings in `alm-config.psd1`. Dataverse components must be part of a solution; the `assets` setting only copies extra files into the build artifact.
 4. Use the `data` setting in `alm-config.psd1` to version configuration records. Prefer it to a custom export/import hook for simple table-to-folder copies.
 5. Prefer guided setup for `alm-config.psd1` edits. When a supported setting has no guided editor, check the configuration reference for the manual contract and the setup **Configuration ownership** report before editing the file by hand. Do not assume a value is unsupported because guided setup does not edit it.
@@ -38,25 +40,25 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
   configured `data` folders.
 - Supported `alm-config.psd1` settings that guided setup exposes should be changed
   through setup so validation, ownership reporting and both provider flows stay aligned.
-  Run `./edit-alm-config.ps1` to open setup at the application's configured shared ref.
+  Run `./alm4d.ps1` for CLI help or `./alm4d.ps1 setup` to open setup for the application's configured shared version.
   Values that setup reports as preserved are still supported; edit them manually and
   keep the comments that explain their contract. If a fork adds a new configuration key,
   expose and classify it in the fork's setup source as described in the shared
-  [maintainer guide](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/maintainers.md#configuration-format-changes).
+  [maintainer guide](https://alm4dataverse.github.io/stable/maintainers/#configuration-format-changes).
 - Caller workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
   from `alm-config.psd1`; editing them directly is not supported and they carry a shared
   template version that stops stale files. Change `alm-config.psd1`, commit it, and
   apply it again to regenerate them: the repository's APPLY-CONFIG pipeline or workflow
   commits the regenerated files for you, or run `setup-github.ps1 -ApplyConfig` /
   `setup-azdo.ps1 -ApplyConfig` locally. See
-  [re-running setup](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/updating.md#re-run-setup-carefully).
+  [re-running setup](https://alm4dataverse.github.io/stable/usage/updating/#re-run-setup-carefully).
 
-The [repository layout](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/concepts/application-repository.md)
+The [repository layout](https://alm4dataverse.github.io/stable/concepts/application-repository/)
 page describes each file.
 
 ## Writing Hooks
 
-Follow [writing hooks](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/writing-hooks.md).
+Follow [writing hooks](https://alm4dataverse.github.io/stable/usage/writing-hooks/).
 In short: a hook is a script with `param([hashtable]$Context)`, listed under `hooks` in
 `alm-config.psd1`. Deployment hooks run from the build artifact, so their files must be
 listed in `assets`. They also run during IMPORT and BUILD validation, and again on every

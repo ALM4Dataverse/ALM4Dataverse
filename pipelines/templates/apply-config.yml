@@ -1,6 +1,6 @@
 # Runs the shared setup entrypoint in apply-config mode from the ALM4Dataverse
 # repository resource, so the caller and the setup implementation always come from
-# the same shared ref and no version guard is required.
+# the same shared version and no version guard is required.
 parameters:
 - name: organizationUri
   type: string

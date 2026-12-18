@@ -330,6 +330,11 @@ namespace ALM4Dataverse
                     }
 
                     byte[] body = ReadRequestBody(stream, headers);
+                    if (body == null)
+                    {
+                        WriteResponse(stream, 413, "Payload Too Large", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Request body is too large."));
+                        return;
+                    }
                     HandleRequest(method, rawTarget, headers, body, stream);
                 }
             }
@@ -440,7 +445,7 @@ namespace ALM4Dataverse
                     WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid setup token."));
                     return;
                 }
-                if (requestBody.Length > 1048576)
+                if (requestBody.Length > 16777216)
                 {
                     WriteResponse(stream, 413, "Payload Too Large", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Action too large."));
                     return;
@@ -595,9 +600,9 @@ namespace ALM4Dataverse
             {
                 return new byte[0];
             }
-            if (contentLength > 1048576)
+            if (contentLength > 16777216)
             {
-                return new byte[0];
+                return null;
             }
 
             byte[] buffer = new byte[contentLength];
@@ -1218,6 +1223,7 @@ function Write-SetupLauncherHandshake {
         provider              = Get-SetupLauncherProviderKey -Provider ([string]$webHost.Provider)
         setupVersion          = [string]$webHost.Version
         sharedRef             = [string]$webHost.Reference
+        sharedRepository      = if ($webHost.PSObject.Properties.Name -contains 'DocumentationRepository') { [string]$webHost.DocumentationRepository } else { '' }
         browserAccess         = [string]$webHost.BrowserAccess
         url                   = if ($stopped) { '' } else { [string]$webHost.Url }
         token                 = if ($stopped) { '' } else { [string]$webHost.Token }
@@ -1334,6 +1340,9 @@ function Initialize-SetupWebHost {
         Browser page title and setup heading.
     .PARAMETER Reference
         Shared-code ref shown in the UI and used for documentation links.
+    .PARAMETER DocumentationRepository
+        GitHub owner/repository used for documentation links. Invalid values fall back to
+        the public ALM4Dataverse repository; the application repository is published separately.
     .PARAMETER DefaultHelpDocRelativePath
         Documentation path used when a prompt has no more specific page.
     .PARAMETER Port
@@ -1371,6 +1380,7 @@ function Initialize-SetupWebHost {
         [Parameter()][string]$ProductVersion = 'Development',
         [Parameter()][string]$Title = 'ALM4Dataverse setup',
         [Parameter()][string]$Reference = 'stable',
+        [Parameter()][Alias('Repository', 'SharedRepository')][string]$DocumentationRepository,
         [Parameter()][string]$DefaultHelpDocRelativePath,
         [Parameter()][ValidateRange(0, 65535)][int]$Port = 0,
         [Parameter()][switch]$NoBrowser,
@@ -1451,6 +1461,13 @@ function Initialize-SetupWebHost {
             Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
         }
     }
+    if ($PSBoundParameters.ContainsKey('DocumentationRepository')) {
+        Set-Alm4DataverseDocumentationSource -Repository $DocumentationRepository -Ref $Reference
+    }
+    else {
+        Set-Alm4DataverseDocumentationSource -Ref $Reference
+    }
+
     $webHost = [pscustomobject]@{
         Server               = $server
         Port                 = [int]$server.Port
@@ -1460,6 +1477,7 @@ function Initialize-SetupWebHost {
         Title                = $Title
         Version              = $ProductVersion
         Reference            = $Reference
+        DocumentationRepository = Get-Alm4DataverseDocumentationRepository
         Repository           = ''
         RepositoryUrl        = ''
         BrowserAccess        = [string]$BrowserAccess
@@ -1622,13 +1640,28 @@ function Publish-SetupWebIdentity {
     .PARAMETER ProductVersion
         Version shown beside the logo.
     .PARAMETER Reference
-        Shared-code ref used by the UI.
+        Shared-code ref used by the UI and documentation links.
+    .PARAMETER Repository
+        GitHub owner/repository used for documentation links. Alias of
+        DocumentationRepository; it does not replace the application repository chip.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][string]$ProductVersion,
-        [Parameter()][string]$Reference
+        [Parameter()][string]$Reference,
+        [Parameter()][Alias('DocumentationRepository', 'SharedRepository')][string]$Repository
     )
+
+    if (-not [string]::IsNullOrWhiteSpace($Reference) -or -not [string]::IsNullOrWhiteSpace($Repository)) {
+        $sourceParameters = @{}
+        if (-not [string]::IsNullOrWhiteSpace($Reference)) {
+            $sourceParameters['Ref'] = $Reference
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Repository)) {
+            $sourceParameters['Repository'] = $Repository
+        }
+        Set-Alm4DataverseDocumentationSource @sourceParameters
+    }
 
     $webHost = Get-SetupWebHost
     if ($null -eq $webHost) {
@@ -1639,6 +1672,9 @@ function Publish-SetupWebIdentity {
     }
     if (-not [string]::IsNullOrWhiteSpace($Reference)) {
         $webHost.Reference = $Reference
+    }
+    if ($webHost.PSObject.Properties.Name -contains 'DocumentationRepository') {
+        $webHost.DocumentationRepository = Get-Alm4DataverseDocumentationRepository
     }
     Publish-SetupWebState -Force
 }
@@ -1728,6 +1764,7 @@ function Get-SetupWebStatePayload {
         title    = if ($null -ne $webHost) { [string]$webHost.Title } else { 'ALM4Dataverse setup' }
         version  = if ($null -ne $webHost) { [string]$webHost.Version } else { 'Development' }
         ref      = if ($null -ne $webHost) { [string]$webHost.Reference } else { '' }
+        documentationRepository = if ($null -ne $webHost -and $webHost.PSObject.Properties.Name -contains 'DocumentationRepository') { [string]$webHost.DocumentationRepository } else { '' }
         repository = if ($null -ne $webHost) { [string]$webHost.Repository } else { '' }
         repositoryUrl = if ($null -ne $webHost) { [string]$webHost.RepositoryUrl } else { '' }
         section  = [string](Get-Variable -Name 'SetupWebSection' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
@@ -2558,6 +2595,9 @@ function Read-SetupWebRepositoryPath {
         Prompt heading.
     .PARAMETER AllowFiles
         Whether files can be selected in addition to folders.
+    .PARAMETER UploadExtensions
+        Optional extensions accepted by the browser's upload action, such as
+        '.xml'. An empty list accepts any file extension.
     .PARAMETER RepositoryBranch
         Branch used by the remote refresh action.
     .OUTPUTS
@@ -2570,12 +2610,18 @@ function Read-SetupWebRepositoryPath {
         [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][switch]$AllowFiles,
+        [Parameter()][string[]]$UploadExtensions = @(),
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
 
     $currentPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $InitialRelativePath
+    $normalizedUploadExtensions = @($UploadExtensions | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+            $extension = $_.Trim().ToLowerInvariant()
+            if (-not $extension.StartsWith('.')) { $extension = ".$extension" }
+            $extension
+        } | Select-Object -Unique)
     $navigation = Get-SetupWebPromptNavigation
     Write-SetupWebPromptFrame `
         -PromptText $Title `
@@ -2611,6 +2657,11 @@ function Read-SetupWebRepositoryPath {
         $promptState['breadcrumbs'] = @($breadcrumbs)
         $promptState['entries'] = @($displayEntries)
         $promptState['allowFiles'] = [bool]$AllowFiles
+        $promptState['allowUpload'] = [bool]$AllowFiles
+        if ($AllowFiles) {
+            $promptState['uploadAccept'] = ($normalizedUploadExtensions -join ',')
+            $promptState['uploadLabel'] = 'Upload file'
+        }
         $promptState['repositoryBranch'] = [string]$RepositoryBranch
         $promptState['error'] = $errorMessage
         $promptStateId = Publish-SetupWebPrompt -Prompt $promptState
@@ -2680,6 +2731,54 @@ function Read-SetupWebRepositoryPath {
                         }
                         $currentPath = $targetPath
                         $navigationAction = 'refresh'
+                    }
+                    catch {
+                        $errorMessage = $_.Exception.Message
+                        $navigationAction = 'refresh'
+                    }
+                }
+                'upload' {
+                    try {
+                        if (-not $AllowFiles) {
+                            throw 'Upload is only available when selecting files.'
+                        }
+                        $uploadedName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'name')
+                        $safeName = (($uploadedName -replace '\\', '/') -split '/')[-1].Trim()
+                        if (
+                            [string]::IsNullOrWhiteSpace($safeName) -or
+                            $safeName -in @('.', '..') -or
+                            $safeName.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0
+                        ) {
+                            throw "The uploaded file name '$uploadedName' is not valid."
+                        }
+                        if ($normalizedUploadExtensions.Count -gt 0) {
+                            $extension = [System.IO.Path]::GetExtension($safeName).ToLowerInvariant()
+                            if ($extension -notin $normalizedUploadExtensions) {
+                                throw "Uploaded file '$safeName' must end in: $($normalizedUploadExtensions -join ', ')."
+                            }
+                        }
+                        $contentProperty = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'contentBase64'
+                        if ($null -eq $contentProperty) {
+                            throw "The uploaded file '$safeName' is missing its content."
+                        }
+                        $encodedContent = [string]$contentProperty
+                        try {
+                            $uploadedBytes = [System.Convert]::FromBase64String($encodedContent)
+                        }
+                        catch {
+                            throw "The uploaded file '$safeName' could not be decoded."
+                        }
+                        if ($uploadedBytes.Length -gt 8388608) {
+                            throw "The uploaded file '$safeName' is too large (maximum 8 MB)."
+                        }
+                        $relativeTarget = if ([string]::IsNullOrWhiteSpace($currentPath)) { $safeName } else { "$currentPath/$safeName" }
+                        $writtenPath = Save-SetupRepositoryUploadedFile `
+                            -RepositoryRoot $RepositoryRoot `
+                            -RelativePath $relativeTarget `
+                            -Content $uploadedBytes
+                        Add-SetupWebActivity -Text "Uploaded '$writtenPath'." -Tone 'success'
+                        Complete-SetupWebPrompt -Message "Uploaded and selected $writtenPath."
+                        return $writtenPath
                     }
                     catch {
                         $errorMessage = $_.Exception.Message
@@ -3349,7 +3448,7 @@ function Show-SetupWebEnvironmentConfigurationTable {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = 'Environment plan'
-                columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+                columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
                 rows    = @()
             })
         return
@@ -3358,12 +3457,17 @@ function Show-SetupWebEnvironmentConfigurationTable {
     $rows = @(
         foreach ($environment in $items) {
             $serviceAccount = if ($environment.PSObject.Properties.Name -contains 'ServiceAccountUPN') { [string]$environment.ServiceAccountUPN } else { '' }
+            $serviceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')
+            if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                $serviceAccountBusinessUnit = 'Root (default)'
+            }
             , @(
                 [string]$environment.ShortName
                 [string]$environment.FriendlyName
                 [string]$environment.Url
                 (Get-CredentialSummaryText -Credentials $environment.Credentials)
                 $serviceAccount
+                $serviceAccountBusinessUnit
             )
         }
     )
@@ -3371,7 +3475,7 @@ function Show-SetupWebEnvironmentConfigurationTable {
     $block = [ordered]@{
         type    = 'table'
         heading = 'Environment plan'
-        columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+        columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
         rows    = $rows
     }
     $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)
@@ -3429,7 +3533,10 @@ function Get-SetupWebWizardStepView {
     )
     $isBlocked = $RequireSequentialSteps -and $Index -gt ($FurthestStepIndex + 1)
     $isLocked = $Locked -or $lockedAfterCompletion
-    $isAvailable = -not $isLocked -and -not $isBlocked
+    $unavailableReason = Get-SetupWizardStepUnavailableReason -Step $Step
+    $unavailableWarning = Get-SetupWizardStepUnavailableWarning -Step $Step
+    $isUnavailable = -not [string]::IsNullOrWhiteSpace($unavailableReason)
+    $isAvailable = -not $isLocked -and -not $isBlocked -and -not $isUnavailable
 
     $subItems = @()
     if ($properties -contains 'SubItems') {
@@ -3517,10 +3624,19 @@ function Get-SetupWebWizardStepView {
         ) -join ' '
     }
 
+    $noteText = ''
+    if ($isUnavailable) {
+        if (-not [string]::IsNullOrWhiteSpace($unavailableWarning)) {
+            $warningText = if ([string]::IsNullOrWhiteSpace($warningText)) { $unavailableWarning } else { "$warningText $unavailableWarning" }
+        }
+        else {
+            $noteText = $unavailableReason
+        }
+    }
     $status = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
         'warning'
     }
-    elseif ($isLocked -or $isBlocked) {
+    elseif ($isUnavailable -or $isLocked -or $isBlocked) {
         'blocked'
     }
     elseif ($showComplete) {
@@ -3532,7 +3648,10 @@ function Get-SetupWebWizardStepView {
     else {
         'pending'
     }
-    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+    $statusLabel = if ($isUnavailable) {
+        if (-not [string]::IsNullOrWhiteSpace($warningText)) { 'Warning' } else { 'Unavailable' }
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($warningText)) {
         if ($warningText -match '^Recommended') { 'Recommended' } else { 'Warning' }
     }
     elseif ($isLocked) {
@@ -3573,6 +3692,7 @@ function Get-SetupWebWizardStepView {
         available   = $isAvailable
         status      = $status
         statusLabel = $statusLabel
+        note        = $noteText
         warning     = $warningText
         subItems    = @($subItemViews)
     }
@@ -3619,6 +3739,9 @@ function Get-SetupWebWizardView {
                 if ($stepProperties -contains 'WebMenuActionDisabledReason' -and
                     -not [string]::IsNullOrWhiteSpace([string]$Steps[$stepIndex].WebMenuActionDisabledReason)) {
                     $disabledReason = [string]$Steps[$stepIndex].WebMenuActionDisabledReason
+                }
+                elseif (-not [string]::IsNullOrWhiteSpace([string]$stepView.warning) -and [string]$stepView.statusLabel -eq 'Unavailable') {
+                    $disabledReason = [string]$stepView.warning
                 }
                 elseif ($stepView.status -eq 'blocked') {
                     $disabledReason = 'Complete earlier setup steps before choosing this action.'
@@ -4023,6 +4146,12 @@ function Invoke-SetupWebWizard {
                     }
 
                     $selectedStepProperties = @($Steps[$selectedStepIndex].PSObject.Properties.Name)
+                    $selectedUnavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$selectedStepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($selectedUnavailableReason)) {
+                        $notice = $selectedUnavailableReason
+                        $noticeTone = 'info'
+                        break
+                    }
                     $lockedAfterCompletion = (
                         $selectedStepProperties -contains 'LockAfterCompletion' -and
                         [bool]$Steps[$selectedStepIndex].LockAfterCompletion -and
@@ -4129,6 +4258,12 @@ function Invoke-SetupWebWizard {
                     if (-not [int]::TryParse([string]$stepValue, [ref]$selectedStepIndex) -or
                         $selectedStepIndex -lt 0 -or $selectedStepIndex -ge $Steps.Count) {
                         $notice = 'Choose a setup step card to continue.'
+                        break
+                    }
+                    $selectedUnavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$selectedStepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($selectedUnavailableReason)) {
+                        $notice = $selectedUnavailableReason
+                        $noticeTone = 'info'
                         break
                     }
                     if ($requireSequential -and $selectedStepIndex -gt ($furthestStepIndex + 1)) {

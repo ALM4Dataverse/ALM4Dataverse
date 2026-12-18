@@ -65,10 +65,11 @@ function Get-DataverseEnvironmentCatalog {
 function Select-DataverseEnvironment {
     <#
     .SYNOPSIS
-    Returns a discovered environment selected from a URL-normalized menu, or null on cancellation.
+    Returns a discovered environment or manually entered URL selected from a URL-normalized menu.
     .NOTES
     ExcludeUrl removes a target before PreferredUrl is promoted to the first choice.
-    No remaining environments is an error; PreferredUrl does not bypass discovery.
+    Discovery failures and empty results still offer the saved preferred URL and manual
+    URL entry so a target the signed-in user cannot access can be configured.
     #>
     [CmdletBinding()]
     param(
@@ -80,7 +81,17 @@ function Select-DataverseEnvironment {
         [Parameter()][string]$PromptGuidanceRef
     )
 
-    $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    $environments = @()
+    try {
+        $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    }
+    catch {
+        if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+            throw
+        }
+        Write-Host "Could not retrieve Dataverse environments: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host 'You can still enter an environment URL manually.' -ForegroundColor Yellow
+    }
 
     $normalizedExcludeUrl = ConvertTo-NormalizedEnvironmentUrl -Url $ExcludeUrl
     $normalizedPreferredUrl = ConvertTo-NormalizedEnvironmentUrl -Url $PreferredUrl
@@ -89,15 +100,18 @@ function Select-DataverseEnvironment {
         $environments = @($environments | Where-Object {
             (ConvertTo-NormalizedEnvironmentUrl -Url $_.Endpoints["WebApplication"]) -ne $normalizedExcludeUrl
         })
-        if ($environments.Count -eq 0) {
-            throw "No environments available after filtering."
-        }
     }
 
     $menuItems = @()
     $menuActions = @()
 
-    if (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+    if (
+        -not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl) -and
+        (
+            [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+            $normalizedPreferredUrl -ne $normalizedExcludeUrl
+        )
+    ) {
         $preferredEnvironment = $environments | Where-Object {
             (ConvertTo-NormalizedEnvironmentUrl -Url $_.Endpoints['WebApplication']) -eq $normalizedPreferredUrl
         } | Select-Object -First 1
@@ -110,6 +124,21 @@ function Select-DataverseEnvironment {
                 (ConvertTo-NormalizedEnvironmentUrl -Url $_.Endpoints['WebApplication']) -ne $normalizedPreferredUrl
             })
         }
+        elseif (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+            $preferredUri = $null
+            $preferredName = if ([System.Uri]::TryCreate($normalizedPreferredUrl, [System.UriKind]::Absolute, [ref]$preferredUri)) {
+                $preferredUri.Host
+            }
+            else {
+                $normalizedPreferredUrl
+            }
+            $menuItems += "Use existing environment: $preferredName - $preferredName ($normalizedPreferredUrl)"
+            $menuActions += [pscustomobject]@{
+                FriendlyName = $preferredName
+                UniqueName   = $preferredName
+                Endpoints    = @{ WebApplication = $normalizedPreferredUrl }
+            }
+        }
     }
 
     foreach ($env in $environments) {
@@ -118,6 +147,8 @@ function Select-DataverseEnvironment {
         $menuActions += $env
     }
 
+    $manualEntryIndex = $menuItems.Count
+    $menuItems += 'Enter an environment URL'
     $selectedIndex = Select-FromMenu `
         -Title $Prompt `
         -Items $menuItems `
@@ -126,6 +157,41 @@ function Select-DataverseEnvironment {
         -PromptGuidanceRef $PromptGuidanceRef
     if ($null -eq $selectedIndex) {
         return $null
+    }
+    if ($selectedIndex -eq $manualEntryIndex) {
+        $manualGuidanceLines = @(
+            'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+            'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+        )
+        while ($true) {
+            $manualUrl = Read-SetupDataverseEnvironmentUrl `
+                -PromptGuidanceLines $manualGuidanceLines `
+                -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+                -PromptGuidanceRef $PromptGuidanceRef
+            if (
+                [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+                -not [string]::Equals($manualUrl, $normalizedExcludeUrl, [System.StringComparison]::OrdinalIgnoreCase)
+            ) {
+                break
+            }
+            $manualGuidanceLines = @(
+                "The URL '$manualUrl' is excluded for this target. Enter a different environment URL."
+                'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+                'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+            )
+        }
+        $manualUri = $null
+        $manualName = if ([System.Uri]::TryCreate($manualUrl, [System.UriKind]::Absolute, [ref]$manualUri)) {
+            $manualUri.Host
+        }
+        else {
+            $manualUrl
+        }
+        return [pscustomobject]@{
+            FriendlyName = $manualName
+            UniqueName   = $manualName
+            Endpoints    = @{ WebApplication = $manualUrl }
+        }
     }
 
     return $menuActions[$selectedIndex]
@@ -686,15 +752,19 @@ function Sync-CopyToYourRepoIntoGitRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
+                    # Preview ignores line-ending-only differences for every copied
+                    # file. Keep the checked-out bytes so Apply does not commit an
+                    # unreported change.
+                    $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                        -RelativePath $normalizedRelativePath `
+                        -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                        -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
+                    if (-not $equivalentLineEndings) {
+                        Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }
                 }
-                else {
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
-                    }
+                if (Test-Path -LiteralPath "$destPath.template") {
+                    Remove-Item -LiteralPath "$destPath.template" -Force
                 }
             }
             else {

@@ -59,13 +59,17 @@ executes Pester. It syntax-checks `.ps1`, `.psm1`, `.psd1`, `.psrc`, and `.pssc`
 runs the configured PSScriptAnalyzer rules on scripts, modules, and `.psd1` files,
 and parses `.ps1xml` and `.cdxml` as XML.
 
-Test results are written to `TestResults/powershell.xml`. Command coverage for
-executable scripts and modules is written to `TestResults/coverage.xml` in JaCoCo
-format, with per-file results in `TestResults/coverage-files.json` and
-`TestResults/coverage-summary.md`. With `-AllFilesCoverage`,
-`TestResults/coverage-all-files.json` also reports every executable source file,
-including unchanged files. The changed-file report controls the coverage gate; the
-all-file report identifies remaining coverage gaps and is what CI publishes.
+Test results are written to `TestResults/powershell.xml`. Unless `-SkipCoverage` is
+passed, command coverage for executable scripts and modules is written to
+`TestResults/coverage.xml` in JaCoCo format, with per-file results in
+`TestResults/coverage-files.json` and `TestResults/coverage-summary.md`. With
+`-AllFilesCoverage`, `TestResults/coverage-all-files.json` also reports every executable
+source file, including unchanged files. The changed-file report controls the coverage
+gate; the all-file report identifies remaining coverage gaps and is what CI publishes on
+coverage-enforcing pull request runs. `-SkipCoverage` skips coverage instrumentation,
+reports and enforcement while still running syntax, analyzer and Pester checks. It also
+removes coverage reports left in `TestResults` by earlier runs so published artifacts
+cannot contain stale coverage.
 
 Test files can run in several child processes with `-ShardCount <n>`; `0` uses one
 shard per processor. Each shard runs Pester in its own process, which isolates the
@@ -241,10 +245,18 @@ Local runs include staged, unstaged, and non-ignored untracked changes against
 ./scripts/Test-PowerShell.ps1 -BaseRef origin/main -HeadRef HEAD
 ```
 
-CI compares the pull request base commit or the previous push commit with the
-checked-out commit. Manual and tag runs compare with the first parent. A first
-commit or a new branch push with no previous commit checks all source files.
-An unavailable comparison commit fails validation rather than skipping coverage.
+CI enforces the coverage gate on pull requests only. It compares the pull request base
+commit with the checked-out head commit. Pull requests labeled `upstream-release` or
+same-repository pull requests opened from an `update/upstream-release/` branch, which the
+[upstream release tracking](../usage/updating.md#track-upstream-releases) automation
+opens, skip command coverage, as do pushes to `main`, version tag pushes and manual
+workflow dispatches; those runs still perform syntax, analyzer and Pester checks.
+
+A local validator run with `-HeadRef` but no `-BaseRef` compares with its first parent.
+A first commit or a new branch push with no previous commit checks all source files.
+An unavailable comparison commit fails validation rather than skipping coverage. Pass
+`-SkipCoverage` to skip coverage instrumentation, reports and threshold enforcement
+locally; CI uses it on the runs described above.
 
 Coverage reports are generated before reporting test or threshold failures.
 Existing tests may pass while coverage fails; add meaningful tests rather than
@@ -253,8 +265,9 @@ excluding under-covered source files or reducing the threshold.
 Pester charges a fixed cost for every file it instruments, even when the file never
 executes, so a local run instruments only the changed files the gate enforces. Pass
 `-AllFilesCoverage` to instrument every executable source file and also write the
-diagnostic `TestResults/coverage-all-files.json`. CI passes it so the published report
-stays complete; the result is the same for the changed files either way.
+diagnostic `TestResults/coverage-all-files.json`. Coverage-enforcing CI runs pass it so
+the published report stays complete; the result is the same for the changed files either
+way.
 
 ### Setup Coverage Limits
 
@@ -357,9 +370,11 @@ generated installers with Windows PowerShell 5.1. This is a syntax check, not a
 full setup runtime compatibility test.
 
 Test and coverage reports are retained as workflow artifacts for 14 days,
-including when validation fails. The per-file coverage table also appears in the
-GitHub Actions job summary. A file below 65% fails the matrix job and the
-**Validation Required** check.
+including when validation fails. On coverage-enforcing pull requests, the per-file
+coverage table also appears in the GitHub Actions job summary, and a file below 65%
+fails the matrix job and the **Validation Required** check. Pushes to `main`, version tags,
+manual runs and pull requests labeled `upstream-release` skip command coverage and still
+run the syntax, analyzer and Pester checks.
 
 Repository maintainers should require **Validation Required** in the branch
 ruleset. The workflow alone does not configure branch protection or make the

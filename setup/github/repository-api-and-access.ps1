@@ -257,7 +257,7 @@ function Set-GitHubEnvironmentVariable {
         [Parameter(Mandatory)][string]$Repo,
         [Parameter(Mandatory)][string]$EnvironmentName,
         [Parameter(Mandatory)][string]$VariableName,
-        [Parameter(Mandatory)][string]$VariableValue
+        [Parameter(Mandatory)][AllowEmptyString()][string]$VariableValue
     )
 
     if (-not $PSCmdlet.ShouldProcess("$Owner/$Repo/$EnvironmentName", 'Set GitHub environment variable')) { return }
@@ -396,7 +396,7 @@ function Set-GitHubRepoVariable {
         [Parameter(Mandatory)][string]$Owner,
         [Parameter(Mandatory)][string]$Repo,
         [Parameter(Mandatory)][string]$VariableName,
-        [Parameter(Mandatory)][string]$VariableValue
+        [Parameter(Mandatory)][AllowEmptyString()][string]$VariableValue
     )
 
     if (-not $PSCmdlet.ShouldProcess("$Owner/$Repo", 'Set GitHub repository variable')) { return }
@@ -519,6 +519,8 @@ function Set-GitHubPrefixedEnvironmentCredential {
         environment, which this helper creates even in repository-variable mode.
         An absent ClientSecret leaves any existing secret untouched, except that a
         rotation requested during environment configuration is generated here.
+        ServiceAccountBusinessUnit is stored even when empty because empty means
+        the root business unit.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -528,6 +530,7 @@ function Set-GitHubPrefixedEnvironmentCredential {
         [Parameter(Mandatory)][object]$Credentials,
         [Parameter(Mandatory)][string]$DataverseUrl,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = '',
         [Parameter()][bool]$UseEnvironmentPrefix = $true
     )
 
@@ -549,4 +552,5 @@ function Set-GitHubPrefixedEnvironmentCredential {
 
     Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_URL" -VariableValue $DataverseUrl
     Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN" -VariableValue $ServiceAccountUPN
+    Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" -VariableValue $ServiceAccountBusinessUnit
 }

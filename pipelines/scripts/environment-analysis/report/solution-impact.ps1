@@ -20,12 +20,29 @@ function Add-AnalysisSolutionReportSection {
     $dataCounts = $Report.DeploymentImpact.Data.Counts
     $dataChanges = [int]$dataCounts.Create + [int]$dataCounts.Update + [int]$dataCounts.Delete + [int]$dataCounts.Deactivate
     $infrastructureChanges = @($Report.DeploymentImpact.Infrastructure.Operations | Where-Object Operation -ne 'Unassessed').Count
+    $securityChangeCounts = if ($null -ne $Report.DeploymentImpact.SecurityAssignments) {
+        $Report.DeploymentImpact.SecurityAssignments.ChangeCounts
+    }
+    else {
+        [pscustomobject]@{ Add = 0; Remove = 0; NoChange = 0 }
+    }
+    $securityChanges = [int]$securityChangeCounts.Add + [int]$securityChangeCounts.Remove
     $riskCount = [int]$Report.DeploymentImpact.PossibleRiskCount
     $riskPhrase = if ($riskCount -eq 1) { '1 possible solution change or issue' } else { "$riskCount possible solution changes or issues" }
     $dataPhrase = if ($dataChanges -eq 1) { '1 configured data change' } else { "$dataChanges configured data changes" }
     $infrastructurePhrase = if ($infrastructureChanges -eq 1) { '1 infrastructure change' } else { "$infrastructureChanges infrastructure changes" }
+    $securityPhrase = if ($null -ne $Report.DeploymentImpact.SecurityAssignments -and
+        [string]$Report.DeploymentImpact.SecurityAssignments.Status -eq 'Excluded') {
+        'security assignments excluded'
+    }
+    elseif ($securityChanges -eq 1) {
+        '1 security assignment change'
+    }
+    else {
+        "$securityChanges security assignment changes"
+    }
     $impactStatus = Get-AnalysisReportStatusLabel -Status ([string]$Report.DeploymentImpact.Status)
-    $impactSummary = "**$impactStatus** - $riskPhrase; $dataPhrase; $infrastructurePhrase"
+    $impactSummary = "**$impactStatus** - $riskPhrase; $dataPhrase; $securityPhrase; $infrastructurePhrase"
 
     $lines.Add("# PREVIEW: Environment comparison: $(ConvertTo-AnalysisMarkdownCell ([string]$Report.EnvironmentName))")
     $lines.Add('')
@@ -77,6 +94,18 @@ function Add-AnalysisSolutionReportSection {
         foreach ($solution in @($Report.DeploymentImpact.Solutions)) {
             $lines.Add("### $(ConvertTo-AnalysisMarkdownCell ([string]$solution.Solution))")
             $lines.Add('')
+            $packageKindProperty = $solution.PSObject.Properties['PackageKind']
+            $packagePathProperty = $solution.PSObject.Properties['PackagePath']
+            $packageKind = if ($null -ne $packageKindProperty) { [string]$packageKindProperty.Value } else { '' }
+            $packagePath = if ($null -ne $packagePathProperty) { [string]$packagePathProperty.Value } else { '' }
+            if (-not [string]::IsNullOrWhiteSpace($packageKind) -or -not [string]::IsNullOrWhiteSpace($packagePath)) {
+                $packageText = if (-not [string]::IsNullOrWhiteSpace($packageKind)) { "**$packageKind**" } else { '**Unknown**' }
+                if (-not [string]::IsNullOrWhiteSpace($packagePath)) {
+                    $packageText += " (``$packagePath``)"
+                }
+                $lines.Add("Deployment selects the $packageText package.")
+                $lines.Add('')
+            }
             if (@($solution.PossibleRisks).Count -eq 0) {
                 $lines.Add('No possible solution changes or issues were identified in the available package comparison.')
             }

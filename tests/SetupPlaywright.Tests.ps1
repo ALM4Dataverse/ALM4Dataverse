@@ -96,9 +96,7 @@ Describe 'Playwright setup editor' {
         foreach ($answer in @(2, 3, 4, 5, 6, 7, 13)) { $script:menuAnswers.Enqueue($answer) }
         $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         $result.Configuration.path | Should -Be 'tests/ui'
-        $result.Configuration.runOn | Should -Contain 'preExport'
-        $result.Configuration.runOn | Should -Contain 'preDeploy'
-        $result.Configuration.runOn | Should -Contain 'postDeploy'
+        $result.Configuration.runOn | Should -Be @('postDeploy')
         $result.Configuration.failOperation | Should -BeFalse
         $result.Configuration.devWorkflow | Should -BeFalse
     }

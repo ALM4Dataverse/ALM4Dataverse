@@ -149,7 +149,9 @@ BeforeAll {
         }
         New-Item -ItemType Directory -Path (Join-Path $Path 'solutions') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $Path 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }) }"
-        New-AnalysisTestPackage -Path (Join-Path $Path 'solutions/Example.zip') -Version $Version -Components $Components -Content $Content -MissingDependencies $MissingDependencies -PackageFiles $PackageFiles
+        foreach ($fileName in @('Example.zip', 'Example_managed.zip')) {
+            New-AnalysisTestPackage -Path (Join-Path $Path "solutions/$fileName") -Version $Version -Components $Components -Content $Content -MissingDependencies $MissingDependencies -PackageFiles $PackageFiles
+        }
     }
 }
 
@@ -240,6 +242,7 @@ Describe 'Read-only Dataverse environment analysis' {
     }
 
     It 'reports version drift, unmanaged layers and candidate component changes without writes' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -BaselineBuildId 100 -CandidateBuildId 200 -ReportPath $script:reportPath
 
         $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
@@ -281,6 +284,88 @@ Describe 'Read-only Dataverse environment analysis' {
         Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
     }
 
+    It 'analyses the managed package DEPLOY imports by default and reports its kind and path' {
+        New-AnalysisTestPackage -Path (Join-Path $script:baselinePath 'solutions/Example_managed.zip') -Version '1.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-baseline'
+        New-AnalysisTestPackage -Path (Join-Path $script:baselinePath 'solutions/Example.zip') -Version '9.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-baseline'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Type = '29'; Name = 'managed_flow' }
+            [pscustomobject]@{ Type = '29'; Name = 'new_managed_flow' }
+        ) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '9.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].BaselineVersion | Should -Be '1.0.0.0'
+        $report.Solutions[0].CandidateVersion | Should -Be '1.1.0.0'
+        $report.DeploymentImpact.Solutions[0].PackageKind | Should -Be 'Managed'
+        $report.DeploymentImpact.Solutions[0].PackagePath | Should -Be 'solutions/Example_managed.zip'
+        $summary | Should -Match 'Deployment selects the \*\*Managed\*\* \(`solutions/Example_managed\.zip`\) package\.'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Not -Contain 'CandidatePackageContentDiffersFromLive'
+        $reportText | Should -Not -Match 'unmanaged_flow|managed-baseline|unmanaged-baseline'
+    }
+
+    It 'selects the unmanaged package for a solution configured with deployUnmanaged' {
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '2.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidateVersion | Should -Be '2.0.0.0'
+        $summary | Should -Match 'Deployment selects the \*\*Unmanaged\*\* \(`solutions/Example\.zip`\) package\.'
+    }
+
+    It 'forces unmanaged packages for every analyzed solution with UseUnmanagedSolutions' {
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '3.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$false }) }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath -UseUnmanagedSolutions
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidateVersion | Should -Be '3.0.0.0'
+    }
+
+    It 'loads candidate and baseline configuration through merged artifact defaults' {
+        $defaultsText = Get-Content -LiteralPath (Join-Path $repoRoot 'alm-config-defaults.psd1') -Raw
+        $baselineDefaults = $defaultsText -replace '(?s)\}\s*$', "    hooks = @{ postDeploy = @('hooks/removed.ps1') }`n}`n"
+        $candidateDefaults = $defaultsText -replace 'organizationSettings = @\{\}', "organizationSettings = @{ inheritedsetting = 'inherited-setting-value' }"
+        $candidateDefaults = $candidateDefaults -replace '(?s)\}\s*$', "    hooks = @{ preDeploy = @('hooks/inherited.ps1') }`n}`n"
+        foreach ($artifactPath in @($script:baselinePath, $script:candidatePath)) {
+            New-Item -ItemType Directory -Path (Join-Path $artifactPath 'alm') -Force | Out-Null
+        }
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm/alm-config-defaults.psd1') -Value $baselineDefaults
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm/alm-config-defaults.psd1') -Value $candidateDefaults
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $hookPaths = @($report.DeploymentImpact.Hooks.Operations.Path)
+        $hookPaths | Should -Contain 'hooks/inherited.ps1'
+        $hookPaths | Should -Contain 'hooks/removed.ps1'
+        @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'DeploymentHook').Name | Should -Contain 'hooks/inherited.ps1'
+        @($report.DeploymentImpact.Settings.Operations.Name) | Should -Contain 'inheritedsetting'
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $reportText | Should -Not -Match 'inherited-setting-value'
+    }
+
     It 'links mapped package-file changes to one existing manifest component' {
         $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{
@@ -298,6 +383,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/example_flow/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'Folder'; source = 'webresources/example_flow'; destination = 'WebResources' }
@@ -331,6 +417,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'baseline-file' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'candidate-file' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
 
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
 
@@ -352,6 +439,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/first/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'FileToFile'; source = 'plugins/second/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
@@ -497,6 +585,29 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($null -ne $FetchXml) {
+                throw 'Summary reads must use TableName and Columns rather than FetchXml with module 4.1.0.'
+            }
+            if ($null -ne $FilterValues) {
+                $nonEmptyFilters = @($FilterValues | Where-Object { $null -ne $_ -and $_.Keys.Count -gt 0 })
+                if ($nonEmptyFilters.Count -eq 0) {
+                    throw 'Get-DataverseRecord rejects an empty FilterValues hashtable.'
+                }
+            }
+            if ($TableName -eq 'msdyn_solutioncomponentcountsummary' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_total = [decimal]1
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]29
+                        msdyn_componentlogicalname = 'workflow'
+                        msdyn_primaryentityname = 'workflow'
+                        msdyn_total = [decimal]1
+                    })
+            }
             if ($FetchXml -match "entity name='msdyn_solutioncomponentcountsummary'") {
                 return @([pscustomobject]@{
                         msdyn_componenttype = [decimal]1
@@ -509,6 +620,28 @@ Describe 'Read-only Dataverse environment analysis' {
                         msdyn_componentlogicalname = 'workflow'
                         msdyn_primaryentityname = 'workflow'
                         msdyn_total = [decimal]1
+                    })
+            }
+            if ($TableName -eq 'msdyn_solutioncomponentsummary' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componenttypename = 'Entity'
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $entityId
+                        msdyn_displayname = 'Widget'
+                        msdyn_name = 'contoso_widget'
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]2
+                        msdyn_componenttypename = 'Attribute'
+                        msdyn_componentlogicalname = 'attribute'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $attributeId
+                        msdyn_displayname = 'Name'
+                        msdyn_name = 'contoso_name'
                     })
             }
             if ($FetchXml -match "entity name='msdyn_solutioncomponentsummary'") {
@@ -581,6 +714,39 @@ Describe 'Read-only Dataverse environment analysis' {
         $workflowMapping.MappingSource | Should -Be 'msdyn_solutioncomponentcountsummary + EntityMetadata'
     }
 
+    It 'continues when optional component summary tables cannot be read' {
+        Mock Get-DataverseEntityMetadata {
+            return @(
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentcountsummary' }
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentsummary' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            if ($TableName -in @('msdyn_solutioncomponentcountsummary', 'msdyn_solutioncomponentsummary')) {
+                throw 'LogicalName is required when entity id is not specified'
+            }
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false }
+                }
+                'solutioncomponent' {
+                    return @([pscustomobject]@{ componenttype = 29; objectid = 'component-id' })
+                }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        Mock Write-Warning {}
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.ComponentTypeCoverage.CountSummaryRows | Should -Be 0
+        $report.ComponentTypeCoverage.InstanceSummaryRows | Should -Be 0
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedInCandidate'
+        Should -Invoke Write-Warning -Times 2 -Exactly -ParameterFilter { $Message -match 'Optional component summary table' }
+    }
+
     It 'maps canvas apps by ObjectTypeCode and other component types from solution definitions' {
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
             [pscustomobject]@{ Type = '29'; Name = 'contoso_workflow'; Id = '77777777-7777-7777-7777-777777777777' }
@@ -626,6 +792,24 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($null -ne $FetchXml) {
+                throw 'Summary reads must use TableName and Columns rather than FetchXml with module 4.1.0.'
+            }
+            if ($null -ne $FilterValues) {
+                $nonEmptyFilters = @($FilterValues | Where-Object { $null -ne $_ -and $_.Keys.Count -gt 0 })
+                if ($nonEmptyFilters.Count -eq 0) {
+                    throw 'Get-DataverseRecord rejects an empty FilterValues hashtable.'
+                }
+            }
+            if ($TableName -eq 'solutioncomponentdefinition' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        solutioncomponenttype = 10780
+                        objecttypecode = 10780
+                        name = 'Custom Thing'
+                        primaryentityname = 'customthing'
+                        componentxpath = 'customthings/customthing'
+                    })
+            }
             if ($FetchXml -match "entity name='solutioncomponentdefinition'") {
                 return @([pscustomobject]@{
                         solutioncomponenttype = 10780
@@ -1514,11 +1698,53 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'resolves conflicting connection-reference inputs with the same JSON precedence as DEPLOY' {
+        $savedConnectionReference = [Environment]::GetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', 'Process')
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', 'prefixed-connection-id', 'Process')
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"json-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = 'json-connection-id'
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            @($report.DeploymentImpact.RuntimeValues.Operations).Count | Should -Be 0
+            $reportText | Should -Not -Match 'json-connection-id|prefixed-connection-id'
+        }
+        finally {
+            if ($null -eq $savedConnectionReference) { Remove-Item Env:DataverseConnRef_contoso_sharedconnection -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', $savedConnectionReference, 'Process') }
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
     It 'reports Code App package file updates against the live exported solution' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
-        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true; codeApps = @('apps/client') }) }"
         Mock Export-DataverseSolution {
             New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         }
@@ -1570,6 +1796,138 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeApp'
         $report.UnsupportedConfiguredComponents.Name | Should -Contain 'apps/client'
         Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'treats empty Code Apps configuration as not configured' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @() }) }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'NotConfigured'
+        $report.UnsupportedConfiguredComponents.Type | Should -Not -Contain 'CodeApp'
+    }
+
+    It 'inventories CMR apps, process activation and other uncompared deployment steps' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            managedIdentities = @(@{ name = 'example_identity' })
+        }
+    )
+    cmrApps = @(
+        @{
+            key = 'contacts'
+            sourceNamePattern = '^Contacts$'
+            displayName = 'Contacts (ALM4Dataverse)'
+            deploymentMode = 'artifact'
+        }
+    )
+}
+'@
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $types = @($report.UnsupportedConfiguredComponents.Type)
+        $types | Should -Contain 'CmrApp'
+        $types | Should -Contain 'ProcessOwnership'
+        $types | Should -Contain 'ManagedIdentity'
+        $types | Should -Contain 'PublishCustomizations'
+        $types | Should -Contain 'SolutionImportMode'
+        $cmrItem = @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'CmrApp')[0]
+        $cmrItem.Name | Should -Be 'Contacts (ALM4Dataverse)'
+        $cmrItem.Reason | Should -Match 'outside Dataverse'
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match '\| CMR app \|'
+        $summary | Should -Match '\| Process ownership and activation \|'
+    }
+
+    It 'compares deployment hook files without executing hook code' {
+        $baselineHookPath = Join-Path $script:baselinePath 'hooks'
+        $candidateHookPath = Join-Path $script:candidatePath 'hooks'
+        New-Item -ItemType Directory -Path $baselineHookPath -Force | Out-Null
+        New-Item -ItemType Directory -Path $candidateHookPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineHookPath 'pre.ps1') -Value 'Write-Output "baseline hook content"'
+        Set-Content -LiteralPath (Join-Path $candidateHookPath 'pre.ps1') -Value @'
+param([hashtable]$Context)
+New-Item -LiteralPath (Join-Path $PSScriptRoot 'hook-ran.txt') -Force | Out-Null
+throw 'Hook code was executed.'
+'@
+        Set-Content -LiteralPath (Join-Path $baselineHookPath 'removed.ps1') -Value 'Write-Output "removed hook"'
+        Set-Content -LiteralPath (Join-Path $candidateHookPath 'added.ps1') -Value 'Write-Output "added hook"'
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); hooks = @{ preDeploy = @('hooks/pre.ps1', 'hooks/removed.ps1') } }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); hooks = @{ preDeploy = @('hooks/pre.ps1', 'hooks/added.ps1') } }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Hooks.Status | Should -Be 'PartiallyAssessed'
+        $operations = @($report.DeploymentImpact.Hooks.Operations)
+        ($operations | Where-Object Path -eq 'hooks/pre.ps1').Change | Should -Be 'Changed'
+        ($operations | Where-Object Path -eq 'hooks/added.ps1').Change | Should -Be 'Added'
+        ($operations | Where-Object Path -eq 'hooks/removed.ps1').Change | Should -Be 'Removed'
+        $operations.Effect | Should -Not -Contain 'Assessed'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match '### Deployment hooks'
+        $summary | Should -Match 'Hook effects are \*\*not assessed\*\*'
+        $summary | Should -Match 'hooks/pre\.ps1'
+        Test-Path -LiteralPath (Join-Path $candidateHookPath 'hook-ran.txt') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $baselineHookPath 'hook-ran.txt') | Should -BeFalse
+    }
+
+    It 'reports hook skip marker changes and hooks skipped when Dataverse is disabled' {
+        $baselineHookPath = Join-Path $script:baselinePath 'hooks'
+        $candidateHookPath = Join-Path $script:candidatePath 'hooks'
+        New-Item -ItemType Directory -Path $baselineHookPath, $candidateHookPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineHookPath 'pre.ps1') -Value 'Write-Output "same hook"'
+        Set-Content -LiteralPath (Join-Path $candidateHookPath 'pre.ps1') -Value 'Write-Output "same hook"'
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1') -Value "@{ requiresDataverse = `$false; hooks = @{ preDeploy = @('hooks/pre.ps1') } }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ requiresDataverse = `$false; hooks = @{ preDeploy = @(@{ path = 'hooks/pre.ps1'; skipWhenDataverseDisabled = `$true }) } }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $operation = @($report.DeploymentImpact.Hooks.Operations | Where-Object Path -eq 'hooks/pre.ps1')[0]
+        $operation.Change | Should -Be 'Changed'
+        $operation.Reason | Should -Match 'skips this hook because requiresDataverse is \$false'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'skips this hook because requiresDataverse'
+    }
+
+    It 'leaves hook file comparison unassessed without a last deployed build' {
+        $candidateHookPath = Join-Path $script:candidatePath 'hooks'
+        New-Item -ItemType Directory -Path $candidateHookPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $candidateHookPath 'post.ps1') -Value 'Write-Output "post hook"'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); hooks = @{ postDeploy = @('hooks/post.ps1') } }"
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Hooks.Status | Should -Be 'NotAssessed'
+        $report.DeploymentImpact.Hooks.Reason | Should -Match 'No last deployed build'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'DeploymentHook'
+    }
+
+    It 'keeps the aggregate assessment partial when a hook is removed without an inventory entry' {
+        $baselineRoot = Join-Path $TestDrive 'hook-only-baseline'
+        $candidateRoot = Join-Path $TestDrive 'hook-only-candidate'
+        New-Item -ItemType Directory -Path (Join-Path $baselineRoot 'hooks') -Force | Out-Null
+        New-Item -ItemType Directory -Path $candidateRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'hooks/removed.ps1') -Value 'Write-Output "removed hook"'
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'alm-config.psd1') -Value "@{ solutions = @(); hooks = @{ postDeploy = @('hooks/removed.ps1') } }"
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'alm-config.psd1') -Value "@{ solutions = @(); hooks = @{ postDeploy = @() } }"
+
+        & $script:analysisScript -BaselineArtifactsPath $baselineRoot -CandidateArtifactsPath $candidateRoot -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Hooks.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Hooks.Operations[0].Change | Should -Be 'Removed'
+        @($report.UnsupportedConfiguredComponents) | Should -BeNullOrEmpty
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
     }
 
     It 'reports configured sites as unassessed when read-only downloads are unavailable' {
@@ -1864,6 +2222,35 @@ Describe 'Read-only Dataverse environment analysis' {
         Should -Invoke Get-DataverseConnection -Times 0 -Exactly
     }
 
+    It 'runs environment analysis without Dataverse when requiresDataverse is false' {
+        $offlineCandidate = Join-Path $TestDrive 'offline-candidate'
+        New-Item -ItemType Directory -Path $offlineCandidate -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $offlineCandidate 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    cmrApps = @(
+        @{
+            key = 'contacts'
+            sourceNamePattern = '^Contacts$'
+            deploymentMode = 'artifact'
+            roleAssignments = @(
+                @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') }
+            )
+        }
+    )
+}
+'@
+        $env:DATAVERSE_URL = ''
+        & $script:analysisScript -CandidateArtifactsPath $offlineCandidate -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+        $report.Drift.Status | Should -Be 'NotAssessed'
+        @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'CmrApp').Count | Should -Be 1
+        (Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw) | Should -Match 'PREVIEW: Environment comparison'
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+    }
+
     It 'reports when no deployment baseline is configured while still comparing the candidate' {
         & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
 
@@ -1942,5 +2329,259 @@ Describe 'Environment analysis report sections' {
         $summary = $lines -join "`n"
         $summary | Should -Match '\| Environment variable \| Not assessed \| contoso_missing \| - \|'
         $summary | Should -Match '\| Connection reference \| Update \| contoso_connection \| The connection differs\. \|'
+    }
+}
+
+
+Describe 'Environment analysis deployment surface inventory' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/configured-items.ps1')
+    }
+
+    It 'lists uncompared module parameters and data since the last deployment' {
+        $config = @{
+            solutions = @(@{ name = 'Example' })
+            modules = @(@{ name = 'shared-network'; type = 'bicep'; source = 'infra/network' })
+            data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name') })
+        }
+
+        $items = @(Get-AnalysisUnsupportedConfiguredComponent -Config $config)
+        $types = @($items.Type)
+
+        $types | Should -Contain 'InfrastructureParameter'
+        $types | Should -Contain 'DataBaseline'
+        ($items | Where-Object Type -eq 'InfrastructureParameter').Name | Should -Be 'shared-network'
+        ($items | Where-Object Type -eq 'DataBaseline').Reason | Should -Match 'not with the last deployed build'
+    }
+}
+
+
+Describe 'Environment analysis hook and code app helpers' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/code-apps.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/deployment-hooks.ps1')
+
+        function ConvertTo-TestEntryHashMap {
+            param([hashtable]$Values)
+            $hashes = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($key in $Values.Keys) { $hashes.Add([string]$key, [string]$Values[$key]) }
+            return $hashes
+        }
+
+        function ConvertTo-TestCodeAppSnapshot {
+            param([hashtable]$Values)
+            [pscustomobject]@{ EntryHashes = ConvertTo-TestEntryHashMap -Values $Values }
+        }
+    }
+
+    It 'reports each Code App configuration state without comparing unrelated solutions' {
+        $notConfigured = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Other'; codeApps = @('apps/client') }) } -SolutionName 'Example'
+        $notConfigured.Status | Should -Be 'NotConfigured'
+
+        $empty = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Example'; codeApps = @() }) } -SolutionName 'Example'
+        $empty.Status | Should -Be 'NotConfigured'
+
+        $missingPackage = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) } -SolutionName 'Example'
+        $missingPackage.Status | Should -Be 'NotAssessed'
+        $missingPackage.UnsupportedItems[0].Reason | Should -Match 'package is unavailable'
+
+        $pac = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client'); codeAppPublishMethod = 'pac' }) } -SolutionName 'Example' -CandidateSnapshot (ConvertTo-TestCodeAppSnapshot -Values @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate' })
+        $pac.Status | Should -Be 'NotAssessed'
+        $pac.UnsupportedItems[0].Reason | Should -Match 'PAC Code App publishing'
+
+        $noFiles = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) } -SolutionName 'Example' -CandidateSnapshot (ConvertTo-TestCodeAppSnapshot -Values @{ 'other/file.js' = 'candidate' })
+        $noFiles.Status | Should -Be 'NotAssessed'
+        $noFiles.UnsupportedItems[0].Reason | Should -Match 'contains no Code App files'
+
+        $noExpected = Get-AnalysisCodeAppPackageImpact -Config @{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) } -SolutionName 'Example' -CandidateSnapshot (ConvertTo-TestCodeAppSnapshot -Values @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate' })
+        $noExpected.Status | Should -Be 'NotAssessed'
+        $noExpected.UnsupportedItems[0].Reason | Should -Match 'No package from the current environment'
+    }
+
+    It 'reports Code App file changes against baseline or live packages' {
+        $config = @{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }
+        $baseline = ConvertTo-TestCodeAppSnapshot -Values @{
+            'CanvasApps/example_CodeAppPackages/removed.js' = 'removed'
+            'CanvasApps/example_CodeAppPackages/app.js' = 'baseline'
+        }
+        $candidate = ConvertTo-TestCodeAppSnapshot -Values @{
+            'CanvasApps/example_CodeAppPackages/added.js' = 'added'
+            'CanvasApps/example_CodeAppPackages/app.js' = 'candidate'
+        }
+
+        $againstBaseline = Get-AnalysisCodeAppPackageImpact -Config $config -SolutionName 'Example' -BaselineSnapshot $baseline -CandidateSnapshot $candidate
+        $againstBaseline.Status | Should -Be 'PartiallyAssessed'
+        @($againstBaseline.Operations.Operation) | Should -Contain 'Create'
+        @($againstBaseline.Operations.Operation) | Should -Contain 'Update'
+        @($againstBaseline.Operations.Operation) | Should -Contain 'Delete'
+        $againstBaseline.Operations[0].ComparisonBasis | Should -Be 'Last deployed BUILD package'
+        $againstBaseline.UnsupportedItems[0].Reason | Should -Match 'current environment Code App package cannot be read'
+
+        $live = ConvertTo-TestCodeAppSnapshot -Values @{
+            'CanvasApps/example_CodeAppPackages/app.js' = 'baseline'
+        }
+        $againstLive = Get-AnalysisCodeAppPackageImpact -Config $config -SolutionName 'Example' -BaselineSnapshot $baseline -CandidateSnapshot $candidate -LiveSnapshot $live -LivePackageAvailable
+        $againstLive.Status | Should -Be 'Assessed'
+        $againstLive.UnsupportedItems | Should -BeNullOrEmpty
+        $againstLive.Operations[0].ComparisonBasis | Should -Be 'Live target package'
+    }
+
+    It 'resolves configured hook paths and artifact files defensively' {
+        @(Get-AnalysisConfiguredHookPath -Config $null) | Should -BeNullOrEmpty
+        @(Get-AnalysisConfiguredHookPath -Config @{}) | Should -BeNullOrEmpty
+        @(Get-AnalysisConfiguredHookPath -Config @{ hooks = @('not-a-map') }) | Should -BeNullOrEmpty
+        $hooks = @(Get-AnalysisConfiguredHookPath -Config @{
+                hooks = @{
+                    preDeploy      = @('hooks/pre.ps1', '', ' hooks\other.ps1 ')
+                    dataMigrations = @()
+                    postDeploy     = @('hooks/post.ps1')
+                }
+            })
+        $hooks.Count | Should -Be 3
+        $hooks[0].Path | Should -Be 'hooks/pre.ps1'
+        $hooks[1].Path | Should -Be 'hooks/other.ps1'
+        $hooks[2].HookType | Should -Be 'postDeploy'
+
+        $root = Join-Path $TestDrive 'artifact'
+        New-Item -ItemType Directory -Path (Join-Path $root 'hooks') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'hooks/app.ps1') -Value 'Write-Output test'
+        Get-AnalysisArtifactHookFile -ArtifactsPath $root -HookPath 'hooks/app.ps1' | Should -Be (Join-Path $root 'hooks/app.ps1')
+        Get-AnalysisArtifactHookFile -ArtifactsPath $root -HookPath '../outside.ps1' | Should -BeNullOrEmpty
+        Get-AnalysisArtifactHookFile -ArtifactsPath $root -HookPath 'hooks/missing.ps1' | Should -BeNullOrEmpty
+        Get-AnalysisFileHash -Path (Join-Path $root 'hooks/app.ps1') | Should -Match '^[0-9A-F]+$'
+    }
+
+    It 'compares hook files and keeps their effects unassessed' {
+        $none = Get-AnalysisDeploymentHookImpact -CandidateArtifactsPath $TestDrive -CandidateConfig @{}
+        $none.Status | Should -Be 'NotConfigured'
+
+        $candidateOnly = Get-AnalysisDeploymentHookImpact -CandidateArtifactsPath $TestDrive -CandidateConfig @{ hooks = @{ postDeploy = @('hooks/post.ps1') } }
+        $candidateOnly.Status | Should -Be 'NotAssessed'
+        $candidateOnly.Reason | Should -Match 'No last deployed build'
+
+        $baselineRoot = Join-Path $TestDrive 'baseline-hooks'
+        $candidateRoot = Join-Path $TestDrive 'candidate-hooks'
+        New-Item -ItemType Directory -Path (Join-Path $baselineRoot 'hooks') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $candidateRoot 'hooks') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'hooks/changed.ps1') -Value 'baseline'
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'hooks/changed.ps1') -Value 'candidate'
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'hooks/same.ps1') -Value 'same'
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'hooks/same.ps1') -Value 'same'
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'hooks/removed.ps1') -Value 'removed'
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'hooks/added.ps1') -Value 'added'
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'hooks/outside.ps1') -Value 'outside'
+        $config = @{
+            hooks = @{
+                preDeploy  = @('hooks/changed.ps1', 'hooks/same.ps1', '[alm]/hooks/shared.ps1', 'hooks/missing.ps1')
+                postDeploy = @('hooks/added.ps1', '[alm]/hooks/outside.ps1')
+            }
+        }
+        $baselineConfig = @{
+            hooks = @{
+                preDeploy = @('hooks/changed.ps1', 'hooks/same.ps1', 'hooks/removed.ps1', 'hooks/missing.ps1', '[alm]/hooks/shared.ps1')
+            }
+        }
+
+        $impact = Get-AnalysisDeploymentHookImpact `
+            -BaselineArtifactsPath $baselineRoot `
+            -CandidateArtifactsPath $candidateRoot `
+            -BaselineConfig $baselineConfig `
+            -CandidateConfig $config
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        @($impact.Operations.Change) | Should -Contain 'Changed'
+        @($impact.Operations.Change) | Should -Contain 'Added'
+        @($impact.Operations.Change) | Should -Contain 'Removed'
+        @($impact.Operations.Change) | Should -Contain 'Unassessed'
+        @($impact.Operations.Path) | Should -Not -Contain 'hooks/same.ps1'
+        @($impact.Operations | Where-Object Path -eq '[alm]/hooks/shared.ps1').Reason | Should -Match '\[alm\] placeholder'
+        @($impact.Operations | Where-Object Path -eq '[alm]/hooks/outside.ps1').Change | Should -Be 'Unassessed'
+    }
+}
+
+Describe 'Environment analysis report label helpers' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/deployment-hook-impact.ps1')
+    }
+
+    It 'renders status, source and item labels' {
+        Get-AnalysisReportStatusLabel -Status 'Assessed' | Should -Be 'Assessed'
+        Get-AnalysisReportStatusLabel -Status 'PartiallyAssessed' | Should -Be 'Partially assessed'
+        Get-AnalysisReportStatusLabel -Status 'NotAssessed' | Should -Be 'Not assessed'
+        Get-AnalysisReportStatusLabel -Status 'NotConfigured' | Should -Be 'Not configured'
+        Get-AnalysisReportStatusLabel -Status 'NotComparedByIdentity' | Should -Be 'Not compared'
+        Get-AnalysisReportStatusLabel -Status 'NotEvaluated' | Should -Be 'Not checked'
+        Get-AnalysisReportStatusLabel -Status 'CustomStatus' | Should -Be 'Custom Status'
+        Get-AnalysisReportStatusLabel | Should -Be 'Unknown'
+        Get-AnalysisReportSourceLabel -Source 'Baseline' | Should -Be 'Last deployed build'
+        Get-AnalysisReportSourceLabel -Source 'Candidate' | Should -Be 'Proposed build'
+        Get-AnalysisReportSourceLabel -Source 'Live' | Should -Be 'Current environment'
+        Get-AnalysisReportSourceLabel -Source 'Other' | Should -Be 'Other'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'CmrApp' | Should -Be 'CMR app'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'ProcessOwnership' | Should -Be 'Process ownership and activation'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'ManagedIdentity' | Should -Be 'Managed identity'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'PublishCustomizations' | Should -Be 'Customization publishing'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'SolutionImportMode' | Should -Be 'Solution import behavior'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'InfrastructureParameter' | Should -Be 'Infrastructure parameter values'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'DataBaseline' | Should -Be 'Data drift since last deployment'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'CodeSite' | Should -Be 'Power Pages code site'
+        Get-AnalysisConfiguredItemTypeLabel -Type 'UnknownThing' | Should -Be 'Unknown Thing'
+        Get-AnalysisConfiguredItemTypeLabel | Should -Be 'Other'
+    }
+
+    It 'renders finding labels and descriptions' {
+        $finding = [pscustomobject]@{ Kind = 'UnmanagedLayer'; LayerName = 'Active' }
+        Get-AnalysisFindingLabel -Finding $finding | Should -Be 'Unmanaged customization'
+        Get-AnalysisFindingDescription -Finding $finding | Should -Match 'Active'
+        (Get-AnalysisFindingLabel -Finding ([pscustomobject]@{ Kind = 'CandidatePackageContentDiffersFromBaseline'; Files = @([pscustomobject]@{ Path = 'customizations.xml' }) })) | Should -Be 'Package files differ from last deployed build'
+        (Get-AnalysisFindingDescription -Finding ([pscustomobject]@{ Kind = 'CandidatePackageContentDiffersFromBaseline'; Files = @([pscustomobject]@{ Path = 'customizations.xml' }) })) | Should -Match 'customizations.xml'
+        (Get-AnalysisFindingDescription -Finding ([pscustomobject]@{ Kind = 'OtherKind'; Reason = 'Explicit reason' })) | Should -Be 'Explicit reason'
+        (Get-AnalysisFindingDescription -Finding ([pscustomobject]@{ Kind = 'OtherKind' })) | Should -Be 'Other Kind'
+        (Get-AnalysisComponentMatchLabel -Mapping ([pscustomobject]@{ IdentityStatus = 'MissingIdentity' })) | Should -Be 'No component ID or schema name to match'
+        (Get-AnalysisComponentMatchLabel -Mapping ([pscustomobject]@{ MappingStatus = 'Mapped' })) | Should -Be 'Matched; Dataverse table identified'
+        (Get-AnalysisComponentMatchLabel -Mapping ([pscustomobject]@{})) | Should -Be 'Matched by component type and ID or schema name'
+        (Get-AnalysisTargetComparisonLabel -Mapping ([pscustomobject]@{ TargetComparisonStatus = 'Compared' })) | Should -Be 'Compared with the environment'
+        (Get-AnalysisTargetComparisonLabel -Mapping ([pscustomobject]@{ TargetComparisonStatus = 'MissingManifestIdentity' })) | Should -Be 'Not compared: no component ID in the package'
+        (Get-AnalysisTargetComparisonLabel -Mapping ([pscustomobject]@{ TargetComparisonStatus = 'SomethingElse' })) | Should -Be 'Something Else'
+        ConvertTo-AnalysisMarkdownCell -Text "a & b < c > d | e`rj`nk" | Should -Be 'a &amp; b &lt; c &gt; d \| e j k'
+    }
+
+    It 'renders deployment hook states and operations' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        Add-AnalysisDeploymentHookReportSection -Lines $lines -Report ([pscustomobject]@{ DeploymentImpact = [pscustomobject]@{ Hooks = [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); Reason = '' } } })
+        ($lines -join "`n") | Should -Match 'No deployment hooks are configured'
+
+        $lines.Clear()
+        Add-AnalysisDeploymentHookReportSection -Lines $lines -Report ([pscustomobject]@{ DeploymentImpact = [pscustomobject]@{ Hooks = [pscustomobject]@{ Status = 'NotAssessed'; Operations = @(); Reason = '' } } })
+        ($lines -join "`n") | Should -Match 'No last deployed build is recorded, so hook file changes cannot be checked'
+
+        $lines.Clear()
+        Add-AnalysisDeploymentHookReportSection -Lines $lines -Report ([pscustomobject]@{ DeploymentImpact = [pscustomobject]@{ Hooks = [pscustomobject]@{ Status = 'PartiallyAssessed'; Operations = @(); Reason = '' } } })
+        ($lines -join "`n") | Should -Match 'No configured deployment hook file changes were identified'
+
+        $lines.Clear()
+        Add-AnalysisDeploymentHookReportSection -Lines $lines -Report ([pscustomobject]@{
+                DeploymentImpact = [pscustomobject]@{
+                    Hooks = [pscustomobject]@{
+                        Status = 'PartiallyAssessed'
+                        Reason = ''
+                        Operations = @(
+                            [pscustomobject]@{ Change = 'Added'; HookType = 'preDeploy'; Path = 'hooks/a.ps1'; Reason = '' }
+                            [pscustomobject]@{ Change = 'Changed'; HookType = 'dataMigrations'; Path = 'hooks/b.ps1'; Reason = 'Changed reason.' }
+                            [pscustomobject]@{ Change = 'Removed'; HookType = 'postDeploy'; Path = 'hooks/c.ps1'; Reason = 'Removed reason.' }
+                            [pscustomobject]@{ Change = 'Unassessed'; HookType = 'postDeploy'; Path = 'hooks/d.ps1'; Reason = 'Unknown reason.' }
+                        )
+                    }
+                }
+            })
+        $summary = $lines -join "`n"
+        $summary | Should -Match '\| Added \| preDeploy \| hooks/a\.ps1 \| Unknown \|'
+        $summary | Should -Match '\| Changed \| dataMigrations \| hooks/b\.ps1 \| Changed reason\. \|'
+        $summary | Should -Match '\| Removed \| postDeploy \| hooks/c\.ps1 \| Removed reason\. \|'
+        $summary | Should -Match '\| Not assessed \| postDeploy \| hooks/d\.ps1 \| Unknown reason\. \|'
     }
 }

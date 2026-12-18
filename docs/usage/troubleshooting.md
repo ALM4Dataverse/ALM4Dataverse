@@ -9,20 +9,21 @@ post access tokens, client secrets, connection strings, or exported personal dat
 | Symptom | Check |
 | --- | --- |
 | Setup fails after creating some resources | Inspect what already exists before rerunning. Setup does not undo changes that have already succeeded. Preserve custom workflow or pipeline files and existing checks. |
+| Cannot associate security role because the role's Business Unit is not the same as the user's Business Unit | Set the environment's service account business unit to the Dataverse business unit that owns the service-account user, or leave it empty for the root business unit. Rerun setup so it moves the user into that business unit and assigns its System Administrator role. |
 | Azure DevOps resource not found/authorized | Check the shared repository alias/name, service connection, `Environment-<name>` group, deployment environment, and their pipeline permissions. |
 | Azure DevOps DEPLOY cannot resolve BUILD | Set the `build` resource `source` to the full BUILD pipeline name including its folder. Confirm branch filters and artifact read access. |
 | A hosted job will not start or expires early | Check purchased/granted runner capacity and the platform's job limit. An import timeout cannot extend the hosted job limit. |
 | GitHub environment unavailable or approval absent | Check repository visibility and plan support. Manual promotion does not remove the supplied jobs' dependence on GitHub environments. |
 
 References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-permissions),
-[GitHub prerequisites](../setup/automated-setup.md), and [timeouts](../config/alm-config.md).
+[GitHub prerequisites](../setup/automated-setup.md), and [import timeouts](../config/alm-config.md#import-timeout).
 
 ## Authentication And Target Settings
 
 1. Confirm the Dataverse URL and tenant/client IDs refer to the intended environment and app.
 2. Confirm the app has an enabled Dataverse application user with the required security roles.
 3. For a secret, verify expiry and that the **secret value**, not its identifier, is configured.
-4. For WIF/OIDC, compare the actual issuer, audience, and subject with the Entra credential. Environment names, casing, escaping, and branch/ref context matter.
+4. For workload identity federation (WIF) with OpenID Connect (OIDC), compare the actual issuer, audience, and subject with the Entra credential. Environment names, casing, escaping, and branch/ref context matter.
 5. Check value delivery separately from value storage: a configured secret is not automatically exposed to a script.
 
 > [!NOTE]
@@ -60,7 +61,7 @@ and [IMPORT](importing-changes.md).
 - A push using `GITHUB_TOKEN` does not normally trigger another push workflow. EXPORT sends a repository-dispatch event explicitly after it pushes changes.
 - Dispatch-driven workflows must be present on the default branch. Check the dispatch event token, payload branch/SHA, branch conditions, and action `trigger-branch` together.
 - In manual gate-tag mode, start each deployment stage manually with the **same exact build** and a named target. This is not an automatic chain.
-- A later manually selected job must use a status-aware condition such as the supplied `!cancelled()` guard; otherwise skipped dependencies can suppress it.
+- For a later deployment stage in `manual-gate-tag` mode, complete the predecessor stage for the same build first. If a manually triggered job is skipped because an earlier dependency did not run, regenerate the workflow from `alm-config.psd1` with setup so it uses the current condition instead of hand-editing job conditions.
 - A missing predecessor gate means that build has not completed the required prior target. Do not create a tag to bypass that check.
 
 Check job permissions against the [action reference](../config/pipelines.md). Regenerate
@@ -91,6 +92,7 @@ patching them by hand.
 | Timeout or cancellation | The server-side import may still be running. Raising a timeout does not make concurrent retries safe. |
 | Process owner not found or activation fails | Verify `DataverseServiceAccountUpn` or the solution's custom owner key, enabled user, roles/licenses, and access to target connections. |
 | Connection reference or environment value is wrong | Check logical/schema names, actual target connection IDs, secret delivery, and whether import was skipped. Configuration does not create connections. |
+| Managed identity plug-in fails, or deployment cannot verify the FIC | Check the signed component type (package versus assembly), the managed layer, the record's application ID, and the printed issuer/audience/subject. See [managed identity troubleshooting](managed-identities.md#troubleshooting). |
 | Migration cannot find an old component | Single-solution `Auto` import can upgrade before `dataMigrations`. Plan a separate migration release when both old and new schema are needed. |
 
 > [!WARNING]
@@ -98,6 +100,19 @@ patching them by hand.
 > is understood. Inspect hook side effects as well as solution history. An older package
 > is not a guaranteed reversal of upgrades or data changes;
 > see [recovery](deploying.md#retry-redeploy-and-recovery).
+
+## Security Assignments
+
+| Symptom | Check |
+|---|---|
+| Deployment stops before changing security | A principal, role, profile, or business unit is missing or ambiguous. The error names the rule index. |
+| `ALM_ENVIRONMENT_NAME` is required | `excludeEnvironments` is configured but the operation has no environment name. Use the generated caller or set the name explicitly. |
+| A default team was rejected | Set `principal.systemManaged = $true`. `Replace` is not supported on a default team. |
+| Replace removed `Basic User` | Include `Basic User` in `roles` when it should stay. |
+| Team membership was rejected | Only regular owner teams are supported. Manage Entra group-team membership in Entra ID. |
+| Data-created team is missing | Confirm the `data` team entry ran and the name and business unit match. |
+
+See [Security assignments](security-assignments.md).
 
 ## Missing Build Or Baseline
 

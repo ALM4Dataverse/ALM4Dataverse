@@ -4,7 +4,7 @@
 .DESCRIPTION
     Composite actions invoke this guard first. A missing or stale
     shared-template-version input fails with an instruction to regenerate the
-    caller workflows from the shared repository ref they reference. Bump the
+    caller workflows from the shared ALM4Dataverse version they use. Bump the
     expected literal together with setup/common/shared-template-version.ps1 and
     pipelines/templates/steps/validate-shared-template-version.yml.
 .PARAMETER ActualVersion
@@ -16,6 +16,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($ActualVersion -ne '10') {
-    throw "This workflow was generated for shared template version '$ActualVersion', but the ALM4Dataverse actions it references require version '10'. Re-run setup from the shared repository ref this workflow references (guided setup or setup-github.ps1 -ApplyConfig) to regenerate this file; do not edit it by hand."
+if ($ActualVersion -ne '11') {
+    throw "ALM4D_OUTDATED_WORKFLOW: This workflow was generated for shared template version '$ActualVersion', but the ALM4Dataverse actions it references require version '11'. Treat this as an upgrade signal: when the repository follows a branch, run APPLY-CONFIG (or setup-github.ps1 -ApplyConfig with the latest tooling) to regenerate this file; when it uses a fixed version, upgrade or pin the shared version first. Do not edit it by hand."
 }

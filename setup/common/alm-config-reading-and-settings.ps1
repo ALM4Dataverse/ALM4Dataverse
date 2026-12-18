@@ -27,7 +27,7 @@ function Assert-AlmConfiguredSetupSource {
     )
 
     if ($Configuration['provider'] -ne $Provider -or $Configuration['repository'] -ne $Repository -or $Configuration['ref'] -cne $Reference) {
-        throw 'The application default branch no longer specifies the source loaded by edit-alm-config.ps1. Run the launcher again to load its current configuration.'
+        throw 'The application default branch no longer specifies the source loaded by alm4d.ps1. Run the launcher again to load its current configuration.'
     }
 }
 
@@ -143,6 +143,157 @@ function Format-AlmSetupPowerShellDataValue {
         return ConvertTo-SetupPowerShellDataLiteral -Value $Value
     }
     return [string]$Value
+}
+
+function Test-SetupConfigurationDataEqual {
+    <#
+    .SYNOPSIS
+        Compares imported configuration data without considering key order or quoting.
+    .DESCRIPTION
+        Dictionaries compare by key (ignoring case) and value, arrays compare by item
+        order, scriptblocks compare by source text, and scalars compare by value. This
+        lets setup recognize a committed alm-config.psd1 whose keys were reordered as
+        unchanged instead of rewriting or staging it.
+    .PARAMETER Left
+        First value to compare.
+    .PARAMETER Right
+        Second value to compare.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Left,
+        [Parameter()][AllowNull()][object]$Right
+    )
+
+    if ($null -eq $Left -or $null -eq $Right) {
+        return ($null -eq $Left -and $null -eq $Right)
+    }
+
+    if ($Left -is [System.Collections.IDictionary] -or $Right -is [System.Collections.IDictionary]) {
+        if ($Left -isnot [System.Collections.IDictionary] -or $Right -isnot [System.Collections.IDictionary]) {
+            return $false
+        }
+        if ($Left.Count -ne $Right.Count) {
+            return $false
+        }
+
+        foreach ($leftKey in @($Left.Keys)) {
+            $matchingRightKey = $null
+            $foundRightKey = $false
+            foreach ($rightKey in @($Right.Keys)) {
+                if ([string]::Equals([string]$leftKey, [string]$rightKey, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $matchingRightKey = $rightKey
+                    $foundRightKey = $true
+                    break
+                }
+            }
+            if (-not $foundRightKey -or
+                -not (Test-SetupConfigurationDataEqual -Left $Left[$leftKey] -Right $Right[$matchingRightKey])) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if ($Left -is [System.Array] -or $Left -is [System.Collections.IList]) {
+        if ($Right -isnot [System.Array] -and $Right -isnot [System.Collections.IList]) {
+            return $false
+        }
+        $leftItems = @($Left)
+        $rightItems = @($Right)
+        if ($leftItems.Count -ne $rightItems.Count) {
+            return $false
+        }
+        for ($index = 0; $index -lt $leftItems.Count; $index++) {
+            if (-not (Test-SetupConfigurationDataEqual -Left $leftItems[$index] -Right $rightItems[$index])) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    if ($Left -is [scriptblock] -or $Right -is [scriptblock]) {
+        return (
+            $Left -is [scriptblock] -and
+            $Right -is [scriptblock] -and
+            [string]::Equals($Left.ToString(), $Right.ToString(), [System.StringComparison]::Ordinal)
+        )
+    }
+
+    if ($Left -is [string] -or $Right -is [string]) {
+        return (
+            $Left -is [string] -and
+            $Right -is [string] -and
+            [string]::Equals($Left, $Right, [System.StringComparison]::Ordinal)
+        )
+    }
+
+    if ($Left -is [bool] -or $Right -is [bool]) {
+        return (
+            $Left -is [bool] -and
+            $Right -is [bool] -and
+            $Left -eq $Right
+        )
+    }
+
+    if ($Left -is [ValueType] -and $Right -is [ValueType]) {
+        try {
+            return ([decimal]$Left -eq [decimal]$Right)
+        }
+        catch {
+            return $Left.Equals($Right)
+        }
+    }
+
+    return $Left.Equals($Right)
+}
+
+function Restore-SetupAlmConfigIfUnchanged {
+    <#
+    .SYNOPSIS
+        Restores alm-config.psd1 when writers only changed its representation.
+    .DESCRIPTION
+        Writers edit values through parsed data, which can reorder or requote entries
+        without changing their meaning. Restoring the original text keeps a no-edit
+        apply byte-identical and prevents ordering-only commits. Returns true when the
+        original text was restored, false when the generated configuration differs.
+    .PARAMETER ConfigPath
+        Path to the generated alm-config.psd1.
+    .PARAMETER OriginalContent
+        Text read before generation, or null when the file did not exist.
+    .PARAMETER OriginalBytes
+        Raw bytes read before generation, so a restored file keeps its exact encoding.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter()][AllowNull()][string]$OriginalContent,
+        [Parameter()][AllowNull()][byte[]]$OriginalBytes
+    )
+
+    if ($null -eq $OriginalContent -or -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        return $false
+    }
+
+    $generatedContent = [System.IO.File]::ReadAllText($ConfigPath)
+    if (-not (Test-SetupGeneratedFileContentUnchanged `
+            -RelativePath 'alm-config.psd1' `
+            -BeforeContent $OriginalContent `
+            -AfterContent $generatedContent)) {
+        return $false
+    }
+
+    if ($generatedContent -cne $OriginalContent) {
+        if ($null -ne $OriginalBytes) {
+            [System.IO.File]::WriteAllBytes($ConfigPath, $OriginalBytes)
+        }
+        else {
+            [System.IO.File]::WriteAllText($ConfigPath, $OriginalContent)
+        }
+    }
+    return $true
 }
 
 function ConvertTo-AlmLegacyBranchConfiguration {
@@ -408,6 +559,10 @@ function Get-AlmSetupConfiguration {
         $settings.runner = Get-SetupRunnerConfiguration -Configuration $ExistingConfiguration
     }
     foreach ($settingMap in $ConfigurationSettings.GetEnumerator()) {
+        if ([string]$settingMap.Key -eq 'environmentValueSources') {
+            $settings['environmentValueSources'] = Get-SetupNormalizedEnvironmentValueSources -Sources $settingMap.Value
+            continue
+        }
         $settings[[string]$settingMap.Key] = $settingMap.Value
     }
 
@@ -496,9 +651,11 @@ function Set-AlmConfigSetupSettingsInFile {
         entry.
     .DESCRIPTION
         Replaces only the selected root values, inserts missing keys or removes selected
-        keys. Existing comments and unrelated configuration remain untouched. Missing
-        files require CreateIfMissing. Parse, shape and unsupported-value errors throw;
-        writes are not transactional. Returns whether the file text changed.
+        keys. A value whose parsed data already matches is left byte-for-byte untouched
+        so key order and quoting cannot cause ordering-only changes. Existing comments
+        and unrelated configuration remain untouched. Missing files require
+        CreateIfMissing. Parse, shape and unsupported-value errors throw; writes are not
+        transactional. Returns whether the file text changed.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -544,6 +701,7 @@ function Set-AlmConfigSetupSettingsInFile {
     }
 
     $lineEnding = if ($configContent -match "`r`n") { "`r`n" } else { "`n" }
+    $existingSettings = $null
     $replacements = @()
     $insertions = @()
     foreach ($setting in $Settings.GetEnumerator()) {
@@ -552,13 +710,33 @@ function Set-AlmConfigSetupSettingsInFile {
             throw 'ALM setup setting names cannot be empty.'
         }
 
-        # Root entries are indented four spaces, so nested maps and arrays must use the
-        # same base indentation instead of starting every continuation line at column zero.
-        $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $setting.Value -Indent 4
         $settingEntry = $rootHashtable.KeyValuePairs | Where-Object {
             $keyText = $_.Item1.Extent.Text.Trim()
             $keyText.Trim("'").Trim('"') -ieq $keyName
         } | Select-Object -First 1
+
+        if ($settingEntry) {
+            # Replacing a value whose meaning did not change rewrites key order and
+            # quoting, which would create a commit on every setup run. Imported data
+            # loses source order, so compare the data instead of the serialized text.
+            if ($null -eq $existingSettings) {
+                try {
+                    $existingSettings = Import-PowerShellDataFile -LiteralPath $ConfigPath -ErrorAction Stop
+                }
+                catch {
+                    Write-Verbose "Could not import '$ConfigPath' for an unchanged-value check: $($_.Exception.Message)"
+                }
+            }
+            if ($existingSettings -is [System.Collections.IDictionary] -and
+                $existingSettings.Contains($keyName) -and
+                (Test-SetupConfigurationDataEqual -Left $existingSettings[$keyName] -Right $setting.Value)) {
+                continue
+            }
+        }
+
+        # Root entries are indented four spaces, so nested maps and arrays must use the
+        # same base indentation instead of starting every continuation line at column zero.
+        $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $setting.Value -Indent 4
 
         if ($settingEntry) {
             $valueExtent = $settingEntry.Item2.Extent

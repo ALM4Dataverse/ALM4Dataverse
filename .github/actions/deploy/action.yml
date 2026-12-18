@@ -138,7 +138,7 @@ runs:
           steps.download-release-artifacts.outcome != 'success' &&
           steps.resolve.outputs.build_run_id != ''
         )
-      uses: actions/download-artifact@v4.1.3
+      uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85 # v4.1.3
       with:
         name: artifacts
         run-id: ${{ steps.resolve.outputs.build_run_id }}
@@ -170,7 +170,7 @@ runs:
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
         path: |
@@ -178,10 +178,26 @@ runs:
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
+
+    # Optional environmentValueSources variables file is read from the project
+    # repository (or requested branch through the GitHub API) before validation.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_BRANCH_NAME: ${{ steps.resolve.outputs.build_source_branch }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/artifacts" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -BranchName $env:ALM_BRANCH_NAME `
+          -SkipSecrets
 
     # Persist mapped environment values before validation/login in later processes.
     - name: Resolve prefixed repo variables and explicit secrets
@@ -196,11 +212,11 @@ runs:
     - name: Validate authentication inputs
       shell: pwsh
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount -ConfigPath "$env:GITHUB_WORKSPACE/artifacts/alm-config.psd1"
 
     # A supplied secret uses mapper-produced credentials; otherwise use OIDC.
     - name: Log in to Azure
-      uses: azure/login@v3
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       env:
         AZURE_CORE_OUTPUT: none
       with:
@@ -209,6 +225,19 @@ runs:
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
         enable-AzPSSession: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/artifacts" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Package-bundled scripts and the default Dataverse connection share one process.
     # Expand connection-reference JSON into the variable names deploy.ps1 consumes.
@@ -231,7 +260,7 @@ runs:
     # post-deploy gate fails. The report root contains one folder per stage.
     - name: Upload Playwright report
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-report
         path: artifacts/playwright-report
@@ -240,7 +269,7 @@ runs:
 
     - name: Upload Playwright results
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-results
         path: artifacts/playwright-results

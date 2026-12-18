@@ -8,7 +8,7 @@ pull request merged.
 - **Questions and "how do I" help:** start a
   [discussion](https://github.com/ALM4Dataverse/ALM4Dataverse/discussions). Check the
   [FAQs](docs/faqs.md) and [troubleshooting](docs/usage/troubleshooting.md) first.
-- **Bugs:** open an issue using the bug template. Include the shared ref, platform,
+- **Bugs:** open an issue using the bug template. Include the shared version, platform,
   operation and the first failing log lines, with secrets and identifiers removed.
 - **Feature ideas:** open an issue using the feature template and describe the problem
   before the solution. Say whether configuration or a hook could already solve it.
@@ -42,10 +42,12 @@ foreach ($tool in $policy.Tools.GetEnumerator()) {
 git diff --check
 ```
 
-`Test-PowerShell.ps1` runs syntax and analyzer checks, every Pester suite, and the
-coverage gate: each `.ps1` or `.psm1` file you add or modify needs at least 65% command
-coverage across the whole file. See [PowerShell development](docs/development/powershell.md)
-for test organization, analyzer policy and coverage details.
+`Test-PowerShell.ps1` runs syntax and analyzer checks, every Pester suite, and (unless
+`-SkipCoverage` is passed) the coverage gate: each `.ps1` or `.psm1` file you add or
+modify needs at least 65% command coverage across the whole file. CI enforces that gate
+on pull requests, except pull requests labeled `upstream-release` opened by upstream
+release tracking. See [PowerShell development](docs/development/powershell.md) for test
+organization, analyzer policy and coverage details.
 
 Don't run setup, release or dependency-update scripts against real organizations as a
 test; they change real resources.
@@ -59,10 +61,12 @@ test; they change real resources.
   comment by hand after reading the code, its callers and its tests.
 - **Documentation:** update the affected guide and reference pages in the same pull
   request. Write in friendly, clear language, keep guides task-focused, and link to
-  advanced guides and `docs/config` instead of repeating details. Maintain screenshots
+  advanced guides and `docs/config` instead of repeating details. Keep implementation and
+  maintainer detail out of user guides; follow the
+  [user documentation style](AGENTS.md#user-documentation-style) and the
+  [documentation guidelines](AGENTS.md#documentation). Maintain screenshots
   for every guided setup step, but include them in guides sparingly. Use expandable
-  sections for optional information, not essential steps or safety warnings. Follow the
-  [documentation guidelines](AGENTS.md#documentation).
+  sections for optional information, not essential steps or safety warnings.
   Don't rename existing documentation files; setup output and application repositories
   link to them.
 - **Upgrade impact:** add an [upgrade note](docs/usage/upgrade-notes.md) only when the

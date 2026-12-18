@@ -1,27 +1,35 @@
 # Advanced Settings
 
-The setup map's **Advanced** step provides:
+The setup map's **Advanced** step lets you configure:
 
-- Runtime and dependency version editors; see
+- The versions of PowerShell modules, PAC CLI, Node.js, Azure CLI, Bicep CLI,
+  Terraform and NuGet packages that jobs install. See
   [runtime and dependency versions](runtime-dependencies.md).
-- Version base, branch overrides, export and build concurrency, collision guard,
-  import timeout and the legacy BUILD validation baseline; see
+- How build versions are numbered, how much export and build work runs in parallel,
+  the import timeout and the fallback BUILD validation baseline. See
   [build, export and deployment tuning](build-export-tuning.md).
-- **Configuration ownership**, which reports preserved and unsupported keys. Preview
-  includes the same report; see
+- **Security assignments**: security role, column security profile and team membership
+  rules applied to each environment during deployment. See
+  [Configure security assignments](security-assignments.md).
+- **Configuration ownership**: which configuration settings setup keeps unchanged and
+  which it does not manage. Preview shows the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
-- Bicep and Terraform module configuration; see
+- **Environment value sources**: read non-sensitive variables from a repository JSON file
+  and secrets from Azure Key Vault instead of provider storage. See
+  [environment value sources](environment-value-sources.md).
+- Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 
-GitHub also offers **GitHub OIDC subject format** when WIF is used. Immutable subjects
-are recommended, but changing this repository-wide setting can break other applications
-that trust legacy subjects. Review those applications before Apply; see
-[GitHub credentials](../config/github-secrets.md).
+GitHub also offers **GitHub OIDC subject format** when workload identity federation (WIF)
+is used. Immutable subjects are recommended, but changing this repository-wide setting
+can break other applications that trust legacy subjects. Review those applications before
+Apply; see [GitHub credentials](../config/github-secrets.md).
 
-GitHub's **Configure GitHub deployment strategy** controls credential storage, DEPLOY
-promotion and repository variable prefixes. Environment approval requires environment
-storage; repository-variable storage falls back to tag promotion. Changing storage does
-not move existing credentials, so review the branch environments before Apply. See
+GitHub's **Configure GitHub deployment strategy** controls where credentials are stored,
+how DEPLOY promotes builds and whether repository variables use an environment prefix.
+Approval through GitHub environments requires environment storage; repository-variable
+storage falls back to manual gate-tag promotion. Changing storage does not move existing
+credentials, so review the branch environments before Apply. See
 [approach comparison](../config/github-secrets.md#approach-comparison).
 
 See [Automated Setup](automated-setup.md) for the first-run journey.

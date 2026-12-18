@@ -25,13 +25,16 @@ function Get-SetupConfigurationOwnershipDefinition {
         'GitHubUseRepositoryVariablePrefix' = 'Managed'
         'GitHubUseImmutableWifSubject'     = 'Managed'
         'azDOUseAlm4DataverseExtension'    = 'Managed'
+        'playwright'                       = 'Managed'
         'runner'                            = 'Managed'
+        'environmentValueSources'          = 'Managed'
         'branches'                         = 'Managed'
         'solutions'                        = 'Managed'
         'modules'                          = 'Managed'
         'd365Apps'                         = 'Managed'
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
+        'securityAssignments'              = 'Managed'
         'assets'                           = 'Managed'
         'classicPowerPagesSites'           = 'Managed'
         'hooks'                            = 'Managed'
@@ -46,17 +49,21 @@ function Get-SetupConfigurationOwnershipDefinition {
         'pacCliVersion'                    = 'Managed'
         'nodeVersion'                      = 'Managed'
         'cloud'                         = 'Managed'
-        'cmrApps'                          = 'Preserved'
-        'cmrCliVersion'                    = 'Preserved'
-        'cmrNodeVersion'                   = 'Preserved'
+        'requiresDataverse'               = 'Managed'
+        'dataverseDependentModules'       = 'Preserved'
+        'dataverseDependentPowerShellModules' = 'Preserved'
+        'cmrApps'                          = 'Managed'
+        'cmrCliVersion'                    = 'Managed'
+        'cmrNodeVersion'                   = 'Managed'
         'azureCliVersion'                 = 'Managed'
         'bicepCliVersion'                 = 'Managed'
         'terraformCliVersion'             = 'Managed'
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
-        'playwright'                       = 'Managed'
         'sharepointpnp'                    = 'Managed'
+        'fabric'                           = 'Managed'
+        'fabricCliVersion'                 = 'Managed'
         'importTimeoutSeconds'             = 'Managed'
         'buildValidation'                  = 'Managed'
         'solutionCheck'                    = 'Managed'
@@ -73,13 +80,24 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
     return [ordered]@{
         'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
-        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
+        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck', 'managedIdentities')
         'd365Apps'                    = @('uniqueName', 'minimumVersion')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
+        'cmrApps'                     = @('key', 'sourceNamePattern', 'displayName', 'deploymentMode', 'roleAssignments', 'connectionReferenceOverrides', 'appSettings', 'configurationFiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
+        'securityAssignments'         = @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments', 'maxParallel')
+        'securityAssignments.securityRoles' = @('mode', 'roleBusinessUnit', 'roles', 'principal')
+        'securityAssignments.securityRoles.principal' = @('type', 'name', 'businessUnit', 'systemManaged')
+        'securityAssignments.columnSecurityProfiles' = @('name', 'principal')
+        'securityAssignments.columnSecurityProfiles.principal' = @('type', 'name', 'businessUnit', 'systemManaged')
+        'securityAssignments.teamMemberships' = @('team', 'principal')
+        'securityAssignments.teamMemberships.team' = @('name', 'businessUnit')
+        'securityAssignments.teamMemberships.principal' = @('type', 'name')
         'modules'                     = @('type', 'source', 'path', 'parameters')
         'solutions.solutionCheck'     = @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')
+        'solutions.managedIdentities' = @('name', 'applicationId', 'tenantId', 'certificatePath', 'certificateType', 'component', 'version', 'federatedCredentialCheck')
+        'solutions.managedIdentities.component' = @('type', 'name')
         'data'                        = @(
             'tableName', 'name', 'dependsOn', 'path', 'columns', 'excludeColumns', 'filterValues',
             'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top', 'idProperties',
@@ -95,8 +113,16 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
+        'fabric'                     = @('workspaces')
+        'fabric.workspaces'          = @('name', 'path', 'workspaceIdEnvironmentVariable', 'itemTypes', 'parameterFile', 'unpublish')
         'runner'                       = @('GitHub', 'azDO')
         'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'accountAuthentication', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
+        'environmentValueSources'      = @('variables', 'secrets', 'environments')
+        'environmentValueSources.variables' = @('mode', 'file')
+        'environmentValueSources.variables.file' = @('path', 'branch')
+        'environmentValueSources.secrets' = @('mode', 'keyVault')
+        'environmentValueSources.secrets.keyVault' = @('name', 'convention', 'secrets')
+        'environmentValueSources.secrets.keyVault.convention' = @('enabled', 'template', 'unprefixedFallback')
         'hooks'                       = @()
     }
 }
@@ -234,6 +260,31 @@ function Get-SetupConfigurationOwnership {
                     }
                 }
             }
+            if ($solution.Contains('managedIdentities') -and $solution.managedIdentities -is [System.Collections.IEnumerable] -and $solution.managedIdentities -isnot [System.Collections.IDictionary]) {
+                $identityIndex = 0
+                foreach ($identity in @($solution.managedIdentities)) {
+                    $identityIndex++
+                    if ($identity -isnot [System.Collections.IDictionary]) { continue }
+                    $identityName = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')
+                    if ([string]::IsNullOrWhiteSpace($identityName)) { $identityName = "#$identityIndex" }
+                    foreach ($property in @($identity.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested['solutions.managedIdentities']) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "solutions[$solutionLabel].managedIdentities[$identityName].$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Supported managed identity property that guided setup does not edit.'))
+                    }
+                    if ($identity.Contains('component') -and $identity.component -is [System.Collections.IDictionary]) {
+                        foreach ($property in @($identity.component.Keys | Sort-Object)) {
+                            if ([string]$property -in $nested['solutions.managedIdentities.component']) { continue }
+                            $records.Add((Get-SetupConfigurationOwnershipMember `
+                                        -Path "solutions[$solutionLabel].managedIdentities[$identityName].component.$property" `
+                                        -Status 'Preserved' `
+                                        -Description 'Supported managed identity component property that guided setup does not edit.'))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -257,6 +308,26 @@ function Get-SetupConfigurationOwnership {
         }
     }
 
+    if ($Configuration.Contains('cmrApps') -and
+        $Configuration.cmrApps -is [System.Collections.IEnumerable] -and
+        $Configuration.cmrApps -isnot [System.Collections.IDictionary] -and
+        $Configuration.cmrApps -isnot [string]) {
+        $appIndex = 0
+        foreach ($app in @($Configuration.cmrApps)) {
+            $appIndex++
+            if ($app -isnot [System.Collections.IDictionary]) { continue }
+            $appKey = [string](Get-OptionalObjectPropertyValue -InputObject $app -PropertyName 'key')
+            if ([string]::IsNullOrWhiteSpace($appKey)) { $appKey = "#$appIndex" }
+            foreach ($property in @($app.Keys | Sort-Object)) {
+                if ([string]$property -in $nested['cmrApps']) { continue }
+                $records.Add((Get-SetupConfigurationOwnershipMember `
+                            -Path "cmrApps[$appKey].$property" `
+                            -Status 'Preserved' `
+                            -Description 'Supported CMR app setting that guided setup does not edit.'))
+            }
+        }
+    }
+
     if ($Configuration.Contains('data') -and $Configuration.data -is [System.Collections.IEnumerable] -and $Configuration.data -isnot [System.Collections.IDictionary]) {
         $dataIndex = 0
         foreach ($entry in @($Configuration.data)) {
@@ -273,6 +344,57 @@ function Get-SetupConfigurationOwnership {
                             -Path "data[$entryName].$property" `
                             -Status 'Preserved' `
                             -Description 'Unknown data entry property. Setup reports it and preserves it.'))
+            }
+        }
+    }
+
+    if ($Configuration.Contains('securityAssignments') -and $Configuration.securityAssignments -is [System.Collections.IDictionary]) {
+        $securityAssignments = $Configuration.securityAssignments
+        foreach ($property in @($securityAssignments.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['securityAssignments']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "securityAssignments.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown security assignment setting. Setup reports it and preserves it.'))
+        }
+        foreach ($collectionName in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships')) {
+            if (-not $securityAssignments.Contains($collectionName) -or
+                $securityAssignments[$collectionName] -isnot [System.Collections.IEnumerable] -or
+                $securityAssignments[$collectionName] -is [System.Collections.IDictionary] -or
+                $securityAssignments[$collectionName] -is [string]) {
+                continue
+            }
+            $ruleIndex = 0
+            foreach ($rule in @($securityAssignments[$collectionName])) {
+                $ruleIndex++
+                if ($rule -isnot [System.Collections.IDictionary]) { continue }
+                $rulePath = "securityAssignments.$collectionName[$ruleIndex]"
+                $knownRuleProperties = @($nested["securityAssignments.$collectionName"])
+                foreach ($property in @($rule.Keys | Sort-Object)) {
+                    if ([string]$property -in $knownRuleProperties) { continue }
+                    $records.Add((Get-SetupConfigurationOwnershipMember `
+                                -Path "$rulePath.$property" `
+                                -Status 'Preserved' `
+                                -Description 'Unknown security assignment rule property. Setup reports it and preserves it.'))
+                }
+                if ($rule.Contains('principal') -and $rule.principal -is [System.Collections.IDictionary]) {
+                    foreach ($property in @($rule.principal.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested["securityAssignments.$collectionName.principal"]) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "$rulePath.principal.$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Unknown security assignment principal property. Setup reports it and preserves it.'))
+                    }
+                }
+                if ($rule.Contains('team') -and $rule.team -is [System.Collections.IDictionary]) {
+                    foreach ($property in @($rule.team.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested['securityAssignments.teamMemberships.team']) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "$rulePath.team.$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Unknown security assignment team property. Setup reports it and preserves it.'))
+                    }
+                }
             }
         }
     }
@@ -319,6 +441,36 @@ function Get-SetupConfigurationOwnership {
                                 -Path "sharepointpnp.sets[$setName#$setIndex].$property" `
                                 -Status 'Preserved' `
                                 -Description 'Unknown SharePoint PnP set property. Setup reports it and preserves it.'))
+                }
+            }
+        }
+    }
+
+    if ($Configuration.Contains('fabric') -and $Configuration.fabric -is [System.Collections.IDictionary]) {
+        $fabric = $Configuration.fabric
+        foreach ($property in @($fabric.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['fabric']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "fabric.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown Fabric setting. Setup reports it and preserves it.'))
+        }
+        if ($fabric.Contains('workspaces') -and
+            $fabric.workspaces -is [System.Collections.IEnumerable] -and
+            $fabric.workspaces -isnot [System.Collections.IDictionary] -and
+            $fabric.workspaces -isnot [string]) {
+            $workspaceIndex = 0
+            foreach ($workspace in @($fabric.workspaces)) {
+                $workspaceIndex++
+                if ($workspace -isnot [System.Collections.IDictionary]) { continue }
+                $workspaceName = [string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'name')
+                if ([string]::IsNullOrWhiteSpace($workspaceName)) { $workspaceName = "#$workspaceIndex" }
+                foreach ($property in @($workspace.Keys | Sort-Object)) {
+                    if ([string]$property -in $nested['fabric.workspaces']) { continue }
+                    $records.Add((Get-SetupConfigurationOwnershipMember `
+                                -Path "fabric.workspaces[$workspaceName#$workspaceIndex].$property" `
+                                -Status 'Preserved' `
+                                -Description 'Unknown Fabric workspace property. Setup reports it and preserves it.'))
                 }
             }
         }

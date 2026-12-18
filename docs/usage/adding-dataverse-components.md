@@ -12,8 +12,8 @@ For Azure resources used by your application, see
 Some environment switches aren't solution components. Configure them in `alm-config.psd1`
 with `organizationSettings` or `orgDbOrgSettings` to apply them before deployment;
 use `postDeployOrganizationSettings` or `postDeployOrgDbOrgSettings` to apply values
-after deployment. For example, enable PCF controls and Code Apps, allow unmanaged
-customizations during deployment, then block them afterward:
+after deployment. For example, enable Power Apps component framework (PCF) controls and
+Code Apps, allow unmanaged customizations during deployment, then block them afterward:
 
 ```powershell
 organizationSettings = @{
@@ -33,9 +33,26 @@ powerPlatformSettings = @{
 }
 ```
 
-See the detailed [organization settings configuration](../config/alm-config.md#organization-settings)
+See the detailed [organization and Power Platform settings configuration](../config/alm-config.md#organization-and-power-platform-settings)
 before applying environment-wide changes. Power Platform API setting names have no
-complete public catalog; inspect the PPAC request in your browser's Network tab.
+complete public catalog; while changing a setting in the Power Platform admin center
+(PPAC), inspect the request in your browser's developer tools Network tab.
+
+## Security Assignments
+
+Security role and column security profile definitions usually ship inside a solution, but
+their environment-specific assignments do not. Use `securityAssignments` to assign roles,
+column security profiles, or owner-team membership after deployment. See
+[Security assignments](security-assignments.md).
+
+## Power BI and Fabric Workspaces
+
+Workspace-scoped Power BI and Microsoft Fabric items, such as semantic models, reports,
+notebooks, lakehouses and data pipelines, are configured under `fabric`. BUILD packages
+their Git-format item folders and DEPLOY runs the pinned Fabric CLI with target
+workspace GUIDs and parameter values supplied by each provider environment. See
+[Deploying Power BI and Fabric workspaces](powerbi-fabric.md) and the
+[configuration reference](../config/alm-config.md#power-bi-and-fabric-workspaces).
 
 ## Configuration Data
 
@@ -70,7 +87,7 @@ guide for the maker-portal steps.
 
 Add the solution's unique name to `solutions` in the root hashtable in
 `alm-config.psd1`. Merge it into the existing settings rather than replacing other
-configuration:
+configuration. For example, a minimal root hashtable with two solutions is:
 
 ```powershell
 @{
@@ -102,25 +119,22 @@ solution, add its unique name as described in [Solutions](#solutions).
 `plugins/Contoso.Plugins/` using Microsoft's instructions above. This rebuilds the
 package from the latest source during BUILD and includes it in the published solution,
 so code changes don't require registering the package in DEV and exporting it again.
-Add this mapping to the existing solution entry in `alm-config.psd1`:
+Add the `mappings` property to the existing `ContosoPlugins` solution entry inside your
+`solutions` array; keep your other solutions and solution properties:
 
 ```powershell
 @{
-    solutions = @(
+    name = 'ContosoPlugins'
+    mappings = @(
         @{
-            name = 'ContosoPlugins'
-            mappings = @(
-                @{
-                    type = 'FileToFile'
-                    source = 'plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupkg'
-                    destination = 'pluginpackages\Contoso.Plugins\package\Contoso.Plugins.nupkg'
-                    buildCommand = @{
-                        name = 'Build Contoso plug-in package'
-                        executable = 'dotnet'
-                        arguments = @('build', 'plugins/Contoso.Plugins/Contoso.Plugins.csproj', '--configuration', 'Release')
-                    }
-                }
-            )
+            type = 'FileToFile'
+            source = 'plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupkg'
+            destination = 'pluginpackages\Contoso.Plugins\package\Contoso.Plugins.nupkg'
+            buildCommand = @{
+                name = 'Build Contoso plug-in package'
+                executable = 'dotnet'
+                arguments = @('build', 'plugins/Contoso.Plugins/Contoso.Plugins.csproj', '--configuration', 'Release')
+            }
         }
     )
 }
@@ -142,28 +156,25 @@ required components in the solution you export.
 run EXPORT.
 
 **Build the DLL from repository source:** Create the project at
-`plugins/Contoso.Plugin/Contoso.Plugin.csproj`, then add this mapping to the existing
-solution entry in `alm-config.psd1`. This builds the checked-in project and packages its
+`plugins/Contoso.Plugin/Contoso.Plugin.csproj`, then add a `mappings` property to the
+existing `ContosoPlugins` solution entry inside your `solutions` array. Keep your other
+solutions and properties. This builds the checked-in project and packages its
 latest DLL with the solution, so source changes don't require registering the assembly
 in DEV and exporting it again:
 
 ```powershell
 @{
-    solutions = @(
+    name = 'ContosoPlugins'
+    mappings = @(
         @{
-            name = 'ContosoPlugins'
-            mappings = @(
-                @{
-                    type = 'FileToFile'
-                    source = 'plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll'
-                    destination = 'PluginAssemblies\Contoso.Plugin.dll'
-                    buildCommand = @{
-                        name = 'Build Contoso plug-in'
-                        executable = 'dotnet'
-                        arguments = @('build', 'plugins/Contoso.Plugin/Contoso.Plugin.csproj', '--configuration', 'Release')
-                    }
-                }
-            )
+            type = 'FileToFile'
+            source = 'plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll'
+            destination = 'PluginAssemblies\Contoso.Plugin.dll'
+            buildCommand = @{
+                name = 'Build Contoso plug-in'
+                executable = 'dotnet'
+                arguments = @('build', 'plugins/Contoso.Plugin/Contoso.Plugin.csproj', '--configuration', 'Release')
+            }
         }
     )
 }
@@ -172,6 +183,37 @@ in DEV and exporting it again:
 The `buildCommand` runs during BUILD, not EXPORT. For an existing solution, the mapped
 source path must be available when EXPORT compares the previous package. See the
 [SolutionPackager mapping reference](../config/alm-config.md#build-processing).
+
+### Managed Identities
+
+A plug-in that calls an Azure resource can use a Dataverse managed identity instead of a
+stored secret. The plug-in package or assembly must be signed, and the `managedidentity`
+record must be a solution component bound to the component in DEV. Add the
+`managedIdentities` property to the existing `ContosoPlugins` solution entry inside your
+`solutions` array, keeping other solutions and properties. Add the per-environment
+values there so deployment replaces the exported application ID:
+
+```powershell
+@{
+    name = 'ContosoPlugins'
+    managedIdentities = @(
+        @{
+            name            = 'contoso-keyvault'
+            applicationId   = '$(CONTOSO_KEYVAULT_APP_ID)'
+            certificatePath = 'certs/contoso-plugin-signing.cer'
+            component       = @{
+                type = 'PluginPackage'
+                name = 'contoso_Contoso.Plugins'
+            }
+        }
+    )
+}
+```
+
+BUILD validates the record and binding, DEPLOY and IMPORT patch the target application and
+tenant IDs before import, and the deployment report contains the federated identity
+credential values. See [Deploy plug-in managed identities](managed-identities.md) for the
+full setup, signing and troubleshooting walkthrough.
 
 ## Web Resources
 
@@ -182,23 +224,20 @@ For a small static JavaScript, HTML, CSS, or image file, use the
 to add it to the solution in DEV, then run EXPORT.
 
 **Map repository files into the solution:** Create
-`webresources/contoso/` and put the static files there. Add this `Folder` mapping to the
-existing solution entry in `alm-config.psd1`. This keeps the files in source control
+`webresources/contoso/` and put the static files there. Add a `mappings` property to
+the existing `ContosoApp` solution entry inside your `solutions` array; keep other
+solutions and properties. This keeps the files in source control
 and includes the latest files in the published solution during BUILD, without manually
 adding each change to the DEV solution and exporting it again:
 
 ```powershell
 @{
-    solutions = @(
+    name = 'ContosoApp'
+    mappings = @(
         @{
-            name = 'ContosoApp'
-            mappings = @(
-                @{
-                    type = 'Folder'
-                    source = 'webresources/contoso'
-                    destination = 'WebResources\Contoso'
-                }
-            )
+            type = 'Folder'
+            source = 'webresources/contoso'
+            destination = 'WebResources\Contoso'
         }
     )
 }
@@ -218,30 +257,28 @@ Vite's [production build guide](https://vite.dev/guide/build) describes its defa
 DEV solution, then run EXPORT.
 
 **Build and map repository output:** Keep the Vite project and lockfile in
-`webresources/contoso/`. Add this mapping to the existing solution entry in
-`alm-config.psd1` to build the project during BUILD and pack `dist`. This builds the
-latest source for each release and includes the generated files in the published
-solution, without manually uploading them to DEV and exporting again:
+`webresources/contoso/`. Add a `mappings` property to the existing `ContosoApp` solution
+entry inside your `solutions` array; keep other solutions and properties. This builds
+the project during BUILD and packs `dist`, so each release includes the latest source
+and generated files without manually uploading them to DEV and exporting again:
 
 ```powershell
-solutions = @(
-    @{
-        name = 'ContosoApp'
-        mappings = @(
-            @{
-                type = 'Folder'
-                source = 'webresources/contoso/dist'
-                destination = 'WebResources\Contoso'
-                buildCommand = @{
-                    name = 'Build Contoso web resources'
-                    executable = 'npm'
-                    arguments = @('run', 'build')
-                    workingDirectory = 'webresources/contoso'
-                }
+@{
+    name = 'ContosoApp'
+    mappings = @(
+        @{
+            type = 'Folder'
+            source = 'webresources/contoso/dist'
+            destination = 'WebResources\Contoso'
+            buildCommand = @{
+                name = 'Build Contoso web resources'
+                executable = 'npm'
+                arguments = @('run', 'build')
+                workingDirectory = 'webresources/contoso'
             }
-        )
-    }
-)
+        }
+    )
+}
 ```
 
 Configure Vite's output and asset paths so the HTML resource and every emitted file
@@ -257,16 +294,13 @@ requirements and other supported options.
 
 Follow Microsoft's [Code Apps quickstart](https://learn.microsoft.com/en-us/power-apps/developer/code-apps/how-to/create-an-app-from-scratch)
 to create the app. Keep its project and npm lockfile in source control. Add the
-repository-relative project path to the owning solution's `codeApps` setting:
+repository-relative project path to the owning solution entry's `codeApps` property
+inside your `solutions` array; keep your other solutions and properties:
 
 ```powershell
 @{
-    solutions = @(
-        @{
-            name = 'ContosoApp'
-            codeApps = @('code-apps/ContosoCodeApp')
-        }
-    )
+    name = 'ContosoApp'
+    codeApps = @('code-apps/ContosoCodeApp')
 }
 ```
 

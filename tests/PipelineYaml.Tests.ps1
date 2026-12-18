@@ -54,6 +54,17 @@ Describe 'Workflow and pipeline YAML validation' {
         $azureTemplate.IndexOf('PublishPipelineArtifact@1') | Should -BeLessThan $azureTemplate.IndexOf('Fail when confirmed environment drift is detected')
     }
 
+    It 'routes PowerShell command coverage through the tested pull request helper' {
+        $workflow = ConvertFrom-Yaml -Yaml (Get-Content -LiteralPath (Join-Path $repoRoot '.github/workflows/validation.yml') -Raw)
+        $step = @($workflow.jobs.'validate-powershell'.steps | Where-Object { $_.ContainsKey('name') -and $_['name'] -eq 'Run PowerShell validation suite' })
+
+        $step.Count | Should -Be 1
+        $step[0].run | Should -Match '(?m)^\s*\. \./scripts/coverage\.ps1$'
+        $step[0].run | Should -Match 'Test-CoverageEnforcementRequired -EventName \$env:GITHUB_EVENT_NAME -EventPath \$env:GITHUB_EVENT_PATH'
+        $step[0].run | Should -Match '\$parameters\.AllFilesCoverage = \$true'
+        $step[0].run | Should -Match '\$parameters\.SkipCoverage = \$true'
+    }
+
     It 'passes BUILD names and target branches through safely serialized environment values' {
         $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
 
@@ -186,7 +197,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $artifactCheck = $deploymentTemplate.IndexOf('Test-Path -LiteralPath $connectAzScript -PathType Leaf')
         $artifactCall = $deploymentTemplate.IndexOf('& $connectAzScript')
         $artifactCheck | Should -BeGreaterThan -1
-        $deploymentTemplate | Should -Match 'Rebuild the artifact using the updated ALM4Dataverse shared ref'
+        $deploymentTemplate | Should -Match 'Rebuild the artifact using the updated shared ALM4Dataverse version'
         $artifactCheck |
             Should -BeLessThan $artifactCall
         $artifactCall |
@@ -240,6 +251,8 @@ Describe 'Workflow and pipeline YAML validation' {
 
         $azdoVersion | Should -Be $setupVersion
         $githubVersion | Should -Be $setupVersion
+        . (Join-Path $repoRoot 'setup/common/version-profiles.ps1')
+        (Get-AlmVersionProfileCatalog)['current'].TemplateVersion | Should -Be $setupVersion
     }
 
     It 'guards every shared template and action entry point against stale caller versions' {
@@ -260,5 +273,36 @@ Describe 'Workflow and pipeline YAML validation' {
     It 'stops the GitHub build action while generated workflows await replacement' {
         $action = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw
         $action | Should -Match ([regex]::Escape('validate-replacement-workflows.ps1'))
+    }
+
+    It 'pins every maintainer workflow and composite action reference to a full release commit' {
+        $failures = [System.Collections.Generic.List[string]]::new()
+        foreach ($root in @('.github/workflows', '.github/actions')) {
+            $files = Get-ChildItem -LiteralPath (Join-Path $repoRoot $root) -Recurse -File |
+                Where-Object { $_.Extension -in '.yml', '.yaml' }
+            foreach ($file in $files) {
+                $relativePath = [System.IO.Path]::GetRelativePath($repoRoot, $file.FullName)
+                $lineNumber = 0
+                foreach ($line in Get-Content -LiteralPath $file.FullName) {
+                    $lineNumber++
+                    $match = [regex]::Match($line, '^\s*(?:-\s+)?uses:\s*(?<target>[^\s#]+)(?:\s+#\s*(?<comment>.+?))?\s*$')
+                    if (-not $match.Success) {
+                        continue
+                    }
+                    $target = $match.Groups['target'].Value
+                    if ($target.StartsWith('./') -or $target.StartsWith('docker://')) {
+                        continue
+                    }
+                    $at = $target.LastIndexOf('@')
+                    $ref = if ($at -ge 0) { $target.Substring($at + 1) } else { '' }
+                    $comment = $match.Groups['comment'].Value
+                    if ($at -lt 0 -or $ref -notmatch '^[0-9a-f]{40}$' -or $comment -notmatch '^v\d+\.\d+\.\d+$') {
+                        $failures.Add(('{0}:{1}: {2}' -f $relativePath, $lineNumber, $line.Trim()))
+                    }
+                }
+            }
+        }
+
+        $failures | Should -BeNullOrEmpty
     }
 }

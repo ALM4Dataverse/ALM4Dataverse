@@ -1,6 +1,16 @@
 @{
     # ALM for Dataverse configuration
     #
+    # EASIEST WAY TO EDIT THIS FILE
+    # From a clone of this application repository, run the edit setup launcher:
+    #   .\edit-alm-config.ps1
+    # It opens guided setup from the shared ALM4Dataverse version configured below,
+    # validates changes, reports which keys setup preserves, and regenerates the
+    # caller workflows or pipelines. To apply committed changes only, run:
+    #   .\edit-alm-config.ps1 -ApplyConfig
+    # Further steps: read "Re-Running Setup" and "Apply a Committed Configuration"
+    # in docs/setup of the shared ALM4Dataverse repository version configured below.
+    #
     # Paths in this file are relative to the directory this file is in (the repo root).
     #
     # FORK CONFIGURATION:
@@ -135,6 +145,55 @@
     # }
     branches = @{}
 
+    # Optional per-environment value sources. Provider storage is the recommended
+    # default and applies when this map is empty. Non-sensitive variables and secrets
+    # are configured separately, globally for every environment or per environment:
+    #
+    # environmentValueSources = @{
+    #     # Default for all environments: 'provider' or 'repository'
+    #     variables = @{
+    #         mode = 'repository'
+    #         file = @{
+    #             path = 'environments/{environment}.values.json' # JSON object of names to strings
+    #             # Branch holding deployment values. Keep it separate from branches that
+    #             # build artifacts so changing a value does not invalidate artifact
+    #             # versions or labels. Blank means current branch (not recommended).
+    #             branch = 'main'
+    #         }
+    #     }
+    #     # Default for all environments: 'provider' or 'keyVault'
+    #     secrets = @{
+    #         mode = 'keyVault'
+    #         keyVault = @{
+    #             name = 'contoso-{environmentPrefix}-kv'
+    #             # Convention defaults: '{environmentPrefix}-{name}' with unprefixed
+    #             # fallback enabled. Placeholders: {environment}, {environmentPrefix},
+    #             # {name} (runtime name with '_' replaced by '-').
+    #             convention = @{
+    #                 enabled = $true
+    #                 template = '{environmentPrefix}-{name}'
+    #                 unprefixedFallback = $true
+    #             }
+    #             # Optional per-variable overrides also support placeholders. Map a
+    #             # variable to $false to skip it from convention loading.
+    #             secrets = @{
+    #                 'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key'
+    #             }
+    #         }
+    #     }
+    #     # Optional per-environment overrides of the default variables/secrets blocks.
+    #     environments = @{
+    #         DEV = @{
+    #             variables = @{ mode = 'provider' }  # use provider variables for DEV
+    #         }
+    #         'TEST-main' = @{
+    #             variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json'; branch = 'env-config' } }
+    #             secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv' } }
+    #         }
+    #     }
+    # }
+    environmentValueSources = @{}
+
     # Optional SharePoint PnP provisioning template sets. BUILD packages each
     # configured path automatically; EXPORT and DEPLOY resolve the site URL from
     # the named process environment variable. The default enables EXPORT.
@@ -151,6 +210,44 @@
     #         }
     #     )
     # }
+
+    # Workspace-scoped Power BI and Fabric items, in the folder format produced
+    # by Fabric Git integration: <item-name>.<ItemType> folders, plus an optional
+    # parameter.yml. BUILD packages each configured folder and DEPLOY runs
+    # fab deploy with the pinned fabricCliVersion.
+    #
+    # Target-specific values stay in the provider:
+    # - workspaceIdEnvironmentVariable names a provider variable holding the
+    #   target workspace GUID for each environment.
+    # - parameter.yml can use $ENV:VARIABLE_NAME values in find_replace; those
+    #   variables are supplied per environment by the provider.
+    #
+    # unpublish defaults to $false. To remove orphaned workspace items, set it
+    # to $true and also specify itemTypes as an explicit safety scope.
+    #
+    # Example:
+    # fabric = @{
+    #     workspaces = @(
+    #         @{
+    #             name = 'sales'
+    #             path = 'fabric/sales'
+    #             workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+    #             itemTypes = @(
+    #                 'SemanticModel'
+    #                 'Report'
+    #                 'Notebook'
+    #                 'DataPipeline'
+    #                 'Lakehouse'
+    #             )
+    #             parameterFile = 'parameter.yml'
+    #             unpublish = $false
+    #         }
+    #     )
+    # }
+
+    # Optional Fabric CLI override. Omitted uses the shared default in
+    # alm-config-defaults.psd1.
+    # fabricCliVersion = '1.9.0'
 
     # Solutions to process, in dependency order. An empty array is supported for
     # data-only or hook-only projects. Example entry:
@@ -225,6 +322,39 @@
     #   # powerpages.config.json with siteName and compiledPath. Code sites have no
     #   # deployment profiles, so keep environment values out of the compiled bundle.
     #   codeSites = @('code-sites/contoso-spa')
+    #   # (optional) Dataverse plug-in managed identity records transported by this
+    #   # solution. The solution must contain the managedidentity component and bind it
+    #   # to the plug-in package or assembly. A present array opts into validation:
+    #   # every managedidentity in the solution needs one entry, and every entry must
+    #   # match one. Use @() to assert the solution has none. The application and tenant
+    #   # IDs are replaced in the solution package before import, so put per-environment
+    #   # values in deployment variables. The certificate is a public .cer file; never
+    #   # commit the .pfx. The generated deployment report prints the federated identity
+    #   # credential issuer, audience and subject for each environment.
+    #   managedIdentities = @(
+    #     @{
+    #       # (required) Primary name of the managedidentity record in the solution.
+    #       name = 'contoso-keyvault'
+    #       # (required) Target application (client) ID, literal GUID or $(ENV_VAR).
+    #       applicationId = '$(CONTOSO_KEYVAULT_APP_ID)'
+    #       # (optional) Target tenant ID. Defaults to $(AZURE_TENANT_ID).
+    #       tenantId = '$(AZURE_TENANT_ID)'
+    #       # (optional) Public signing certificate used to compute FIC values.
+    #       certificatePath = 'certs/contoso-plugin-signing.cer'
+    #       # (optional) 'TrustedIssuer' (default) or 'SelfSigned' (development only).
+    #       certificateType = 'TrustedIssuer'
+    #       # (optional) Patch the record's FIC format version. 2 is recommended.
+    #       version = 2
+    #       # (optional) Bound component used for post-import verification. Omit to
+    #       # discover any bound package or assembly.
+    #       component = @{
+    #         type = 'PluginPackage'
+    #         name = 'contoso_Contoso.Plugins'
+    #       }
+    #       # (optional) 'warn' (default), 'error' or 'off'.
+    #       federatedCredentialCheck = 'warn'
+    #     }
+    #   )
     #   # (optional) Per-solution PAC checker settings merged with the global
     #   # solutionCheck settings below. Arrays concatenate; set enabled = $false to skip
     #   # checking this solution. maxParallel is global only.
@@ -529,6 +659,53 @@
         # @{ tableName = 'contoso_category' }
     )
 
+    # Environment-specific Dataverse security assignments applied after the
+    # postDeploy hook and before post-deployment settings. Each rule targets one
+    # user or team. Rules for one principal run in listed order; distinct
+    # principals can run in parallel up to maxParallel.
+    #
+    # securityRoles supports Add, Replace and Remove. Replace is exact within one
+    # business unit and removes other direct roles there, including Basic User
+    # unless it is listed. It does not change other business units or roles
+    # inherited from team membership.
+    #
+    # columnSecurityProfiles and teamMemberships are additive.
+    #
+    # excludeEnvironments uses case-insensitive wildcard patterns matched against
+    # ALM_ENVIRONMENT_NAME, for example 'BUILD-*' or 'DEV-*'. An empty list means
+    # no environment is excluded.
+    #
+    # securityAssignments = @{
+    #     maxParallel = 2
+    #     excludeEnvironments = @('BUILD-*')
+    #     securityRoles = @(
+    #         @{
+    #             mode             = 'Add'
+    #             roleBusinessUnit = 'Contoso'
+    #             roles            = @('Contoso App User')
+    #             principal        = @{ type = 'Team'; name = 'Contoso App Team' }
+    #         }
+    #         @{
+    #             mode             = 'Replace'
+    #             roleBusinessUnit = 'Contoso'
+    #             roles            = @('Contoso App User', 'Contoso Reader', 'Basic User')
+    #             principal        = @{ type = 'User'; name = 'maker@contoso.com' }
+    #         }
+    #     )
+    #     columnSecurityProfiles = @(
+    #         @{
+    #             name      = 'Contoso Field Security'
+    #             principal = @{ type = 'Team'; name = 'Contoso App Team' }
+    #         }
+    #     )
+    #     teamMemberships = @(
+    #         @{
+    #             team      = @{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
+    #             principal = @{ type = 'User'; name = 'maker@contoso.com' }
+    #         }
+    #     )
+    # }
+
     # Optional Bicep/Terraform modules deployed automatically after preDeploy.
     # Each item must set type, a repository path, and an explicit scope.
     # modules = @(
@@ -580,21 +757,25 @@
     assets = @()
 
     # Optional Playwright UI tests against the deployed application. Tests are off
-    # by default and run only in the environments selected here. Account slots become
-    # ALM_TEST_<SLOT>_USERNAME, _PASSWORD and _TOTP_SECRET in provider storage; setup
-    # fills their values per environment and never writes secrets to this file.
+    # by default and run only in the environments selected here. Account slots use
+    # accountAuthentication to choose Password + TOTP or Certificate sign-in.
+    # Password slots become ALM_TEST_<SLOT>_USERNAME, _PASSWORD and optional
+    # _TOTP_SECRET; certificate slots use _USERNAME, _CERTIFICATE (Base64 PFX) and
+    # optional _CERTIFICATE_PASSWORD. Setup fills values per environment and never
+    # writes secrets to this file.
     #
     # playwright = @{
-    #     enabled              = $true
-    #     path                 = 'tests/playwright'
-    #     runOn                = @('preExport', 'preDeploy')
-    #     failOperation        = $true
-    #     timeoutMinutes       = 30
-    #     accounts             = @('maker', 'approver')
-    #     environmentMode      = 'OptIn'
-    #     environments         = @('Dev-main', 'TEST')
-    #     excludedEnvironments = @()
-    #     devWorkflow          = $true
+    #     enabled               = $true
+    #     path                  = 'tests/playwright'
+    #     runOn                 = @('preExport', 'preDeploy')
+    #     failOperation         = $true
+    #     timeoutMinutes        = 30
+    #     accounts              = @('maker', 'approver')
+    #     accountAuthentication = 'Password'
+    #     environmentMode       = 'OptIn'
+    #     environments          = @('Dev-main', 'TEST')
+    #     excludedEnvironments  = @()
+    #     devWorkflow           = $true
     # }
 
     # Hook scripts executed by the pipeline scripts.
@@ -638,6 +819,9 @@
     #   - UseUnmanagedSolutions: boolean indicating if unmanaged solutions are being deployed
     #
     hooks = @{
+        # Entries are script paths or hashtables with path and optional
+        # skipWhenDataverseDisabled = $true. Marked hooks are skipped when
+        # requiresDataverse is $false; unmarked hooks run in both modes.
         # Called by `pipelines/scripts/export.ps1` before exporting solutions.
         preExport  = @()
 
@@ -718,24 +902,92 @@
     # Only 'public' has been tested; report results for other clouds.
     # cloud = 'public'
     #
+    # Whether every configured Power Platform environment must include Dataverse.
+    # Defaults to $true. Set to $false for repositories whose environments omit Dataverse; EXPORT, BUILD and
+    # DEPLOY then allow CMR apps, SharePoint PnP templates, assets and supported hooks,
+    # and reject the shared dataverseDependentModules settings list from
+    # alm-config-defaults.psd1. Setup exposes this as the repository Dataverse requirement.
+    # requiresDataverse = $true
+    #
     # Experimental: Copilot Managed Runtime (CMR) apps.
-    # CMR end-to-end automation currently works only in Microsoft's 'test' cloud.
-    # App-only public-cloud deployment is blocked by Microsoft authorization.
-    # Optional CMR app IDs, or hashtables with appId, deploymentMode
-    # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
-    # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name
-    # plus '(ALM4Dataverse)' and is saved with the build.
+    # EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity;
+    # the CMR CLI is used only to pack the local client build output. DEPLOY writes
+    # target connection references directly for any connector, so CMR apps work with
+    # workload identity federation (WIF). Connection metadata comes from the exported
+    # source app as the authoritative default; per-environment metadata can vary through
+    # connectionReferenceOverrides, appSettings and configurationFiles. Set one
+    # CMR_CONNECTION_REF_<app-key> provider variable per app whose connections are
+    # shared, with a JSON object mapping connection reference names to target
+    # connection IDs (characters outside letters, digits and underscores in the app
+    # key become underscores). Missing required connection IDs fail deployment.
+    # Optional CMR app entries are hashtables with a stable key, a sourceNamePattern
+    # regular expression matched case-insensitively against app display names in the
+    # current DEV environment, deploymentMode ('artifact' or 'source'), optional
+    # displayName template, role assignment rules, connection reference metadata
+    # overrides, app settings overrides and configuration files. A key string is
+    # shorthand for a key whose sourceNamePattern matches that key exactly.
+    # displayName supports $(ENV_VAR) and filtered $(ENV_VAR | filter) placeholders
+    # resolved per target environment at DEPLOY, so the target app can be named per
+    # environment (for example 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'). When
+    # displayName is omitted, the matched source app name plus '(ALM4Dataverse)' is used.
+    # roleAssignments is an array of rules using actual platform role names. App roles start
+    # with MicrosoftApp (for example MicrosoftAppReader, MicrosoftAppContributor);
+    # repository roles start with Repository (for example RepositoryContributor) and
+    # apply only to source deployment mode. Each rule's principals accepts a static
+    # string or list and/or $(ENV_VAR) placeholders resolved from provider variables
+    # or secrets. Missing placeholder variables fail deployment; empty variables
+    # contribute no principals. Unlisted roles are left untouched.
+    # connectionReferenceOverrides is keyed by source connection reference name and can
+    # override only existing metadata fields permitted by CMR: authenticationType,
+    # connector allowedActions, and dataSets (datasetName rename plus existing data
+    # source metadata fields such as tableName or allowedActions). Connector id,
+    # displayName, dataSources and sharedConnectionId cannot be overridden. Values
+    # support $(ENV_VAR) and filtered placeholders resolved per target environment.
+    # appSettings deep-merges CMR ms.config.json appSettings overrides and also supports
+    # placeholders. configurationFiles lists app-relative source paths (or hashtables
+    # with path and buildPath) whose text placeholders resolve per target environment
+    # at DEPLOY in both artifact and source deployment modes.
+    # EXPORT stores source under cmr-apps/<key>. The source name pattern must match
+    # exactly one app in each DEV environment, allowing an older display name to match.
+    # Artifact mode requires an externally provided build target app (repoType 'none')
+    # with AllowExternalArtifactDeployment enabled; create the target first and match its
+    # display name when the pipeline identity cannot create apps.
     # cmrApps = @(
     #     @{
-    #         appId = '<managed-app-id-guid>'
+    #         key = 'customer-contacts'
+    #         sourceNamePattern = '^Customer Contacts(?: \(Legacy\))?$' # Optional; defaults to the key
+    #         displayName = 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)' # Optional
     #         deploymentMode = 'artifact' # or 'source' to use a platform-managed target Git repository
-    #         targetDisplayName = 'Customer Contacts (ALM4Dataverse)' # Optional
+    #         roleAssignments = @( # Optional desired role assignment rules
+    #             @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
+    #             @{ role = 'MicrosoftAppContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
+    #             @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') } # source mode only
+    #         )
+    #         connectionReferenceOverrides = @{ # Optional per-environment metadata overrides
+    #             'shared-ref' = @{
+    #                 dataSets = @{
+    #                     current = @{
+    #                         datasetName = '$(CONTOSO_CMR_DATASET)' # Optional target dataset rename
+    #                         dataSources = @{
+    #                             contact = @{ tableName = '$(CONTOSO_CMR_CONTACT_TABLE)' }
+    #                         }
+    #                     }
+    #                 }
+    #             }
+    #         }
+    #         appSettings = @{ # Optional ms.config.json appSettings overrides
+    #             showHeader = '$(CONTOSO_CMR_SHOW_HEADER)'
+    #         }
+    #         configurationFiles = @( # Optional placeholder-resolved app config files
+    #             'public/appsettings.json'
+    #             @{ path = 'public/runtime.json'; buildPath = 'runtime.json' }
+    #         )
     #     }
     # )
     #
-    # Optional CMR CLI and Node.js overrides. CMR CLI 1.0.1 requires Node.js
+    # Optional CMR CLI and Node.js overrides. CMR CLI 1.2.0 requires Node.js
     # 24.11 or newer. BUILD records resolved versions in scriptDependencies.lock.json.
-    # cmrCliVersion = '1.0.1'
+    # cmrCliVersion = '1.2.0'
     # cmrNodeVersion = '24.11.1'
 
     # Client-side timeout in seconds for each solution import. Omitted uses the

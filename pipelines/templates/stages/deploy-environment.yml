@@ -129,9 +129,14 @@ stages:
                       $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
                     }
 
+                    . "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/environment-values.ps1"
+                    Resolve-AlmEnvironmentValues `
+                      -ConfigRoot "$(Pipeline.Workspace)/build/artifacts" `
+                      -RepositoryRoot "$(Pipeline.Workspace)/s" `
+                      -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
                     $connectAzScript = "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect-az.ps1"
                     if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
-                      throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated ALM4Dataverse shared ref, then deploy that new artifact."
+                      throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."
                     }
                     & $connectAzScript
                     & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
@@ -155,6 +160,34 @@ stages:
                       AZURE_CLIENT_SECRET: $(PowerPlatformSetConnectionVariables.BuildTools.ClientSecret)
                     ${{ each secretVariable in parameters.secretVariables }}:
                       ${{ secretVariable }}: $(${{ secretVariable }})
+
+                # Keep the interactive Playwright report and JUnit results even when
+                # a pre- or post-deploy gate fails. One folder per stage is inside.
+                - task: PublishPipelineArtifact@1
+                  displayName: 'Publish Playwright report'
+                  condition: always()
+                  continueOnError: true
+                  inputs:
+                    targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-report'
+                    artifact: 'playwright-report'
+
+                - task: PublishPipelineArtifact@1
+                  displayName: 'Publish Playwright results'
+                  condition: always()
+                  continueOnError: true
+                  inputs:
+                    targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-results'
+                    artifact: 'playwright-results'
+
+                - pwsh: |
+                    foreach ($stage in @('preDeploy', 'postDeploy')) {
+                      $junitPath = "$(Pipeline.Workspace)/build/artifacts/playwright-results/$stage/results.xml"
+                      if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+                        Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright $stage]$junitPath"
+                      }
+                    }
+                  displayName: 'Publish Playwright test results'
+                  condition: always()
 
                 # Move the environment pointer only after deployment succeeds.
                 # Metadata binds the selected run to its source; older artifacts

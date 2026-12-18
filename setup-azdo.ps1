@@ -338,7 +338,7 @@ if ($guidedExistingRepository -and $providedTargetParameters.Count -ne 3) {
 
 # Fully supplied resource parameters make ApplyConfig run unattended for Commit
 # and PreviewOnly (the apply-config caller uses this); without them, setup stays interactive.
-$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
+$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
 
 # Release preparation embeds the ordered helper source into this installer.
 # Version numbers and the ALM4Dataverse ref are injected during release.
@@ -509,8 +509,16 @@ if ($useGitHubSharedSource) {
     $sharedTemplateRef = $SharedSourceRef
 }
 
+$documentationRepository = if ($useGitHubSharedSource) {
+    $SharedSourceRepository
+}
+else {
+    Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $upstreamRepo -Fallback 'ALM4Dataverse/ALM4Dataverse'
+}
+$documentationRef = if ($useGitHubSharedSource) { $SharedSourceRef } else { $ALM4DataverseRef }
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
-    Publish-SetupWebIdentity -Reference $ALM4DataverseRef
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
 }
 
 $setupAzDoSourcePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot "setup/setup-azdo.ps1" } else { $null }
@@ -889,6 +897,51 @@ $dashboardAction = {
             -ApprovalId $approvalId `
             -RunId $runId
     }
+    if ([string]$action.operation -eq 'settings') {
+        $target = if ([string]::IsNullOrWhiteSpace($environmentName)) {
+            [pscustomobject]@{ Kind = 'Branch'; BranchName = $branchName }
+        }
+        elseif ([bool](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'isDevelopment')) {
+            [pscustomobject]@{ Kind = 'DevEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        else {
+            [pscustomobject]@{ Kind = 'DeploymentEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        $settingsHandler = Get-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -eq $settingsHandler) {
+            throw 'Branch and environment settings are available from guided setup. Open the dashboard from the setup menu to edit them.'
+        }
+        & $settingsHandler $target
+        return
+    }
+    if ([string]$action.operation -eq 'deploy') {
+        $branchSnapshot = @($snapshot.Branches | Where-Object { [string]$_.Name -eq $branchName }) | Select-Object -First 1
+        if ($null -eq $branchSnapshot) {
+            throw "The dashboard no longer has branch '$branchName'. Refresh the dashboard and try again."
+        }
+        $stagesToSkip = @(
+            @(Get-OptionalObjectPropertyValue -InputObject $branchSnapshot -PropertyName 'Environments') |
+                Where-Object {
+                    $environment = $_
+                    -not [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'IsDevelopment') -and
+                    [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Name') -ne $environmentName
+                } |
+                ForEach-Object {
+                    Get-AzDoDashboardEnvironmentStageName -EnvironmentName ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name'))
+                }
+        )
+        Invoke-AzDoDashboardAction `
+            -Organization $orgName `
+            -Project ([string]$selectedProject.Name) `
+            -RepositoryName ([string]$mainRepo.Name) `
+            -Branch $branchName `
+            -AccessToken $azDevOpsAccessToken `
+            -Operation deploy `
+            -Environment $environmentName `
+            -BuildRunId $actionParameter `
+            -StagesToSkip $stagesToSkip
+        return
+    }
     Invoke-AzDoDashboardAction `
         -Organization $orgName `
         -Project ([string]$selectedProject.Name) `
@@ -898,7 +951,8 @@ $dashboardAction = {
         -Operation ([string]$action.operation) `
         -CommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
         -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null }) `
-        -ApprovalId $approvalId
+        -ApprovalId $approvalId `
+        -Environment $environmentName
 }
 if ($Dashboard) {
     try {
@@ -1019,6 +1073,36 @@ $sharedRepositoryRef = [string]$script:sharedRepositoryState.Ref
 $copyRoot = [string]$script:sharedRepositoryState.CopyRoot
 $sharedRepoClone = [string]$script:sharedRepositoryState.ClonePath
 
+$setupCallerTemplateVersionForRef = if ($mainRepoWorkingRoot) { Get-AlmCallerTemplateVersion -RepositoryRoot $mainRepoWorkingRoot } else { '' }
+if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
+    $versionPreflight = Invoke-SetupVersionPreflight `
+        -Ref $sharedRepositoryRef `
+        -CallerTemplateVersion $setupCallerTemplateVersionForRef `
+        -NonInteractive:([bool]$headlessMode)
+    if (-not $versionPreflight.VersionState.Supported -and $versionPreflight.Action -eq 'Keep') {
+        throw "The configured ALM4Dataverse version '$sharedRepositoryRef' is not supported. Upgrade and pin to a supported version to continue."
+    }
+    if ($versionPreflight.Changed) {
+        $sharedRepositoryRef = $versionPreflight.Ref
+        $sharedTemplateRef = $versionPreflight.Ref
+        $ALM4DataverseRef = $versionPreflight.Ref
+        if (-not $useGitHubSharedSource) {
+            $documentationRef = $ALM4DataverseRef
+        }
+        $script:sharedRepositoryState.Ref = $sharedRepositoryRef
+        Write-Host "Selected shared repository reference: $sharedRepositoryRef (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
+    }
+    $script:setupVersionState = $versionPreflight.VersionState
+}
+else {
+    $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
+}
+
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+if ($webMode) {
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
+}
+
 # The comparison runs automatically on entry for existing repositories and after the
 # shared repository changes. Selecting the strategy step refreshes it again.
 $refreshSharedRepositoryUpdateState = {
@@ -1088,6 +1172,11 @@ $initialSetupSteps += [pscustomobject]@{
             "Unavailable: $($script:sharedRepositoryState.ValidationError)"
         }
     }
+    Warning = {
+        if ($script:setupVersionState) {
+            @($script:setupVersionState.Warnings | ForEach-Object { "Version: $_" })
+        }
+    }
     Action = {
         if ($ApplyConfig) {
             throw 'The shared repository cannot be changed while applying committed configuration.'
@@ -1113,6 +1202,10 @@ $initialSetupSteps += [pscustomobject]@{
             -SharedSourceProvider $SharedSourceProvider `
             -SharedSourceRepository $SharedSourceRepository `
             -SharedSourceRef $SharedSourceRef)
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+        if ($webMode) {
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
+        }
         & $refreshSharedRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)
@@ -1126,7 +1219,7 @@ $initialSetupSteps += [pscustomobject]@{
             'Skipped by -ApplyConfig'
         }
         elseif ($useConfiguredSource) {
-            'Using the configured shared ref; no shared repository update.'
+            'Using the configured ALM4Dataverse version; no shared repository update.'
         }
         else {
             Get-AzDoSharedRepositoryUpdateSummary `
@@ -1189,7 +1282,7 @@ $initialSetupSteps += [pscustomobject]@{
                 -Title "Choose how to update shared repository '$repositoryName'" `
                 -Items $menuItems `
                 -PromptGuidanceLines @(
-                    "The repository differs from the selected template source ref '$sharedTemplateRef'.",
+                    "The repository differs from the selected ALM4Dataverse version '$sharedTemplateRef'.",
                     'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
                     'The selected update runs now so the preview uses the updated template source.'
                 ) `
@@ -1244,6 +1337,11 @@ $initialSetupSteps += [pscustomobject]@{
                 -SharedSourceProvider $SharedSourceProvider `
                 -SharedSourceRepository $SharedSourceRepository `
                 -SharedSourceRef $SharedSourceRef)
+        }
+
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+        if ($webMode) {
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
         }
 
         Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $sharedTemplateRef)." -ForegroundColor Green
@@ -1473,6 +1571,8 @@ if ($PreviewOnly) {
     return
 }
 
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+Set-SetupReviewOutcomePublicationResult -PublishResults $repoPublishResults
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'Azure DevOps setup completed successfully!' `
@@ -1495,9 +1595,9 @@ Show-SetupCompletionScreen `
         $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
             @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }
         }),
-        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/config/azdo-environment-variable-group.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Ref $ALM4DataverseRef) }
+        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md') },
+        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/config/azdo-environment-variable-group.md') },
+        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md') }
     )
 }
 catch {

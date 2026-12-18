@@ -1,31 +1,46 @@
-# Dataverse Environment Values
+# Environment Values for Dataverse and CMR
 
 Guided setup discovers connection references and environment-variable definitions in
 the solutions you select. It does not read existing Dataverse values. You provide the
 target-specific values for each configured environment, including DEV, BUILD validation,
 and deployment targets.
 
+Configured CMR apps also contribute environment prerequisites to the same list:
+`POWER_PLATFORM_ENVIRONMENT_ID` when `requiresDataverse = $false`, each
+`$(ENV_VAR)` placeholder used by CMR display names, role assignments, connection
+reference overrides, app settings or declared configuration files, and one
+`CMR_CONNECTION_REF_<app-key>` JSON variable per app when the exported source app
+metadata uses shared connections. Setup checks provider variables and secrets where it
+can and warns when any prerequisite is missing.
+
 ## Find And Edit Values
 
 Open **Choose branches and environments**. Each configured environment has an indented
-**Environment variable and connection reference values** item beneath it. The item shows
-how many required values are missing. If any are missing, the item shows an amber warning
-icon and says **action needed**. Before applying changes, setup lists each warning and
-lets you return to review it or continue anyway. The warning remains until the required
-values are saved by the provider.
-Select the item to view or edit the connection references and environment variables
-required by the selected solutions.
+**Environment values** item beneath it. The item shows how many required values are
+missing. If any are missing, the item shows an amber warning icon and says **action
+needed**. Before applying changes, setup lists each warning and lets you return to
+review it or continue anyway. The warning remains until the required values are saved by
+the provider. Select the item to view or edit the connection references, environment
+variables and CMR prerequisites required by the selected solutions and CMR apps.
 
 Connection references always need a target connection ID. An environment variable with
 a default value is optional; setup still lets you override it for a target. Values are
-independent for each environment. When you change the selected solutions, setup refreshes
-the list of values to manage. Values for deselected solutions are removed from provider
-storage when you apply. Clear a non-sensitive override to remove it from provider storage
-and use the solution default.
+independent for each environment. When you change the selected solutions or CMR apps,
+setup refreshes the list of values to manage. Values for deselected solutions are
+removed from provider storage when you apply. Clear a non-sensitive override to remove
+it from provider storage and use the solution default.
 
-![Environment menu with a missing Dataverse value](./screenshots/dataverse-runtime-values-menu.png)
+CMR prerequisites can be stored as normal provider variables or as provider
+secrets; setup detects either. Each app with shared source connections has one
+`CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection reference names to target
+connection IDs. Placeholders used by connection reference metadata overrides, app
+settings and configuration files are stored the same way and resolved per target
+environment at DEPLOY. `POWER_PLATFORM_ENVIRONMENT_ID` identifies the target Power
+Platform environment when Dataverse is not required.
 
-![Selected solution Dataverse values](./screenshots/dataverse-runtime-values-editor.png)
+![Environment menu with a missing required value](./screenshots/dataverse-runtime-values-menu.png)
+
+![Selected solution and CMR environment values](./screenshots/dataverse-runtime-values-editor.png)
 
 ## Where Values Are Stored
 
@@ -33,20 +48,42 @@ Setup writes non-sensitive values to provider variables and sensitive environmen
 values to provider secrets. Values are never written to `alm-config.psd1` or generated
 pipeline files.
 
-- **GitHub:** values are saved to the target GitHub environment. Setup generates the
-  explicit `secrets-json` mappings needed to pass sensitive values to the actions.
-  Without GitHub environments, the repository-variable prefix setting controls
-  whether non-sensitive Dataverse values are target-specific or shared across targets.
-  Enable the prefix when targets need independent values.
+You can instead configure selected environments in **Advanced** >
+**Configure environment value sources** to read non-sensitive values from a repository
+JSON file (optionally on a branch) and secrets from Azure Key Vault; provider storage
+remains the recommended default. See
+[Environment value sources](environment-value-sources.md).
+
+- **GitHub environments (normal case):** values are saved as variables and secrets on the
+  target GitHub environment. GitHub Actions does not pass secrets to workflows
+  automatically, so setup adds the explicit secret mappings the shared actions need. See
+  the [mapping example](../config/github-secrets.md#per-solution-environment-variable-values)
+  for exact names and mapping syntax.
 - **Azure DevOps:** values are saved to the target `Environment-<name>` variable group.
-  Setup adds selected sensitive variable names to the generated callers' `secretVariables`
-  lists so Azure DevOps exposes them to the deployment tasks.
+  Setup adds selected sensitive variable names to the generated pipelines so Azure DevOps
+  exposes them to the deployment tasks. See the
+  [variable-group reference](../config/azdo-environment-variable-group.md) for manual
+  configuration.
 
 Sensitive values are entered with masked input. Setup can confirm that a provider secret
 exists, but it cannot display its contents. Choose to keep an existing secret or replace
-it. For the exact variable names and manual configuration options, see the
-[GitHub secrets and variables reference](../config/github-secrets.md) and
-[Azure DevOps variable-group reference](../config/azdo-environment-variable-group.md).
+it.
 
-Use the connection ID from the target environment, not the Dataverse connection-reference
-record ID. Confirm each value belongs to the intended target before applying setup.
+> [!NOTE]
+> **Advanced: GitHub repository-variable storage.** If you configure GitHub without
+> environments (repository-variable storage), the repository-variable prefix setting
+> controls whether non-sensitive Dataverse values are target-specific or shared across
+> targets. Enable the prefix when targets need independent values. Sensitive repository
+> secrets still need an explicit mapping to runtime names; see
+> [repository variables and secrets](../config/github-secrets.md#approach-3-repository-variables-and-secrets).
+
+## Connection IDs And Record IDs
+
+Connection references need the **connection ID** of the connection in the target Power
+Platform environment. You can find it in the Power Platform admin center under
+**Data > Connections**: open the connection for the intended target and copy its ID. Do
+not use the ID of the **connection reference record** stored in the solution (the
+`connectionreference` table row in Dataverse), which is a different identifier. Likewise,
+Dataverse environment-variable values are identified by their schema name and supplied as
+the value the target should use, not by a record ID. Confirm each value belongs to the
+intended target before applying setup.

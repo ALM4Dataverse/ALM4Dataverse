@@ -363,6 +363,10 @@ function Select-ConfiguredDeploymentEnvironment {
             $menuItems.Add((& $formatEnvironmentMenuLabel $environment))
             $actions.Add([pscustomobject]@{ Kind = 'Environment'; Index = $environmentIndex })
             $serviceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+            $serviceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')
+            if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                $serviceAccountBusinessUnit = 'Root (default)'
+            }
             $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
             $environmentRows.Add([pscustomobject]@{
                     CanEdit = $null -ne $EditEnvironmentScriptBlock
@@ -372,6 +376,7 @@ function Select-ConfiguredDeploymentEnvironment {
                         [string]$environment.Url
                         (Get-CredentialSummaryText -Credentials $credentials)
                         $serviceAccount
+                        $serviceAccountBusinessUnit
                     )
                     Actions = @(
                         [pscustomobject]@{ Name = 'Remove' }
@@ -385,7 +390,7 @@ function Select-ConfiguredDeploymentEnvironment {
                     Title      = 'Deployment environments'
                     StartIndex = $environmentStartIndex
                     ItemCount  = $environmentRows.Count
-                    Columns    = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+                    Columns    = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
                     Rows       = $environmentRows.ToArray()
                 })
         }
@@ -871,6 +876,12 @@ function Get-SetupEnvironmentConfigurationSummary {
     if ([string]::IsNullOrWhiteSpace($serviceAccount)) {
         $serviceAccount = 'no service account'
     }
+    else {
+        $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+            $serviceAccount = "$serviceAccount (BU: $serviceAccountBusinessUnit)"
+        }
+    }
 
     $summaryParts = @(
         $dataverseEnvironment
@@ -899,14 +910,16 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         Edits the parts of one Dataverse environment configuration in order.
     .DESCRIPTION
         Uses a nested wizard so Dataverse selection, editable target names,
-        credentials, service-account ownership, and an optional BUILD baseline
-        have independent completion summaries. A generated target name is locked
-        and pre-completed. Changing a configured Dataverse URL clears credentials and
-        ownership selected for a different environment. Done returns the updated
-        state; cancelling returns null to the calling editor. OptionalConfiguration
-        adds a leading enable decision with explicit enable and decline choices; the
-        remaining steps stay unavailable until DEV is enabled, and declining cancels
-        this detail wizard without configuring the branch.
+        credentials, service-account ownership, an optional service-account business
+        unit, and an optional BUILD baseline have independent completion summaries.
+        An empty business unit means the root business unit and is complete by default.
+        A generated target name is locked and pre-completed. Changing a configured
+        Dataverse URL clears credentials, service-account ownership, and its business
+        unit selected for a different environment. Done returns the updated state;
+        cancelling returns null to the calling editor. OptionalConfiguration adds a
+        leading enable decision with explicit enable and decline choices; the remaining
+        steps stay unavailable until DEV is enabled, and declining cancels this detail
+        wizard without configuring the branch.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectDataverseEnvironmentAction', Justification = 'Captured by the nested Dataverse-environment step.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectCredentialsAction', Justification = 'Captured by the nested credential step.')]
@@ -924,6 +937,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         [Parameter()][switch]$TargetNameIsFixed,
         [Parameter(Mandatory)][scriptblock]$SelectCredentialsAction,
         [Parameter(Mandatory)][scriptblock]$SelectServiceAccountAction,
+        [Parameter()][scriptblock]$SelectServiceAccountBusinessUnitAction,
         [Parameter()][scriptblock]$SelectBaselineAction,
         [Parameter()][AllowEmptyString()][string]$InitialBaselineRelease = '',
         [Parameter()][switch]$BaselineConfigured,
@@ -946,13 +960,14 @@ function Invoke-SetupEnvironmentConfigurationWizard {
     }
 
     $environmentState = [pscustomobject]@{
-        ShortName         = $targetName
-        FriendlyName      = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'FriendlyName')
-        Url               = ConvertTo-NormalizedEnvironmentUrl -Url ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Url'))
-        Credentials       = Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Credentials'
-        ServiceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ServiceAccountUPN')
-        BaselineRelease   = $InitialBaselineRelease
-        BaselineConfigured = [bool]$BaselineConfigured
+        ShortName                    = $targetName
+        FriendlyName                 = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'FriendlyName')
+        Url                          = ConvertTo-NormalizedEnvironmentUrl -Url ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Url'))
+        Credentials                  = Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Credentials'
+        ServiceAccountUPN            = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ServiceAccountUPN')
+        ServiceAccountBusinessUnit   = ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+        BaselineRelease              = $InitialBaselineRelease
+        BaselineConfigured           = [bool]$BaselineConfigured
     }
 
     $steps = [System.Collections.Generic.List[object]]::new()
@@ -1020,6 +1035,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
             ) {
                 $environmentState.Credentials = $null
                 $environmentState.ServiceAccountUPN = ''
+                $environmentState.ServiceAccountBusinessUnit = ''
             }
             $environmentState.FriendlyName = [string]$selectedEnvironment.FriendlyName
             $environmentState.Url = $selectedUrl
@@ -1102,6 +1118,22 @@ function Invoke-SetupEnvironmentConfigurationWizard {
             }
         }.GetNewClosure()
     })
+    if ($SelectServiceAccountBusinessUnitAction) {
+        $steps.Add([pscustomobject]@{
+            Name = 'Service account business unit'
+            IsComplete = $true
+            Summary = {
+                if ([string]::IsNullOrWhiteSpace($environmentState.ServiceAccountBusinessUnit)) {
+                    return 'Root business unit (default)'
+                }
+                return $environmentState.ServiceAccountBusinessUnit
+            }.GetNewClosure()
+            Action = {
+                $selectedBusinessUnit = & $SelectServiceAccountBusinessUnitAction $environmentState
+                $environmentState.ServiceAccountBusinessUnit = ([string]$selectedBusinessUnit).Trim()
+            }.GetNewClosure()
+        })
+    }
 
     if ($SelectBaselineAction) {
         $steps.Add([pscustomobject]@{
@@ -1362,10 +1394,10 @@ function Get-SetupBranchMenuItem {
                 -EnvironmentConfiguration $EnvironmentConfiguration `
                 -Requirements $Requirements)
         $label = if ($missingNames.Count -gt 0) {
-            "Dataverse values: action needed ($($missingNames.Count) missing: $($missingNames -join ', '))"
+            "Environment values: action needed ($($missingNames.Count) missing: $($missingNames -join ', '))"
         }
         else {
-            'Dataverse values: configured'
+            'Environment values: configured'
         }
         return [pscustomobject]@{
             Label = $label
@@ -1801,7 +1833,10 @@ function Get-SetupDataverseSecretVariableName {
 
     return [string[]]@(
         @($Requirements |
-            Where-Object { [bool](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'IsSensitive') } |
+            Where-Object {
+                [bool](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'IsSensitive') -or
+                [bool](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PassAsSecret')
+            } |
             ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RuntimeName') } |
             Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) |
             Sort-Object -Unique
@@ -1826,7 +1861,7 @@ function Invoke-SetupDataverseRuntimeValueEditor {
     )
 
     if (@($Requirements).Count -eq 0) {
-        Write-Host 'Select solutions first so setup can identify their Dataverse values.' -ForegroundColor Yellow
+        Write-Host 'Select solutions or configure CMR apps first so setup can identify their environment values.' -ForegroundColor Yellow
         return
     }
 
@@ -1840,8 +1875,9 @@ function Invoke-SetupDataverseRuntimeValueEditor {
                 }
                 $itemRequirements += $requirement
                 $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
+                $stateIsSensitive = $null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
                 $status = if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
-                    if ([bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')) { 'secret configured' } else { 'configured' }
+                    if ($stateIsSensitive -or [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')) { 'secret configured' } else { 'configured' }
                 }
                 else {
                     'missing'
@@ -1851,14 +1887,14 @@ function Invoke-SetupDataverseRuntimeValueEditor {
         )
         $items += 'Done'
         $selection = Select-FromMenu `
-            -Title "Dataverse values for '$($EnvironmentConfiguration.ShortName)'" `
+            -Title "Environment values for '$($EnvironmentConfiguration.ShortName)'" `
             -Items $items `
             -ActionItems @('Done') `
             -ActionSectionTitle '---' `
             -PreserveExistingContent `
             -PromptGuidanceLines @(
                 'Values are saved to this provider environment or variable group, never to alm-config.psd1.'
-                'Required values that are missing remain listed in the setup warning until configured.'
+                'Required Dataverse and CMR values that are missing remain listed in the setup warning until configured.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
@@ -1869,7 +1905,12 @@ function Invoke-SetupDataverseRuntimeValueEditor {
         $requirement = $itemRequirements[$selection]
         $runtimeName = [string]$requirement.RuntimeName
         $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
-        $isSensitive = [bool]$requirement.IsSensitive
+        $isSensitive = if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')) {
+            $true
+        }
+        else {
+            [bool]$requirement.IsSensitive
+        }
         $currentValue = [string](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value')
 
         if ($isSensitive) {

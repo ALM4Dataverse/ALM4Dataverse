@@ -14,7 +14,7 @@ These variable groups are used by the pipelines to:
 - Provide settings for custom hooks
 
 > [!NOTE]
-> **Advanced: custom workflows.** EXPORT and IMPORT pipelines attach the development group,
+> **Advanced: custom pipelines.** EXPORT and IMPORT pipelines attach the development group,
 > DEPLOY uses each target group, and optional BUILD validation uses its own group.
 > Preserve those declarations when customizing pipelines; the shared export/import
 > templates do not attach the group themselves.
@@ -38,7 +38,7 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | --- | --- | --- |
 | `DataverseServiceAccountUpn` | Process activation during IMPORT, DEPLOY, and BUILD deployment validation | UPN of an existing enabled user in the target Dataverse environment. |
 | Custom key named by `solutions[].serviceAccountUpnConfigKey` | A solution that overrides its process owner | UPN of that solution's owner. The runner reads the uppercased key. |
-| `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. |
+| `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. You can instead supply a JSON map in `DATAVERSE_CONNECTION_REFS` or `DATAVERSE_CONN_REFS`. |
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
 | `ALM_TEST_<SLOT>_USERNAME` | Playwright UI tests for that account slot | Test-account UPN. |
 | `ALM_TEST_<SLOT>_PASSWORD` | Playwright password authentication | Test-account password, marked secret. |
@@ -52,7 +52,15 @@ credential names for the selected `accountAuthentication` method in the generate
 [Playwright UI tests](alm-config.md#playwright-ui-tests).
 
 Guided setup can discover these requirements from selected solutions and manage the
-values per environment. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
+values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
+
+### Service Account Business Unit
+
+`DataverseServiceAccountBusinessUnit` is an optional setup-managed variable. Leave it
+empty or omit it to use the root business unit. When it names a Dataverse business unit,
+guided setup creates or moves the service-account user into that business unit and
+assigns the System Administrator role from that business unit. Pipelines do not read this
+variable at deployment runtime; setup uses it to discover and preserve the placement.
 
 > [!IMPORTANT]
 > The service account is **not** the service principal/application user used for
@@ -78,6 +86,22 @@ Variable Name: DataverseConnRef_contoso_sharedsharepointonline_12abc
 Variable Value: 00000000-0000-0000-0000-000000000000
 ```
 
+You can also define a single `DATAVERSE_CONNECTION_REFS` variable containing a JSON object
+that maps connection reference schema names to connection IDs. The legacy
+`DATAVERSE_CONN_REFS` name is accepted as a fallback when `DATAVERSE_CONNECTION_REFS` is
+blank:
+
+```json
+{
+  "contoso_sharedsharepointonline_12abc": "00000000-0000-0000-0000-000000000000"
+}
+```
+
+DEPLOY and Environment Analysis use the same resolver. Individual `DataverseConnRef_*`
+variables are applied first, then JSON values override matching names, so configure each
+connection reference in one place rather than supplying conflicting values. A JSON-only
+value is applied by DEPLOY and compared by Environment Analysis.
+
 #### How to Find Connection Reference Unique Names
 
 - Open your solution in the maker portal.
@@ -93,6 +117,33 @@ Variable Value: 00000000-0000-0000-0000-000000000000
 5. Click on the connection to open its details
 6. The Connection ID is in the URL: `https://make.powerapps.com/environments/{envid}/connections/{connectiontype}/{connectionid}`
 7. Copy the `{connectionid}` exactly; use the connection identifier, not the Dataverse connection-reference record ID.
+
+### CMR app connection references and role assignments
+
+Experimental CMR apps use one additional non-sensitive variable per app in each target
+variable group instead of `DataverseConnRef_*`:
+
+- `CMR_CONNECTION_REF_<app-key>`: JSON object mapping connection reference names to
+  target connection IDs for one app. Characters outside letters, digits and underscores
+  in the app key are replaced with underscores in the variable name.
+
+Only references that use a shared connection in the source app need entries.
+
+Role assignment principal values, display-name placeholders, connection reference
+override placeholders, app setting placeholders and configuration file placeholders are
+configured in each `cmrApps` entry. Add each placeholder name to the variable group, or
+map a selected secret to that runtime name with the normal variable-group secret
+mapping. Missing placeholder variables fail deployment; an existing empty variable
+contributes no principals. Guided setup checks each environment's
+variable group and can create or update these values in its **Environment values** item.
+When `requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target
+variable group so Dataverse-independent operations can resolve the environment without a
+Dataverse URL. Connections must already exist in the target environment; these variables
+supply IDs, not credentials or connection creation. See
+[CMR connection references](../config/alm-config.md#connection-references),
+[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides),
+[configuration files](../config/alm-config.md#configuration-files) and
+[CMR role assignments](../config/alm-config.md#role-assignments).
 
 ### Environment Variable Values
 
@@ -156,10 +207,11 @@ secretVariables:
   - DataverseEnvVar_contoso_APIKey
 ```
 
-Setup preserves these per-target lists when regenerating the workflow. The analysis
+Setup preserves these per-target lists when regenerating the pipeline. The analysis
 compares supplied environment-variable values and connection IDs with the current
-Dataverse values, but never includes the values in its report. Non-secret values in
-the selected environment group are available automatically.
+Dataverse values using the same connection-reference precedence as DEPLOY, but never
+includes the values in its report. Non-secret values in the selected environment group
+are available automatically.
 
 Do not echo secrets or include them in a command line. Variable-group approvals protect access to the group; they are not a replacement for restricting who can edit the pipeline and its hooks.
 
@@ -197,6 +249,14 @@ Do not echo secrets or include them in a command line. Variable-group approvals 
 | `DataverseEnvVar_contoso_APIEndpoint` | `https://api.contoso.com` | Production API endpoint |
 | `DataverseEnvVar_contoso_BatchSize` | `100` | Larger batch size for production |
 | `DataverseEnvVar_contoso_FeatureXEnabled` | `false` | Feature disabled in prod initially |
+
+## Alternative Storage
+
+Guided setup and the shared runtime also support optional global and per-environment
+sources in `environmentValueSources`: non-sensitive variables from a repository JSON file
+(optionally read from a branch) and secrets from Azure Key Vault with a configurable
+convention and optional per-variable mappings. Provider storage above remains the
+recommended default. See [Environment value sources](../setup/environment-value-sources.md).
 
 ## Permissions And Checks
 

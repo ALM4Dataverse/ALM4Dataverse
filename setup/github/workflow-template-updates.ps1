@@ -171,15 +171,19 @@ function Copy-WorkflowTemplatesToRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath        -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
+                    # Preview treats line-ending-only differences as unchanged for every
+                    # copied file. Keep the checked-out bytes so Apply does not commit
+                    # what Preview reported as having no file action.
+                    $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                        -RelativePath $normalizedRelativePath `
+                        -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                        -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
+                    if (-not $equivalentLineEndings) {
+                        Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }
                 }
-                else {
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
-                    }
+                if (Test-Path -LiteralPath "$destPath.template") {
+                    Remove-Item -LiteralPath "$destPath.template" -Force
                 }
             }
             else {
@@ -209,8 +213,10 @@ function Update-AlmConfigInRepoClone {
         supplied. A non-null RuntimeDependencies writes explicit versions and removes
         reset keys so shared defaults apply again. A non-null BuildExportTuning writes
         only changed build, export and deployment overrides and removes reset keys so
-        shared defaults apply again. Targeted shared setters retain extended config.
-        ShouldProcess refusal returns false; successful writes emit no result object.
+        shared defaults apply again. Targeted shared setters retain extended config and
+        the original text is restored when the generated data is equivalent, so a no-op
+        run stays byte-identical. ShouldProcess refusal returns false; successful writes
+        emit no result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -234,6 +240,18 @@ function Update-AlmConfigInRepoClone {
 
     $configPath = Join-Path $RepoRoot 'alm-config.psd1'
     $templatePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'copy-to-your-repo\alm-config.psd1' } else { $null }
+    $originalConfigContent = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllText($configPath)
+    }
+    else {
+        $null
+    }
+    $originalConfigBytes = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllBytes($configPath)
+    }
+    else {
+        $null
+    }
 
     $effectiveSolutions = @()
     if ($null -ne $Solutions) {
@@ -280,7 +298,12 @@ function Update-AlmConfigInRepoClone {
     if ($null -ne $SolutionCheckerSettings) {
         [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath)
     }
-    Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled."
+    if (Restore-SetupAlmConfigIfUnchanged -ConfigPath $configPath -OriginalContent $originalConfigContent -OriginalBytes $originalConfigBytes) {
+        Write-Host 'alm-config.psd1 already describes the selected settings; its existing text was retained.'
+    }
+    else {
+        Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled."
+    }
 }
 
 function Update-BuildWorkflowInRepoClone {
@@ -502,7 +525,7 @@ ${buildJobs}
                     if (-not (Test-Path -LiteralPath $buildWorkflowDirectory)) {
                         New-Item -ItemType Directory -Path $buildWorkflowDirectory -Force | Out-Null
                     }
-    Set-Content -LiteralPath $buildWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $buildWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-ExportWorkflowInRepoClone {
@@ -609,7 +632,7 @@ $exportSecretsJsonBody
     if (-not (Test-Path -LiteralPath $workflowDirectory)) {
         New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $exportWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $exportWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-ImportWorkflowInRepoClone {
@@ -709,7 +732,7 @@ $importSecretsJsonBody
     if (-not (Test-Path -LiteralPath $workflowDirectory)) {
         New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $importWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $importWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-DeployWorkflowInRepoClone {
@@ -971,7 +994,7 @@ function Update-DeployWorkflowInRepoClone {
 
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
-    Set-Content -LiteralPath $deployFilePath -Value $output -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $deployFilePath -Content $output)
 
     $envList = ($DeploymentEnvironments | ForEach-Object { $_.ShortName }) -join ', '
     Write-Host "Updated DEPLOY workflow '$deployFilePath' with environments: $envList (promotion mode: $PromotionMode)" -ForegroundColor Green
@@ -1129,7 +1152,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         $lines.Add('')
         $lines.Add("      - name: 'Upload environment analysis report'")
         $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
-        $lines.Add('        uses: actions/upload-artifact@v4')
+        $lines.Add('        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2')
         $lines.Add('        with:')
         $lines.Add("          name: '$($target.ArtifactName)'")
         $lines.Add('          path: environment-analysis-report.json')
@@ -1140,7 +1163,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
 
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
-    Set-Content -LiteralPath $workflowPath -Value $output -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $workflowPath -Content $output)
     Write-Host "Updated COMPARE workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
     return $true
 }
@@ -1264,7 +1287,7 @@ $secretsJsonBody
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report
           path: self/playwright-report
@@ -1273,7 +1296,7 @@ $secretsJsonBody
 
       - name: Upload Playwright results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-results
           path: self/playwright-results

@@ -109,7 +109,7 @@ if (Test-Path $lockPath) {
     if ($lockData.ContainsKey('nugetDependencies')) {
         $config.nugetDependencies = $lockData.nugetDependencies
     }
-    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'fabricCliVersion')) {
         if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
     }
 
@@ -160,7 +160,7 @@ if ($pacCacheEnabled) {
         if ($config.nugetDependencies -isnot [hashtable]) {
             throw "nugetDependencies must be a hashtable of package identifiers and exact versions."
         }
-        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'fabricCliVersion')) {
             if ($config.ContainsKey($toolKey)) {
                 $toolStampParts.Add("$toolKey=$(ConvertTo-VersionSpecifier -Value ([string]$config[$toolKey]))")
             }

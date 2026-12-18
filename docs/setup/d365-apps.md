@@ -37,12 +37,14 @@ An explicitly pinned minimum is retained by EXPORT. If an app has no pinned mini
 run EXPORT from its DEV environment before BUILD; BUILD requires every configured
 app to have a concrete minimum version.
 
-Setup resolves the selected DEV environment through the Power Platform admin API
-and reads installed packages through the Power Platform app-management API. The
-signed-in setup user needs permission to view environments in the Power Platform
-admin center and read app packages in that DEV environment. If setup cannot read
-the package list, verify those permissions and the selected branch's DEV
-environment, then retry.
+Setup finds the selected branch's DEV environment and reads the app packages installed
+there, using the endpoints of the configured
+[`cloud`](../config/alm-config.md#cloud-selection). Your signed-in user needs permission
+to view environments in the Power Platform admin center and view installed app packages
+in that DEV environment. If setup cannot show the package list, check that you are signed
+in to the right cloud, that the selected branch has a DEV environment, and that your
+account can view that environment and its installed packages, then retry. Existing
+entries remain editable without a DEV environment; only adding new apps needs one.
 
 For the configuration shape and deployment behavior, see
 [Dynamics 365 apps in the ALM configuration reference](../config/alm-config.md#dynamics-365-apps)

@@ -8,6 +8,24 @@ it. For Azure DevOps, use the
 Expect about an hour, most of it answering setup prompts and waiting for the first
 EXPORT, BUILD and DEPLOY.
 
+## Before You Start
+
+- A GitHub account or organization where you can create or configure a repository,
+  including its workflows, variables, secrets and environments. For a private
+  repository, check the [GitHub plan limitations](../setup/github-manual-setup.md#github-licence-limitations)
+  because the supplied jobs require GitHub environments.
+- A development Dataverse environment and at least one non-production deployment
+  environment, with permission to create application users and assign security roles.
+- Permission to create an Entra app registration, or an existing app registration you
+  can use for each environment. A separate identity for production is recommended.
+- A licensed Dataverse user in each environment to own and activate processes (the
+  service account). This is separate from the application identity.
+- The unique names of the unmanaged solutions in development, in dependency order.
+- Windows PowerShell 5.1 or PowerShell 7 on Windows, or PowerShell 7 and Git on Linux,
+  with internet access. Setup can download a temporary GitHub CLI on Windows if needed.
+  You can also run setup in
+  [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell).
+
 ## Choose A Setup Route
 
 Both routes end the same way: the workflows in `.github/workflows/` are generated
@@ -46,11 +64,13 @@ You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in
 choose PowerShell and download and run the script as described there.
 
 Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
-deployment, choose your solutions in dependency order, your test environment first, a
-workload identity federated application identity, and skip BUILD validation; you can
-enable it later (see [BUILD validation](../usage/building-releases.md#build-validation)).
-At the end, setup lists what it changed. If it opened pull requests, review and merge
-them before continuing.
+deployment, choose your solutions in dependency order, your test environment first, and
+a workload identity federation (WIF) application identity. WIF lets GitHub sign in to
+Azure without storing a client secret; it is the recommended authentication choice. Skip
+BUILD validation for now; you can enable it later (see
+[BUILD validation](../usage/building-releases.md#build-validation)). At the end, setup
+lists what it changed. If it opened pull requests, review and merge them before
+continuing.
 
 ## 2. Export Your Solutions
 
@@ -72,12 +92,18 @@ If BUILD fails, open the failing step and look it up in
 
 ## 4. Deploy To Test
 
-A successful BUILD starts **DEPLOY-main** for the first deployment environment. If the
-GitHub environment has required reviewers, approve the run. On a plan without required
-reviewers, setup configures manual promotion instead: run DEPLOY-main yourself and select
-the target. Then open the application in your test environment and check that it works.
+A successful BUILD starts **DEPLOY-main** for the first deployment environment. How the
+deployment is promoted depends on your GitHub plan:
 
-To deploy again or choose a different build, run DEPLOY-main manually; see
+- **Automatic promotion with environment approvals:** if the GitHub environment has
+  required reviewers, the run waits for their approval. Approve it, and later stages
+  continue automatically after earlier stages succeed.
+- **Manual promotion:** if your plan does not support required reviewers, setup configures
+  manual gate-tag promotion instead. Run **DEPLOY-main** yourself and select the target
+  environment. Later stages require the earlier stage to succeed for the same build.
+
+Open the application in your test environment and check that it works. To deploy again
+or choose a different build, run DEPLOY-main manually; see
 [deploying](../usage/deploying.md).
 
 ## 5. Add Production

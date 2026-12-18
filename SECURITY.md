@@ -6,7 +6,7 @@ Please report security problems privately, not in a public issue, discussion or 
 request.
 
 Use GitHub's private reporting: open the repository's **Security** tab, select
-**Report a vulnerability**, and describe the problem. Include the shared ref or release
+**Report a vulnerability**, and describe the problem. Include the shared version or release
 you used, the platform (Azure DevOps or GitHub Actions), the steps to reproduce it, and
 its impact.
 

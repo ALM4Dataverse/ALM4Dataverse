@@ -28,6 +28,7 @@ function Get-AnalysisReportStatusLabel {
         'PartiallyAssessed' { return 'Partially assessed' }
         { $_ -in 'NotAssessed', 'Unassessed' } { return 'Not assessed' }
         'NotConfigured' { return 'Not configured' }
+        'Excluded' { return 'Excluded' }
         { $_ -in 'NotCompared', 'NotComparedByIdentity', 'NotComparedInLive', 'NotComparedInManagedLive', 'UpdatesNotCompared' } { return 'Not compared' }
         'NotEvaluated' { return 'Not checked' }
         default {
@@ -59,6 +60,13 @@ function Get-AnalysisConfiguredItemTypeLabel {
         'Asset' { return 'Asset files' }
         'SolutionPackageMapping' { return 'Mapped solution files' }
         'DeploymentHook' { return 'Deployment hook' }
+        'CmrApp' { return 'CMR app' }
+        'ProcessOwnership' { return 'Process ownership and activation' }
+        'ManagedIdentity' { return 'Managed identity' }
+        'PublishCustomizations' { return 'Customization publishing' }
+        'SolutionImportMode' { return 'Solution import behavior' }
+        'InfrastructureParameter' { return 'Infrastructure parameter values' }
+        'DataBaseline' { return 'Data drift since last deployment' }
         'DataDeploymentParameters' { return 'Data deployment settings' }
         'DataLookupColumns' { return 'Lookup fields' }
         'DataDeletionHook' { return 'Data deletion hook' }
@@ -74,6 +82,10 @@ function Get-AnalysisConfiguredItemTypeLabel {
         'CodeSite' { return 'Power Pages code site' }
         'ClassicPowerPagesSite' { return 'Classic Power Pages site' }
         'SharePointPnPTemplate' { return 'SharePoint template' }
+        'FabricWorkspace' { return 'Fabric workspace' }
+        'SecurityRoleAssignment' { return 'Security role assignment' }
+        'ColumnSecurityProfileAssignment' { return 'Column security profile assignment' }
+        'TeamMembershipAssignment' { return 'Team membership assignment' }
         default {
             if ([string]::IsNullOrWhiteSpace($Type)) { return 'Other' }
             return [regex]::Replace($Type, '(?<!^)([A-Z])', ' $1')
@@ -86,10 +98,12 @@ function Get-AnalysisComponentMatchLabel {
     [OutputType([string])]
     param([Parameter(Mandatory)]$Mapping)
 
-    if ([string]$Mapping.IdentityStatus -eq 'MissingIdentity') {
+    $identityStatus = if ($null -ne $Mapping.PSObject.Properties['IdentityStatus']) { [string]$Mapping.IdentityStatus } else { '' }
+    $mappingStatus = if ($null -ne $Mapping.PSObject.Properties['MappingStatus']) { [string]$Mapping.MappingStatus } else { '' }
+    if ($identityStatus -eq 'MissingIdentity') {
         return 'No component ID or schema name to match'
     }
-    if ([string]$Mapping.MappingStatus -eq 'Mapped') {
+    if ($mappingStatus -eq 'Mapped') {
         return 'Matched; Dataverse table identified'
     }
     return 'Matched by component type and ID or schema name'
@@ -173,7 +187,7 @@ function Get-AnalysisFindingDescription {
             return "$explanation Files: $fileSummary."
         }
         default {
-            $description = [string]$Finding.Reason
+            $description = if ($null -ne $Finding.PSObject.Properties['Reason']) { [string]$Finding.Reason } else { '' }
             if ([string]::IsNullOrWhiteSpace($description)) {
                 $description = [regex]::Replace([string]$Finding.Kind, '(?<!^)([A-Z])', ' $1')
             }

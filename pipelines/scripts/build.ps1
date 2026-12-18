@@ -5,10 +5,11 @@
 .DESCRIPTION
     This script packs the solutions from the source directory into managed and unmanaged
     zip files in the artifact staging directory. It also builds configured Code Apps,
-    code sites and CMR apps, copies additional assets, and creates a lock file for
-    script dependencies. Module dependencies outside their configured paths must be
-    listed as assets. Assets are staged before infrastructure validation and refreshed
-    after packing. Folders configured under data in alm-config.psd1 are packaged
+    code sites and CMR apps, validates and copies configured Power BI and Fabric
+    workspace folders, copies additional assets, and creates a lock file for script
+    dependencies. Module dependencies outside their configured paths must be listed as
+    assets. Assets are staged before infrastructure validation and refreshed after
+    packing. Folders configured under data in alm-config.psd1 are packaged
     automatically; a folder that has not been exported yet is skipped.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the build process
@@ -30,8 +31,9 @@
     parallel packing/checks. Checker failures write reports before throwing;
     missing assets or unresolved installed dependency versions also fail the build.
     Invalid data configuration fails before packing starts.
-    Artifact contents include deployment scripts, configuration and exact dependency
-    versions. Artifacts also include CMR client build output and deployment metadata;
+    Artifact contents include deployment scripts, configuration, exact dependency
+    versions and the pinned Fabric CLI version when Fabric workspaces are configured.
+    Artifacts also include CMR client build output and deployment metadata;
     source-mode CMR artifacts include filtered project source while excluding CMR
     configuration, installed dependencies and unsafe files. When
     build.versionCollisionGuard is enabled, each solution package
@@ -57,6 +59,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
 
 Write-Host "##[section]Building Artifacts"
 
@@ -873,7 +876,15 @@ function Copy-AlmPlaywrightTestProject {
 }
 
 function Copy-AlmBuildAsset {
-    param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [switch]$AllowMissing)
+    param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [object[]]$Modules = $null, [switch]$AllowMissing)
+    $assetModules = @(
+        if ($PSBoundParameters.ContainsKey('Modules') -and $null -ne $Modules) {
+            $Modules
+        }
+        elseif ($Config.ContainsKey('modules') -and $null -ne $Config.modules) {
+            $Config.modules
+        }
+    )
     $assetPaths = @()
     if ($Config.ContainsKey('assets') -and $Config.assets) {
         $assetPaths = @($Config.assets)
@@ -889,10 +900,10 @@ function Copy-AlmBuildAsset {
         }
     }
     if ($assetPaths.Count -gt 0) {
-        $hasModules = $Config.ContainsKey('modules') -and $null -ne $Config.modules -and @($Config.modules).Count -gt 0
+        $hasModules = $assetModules.Count -gt 0
         $terraformPaths = [System.Collections.Generic.List[string]]::new()
         if ($hasModules) {
-            foreach ($module in @($Config.modules | Where-Object { $_.Type -eq 'terraform' })) {
+            foreach ($module in @($assetModules | Where-Object { $_.Type -eq 'terraform' })) {
                 $terraformPaths.Add([string]$module.Source)
             }
         }
@@ -976,16 +987,81 @@ function Invoke-AlmInfrastructureValidation {
 
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
+# Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
+# Dataverse solutions, PAC, or Dataverse-dependent configuration.
+if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
+    $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
+    $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
+    New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
+    Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+    Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+    if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+        Write-Host "##[group]Copying extra asset files"
+        Copy-AlmBuildAsset -Config $config -Modules @() -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
+        Write-Host "##[endgroup]"
+    }
+    if ($sharePointPnpSets.Count -gt 0) {
+        Write-Host "##[group]Copying SharePoint PnP template sets"
+        foreach ($set in $sharePointPnpSets) {
+            Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $set.Path
+        }
+        Write-Host "##[endgroup]"
+    }
+    if ($fabricWorkspaces.Count -gt 0) {
+        Write-Host "##[group]Copying Fabric workspace item files"
+        foreach ($workspace in $fabricWorkspaces) {
+            Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $workspace.Path
+        }
+        Write-Host "##[endgroup]"
+    }
+    Write-Host "##[group]Copying deployment scripts"
+    Copy-Item (Join-Path $PSScriptRoot '../..') -Destination (Join-Path $ArtifactStagingDirectory 'alm') -Recurse -Force -Verbose
+    Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
+    $lockConfig = @{
+        scriptDependencies = if ($config.scriptDependencies -is [hashtable]) { $config.scriptDependencies.Clone() } else { @{} }
+        nugetDependencies  = if ($config.ContainsKey('nugetDependencies') -and $config.nugetDependencies -is [hashtable]) { $config.nugetDependencies.Clone() } else { @{} }
+        pacCliVersion      = [string]$config.pacCliVersion
+        azureCliVersion    = [string]$config.azureCliVersion
+        bicepCliVersion    = [string]$config.bicepCliVersion
+        terraformCliVersion = [string]$config.terraformCliVersion
+        cmrCliVersion      = [string]$config['cmrCliVersion']
+        cmrNodeVersion     = [string]$config['cmrNodeVersion']
+        fabricCliVersion   = [string]$config['fabricCliVersion']
+        cloud              = [string]$config['cloud']
+    }
+    if ($fabricWorkspaces.Count -gt 0) {
+        $resolvedFabricVersion = Get-AlmFabricCliInstalledVersion -Selector ([string]$config['fabricCliVersion'])
+        if ([string]::IsNullOrWhiteSpace($resolvedFabricVersion)) {
+            throw 'Unable to resolve the installed Fabric CLI version from the isolated virtual environment. Ensure installdependencies.ps1 has installed ms-fabric-cli before build.ps1 runs.'
+        }
+        $lockConfig.fabricCliVersion = $resolvedFabricVersion
+    }
+    $lockConfig | ConvertTo-Json | Out-File (Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json') -Encoding UTF8
+    Write-Host "##[endgroup]"
+    Write-Host "##[section]Build completed successfully!"
+    Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+    return
+}
 $buildSettings = Get-AlmBuildSetting -Config $config
 # BUILD artifacts require the minimum versions that EXPORT records from development.
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
-$config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
+# Resolved module parameters stay local to build validation. Build hooks receive the
+# merged configuration with unresolved module declarations and environment-variable
+# names, so secrets resolved from the environment never enter Context.Config or logs.
+$resolvedModules = @(Get-AlmModuleConfiguration -Config $config)
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
+$fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
 New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
 $moduleIndex = 0
-foreach ($module in @($config.modules)) {
+foreach ($module in @($resolvedModules)) {
     $moduleIndex++
     if ($module.IsPath) {
         if ([System.IO.Path]::IsPathRooted($module.Source)) {
@@ -1138,10 +1214,10 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDir
     }
 }
 
-if (@($config.modules).Count -gt 0) {
+if (@($resolvedModules).Count -gt 0) {
     Write-Host "##[section]Validating infrastructure modules"
-    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
-    Invoke-AlmInfrastructureValidation -Modules @($config.modules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
+    Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
+    Invoke-AlmInfrastructureValidation -Modules @($resolvedModules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
 }
 Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
 
@@ -1368,6 +1444,10 @@ foreach ($solution in $config.solutions) {
     }
 }
 
+# Validate managed identity solution components before checking or claiming
+# package fingerprints. The manifest carries certificate hash material to deployment.
+$null = Assert-AlmManagedIdentityBuild -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+
 Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
 
 # A solution version may be reused only when every package with that solution
@@ -1413,18 +1493,32 @@ elseif (-not $SkipVersionCollisionGuard) {
 
 if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
     Write-Host "##[group]Copying extra asset files"
-    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
+    Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
     Write-Host "##[endgroup]"
 }
 
 if ($sharePointPnpSets.Count -gt 0) {
     Write-Host "##[group]Copying SharePoint PnP template sets"
-    $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+    $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
     foreach ($set in $sharePointPnpSets) {
         Copy-AlmBuildTree `
             -SourceRoot $SourceDirectory `
             -DestinationRoot $ArtifactStagingDirectory `
             -RelativePath $set.Path `
+            -ExcludeTerraformState:($terraformPaths.Count -gt 0) `
+            -TerraformModulePaths $terraformPaths
+    }
+    Write-Host "##[endgroup]"
+}
+
+if ($fabricWorkspaces.Count -gt 0) {
+    Write-Host "##[group]Copying Fabric workspace item files"
+    $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+    foreach ($workspace in $fabricWorkspaces) {
+        Copy-AlmBuildTree `
+            -SourceRoot $SourceDirectory `
+            -DestinationRoot $ArtifactStagingDirectory `
+            -RelativePath $workspace.Path `
             -ExcludeTerraformState:($terraformPaths.Count -gt 0) `
             -TerraformModulePaths $terraformPaths
     }
@@ -1458,7 +1552,7 @@ if ($dataEntries.Count -gt 0) {
             throw "Configuration data '$($entry.Path)' must be a folder: $sourcePath"
         }
 
-        $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
         if ($terraformPaths.Count -gt 0) {
             Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $entry.Path -ExcludeTerraformState -TerraformModulePaths $terraformPaths
         }
@@ -1540,7 +1634,15 @@ $lockConfig = @{
     terraformCliVersion = [string]$config.terraformCliVersion
     cmrCliVersion = [string]$config['cmrCliVersion']
     cmrNodeVersion = [string]$config['cmrNodeVersion']
+    fabricCliVersion = [string]$config['fabricCliVersion']
     cloud = [string]$config['cloud']
+}
+if ($fabricWorkspaces.Count -gt 0) {
+    $resolvedFabricVersion = Get-AlmFabricCliInstalledVersion -Selector ([string]$config['fabricCliVersion'])
+    if ([string]::IsNullOrWhiteSpace($resolvedFabricVersion)) {
+        throw 'Unable to resolve the installed Fabric CLI version from the isolated virtual environment. Ensure installdependencies.ps1 has installed ms-fabric-cli before build.ps1 runs.'
+    }
+    $lockConfig.fabricCliVersion = $resolvedFabricVersion
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName
@@ -1572,7 +1674,7 @@ if ([string]::IsNullOrWhiteSpace($resolvedPacVersion)) {
 
 $lockConfig.pacCliVersion = $resolvedPacVersion
 
-if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+if (@($resolvedModules).Count -gt 0) {
 foreach ($tool in @(
         @{ Key = 'azureCliVersion'; Command = 'az'; Arguments = @('version', '--output', 'json'); Pattern = '"azure-cli"\s*:\s*"([^"]+)"' }
         @{ Key = 'bicepCliVersion'; Command = 'bicep'; Arguments = @('--version'); Pattern = 'Bicep CLI version\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)' }

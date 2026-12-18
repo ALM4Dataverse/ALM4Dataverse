@@ -541,6 +541,8 @@ function Get-SetupAccessToken {
         Absolute HTTP(S) resource URL for which to acquire the token.
     .PARAMETER TenantId
         Optional tenant passed to the setup MSAL client.
+    .PARAMETER SilentOnly
+        Uses the cached account without falling back to interactive sign-in.
     .OUTPUTS
         System.String
         The access token. Do not write it to logs or the terminal.
@@ -549,7 +551,8 @@ function Get-SetupAccessToken {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$ResourceUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][switch]$SilentOnly
     )
 
     $resourceValue = $ResourceUrl.Trim()
@@ -566,6 +569,9 @@ function Get-SetupAccessToken {
     }
     if ($PSBoundParameters.ContainsKey('TenantId')) {
         $authenticationParameters.TenantId = $TenantId
+    }
+    if ($SilentOnly) {
+        $authenticationParameters.SilentOnly = $true
     }
 
     $authentication = Get-AuthToken @authenticationParameters
@@ -588,6 +594,8 @@ function Get-SetupAccessTokenCallback {
         Absolute HTTP(S) URL for the Dataverse resource.
     .PARAMETER TenantId
         Optional tenant passed to the setup MSAL client.
+    .PARAMETER SilentOnly
+        Uses the cached account without falling back to interactive sign-in.
     .OUTPUTS
         System.Management.Automation.ScriptBlock
         A callback returning the captured access token for the requested resource.
@@ -596,12 +604,16 @@ function Get-SetupAccessTokenCallback {
     [OutputType([scriptblock])]
     param(
         [Parameter(Mandatory)][string]$ResourceUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][switch]$SilentOnly
     )
 
     $authenticationParameters = @{ ResourceUrl = $ResourceUrl }
     if ($PSBoundParameters.ContainsKey('TenantId')) {
         $authenticationParameters.TenantId = $TenantId
+    }
+    if ($SilentOnly) {
+        $authenticationParameters.SilentOnly = $true
     }
 
     $accessToken = Get-SetupAccessToken @authenticationParameters

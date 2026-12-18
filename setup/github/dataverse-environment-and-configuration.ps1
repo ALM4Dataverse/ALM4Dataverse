@@ -15,7 +15,12 @@ function Get-GitHubExistingEnvironmentSelectionSummary {
         $summaryParts += (Get-CredentialSummaryText -Credentials $ExistingEnvironment.Credentials)
     }
     if ($ExistingEnvironment.PSObject.Properties.Name -contains 'ServiceAccountUPN' -and -not [string]::IsNullOrWhiteSpace($ExistingEnvironment.ServiceAccountUPN)) {
-        $summaryParts += "Service account: $($ExistingEnvironment.ServiceAccountUPN)"
+        $serviceAccountSummary = "Service account: $($ExistingEnvironment.ServiceAccountUPN)"
+        $businessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironment -PropertyName 'ServiceAccountBusinessUnit')
+        if (-not [string]::IsNullOrWhiteSpace($businessUnit)) {
+            $serviceAccountSummary += " (BU: $($businessUnit.Trim()))"
+        }
+        $summaryParts += $serviceAccountSummary
     }
 
     if ($summaryParts.Count -eq 0) {
@@ -93,13 +98,14 @@ function Get-DataverseEnvironmentCatalog {
 function Select-DataverseEnvironment {
     <#
     .SYNOPSIS
-        Selects a discovered environment with normalized preferred/excluded URL handling.
+        Selects a discovered environment or enters an environment URL manually.
     .DESCRIPTION
         Exclusion applies before preference. The preferred shortcut returns an
         environment-shaped object with UseExistingConfiguration true; ordinary rows
         return discovery objects. KeepPreferredInList retains an ordinary row too,
-        allowing reconfiguration of the same target. Menu cancellation returns null;
-        no selectable environments throws.
+        allowing reconfiguration of the same target. When discovery fails or omits
+        the target, the user can use the saved preferred URL or enter another URL
+        that does not require discovery access. Menu cancellation returns null.
     #>
     [CmdletBinding()]
     param(
@@ -115,7 +121,17 @@ function Select-DataverseEnvironment {
 
     Write-Host ""
 
-    $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    $environments = @()
+    try {
+        $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    }
+    catch {
+        if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+            throw
+        }
+        Write-Host "Could not retrieve Dataverse environments: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host 'You can still enter an environment URL manually.' -ForegroundColor Yellow
+    }
 
     $normalizedExcludeUrl = ConvertTo-NormalizedEnvironmentUrl -Url $ExcludeUrl
     $normalizedPreferredUrl = ConvertTo-NormalizedEnvironmentUrl -Url $PreferredUrl
@@ -126,14 +142,16 @@ function Select-DataverseEnvironment {
         })
     }
 
-    if ($environments.Count -eq 0) {
-        throw "No selectable Dataverse environments found (all were excluded)."
-    }
-
     $menuItems = @()
     $menuActions = @()
 
-    if (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+    if (
+        -not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl) -and
+        (
+            [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+            $normalizedPreferredUrl -ne $normalizedExcludeUrl
+        )
+    ) {
         $preferredEnvironment = $environments | Where-Object {
             (ConvertTo-NormalizedEnvironmentUrl -Url $_.Endpoints['WebApplication']) -eq $normalizedPreferredUrl
         } | Select-Object -First 1
@@ -160,6 +178,29 @@ function Select-DataverseEnvironment {
                 })
             }
         }
+        elseif (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+            $preferredMenuItem = "Use existing environment: $normalizedPreferredUrl"
+            if (-not [string]::IsNullOrWhiteSpace($PreferredSelectionSummary)) {
+                $preferredMenuItem += " | $PreferredSelectionSummary"
+            }
+            $preferredUri = $null
+            $preferredName = if ([System.Uri]::TryCreate($normalizedPreferredUrl, [System.UriKind]::Absolute, [ref]$preferredUri)) {
+                $preferredUri.Host
+            }
+            else {
+                $normalizedPreferredUrl
+            }
+
+            $menuItems += $preferredMenuItem
+            $menuActions += [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    FriendlyName             = $preferredName
+                    UniqueName               = $preferredName
+                    Endpoints                = @{ WebApplication = $normalizedPreferredUrl }
+                    UseExistingConfiguration = $true
+                }
+            }
+        }
     }
 
     foreach ($environment in $environments) {
@@ -167,6 +208,8 @@ function Select-DataverseEnvironment {
         $menuActions += [pscustomobject]@{ Environment = $environment }
     }
 
+    $manualEntryIndex = $menuItems.Count
+    $menuItems += 'Enter an environment URL'
     $index = Select-FromMenu `
         -Title $Prompt `
         -Items $menuItems `
@@ -174,6 +217,41 @@ function Select-DataverseEnvironment {
         -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
         -PromptGuidanceRef $PromptGuidanceRef
     if ($null -eq $index) { return $null }
+    if ($index -eq $manualEntryIndex) {
+        $manualGuidanceLines = @(
+            'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+            'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+        )
+        while ($true) {
+            $manualUrl = Read-SetupDataverseEnvironmentUrl `
+                -PromptGuidanceLines $manualGuidanceLines `
+                -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+                -PromptGuidanceRef $PromptGuidanceRef
+            if (
+                [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+                -not [string]::Equals($manualUrl, $normalizedExcludeUrl, [System.StringComparison]::OrdinalIgnoreCase)
+            ) {
+                break
+            }
+            $manualGuidanceLines = @(
+                "The URL '$manualUrl' is excluded for this target. Enter a different environment URL."
+                'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+                'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+            )
+        }
+        $manualUri = $null
+        $manualName = if ([System.Uri]::TryCreate($manualUrl, [System.UriKind]::Absolute, [ref]$manualUri)) {
+            $manualUri.Host
+        }
+        else {
+            $manualUrl
+        }
+        return [pscustomobject]@{
+            FriendlyName = $manualName
+            UniqueName   = $manualName
+            Endpoints    = @{ WebApplication = $manualUrl }
+        }
+    }
 
     return $menuActions[$index].Environment
 }
@@ -255,18 +333,22 @@ function Initialize-DataverseApplicationUser {
 function Initialize-DataverseServiceAccountUser {
     <#
     .SYNOPSIS
-        Ensures a service-account system user and root-BU System Administrator association.
+        Ensures a service-account system user and System Administrator association in its business unit.
     .DESCRIPTION
-        Looks up by domainname, creates a missing user in the root business unit, and
-        adds the named role only if not already associated. Does not validate or
-        assign licensing. Connection, lookup and write failures propagate; mutations
-        are not guarded by ShouldProcess within this helper.
+        An empty or whitespace BusinessUnitName targets the root business unit; a named
+        value resolves that Dataverse business unit by name and fails when missing or
+        ambiguous. Looks up the user by domainname, creates a missing user in the target
+        business unit, moves an existing user whose businessunitid differs, and adds the
+        target business unit's System Administrator role only if not already associated.
+        Does not validate or assign licensing. Connection, lookup and write failures
+        propagate; mutations are not guarded by ShouldProcess within this helper.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$EnvironmentUrl,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
-        [Parameter(Mandatory)][string]$TenantId
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][AllowEmptyString()][string]$BusinessUnitName = ''
     )
 
     Write-Host "Ensuring service account '$ServiceAccountUPN' has System Administrator role in '$EnvironmentUrl'..." -ForegroundColor DarkGray
@@ -276,27 +358,31 @@ function Initialize-DataverseServiceAccountUser {
 
     if (-not $conn) { throw "Failed to connect to Dataverse." }
 
-    $rootBu = Get-DataverseRecord -Connection $conn -TableName "businessunit" -FilterValues @{ parentbusinessunitid = $null } -Columns "businessunitid" | Select-Object -First 1
-    if (-not $rootBu) { throw "Could not find root business unit." }
-    $rootBuId = $rootBu.businessunitid
+    $targetBusinessUnit = Resolve-SetupDataverseBusinessUnit -Connection $conn -BusinessUnitName $BusinessUnitName
+    $targetBusinessUnitId = $targetBusinessUnit.Id
 
+    # Role IDs are business-unit-specific, so resolve the role from the target BU.
     $roleName = "System Administrator"
-    $role = Get-DataverseRecord -Connection $conn -TableName "role" -FilterValues @{ name = $roleName; businessunitid = $rootBuId } -Columns "roleid" | Select-Object -First 1
-    if (-not $role) { throw "Could not find '$roleName' role in root business unit." }
+    $role = Get-DataverseRecord -Connection $conn -TableName "role" -FilterValues @{ name = $roleName; businessunitid = $targetBusinessUnitId } -Columns "roleid" | Select-Object -First 1
+    if (-not $role) { throw "Could not find '$roleName' role in $($targetBusinessUnit.DisplayName)." }
     $roleId = $role.roleid
 
-    $user = Get-DataverseRecord -Connection $conn -TableName "systemuser" -FilterValues @{ domainname = $ServiceAccountUPN } -Columns "systemuserid","fullname" | Select-Object -First 1
+    $user = Get-DataverseRecord -Connection $conn -TableName "systemuser" -FilterValues @{ domainname = $ServiceAccountUPN } -Columns "systemuserid","fullname","businessunitid" | Select-Object -First 1
     $userId = $null
 
     if ($user) {
         $userId = $user.systemuserid
         Write-Host "Found service account: $($user.fullname) (ID: $userId)"
+        if (-not [string]::Equals([string]$user.businessunitid, [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "Moving service account '$ServiceAccountUPN' to $($targetBusinessUnit.DisplayName)..." -ForegroundColor Yellow
+            Move-SetupDataverseSystemUser -Connection $conn -UserId $userId -BusinessUnitId $targetBusinessUnitId
+        }
     }
     else {
         Write-Host "Service account '$ServiceAccountUPN' not found. Creating..." -ForegroundColor Yellow
         $userAttributes = @{
             "domainname"           = $ServiceAccountUPN
-            "businessunitid"       = $rootBuId
+            "businessunitid"       = $targetBusinessUnitId
             "internalemailaddress" = $ServiceAccountUPN
             "firstname"            = "Service"
             "lastname"             = "Account"
@@ -598,8 +684,10 @@ function Get-GitHubEnvironmentConfiguration {
         Collects a normalized environment record with selected credentials and service account.
     .DESCRIPTION
         Returns ShortName, FriendlyName (falling back to EnvironmentName), Url,
-        Credentials and ServiceAccountUPN. Does not apply GitHub/Dataverse environment
-        settings, but credential selection may already create an app or rotate a secret.
+        Credentials, ServiceAccountUPN, and ServiceAccountBusinessUnit. An empty
+        business unit means the root business unit. Does not apply GitHub/Dataverse
+        environment settings, but credential selection may already create an app or
+        rotate a secret.
     #>
     [CmdletBinding()]
     param(
@@ -612,6 +700,7 @@ function Get-GitHubEnvironmentConfiguration {
         [Parameter()][string]$RepoName,
         [Parameter()][object]$ExistingCredential,
         [Parameter()][string]$ExistingServiceAccountUPN,
+        [Parameter()][AllowEmptyString()][string]$ExistingServiceAccountBusinessUnit = '',
         [Parameter()][AllowEmptyString()][string]$RepoOwner,
         [Parameter()][AllowEmptyString()][string]$RepoFullName,
         [Parameter()][long]$RepoOwnerId,
@@ -638,12 +727,17 @@ function Get-GitHubEnvironmentConfiguration {
         -EnvironmentUrl $EnvironmentUrl `
         -TenantId $TenantId
 
+    $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
+        -EnvironmentName $EnvironmentName `
+        -ExistingValue $ExistingServiceAccountBusinessUnit
+
     return [pscustomobject]@{
-        ShortName        = $EnvironmentName
-        FriendlyName     = $(if ([string]::IsNullOrWhiteSpace($FriendlyName)) { $EnvironmentName } else { $FriendlyName })
-        Url              = (ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl)
-        Credentials      = $creds
-        ServiceAccountUPN = $serviceAccountUPN
+        ShortName                 = $EnvironmentName
+        FriendlyName              = $(if ([string]::IsNullOrWhiteSpace($FriendlyName)) { $EnvironmentName } else { $FriendlyName })
+        Url                       = (ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl)
+        Credentials               = $creds
+        ServiceAccountUPN         = $serviceAccountUPN
+        ServiceAccountBusinessUnit = $serviceAccountBusinessUnit
     }
 }
 
@@ -653,9 +747,9 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         Edits a GitHub Dataverse target through the shared detail menu.
     .DESCRIPTION
         Dataverse selection, editable target names, credentials, service-account
-        ownership, and an optional BUILD baseline are separate sequential steps.
-        Changing the Dataverse environment invalidates credentials and ownership
-        selected for a different URL.
+        ownership, an optional service-account business unit, and an optional BUILD
+        baseline are separate sequential steps. Changing the Dataverse environment
+        invalidates credentials and ownership selected for a different URL.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DataverseEnvironmentPrompt', Justification = 'Captured by the nested Dataverse-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedUrl', Justification = 'Captured by the nested Dataverse-selection callback.')]
@@ -712,6 +806,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
     $normalizeEnvironmentUrlCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedEnvironmentUrl
     $selectCredentialsCommand = Get-SetupCommandBinding -Name Get-GitHubCredentialsForEnvironment
     $selectServiceAccountCommand = Get-SetupCommandBinding -Name Get-DataverseServiceAccountUPN
+    $selectServiceAccountBusinessUnitCommand = Get-SetupCommandBinding -Name Read-ServiceAccountBusinessUnit
 
     $selectDataverseEnvironment = {
         param($environmentState)
@@ -755,6 +850,16 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
             -EnvironmentUrl $environmentState.Url `
             -TenantId $TenantId
     }.GetNewClosure()
+    $selectServiceAccountBusinessUnit = {
+        param($environmentState)
+        $existingBusinessUnit = ''
+        if ($environmentState.PSObject.Properties.Name -contains 'ServiceAccountBusinessUnit') {
+            $existingBusinessUnit = [string]$environmentState.ServiceAccountBusinessUnit
+        }
+        & $selectServiceAccountBusinessUnitCommand `
+            -EnvironmentName $environmentState.ShortName `
+            -ExistingValue $existingBusinessUnit
+    }.GetNewClosure()
 
     $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `
         -Title $Title `
@@ -766,6 +871,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         -TargetNameIsFixed:$TargetNameIsFixed `
         -SelectCredentialsAction $selectCredentials `
         -SelectServiceAccountAction $selectServiceAccount `
+        -SelectServiceAccountBusinessUnitAction $selectServiceAccountBusinessUnit `
         -SelectBaselineAction $SelectBaselineAction `
         -InitialBaselineRelease $InitialBaselineRelease `
         -BaselineConfigured:$BaselineConfigured `
@@ -788,6 +894,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         Url = [string]$environmentConfiguration.Url
         Credentials = $environmentConfiguration.Credentials
         ServiceAccountUPN = [string]$environmentConfiguration.ServiceAccountUPN
+        ServiceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         ConfigurationPending = $false
     }
     if ($SelectBaselineAction) {
@@ -826,14 +933,18 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][bool]$EnableApprovals = $false,
         [Parameter()][array]$RequiredReviewerIds = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources,
+        [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
-        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password'
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password',
+        [Parameter()][switch]$PreserveProviderValues
     )
 
     if (-not $PSCmdlet.ShouldProcess("$RepoOwner/$RepoName", 'Configure GitHub deployment environment')) { return }
 
     $creds = $EnvironmentConfiguration.Credentials
     $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
     $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
     if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
@@ -843,10 +954,53 @@ function Set-GitHubEnvironmentConfiguration {
         $runtimeValueWriteSetParameters.PlaywrightAuthentication = $PlaywrightAuthentication
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    $valueSource = $null
+    if ($null -ne $EnvironmentValueSources -and $EnvironmentValueSources.Count -gt 0) {
+        $valueSource = Get-SetupEffectiveEnvironmentValueSource -Sources $EnvironmentValueSources -EnvironmentName ([string]$EnvironmentConfiguration.ShortName)
+    }
+    $variablesFileActive = $null -ne $valueSource -and $valueSource.Variables.Mode -eq 'repository'
+    $variablesFileBranchMismatch = $false
+    if ($variablesFileActive) {
+        $fileBranch = [string](Get-OptionalObjectPropertyValue -InputObject $valueSource.Variables.File -PropertyName 'Branch')
+        if (-not [string]::IsNullOrWhiteSpace($fileBranch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $fileBranch -ine $PublishBranch) {
+            $variablesFileBranchMismatch = $true
+            $variablesFileActive = $false
+        }
+    }
+    $keyVaultDefinition = if ($null -ne $valueSource -and $valueSource.Secrets.Mode -eq 'keyVault') { $valueSource.Secrets.KeyVault } else { $null }
+    if ($variablesFileActive -and -not $PreserveProviderValues) {
+        $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
+        foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
+        $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
+    }
+    $vaultSecretCandidates = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
+    if ($null -ne $keyVaultDefinition -and $vaultSecretCandidates.Count -gt 0 -and -not $variablesFileBranchMismatch) {
+        $disabledVaultSecretNames = @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault $keyVaultDefinition)
+        $vaultSecretValues = @{}
+        foreach ($vaultSecretCandidate in $vaultSecretCandidates) {
+            $vaultSecretValues[[string]$vaultSecretCandidate] = $runtimeValueWriteSet.SecretVariables[$vaultSecretCandidate]
+        }
+        Set-SetupEnvironmentKeyVaultSecrets `
+            -KeyVault $keyVaultDefinition `
+            -Secrets $vaultSecretValues `
+            -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
+            -TenantId $TenantId `
+            -Confirm:$false
+        if (-not $PreserveProviderValues) {
+            $vaultSecretNames = @($vaultSecretCandidates | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
+            foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
+            $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
+        }
+    }
     $hasRuntimeValueSecrets = (
         @($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0 -or
         @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0
     )
+    if ($PreserveProviderValues -or $variablesFileBranchMismatch) {
+        $runtimeValueWriteSet.VariablesToDelete = @()
+        $runtimeValueWriteSet.SecretsToDelete = @()
+        $hasRuntimeValueSecrets = (@($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0)
+    }
 
     if ($creds.AuthType -eq 'WIF') {
         $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ApplicationObjectId')
@@ -904,6 +1058,8 @@ function Set-GitHubEnvironmentConfiguration {
 
         Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
             -VariableName 'DATAVERSESERVICEACCOUNTUPN' -VariableValue $serviceAccountUPN
+        Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+            -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -VariableValue $serviceAccountBusinessUnit
     }
     else {
         Set-GitHubPrefixedEnvironmentCredential `
@@ -913,16 +1069,19 @@ function Set-GitHubEnvironmentConfiguration {
             -Credentials $creds `
             -DataverseUrl $EnvironmentConfiguration.Url `
             -ServiceAccountUPN $serviceAccountUPN `
+            -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
     }
 
-    foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
-        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
-        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
-        Remove-GitHubActionsVariable `
-            -Owner $RepoOwner `
-            -Repo $RepoName `
-            -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+    if (-not $PreserveProviderValues -and -not $variablesFileBranchMismatch) {
+        foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+        }
     }
 
     foreach ($runtimeName in $runtimeValueWriteSet.SecretsToDelete) {
@@ -990,7 +1149,7 @@ function Set-GitHubEnvironmentConfiguration {
     }
 
     Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $TenantId
-    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $TenantId
+    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $TenantId -BusinessUnitName $serviceAccountBusinessUnit
 }
 
 function Get-SecretJsonInputBlock {
