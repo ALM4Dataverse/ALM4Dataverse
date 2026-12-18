@@ -180,7 +180,6 @@ function Get-AlmDeploymentVerificationDataCheck {
             $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Skipped' -Message "Data folder for '$label' is not packaged; nothing to verify."))
             continue
         }
-        $parameters = if ($entry.DeployParameters -is [System.Collections.IDictionary]) { $entry.DeployParameters } else { @{} }
         if ($null -ne $entry.OnDelete -and $entry.OnDelete -is [scriptblock]) {
             $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data entry '$label' uses a scriptblock deletion handler, so presence cannot be verified automatically." -Remediation 'Verify the records in the target environment.'))
             continue

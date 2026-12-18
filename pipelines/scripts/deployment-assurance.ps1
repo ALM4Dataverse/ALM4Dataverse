@@ -124,6 +124,7 @@ function New-AlmDeploymentFinding {
     .SYNOPSIS
         Creates one normalized preflight, backup or verification finding.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Constructs an in-memory finding object without changing state.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -287,6 +288,7 @@ function New-AlmDeploymentAssuranceContext {
     .SYNOPSIS
         Creates the deployment attempt context and receipt location.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Constructs an in-memory context and returns the planned receipt path; the caller writes the receipt.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
@@ -334,6 +336,7 @@ function Set-AlmDeploymentStage {
     .SYNOPSIS
         Records or updates one ordered deployment stage outcome.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates the in-memory deployment receipt context only; it does not change the target environment.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$Context,

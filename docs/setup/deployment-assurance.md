@@ -12,6 +12,10 @@ repository change.
 The editor shows a short form and uses the committed configuration as its
 starting point:
 
+![Guided setup map with the deployment assurance step](./screenshots/deployment-assurance-step.png)
+
+![Deployment assurance editor showing preflight, verification and backup options](./screenshots/deployment-assurance-editor.png)
+
 - **Preflight checks** sets `deploymentAssurance.preflight` (default `$false`).
   When enabled, DEPLOY checks credentials, service accounts, runtime values, solution state
   and CMR readiness before changing the target. COMPARE shows the same read-only

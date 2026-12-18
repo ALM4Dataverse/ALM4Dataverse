@@ -1629,6 +1629,20 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'deployment-assurance-step'
+            Provider = 'common'
+            ExpectedText = 'Configure deployment assurance'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'deployment-assurance-editor'
+            Provider = 'common'
+            ExpectedText = 'Assurance settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'cmr-step'
             Provider = 'common'
             ExpectedText = 'Configure Copilot Managed Runtime apps'
@@ -4340,6 +4354,16 @@ switch ($scene) {
             }
         }
     }
+    { $_ -in @('deployment-assurance-step', 'deployment-assurance-editor') } {
+        $captureAssuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config @{
+            deploymentAssurance = @{
+                preflight    = $true
+                verification = $true
+                backup       = @{ environments = @('TEST') }
+            }
+        }
+        $captureAssuranceEnvironments = @('Dev-main', 'TEST', 'PROD')
+    }
     { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor', 'cmr-connection-reference-overrides', 'cmr-dataset-overrides', 'cmr-app-settings-overrides', 'cmr-configuration-files') } {
         $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
@@ -4596,6 +4620,27 @@ switch ($scene) {
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'deployment-assurance-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure deployment assurance'
+                IsOptional = $true
+                Summary = { Get-SetupDeploymentAssuranceSummary -Configuration $captureAssuranceConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'deployment-assurance-editor' {
+        Invoke-SetupDeploymentAssuranceEditor `
+            -Configuration $captureAssuranceConfiguration `
+            -KnownEnvironments $captureAssuranceEnvironments `
+            -HelpDocRelativePath 'docs/setup/deployment-assurance.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-step' {

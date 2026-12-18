@@ -1,3 +1,6 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fixtures create isolated temporary artifacts under Pester TestDrive.')]
+param()
+
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
@@ -241,9 +244,7 @@ Describe 'Deployment preflight and verification' {
         }
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
 
-        $config2 = @{ enablesomething = $true }
         $context2 = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $true } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
-        $originalConnection = Get-Command Get-DataverseConnection
         Mock Get-DataverseRecord { if ($TableName -eq 'systemuser') { return $null }; return @() }
         Mock Get-DataverseConnection { return $null }
         $blocked = Invoke-AlmDeploymentPreflight -Context $context2 -Config @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) } -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'MissingKey' })

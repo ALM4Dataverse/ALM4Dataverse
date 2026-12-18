@@ -504,12 +504,6 @@ function Invoke-AzDoBranchAwareSetupApply {
         }
     }
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
-    if ($null -ne $playwrightConfiguration) {
-        Assert-SetupPlaywrightTestConfiguration -Configuration $playwrightConfiguration -RepositoryRoot $MainRepoWorkingRoot
-        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PlaywrightChanged')) {
-            Set-SetupPlaywrightTestConfigurationSetting -Settings $ConfigurationSettings -Configuration $playwrightConfiguration
-        }
-    }
     $assuranceConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Assurance'
     if ($null -ne $assuranceConfiguration) {
         Assert-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($WizardState.BranchStates))

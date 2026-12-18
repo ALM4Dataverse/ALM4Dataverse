@@ -3,6 +3,7 @@ function New-CmrPreflightFinding {
     .SYNOPSIS
         Creates a CMR readiness finding with the shared assurance shape.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Constructs an in-memory finding object without changing state.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
