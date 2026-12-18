@@ -762,7 +762,7 @@ function Get-AlmPlaywrightTestConfiguration {
     }
 
     $runOn = @()
-    $rawRunOn = if ($raw.Contains('runOn')) { @($raw['runOn']) } else { @() }
+    $rawRunOn = if ($raw.Contains('runOn') -and $null -ne $raw['runOn']) { @($raw['runOn']) } else { @() }
     foreach ($stageValue in $rawRunOn) {
         $stage = [string]$stageValue
         if ($stage -notin @('preExport', 'preDeploy', 'postDeploy')) {
@@ -794,7 +794,7 @@ function Get-AlmPlaywrightTestConfiguration {
 
     $accounts = [System.Collections.Generic.List[string]]::new()
     $seenAccounts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($accountValue in @(if ($raw.Contains('accounts')) { @($raw['accounts']) } else { @() })) {
+    foreach ($accountValue in @(if ($raw.Contains('accounts') -and $null -ne $raw['accounts']) { @($raw['accounts']) } else { @() })) {
         $account = ([string]$accountValue).Trim().ToLowerInvariant()
         if ($account -notmatch '^[a-z][a-z0-9_]{0,31}$') {
             throw "playwright.accounts contains invalid slot '$accountValue'. Use a lower-case letter followed by up to 31 lower-case letters, digits or underscores."
@@ -827,7 +827,7 @@ function Get-AlmPlaywrightTestConfiguration {
     }
 
     $environments = [System.Collections.Generic.List[string]]::new()
-    foreach ($environmentValue in @(if ($raw.Contains('environments')) { @($raw['environments']) } else { @() })) {
+    foreach ($environmentValue in @(if ($raw.Contains('environments') -and $null -ne $raw['environments']) { @($raw['environments']) } else { @() })) {
         $environmentName = ([string]$environmentValue).Trim()
         if ([string]::IsNullOrWhiteSpace($environmentName)) {
             throw 'playwright.environments cannot contain an empty name.'
@@ -837,7 +837,7 @@ function Get-AlmPlaywrightTestConfiguration {
         }
     }
     $excludedEnvironments = [System.Collections.Generic.List[string]]::new()
-    foreach ($environmentValue in @(if ($raw.Contains('excludedEnvironments')) { @($raw['excludedEnvironments']) } else { @() })) {
+    foreach ($environmentValue in @(if ($raw.Contains('excludedEnvironments') -and $null -ne $raw['excludedEnvironments']) { @($raw['excludedEnvironments']) } else { @() })) {
         $environmentName = ([string]$environmentValue).Trim()
         if ([string]::IsNullOrWhiteSpace($environmentName)) {
             throw 'playwright.excludedEnvironments cannot contain an empty name.'

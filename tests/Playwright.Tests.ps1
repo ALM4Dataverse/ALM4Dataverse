@@ -174,6 +174,34 @@ Describe 'Playwright account manifest and runner' {
         $notSelected.Reason | Should -Match 'not selected'
     }
 
+    It 'runs the PowerShell entrypoint and writes a JSON result' {
+        $baseDirectory = Join-Path $TestDrive 'entrypoint'
+        New-Item -ItemType Directory -Path $baseDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baseDirectory 'alm-config.psd1') -Value '@{ playwright = @{ enabled = $false; accounts = @(''maker'') } }'
+        $resultPath = Join-Path $TestDrive 'playwright-result.json'
+
+        & (Join-Path $repoRoot 'pipelines/scripts/run-playwright-tests.ps1') -BaseDirectory $baseDirectory -Stage preDeploy -EnvironmentName 'TEST' -ResultPath $resultPath
+
+        $written = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+        $written.Ran | Should -BeFalse
+        $written.Reason | Should -Match 'disabled'
+    }
+
+    It 'accepts a minimal playwright section when merging defaults' {
+        $baseDirectory = Join-Path $TestDrive 'minimal'
+        New-Item -ItemType Directory -Path $baseDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baseDirectory 'alm-config.psd1') -Value '@{ playwright = @{ enabled = $true; accounts = @(''maker'') } }'
+
+        $config = Get-AlmConfig -BaseDirectory $baseDirectory -LogConfig:$false
+        $settings = Get-AlmPlaywrightTestConfiguration -Config $config
+
+        $settings.Enabled | Should -BeTrue
+        $settings.Accounts | Should -Be @('maker')
+        $settings.RunOn | Should -Be @('preExport', 'preDeploy')
+        $settings.Environments.Count | Should -Be 0
+        $settings.ExcludedEnvironments.Count | Should -Be 0
+    }
+
     It 'allows a standalone run even when no deployment stage is selected' {
         $project = Join-Path $TestDrive 'tests/playwright'
         New-Item -ItemType Directory -Path $project -Force | Out-Null
