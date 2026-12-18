@@ -136,7 +136,7 @@ function Get-AlmDeploymentVerificationProcessCheck {
         }
         $user = $ServiceAccountUsers[$name]
         try {
-            $processes = @(Get-DataverseRecord -TableName workflow -FilterValues @{'solution.uniquename' = $name} -Columns @('name', 'workflowid', 'statecode', 'ownerid'))
+            $processes = @(Get-DataverseRecord -TableName workflow -FilterValues @{'solution.uniquename' = $name} -Links @{'workflow.solutionid' = 'solution.solutionid'} -Columns @('name', 'workflowid', 'statecode', 'ownerid'))
             $failed = 0
             foreach ($process in $processes) {
                 $ownerMatches = [string]$process.ownerid -eq [string]$user.Id

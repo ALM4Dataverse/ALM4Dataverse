@@ -19,8 +19,8 @@ BeforeAll {
     }
     function Get-DataverseWhoAmI { return [pscustomobject]@{ OrganizationId = 'org-id' } }
     function Get-DataverseRecord {
-        param($TableName, $FilterValues, $Columns, $Connection)
-        $null = @($TableName, $FilterValues, $Columns, $Connection)
+        param($TableName, $FilterValues, $Links, $Columns, $Connection)
+        $null = @($TableName, $FilterValues, $Links, $Columns, $Connection)
         return @()
     }
     function Get-BapApiAccessToken { return 'bap-token' }
@@ -341,6 +341,7 @@ Describe 'Deployment preflight and verification' {
             @($runtimeBlocked | Where-Object Status -eq 'Blocked').Count | Should -Be 2
             $processFindings = @(Get-AlmDeploymentVerificationProcessCheck -Solutions @(@{ Name = 'Example' }) -ServiceAccountUsers @{ Example = @{ Id = 'user-1' } })
             $processFindings[0].Status | Should -Be 'Passed'
+            Should -Invoke Get-DataverseRecord -ParameterFilter { $TableName -eq 'workflow' -and $Links['workflow.solutionid'] -eq 'solution.solutionid' } -Times 1 -Exactly
             $processMissing = @(Get-AlmDeploymentVerificationProcessCheck -Solutions @(@{ Name = 'Example' }) -ServiceAccountUsers @{})
             $processMissing[0].Status | Should -Be 'Unassessable'
 
