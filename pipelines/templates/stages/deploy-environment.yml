@@ -314,24 +314,35 @@ stages:
 
                 - pwsh: |
                     $ErrorActionPreference = 'Stop'
-                    $helper = '$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/ci-output.ps1'
+                    $helper = $env:ALM_CI_OUTPUT_HELPER
                     if (-not (Test-Path -LiteralPath $helper)) { return }
                     . $helper
-                    $status = if ('$(DeployCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
+                    $status = if ($env:ALM_DEPLOY_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+                    $environmentName = $env:ALM_DEPLOY_ENVIRONMENT_NAME
                     $fields = [ordered]@{
-                        'Environment'     = '${{ parameters.environmentName }}'
-                        'Build'           = "$(resources.pipeline.build.runName) (run $(resources.pipeline.build.runID))"
-                        'Source branch'   = '$(resources.pipeline.build.sourceBranch)'
-                        'Source commit'   = '$(resources.pipeline.build.sourceCommit)'
+                        'Environment'     = $environmentName
+                        'Build'           = "$($env:ALM_DEPLOY_BUILD_NAME) (run $($env:ALM_DEPLOY_BUILD_ID))"
+                        'Source branch'   = $env:ALM_DEPLOY_SOURCE_BRANCH
+                        'Source commit'   = $env:ALM_DEPLOY_SOURCE_COMMIT
                         'Artifact source' = 'BUILD pipeline artifact'
-                        'Deployment tags' = 'deployed/${{ parameters.environmentName }}'
+                        'Deployment tags' = "deployed/$environmentName"
                         'Result'          = if ($status -eq 'Succeeded') { 'Deployment completed and the environment pointer was updated.' } else { 'Failed; inspect the first failed step.' }
-                        'Run'             = '[$(System.StageAttempt)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+                        'Run'             = "[$($env:ALM_DEPLOY_STAGE_ATTEMPT)]($($env:ALM_DEPLOY_RUN_URL))"
                     }
                     $notes = @()
                     if ($status -eq 'Failed') {
                         $notes += 'Deployment is not transactional and does not roll back earlier changes. Check the target environment and hook side effects before retrying.'
                     }
                     Write-AlmCiOperationSummary -Operation 'DEPLOY' -Status $status -Fields $fields -Notes $notes
+                  env:
+                    ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/ci-output.ps1
+                    ALM_DEPLOY_COMPLETED: $(DeployCompleted)
+                    ALM_DEPLOY_ENVIRONMENT_NAME: ${{ parameters.environmentName }}
+                    ALM_DEPLOY_BUILD_NAME: $(resources.pipeline.build.runName)
+                    ALM_DEPLOY_BUILD_ID: $(resources.pipeline.build.runID)
+                    ALM_DEPLOY_SOURCE_BRANCH: $(resources.pipeline.build.sourceBranch)
+                    ALM_DEPLOY_SOURCE_COMMIT: $(resources.pipeline.build.sourceCommit)
+                    ALM_DEPLOY_STAGE_ATTEMPT: $(System.StageAttempt)
+                    ALM_DEPLOY_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
                   displayName: 'Publish DEPLOY run summary'
                   condition: always()

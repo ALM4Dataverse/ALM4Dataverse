@@ -1046,10 +1046,11 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
             $artifactBase = (("$branchName-$environmentName" -replace '[^A-Za-z0-9._-]+', '-').Trim('-'))
             if ([string]::IsNullOrWhiteSpace($artifactBase)) { $artifactBase = "environment-analysis-$($targets.Count + 1)" }
             else { $artifactBase = "environment-analysis-$artifactBase" }
-            $artifactName = $artifactBase
+            $hashSource = "$branchName|$environmentName"
+            $artifactName = Get-BoundedSetupIdentifier -Value $artifactBase -MaxLength 256 -HashSource $hashSource -Separator '-'
             $suffix = 2
             while (-not $artifactNameSet.Add($artifactName)) {
-                $artifactName = "$artifactBase-$suffix"
+                $artifactName = Get-BoundedSetupIdentifier -Value $artifactBase -MaxLength 256 -HashSource $hashSource -Disambiguator "-$suffix" -Separator '-'
                 $suffix++
             }
             $targets.Add([pscustomobject]@{

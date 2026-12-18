@@ -212,22 +212,31 @@ stages:
 
         - pwsh: |
             $ErrorActionPreference = 'Stop'
-            $helper = '$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
             if (-not (Test-Path -LiteralPath $helper)) { return }
             . $helper
-            $status = if ('$(ImportCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $status = if ($env:ALM_IMPORT_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
             $fields = [ordered]@{
-                'Environment' = "Dev-$(Build.SourceBranchName)"
-                'Branch'      = '$(Build.SourceBranch)'
-                'Source commit' = '$(Build.SourceVersion)'
+                'Environment' = "Dev-$($env:ALM_IMPORT_SOURCE_BRANCH_NAME)"
+                'Branch'      = $env:ALM_IMPORT_SOURCE_BRANCH
+                'Source commit' = $env:ALM_IMPORT_SOURCE_VERSION
                 'Result'      = if ($status -eq 'Succeeded') { 'Built and imported unmanaged solutions.' } else { 'Failed; inspect the first failed step.' }
-                'Reports'     = 'Playwright reports when UI tests ran; build artifacts staged under $(Build.ArtifactStagingDirectory)'
-                'Run'         = '[$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+                'Reports'     = "Playwright reports when UI tests ran; build artifacts staged under $($env:ALM_IMPORT_ARTIFACT_DIRECTORY)"
+                'Run'         = "[$($env:ALM_IMPORT_BUILD_ID)]($($env:ALM_IMPORT_RUN_URL))"
             }
             $notes = @()
             if ($status -eq 'Failed') {
                 $notes += 'An import or hook failure may leave processed solutions or data changed. Review the target environment before retrying.'
             }
             Write-AlmCiOperationSummary -Operation 'IMPORT' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_IMPORT_COMPLETED: $(ImportCompleted)
+            ALM_IMPORT_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_IMPORT_SOURCE_BRANCH_NAME: $(Build.SourceBranchName)
+            ALM_IMPORT_SOURCE_VERSION: $(Build.SourceVersion)
+            ALM_IMPORT_ARTIFACT_DIRECTORY: $(Build.ArtifactStagingDirectory)
+            ALM_IMPORT_BUILD_ID: $(Build.BuildId)
+            ALM_IMPORT_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
           displayName: 'Publish IMPORT run summary'
           condition: always()

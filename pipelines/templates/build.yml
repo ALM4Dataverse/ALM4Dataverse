@@ -567,31 +567,31 @@ stages:
 
         - pwsh: |
             $ErrorActionPreference = 'Stop'
-            $helper = '$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
             if (-not (Test-Path -LiteralPath $helper)) { return }
             . $helper
-            $status = if ('$(BuildCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
-            $version = '$(BuildSemVer)'
+            $status = if ($env:ALM_BUILD_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $version = $env:ALM_BUILD_SEMVER
             if ($version -match '^\$\(.+\)$') { $version = '' }
-            $tagName = '$(BuildSemVerTag)'
+            $tagName = $env:ALM_BUILD_TAG
             if ($tagName -match '^\$\(.+\)$') { $tagName = '' }
-            $validationEnvironment = '$(BuildValidationEnvironmentName)'
+            $validationEnvironment = $env:ALM_BUILD_VALIDATION_ENVIRONMENT
             if ($validationEnvironment -match '^\$\(.+\)$') { $validationEnvironment = '' }
             $solutionCheck = 'not run or unavailable'
-            $solutionCheckSummary = '$(snapshot.PublishPath)/solution-check/summary.md'
+            $solutionCheckSummary = $env:ALM_BUILD_SOLUTION_CHECK_SUMMARY
             if ($solutionCheckSummary -notmatch '^\$\(.+\)$' -and (Test-Path -LiteralPath $solutionCheckSummary -PathType Leaf)) {
                 $solutionCheck = 'report published as solution-check-report'
             }
             $fields = [ordered]@{
-                'Build name'  = '$(Build.Repository.Name)'
-                'Branch'      = '$(Build.SourceBranch)'
+                'Build name'  = $env:ALM_BUILD_REPOSITORY_NAME
+                'Branch'      = $env:ALM_BUILD_SOURCE_BRANCH
                 'Version'     = if ($version) { $version } else { '-' }
                 'Source tag'  = if ($tagName) { $tagName } else { '-' }
-                'Source commit' = '$(Build.SourceVersion)'
+                'Source commit' = $env:ALM_BUILD_SOURCE_VERSION
                 'Validation'  = if ($validationEnvironment) { "$validationEnvironment (baseline and candidate)" } else { 'Not configured' }
                 'Artifacts'   = 'artifacts pipeline artifact; solution-check-report when checks run'
                 'Solution check' = $solutionCheck
-                'Run'         = '[$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+                'Run'         = "[$($env:ALM_BUILD_ID)]($($env:ALM_BUILD_RUN_URL))"
             }
             $notes = @()
             if ($status -eq 'Failed') {
@@ -601,5 +601,17 @@ stages:
                 $notes += 'The build artifacts and source version tag are ready. Trigger DEPLOY or wait for validation dispatch to deploy this build.'
             }
             Write-AlmCiOperationSummary -Operation 'BUILD' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_BUILD_COMPLETED: $(BuildCompleted)
+            ALM_BUILD_SEMVER: $(BuildSemVer)
+            ALM_BUILD_TAG: $(BuildSemVerTag)
+            ALM_BUILD_VALIDATION_ENVIRONMENT: $(BuildValidationEnvironmentName)
+            ALM_BUILD_REPOSITORY_NAME: $(Build.Repository.Name)
+            ALM_BUILD_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_BUILD_SOURCE_VERSION: $(Build.SourceVersion)
+            ALM_BUILD_ID: $(Build.BuildId)
+            ALM_BUILD_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+            ALM_BUILD_SOLUTION_CHECK_SUMMARY: $(snapshot.PublishPath)/solution-check/summary.md
           displayName: 'Publish BUILD run summary'
           condition: always()

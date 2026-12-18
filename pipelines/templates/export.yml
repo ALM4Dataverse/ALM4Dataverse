@@ -248,27 +248,29 @@ stages:
 
         - pwsh: |
             $ErrorActionPreference = 'Stop'
-            $helper = '$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
             if (-not (Test-Path -LiteralPath $helper)) { return }
             . $helper
-            $status = if ('$(ExportCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
-            $newCommit = '$(ExportNewCommit)'
+            $status = if ($env:ALM_EXPORT_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $newCommit = $env:ALM_EXPORT_NEW_COMMIT
             if ($newCommit -match '^\$\(.+\)$') { $newCommit = '' }
+            $sourceBranch = $env:ALM_EXPORT_SOURCE_BRANCH
+            $sourceBranchName = $env:ALM_EXPORT_SOURCE_BRANCH_NAME
             $resultText = if ($status -eq 'Failed') {
                 'Failed; inspect the first failed step.'
             }
             elseif ($newCommit) {
-                "Committed and pushed $newCommit to $(Build.SourceBranch)."
+                "Committed and pushed $newCommit to $sourceBranch."
             }
             else {
                 'No source changes were exported.'
             }
             $fields = [ordered]@{
-                'Environment' = "Dev-$(Build.SourceBranchName)"
-                'Branch'      = '$(Build.SourceBranch)'
+                'Environment' = "Dev-$sourceBranchName"
+                'Branch'      = $sourceBranch
                 'Result'      = $resultText
                 'Diagnostics' = 'export-logs artifact when present; playwright-report and playwright-results when UI tests ran'
-                'Run'         = '[$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+                'Run'         = "[$($env:ALM_EXPORT_BUILD_ID)]($($env:ALM_EXPORT_RUN_URL))"
             }
             $notes = @()
             if ($status -eq 'Failed') {
@@ -278,5 +280,13 @@ stages:
                 $notes += 'The push to the source branch triggers the BUILD pipeline configured for that branch.'
             }
             Write-AlmCiOperationSummary -Operation 'EXPORT' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_EXPORT_COMPLETED: $(ExportCompleted)
+            ALM_EXPORT_NEW_COMMIT: $(ExportNewCommit)
+            ALM_EXPORT_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_EXPORT_SOURCE_BRANCH_NAME: $(Build.SourceBranchName)
+            ALM_EXPORT_BUILD_ID: $(Build.BuildId)
+            ALM_EXPORT_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
           displayName: 'Publish EXPORT run summary'
           condition: always()

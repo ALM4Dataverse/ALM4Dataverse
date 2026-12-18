@@ -51,10 +51,10 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
             if (@($targets | Where-Object { $_.Key -ieq $key }).Count -gt 0) { continue }
             $targetBaseId = (("$branchName`_$environmentName" -replace '[^A-Za-z0-9]+', '_').Trim('_'))
             if ([string]::IsNullOrWhiteSpace($targetBaseId)) { $targetBaseId = "target_$($targets.Count + 1)" }
-            $targetId = $targetBaseId
+            $targetId = Get-BoundedSetupIdentifier -Value $targetBaseId -MaxLength 56 -HashSource $key -Separator '_'
             $suffix = 2
             while (-not $targetIdSet.Add($targetId)) {
-                $targetId = "${targetBaseId}_$suffix"
+                $targetId = Get-BoundedSetupIdentifier -Value $targetBaseId -MaxLength 56 -HashSource $key -Disambiguator "_$suffix" -Separator '_'
                 $suffix++
             }
             $targets.Add([pscustomobject]@{
