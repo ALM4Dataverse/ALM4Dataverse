@@ -175,9 +175,18 @@ stages:
 
         # Unmanaged imports run the same pre- and post-deploy gates. Keep the
         # interactive report and publish both stage result files to the Tests tab.
+        - pwsh: |
+            $artifactRoot = '$(Build.ArtifactStagingDirectory)'
+            $hasReport = (Test-Path -LiteralPath "$artifactRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            $hasResults = (Test-Path -LiteralPath "$artifactRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+          displayName: 'Detect Playwright artifacts'
+          condition: always()
+
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright report'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-report'
@@ -185,7 +194,7 @@ stages:
 
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright results'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-results'

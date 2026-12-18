@@ -237,8 +237,10 @@ application at `self` and ALM4Dataverse at `alm`.
 
 No action outputs. The action fails the workflow when tests ran and failed, even when
 `playwright.failOperation` is `false`, because a manual test run is itself the operation.
-The generated workflow also attaches the interactive `playwright-report` artifact and
-JUnit `playwright-results` artifact regardless of the test outcome.
+The generated workflow attaches the interactive `playwright-report` artifact and
+JUnit `playwright-results` artifact when the test run produced report or result files,
+regardless of the test outcome. Uploads are skipped when no files exist, so a successful
+run is not marked partially successful only because Playwright tests are disabled.
 
 ### Workflow Settings And Permissions
 
@@ -361,7 +363,10 @@ filter, attaches `Environment-Dev-<branch>`, and maps only the configured test-a
 secrets. It does not export, build or change Dataverse solutions. Setup creates its
 pipeline definition with the other generated definitions. EXPORT, IMPORT, BUILD
 validation and DEPLOY publish the interactive `playwright-report` artifact and
-`playwright-results`, and publish stage JUnit results to the pipeline **Tests** tab.
+`playwright-results` when the run produced report or result files, and publish stage
+JUnit results to the pipeline **Tests** tab. Missing report folders skip the upload
+instead of turning a successful run into partially successful; BUILD validation and
+analysis only accept successful BUILD results.
 
 `pipelines/COMPARE.yml` runs daily at 03:17 UTC on the repository's default
 branch and analyzes every configured branch/environment pair. A manual run offers a

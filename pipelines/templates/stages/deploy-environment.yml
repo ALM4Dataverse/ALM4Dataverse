@@ -180,9 +180,18 @@ stages:
 
                 # Keep the interactive Playwright report and JUnit results even when
                 # a pre- or post-deploy gate fails. One folder per stage is inside.
+                - pwsh: |
+                    $artifactRoot = '$(Pipeline.Workspace)/build/artifacts'
+                    $hasReport = (Test-Path -LiteralPath "$artifactRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+                    $hasResults = (Test-Path -LiteralPath "$artifactRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+                    Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+                    Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+                  displayName: 'Detect Playwright artifacts'
+                  condition: always()
+
                 - task: PublishPipelineArtifact@1
                   displayName: 'Publish Playwright report'
-                  condition: always()
+                  condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
                   continueOnError: true
                   inputs:
                     targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-report'
@@ -190,7 +199,7 @@ stages:
 
                 - task: PublishPipelineArtifact@1
                   displayName: 'Publish Playwright results'
-                  condition: always()
+                  condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
                   continueOnError: true
                   inputs:
                     targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-results'

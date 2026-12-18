@@ -96,9 +96,18 @@ stages:
             displayName: 'Publish Playwright test results'
             condition: always()
 
+          - pwsh: |
+              $playwrightRoot = '$(Pipeline.Workspace)/self'
+              $hasReport = (Test-Path -LiteralPath "$playwrightRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+              $hasResults = (Test-Path -LiteralPath "$playwrightRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+              Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+              Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+            displayName: 'Detect Playwright artifacts'
+            condition: always()
+
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Playwright report'
-            condition: always()
+            condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
             continueOnError: true
             inputs:
               targetPath: '$(Pipeline.Workspace)/self/playwright-report'
@@ -106,7 +115,7 @@ stages:
 
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Playwright results'
-            condition: always()
+            condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
             continueOnError: true
             inputs:
               targetPath: '$(Pipeline.Workspace)/self/playwright-results'

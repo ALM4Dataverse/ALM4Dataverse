@@ -51,6 +51,21 @@ Describe 'Workflow and pipeline YAML validation' {
         $generator | Should -Match 'actions: read'
     }
 
+    It 'guards Playwright artifact uploads on both providers when no reports exist' {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'test.yml')) {
+            $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw
+            $template | Should -Match "displayName: 'Detect Playwright artifacts'"
+            $template | Should -Match "condition: and\(always\(\), eq\(variables\['HasPlaywrightReport'\], 'true'\)\)"
+            $template | Should -Match "condition: and\(always\(\), eq\(variables\['HasPlaywrightResults'\], 'true'\)\)"
+            $template | Should -Not -Match "displayName: 'Publish Playwright report'\s+condition: always\(\)"
+            $template | Should -Not -Match "displayName: 'Publish Playwright results'\s+condition: always\(\)"
+        }
+        foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $action | Should -Match 'if-no-files-found:\s*ignore'
+        }
+    }
+
     It 'publishes the Markdown environment analysis in both provider job summaries' {
         $githubAction = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/analyze-environment/action.yml') -Raw
         $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
