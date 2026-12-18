@@ -188,17 +188,23 @@ prerequisite as a normal variable or a secret both work.
 
 ## Deployment preflight
 
-Before EXPORT, BUILD or DEPLOY changes anything, CMR validation checks the shared
-configuration rules, artifact metadata, cloud and deployment-mode combinations,
-display names, connection-reference mappings, governance settings, target app
-access and permissions, target connection readiness and configured role names.
-Checks that cannot be assessed with the current preview API or identity are
-reported as unassessable with a reason rather than assumed to pass. Findings
+Before EXPORT, BUILD or DEPLOY changes anything, CMR configuration validation
+checks the shared configuration rules, artifact metadata, cloud and deployment-mode
+combinations, display names and connection-reference mappings.
+
+Deployment preflight is an opt-in preview feature: set
+`deploymentAssurance.preflight = $true` to run the read-only target checks.
+When enabled, DEPLOY checks governance settings, target app access and
+permissions, target connection readiness and configured role names before making
+changes. Checks that cannot be assessed with the current preview API or identity
+are reported as unassessable with a reason rather than assumed to pass. Findings
 refer to app keys and reference names and never print connection IDs, secrets,
 emails or object identifiers.
 
-COMPARE also shows these read-only checks in the **Deployment preflight** section
-of its report, without creating a deployment attempt, receipt or target change.
+When preflight is enabled, COMPARE also shows these read-only checks in the
+**Deployment preflight** section of its report, without creating a deployment
+attempt, receipt or target change. When preflight is disabled (the default),
+COMPARE omits that section.
 
 ## Validation and apply
 

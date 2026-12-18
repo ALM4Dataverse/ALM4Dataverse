@@ -781,7 +781,9 @@
 
     # Deployment assurance runs read-only preflight checks before mutation,
     # verifies built-in state after deployment and optionally takes a backup
-    # checkpoint for listed DEPLOY environments. Verification hooks run from
+    # checkpoint for listed DEPLOY environments. It is an opt-in preview
+    # capability aligned with COMPARE/drift analysis; preflight and verification
+    # are off unless enabled. Verification hooks run from
     # hooks.postDeployVerification after built-in checks.
     deploymentAssurance = @{
         preflight    = $false

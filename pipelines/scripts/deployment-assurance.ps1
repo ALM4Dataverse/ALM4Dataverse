@@ -5,7 +5,7 @@ function Get-AlmDeploymentAssuranceConfiguration {
     .DESCRIPTION
         Returns the effective preflight, verification and backup settings from the
         optional deploymentAssurance configuration block. Missing values use the
-        safe defaults: preflight and verification on, and no backup environments.
+        opt-in defaults: preflight and verification off, and no backup environments.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
