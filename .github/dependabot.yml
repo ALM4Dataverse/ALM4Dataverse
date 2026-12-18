@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: "devcontainers"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/analyze-environment"
+      - "/.github/actions/apply-config"
+      - "/.github/actions/build"
+      - "/.github/actions/deploy"
+      - "/.github/actions/export"
+      - "/.github/actions/import"
+      - "/.github/actions/run-tests"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
