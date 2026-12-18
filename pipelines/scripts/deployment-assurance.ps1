@@ -13,8 +13,8 @@ function Get-AlmDeploymentAssuranceConfiguration {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
     )
 
-    $preflight = $true
-    $verification = $true
+    $preflight = $false
+    $verification = $false
     $backupEnvironments = [System.Collections.Generic.List[string]]::new()
     if ($null -ne $Config -and $Config.Contains('deploymentAssurance') -and $null -ne $Config['deploymentAssurance']) {
         $block = $Config['deploymentAssurance']

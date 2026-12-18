@@ -47,8 +47,8 @@ BeforeAll {
 Describe 'Deployment assurance configuration and receipts' {
     It 'uses safe defaults and validates malformed assurance settings' {
         $defaults = Get-AlmDeploymentAssuranceConfiguration -Config @{}
-        $defaults.Preflight | Should -BeTrue
-        $defaults.Verification | Should -BeTrue
+        $defaults.Preflight | Should -BeFalse
+        $defaults.Verification | Should -BeFalse
         @($defaults.BackupEnvironments).Count | Should -Be 0
 
         $configured = Get-AlmDeploymentAssuranceConfiguration -Config @{
@@ -213,7 +213,7 @@ Describe 'Deployment preflight and verification' {
                 if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0'; solutionid = 's1' }) }
                 return @()
             }
-            $config = @{ solutions = @(@{ name = 'Example' }); d365Apps = @(@{ uniqueName = 'App' }) }
+            $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }); d365Apps = @(@{ uniqueName = 'App' }) }
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
             $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'Example_managed.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
             @($result.Findings | Where-Object Status -eq 'Blocked').Count | Should -Be 0
@@ -233,7 +233,7 @@ Describe 'Deployment preflight and verification' {
                 if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; pendingUpgrade = $true }) }
                 return @()
             }
-            $config = @{ solutions = @(@{ name = 'Example' }); requiresDataverse = $true }
+            $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }); requiresDataverse = $true }
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
             $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'x.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
             @($result.Findings | Where-Object Status -eq 'Blocked').Count | Should -BeGreaterThan 0
@@ -242,11 +242,11 @@ Describe 'Deployment preflight and verification' {
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
 
         $config2 = @{ enablesomething = $true }
-        $context2 = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{} -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        $context2 = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $true } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
         $originalConnection = Get-Command Get-DataverseConnection
         Mock Get-DataverseRecord { if ($TableName -eq 'systemuser') { return $null }; return @() }
         Mock Get-DataverseConnection { return $null }
-        $blocked = Invoke-AlmDeploymentPreflight -Context $context2 -Config @{ solutions = @(@{ name = 'Example' }) } -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'MissingKey' })
+        $blocked = Invoke-AlmDeploymentPreflight -Context $context2 -Config @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) } -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'MissingKey' })
         @($blocked.Findings | Where-Object Status -eq 'Blocked').Count | Should -BeGreaterThan 0
     }
 
@@ -310,7 +310,7 @@ Describe 'Deployment preflight and verification' {
             $failHook = Join-Path $hookDir 'fail.ps1'
             Set-Content -LiteralPath $failHook -Value 'param($Context); throw "failed with secret-value"'
             Mock Get-DataverseConnection { [pscustomobject]@{ IsReady = $true } }
-            $configHook = @{ solutions = @(); hooks = @{ postDeployVerification = @($passHook, $failHook) } }
+            $configHook = @{ deploymentAssurance = @{ verification = $true }; solutions = @(); hooks = @{ postDeployVerification = @($passHook, $failHook) } }
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $configHook -Operation 'DEPLOY' -EnvironmentName 'TEST'
             Mock Get-DataverseRecord { return @() }
             $findings = @(Invoke-AlmDeploymentVerification -Context $context -Config $configHook -ArtifactsPath $TestDrive -Solutions @() -ServiceAccountUsers @{} -ConnectionReferences @{} -EnvironmentVariables @{})
@@ -339,7 +339,7 @@ Describe 'Deployment preflight and verification' {
 
 Describe 'Environment analysis preflight report section' {
     It 'assesses preflight read-only and renders a report section' {
-        $config = @{ deploymentAssurance = @{ backup = @{ environments = @('TEST') } }; branches = @{ main = @{ deploymentEnvironments = @('TEST') } } }
+        $config = @{ deploymentAssurance = @{ preflight = $true; backup = @{ environments = @('TEST') } }; branches = @{ main = @{ deploymentEnvironments = @('TEST') } } }
         Mock Get-DataverseConnection { [pscustomobject]@{ IsReady = $true } }
         Mock Get-DataverseRecord { return @() }
         $result = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config $config -EnvironmentName 'TEST'
@@ -361,20 +361,20 @@ Describe 'Environment analysis preflight report section' {
         ($lines -join "`n") | Should -Match 'p2'
         ($lines -join "`n") | Should -Match 'Backup checkpoint is configured'
 
-        $disabled = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $false } } -EnvironmentName 'TEST'
+        $disabled = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{} -EnvironmentName 'TEST'
         $disabled.Status | Should -Be 'NotConfigured'
         $lines2 = [System.Collections.Generic.List[string]]::new()
         Add-AnalysisPreflightReportSection -Lines $lines2 -Report ([pscustomobject]@{ DeploymentPreflight = $disabled })
-        ($lines2 -join "`n") | Should -Match 'Deployment preflight is disabled'
+        $lines2.Count | Should -Be 0
 
         Mock Get-AlmSolutionPackageSelection { [pscustomobject]@{ Name = 'Example'; FileName = 'Example_managed.zip'; DeployUnmanaged = $false } }
         Mock Invoke-AlmDeploymentPreflight { [pscustomobject]@{ Findings = @() } }
-        $emptyResult = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{ solutions = @(@{ name = 'Example' }) } -EnvironmentName 'TEST'
+        $emptyResult = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) } -EnvironmentName 'TEST'
         $emptyResult.Status | Should -Be 'Passed'
         $emptyResult.Findings[0].Id | Should -Be 'preflight.none'
 
         Mock Invoke-AlmDeploymentPreflight { throw 'analysis failure for user@example.com' }
-        $failed = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{ solutions = @(@{ name = 'Example' }) } -EnvironmentName 'TEST'
+        $failed = Get-AnalysisDeploymentPreflight -CandidateArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) } -EnvironmentName 'TEST'
         $failed.Status | Should -Be 'PartiallyAssessed'
         $failed.Findings[0].Id | Should -Be 'preflight.assessment'
         $failed.Findings[0].Message | Should -Not -Match 'user@example.com'

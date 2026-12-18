@@ -784,8 +784,8 @@
     # checkpoint for listed DEPLOY environments. Verification hooks run from
     # hooks.postDeployVerification after built-in checks.
     deploymentAssurance = @{
-        preflight    = $true
-        verification = $true
+        preflight    = $false
+        verification = $false
         backup       = @{
             # Configured deployment environment names that opt into backup.
             environments = @()

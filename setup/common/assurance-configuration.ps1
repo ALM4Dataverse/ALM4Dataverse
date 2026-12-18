@@ -13,8 +13,8 @@ function Get-SetupDeploymentAssuranceConfiguration {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
     )
 
-    $preflight = $true
-    $verification = $true
+    $preflight = $false
+    $verification = $false
     $backupEnvironments = [System.Collections.Generic.List[string]]::new()
     $additional = [ordered]@{}
     if ($null -ne $Config -and $Config.Contains('deploymentAssurance') -and $null -ne $Config['deploymentAssurance']) {
@@ -168,9 +168,9 @@ function ConvertTo-SetupDeploymentAssuranceConfigurationData {
     param([Parameter(Mandatory)][pscustomobject]$Configuration)
 
     $preflight = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Preflight'
-    if ($null -eq $preflight) { $preflight = $true }
+    if ($null -eq $preflight) { $preflight = $false }
     $verification = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Verification'
-    if ($null -eq $verification) { $verification = $true }
+    if ($null -eq $verification) { $verification = $false }
     $backupEnvironmentValue = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'BackupEnvironments'
     $block = [ordered]@{
         preflight    = [bool]$preflight

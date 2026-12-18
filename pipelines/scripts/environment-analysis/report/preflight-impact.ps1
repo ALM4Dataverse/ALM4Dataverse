@@ -6,7 +6,7 @@ function Add-AnalysisPreflightReportSection {
     )
 
     $preflight = if ($null -ne $Report.PSObject.Properties['DeploymentPreflight']) { $Report.DeploymentPreflight } else { $null }
-    if ($null -eq $preflight) { return }
+    if ($null -eq $preflight -or [string]$preflight.Status -eq 'NotConfigured') { return }
     $lines.Add('')
     $lines.Add('## Deployment preflight')
     $lines.Add('')
@@ -14,10 +14,7 @@ function Add-AnalysisPreflightReportSection {
     $lines.Add("Assessment: **$statusLabel**. Deployment preflight results are a read-only check of the proposed build and target environment. COMPARE does not create a deployment attempt, receipt, tag or backup checkpoint, and a passing result does not guarantee deployment success.")
     $lines.Add('')
     $findings = @($preflight.Findings | Where-Object { $_.Status -notin @('Passed', 'Skipped') })
-    if ([string]$preflight.Status -eq 'NotConfigured') {
-        $lines.Add('Deployment preflight is disabled by configuration, so COMPARE did not assess preflight checks.')
-    }
-    elseif ($findings.Count -eq 0) {
+    if ($findings.Count -eq 0) {
         $lines.Add('No preflight warnings or blockers were reported.')
     }
     else {

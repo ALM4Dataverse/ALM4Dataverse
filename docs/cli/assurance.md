@@ -16,8 +16,9 @@ Show or set deployment preflight, post-deployment verification and opt-in backup
 | `alm4d assurance set` | none | `--preflight <on\|off>`: enable preflight checks. `--verification <on\|off>`: enable post-deployment verification. `--backup-environment <name>...`: deployment environment names that opt into a backup checkpoint. `--clear-backup-environments`: remove all backup environments. |
 | `alm4d assurance show` | none | none |
 
-Backup checkpoints are opt-in and run only for named `DEPLOY` environments. COMPARE
-displays read-only preflight findings without creating a deployment attempt, receipt or
+This opt-in capability is presented as part of the preview COMPARE/drift feature
+and is off by default. Backup checkpoints are opt-in and run only for named `DEPLOY` environments. COMPARE
+displays read-only preflight findings only when preflight is enabled and never creates a deployment attempt, receipt or
 backup checkpoint. See the [setup guide](../setup/deployment-assurance.md) and the
 [configuration reference](../config/alm-config.md#deployment-assurance).
 

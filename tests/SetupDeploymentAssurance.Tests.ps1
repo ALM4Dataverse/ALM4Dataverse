@@ -7,8 +7,8 @@ BeforeAll {
 Describe 'Guided setup deployment assurance configuration' {
     It 'reads defaults, preserves unknown settings and writes back the block' {
         $defaults = Get-SetupDeploymentAssuranceConfiguration -Config @{}
-        $defaults.Preflight | Should -BeTrue
-        $defaults.Verification | Should -BeTrue
+        $defaults.Preflight | Should -BeFalse
+        $defaults.Verification | Should -BeFalse
         @($defaults.BackupEnvironments).Count | Should -Be 0
 
         $configuration = Get-SetupDeploymentAssuranceConfiguration -Config @{
@@ -59,13 +59,13 @@ Describe 'Guided setup deployment assurance configuration' {
         Mock Select-FromMenu { return $null }
         $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef 'main'
         $result.Changed | Should -BeFalse
-        $result.Configuration.Preflight | Should -BeTrue
+        $result.Configuration.Preflight | Should -BeFalse
 
         Mock Select-FromMenu { return 3 }
-        Mock Read-YesNo { return $false }
+        Mock Read-YesNo { return $true }
         $edited = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef 'main' -InitialEditTarget ([pscustomobject]@{ Kind = 'Preflight' })
         $edited.Changed | Should -BeTrue
-        $edited.Configuration.Preflight | Should -BeFalse
+        $edited.Configuration.Preflight | Should -BeTrue
     }
 
     It 'classifies the configuration keys and supports the verification hook stage' {

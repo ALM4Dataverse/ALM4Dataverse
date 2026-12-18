@@ -1,22 +1,24 @@
 # Configure deployment assurance
 
-The optional **Configure deployment assurance** step in guided setup controls
-preflight checks, post-deployment verification and opt-in backup checkpoints.
-It is available in both GitHub Actions and Azure DevOps setup flows. Nothing is
-written until you preview and apply the repository change.
+This preview capability is part of the COMPARE/drift experience. The optional
+**Configure deployment assurance** step in guided setup controls preflight checks,
+post-deployment verification and opt-in backup checkpoints. All three are off by
+default and must be enabled explicitly. The step is available in both GitHub Actions
+and Azure DevOps setup flows. Nothing is written until you preview and apply the
+repository change.
 
 ## Options
 
 The editor shows a short form and uses the committed configuration as its
 starting point:
 
-- **Preflight checks** sets `deploymentAssurance.preflight` (default `$true`).
-  DEPLOY checks credentials, service accounts, runtime values, solution state
-  and CMR readiness before changing the target. COMPARE shows the same
-  read-only findings for the proposed build in its report without creating a
-  deployment attempt or changing the environment.
+- **Preflight checks** sets `deploymentAssurance.preflight` (default `$false`).
+  When enabled, DEPLOY checks credentials, service accounts, runtime values, solution state
+  and CMR readiness before changing the target. COMPARE shows the same read-only
+  findings for the proposed build in its report without creating a deployment attempt or
+  changing the environment; when off, COMPARE omits the preflight section.
 - **Post-deployment verification** sets `deploymentAssurance.verification`
-  (default `$true`). DEPLOY checks installed solution versions, applied runtime
+  (default `$false`). When enabled, DEPLOY checks installed solution versions, applied runtime
   values, process activation and ownership, configuration data where feasible,
   and runs verification hooks. A failure reports that changes were applied but
   verification failed.

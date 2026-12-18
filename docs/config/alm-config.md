@@ -150,7 +150,7 @@ modules = @(
 | `securityAssignments` | Hashtable | Absent in the template; optional role, column security profile, and owner-team membership rules applied after data and the `postDeploy` hook. See [Security assignments](#security-assignments). |
 | `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. The configured Playwright test folder is packaged automatically too. |
 | `playwright` | Hashtable | Disabled by default; opt-in Playwright UI tests with per-environment account slots. See [Playwright UI tests](#playwright-ui-tests). |
-| `deploymentAssurance` | Hashtable | `preflight = $true`, `verification = $true`, `backup.environments = @()`; read-only preflight, built-in post-deployment verification and opt-in per-environment backup checkpoints. See [Deployment assurance](#deployment-assurance). |
+| `deploymentAssurance` | Hashtable | `preflight = $false`, `verification = $false`, `backup.environments = @()`; opt-in preview preflight checks (also shown in COMPARE), built-in post-deployment verification and per-environment backup checkpoints. See [Deployment assurance](#deployment-assurance). |
 | `hooks` | Hashtable of hook-entry arrays | Empty in the template. Each entry is a script path string or a hashtable with `path` and optional `skipWhenDataverseDisabled`. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
@@ -2333,17 +2333,32 @@ verification and optional backup checkpoints:
 
 ```powershell
 deploymentAssurance = @{
-    preflight    = $true
-    verification = $true
+    preflight    = $false
+    verification = $false
     backup       = @{
         environments = @()
     }
 }
 ```
 
-- `preflight` defaults to `$true`. DEPLOY runs read-only checks before any target or package change and fails with no changes applied when a check is blocked. COMPARE runs the same checks for the proposed build and reports the findings without creating a deployment attempt or changing the target.
-- `verification` defaults to `$true`. After deployment work completes, DEPLOY checks installed solution versions, applied environment-variable and connection-reference values, process activation and ownership, configured configuration data where feasible, and existing managed-identity checks. A failure reports that changes were applied but verification failed.
-- `backup.environments` is empty by default. List exact deployment environment names to opt into a backup checkpoint before DEPLOY changes the target. Backup requires the Power Platform environment backup permission, does not run for IMPORT or BUILD validation, and is not assessed or created by COMPARE. A failed or denied backup stops before target changes.
+Deployment assurance is an opt-in preview capability aligned with COMPARE/drift
+analysis. `preflight` defaults to `$false`. When enabled, DEPLOY runs read-only checks
+before any target or package change and fails with no changes applied when a check is
+blocked. COMPARE shows the same checks for the proposed build in its report without
+creating a deployment attempt or changing the target; when disabled, COMPARE omits the
+preflight section.
+
+`verification` also defaults to `$false`. When enabled, DEPLOY checks installed
+solution versions, applied environment-variable and connection-reference values,
+process activation and ownership, configured configuration data where feasible, and
+existing managed-identity checks after deployment work completes. A failure reports
+that changes were applied but verification failed.
+
+`backup.environments` is empty by default. List exact deployment environment names to
+opt into a backup checkpoint before DEPLOY changes the target. Backup requires the
+Power Platform environment backup permission, does not run for IMPORT or BUILD
+validation, and is not assessed or created by COMPARE. A failed or denied backup stops
+before target changes.
 
 Every deployment attempt writes a JSON receipt and Markdown summary under
 `deployment-receipts/` in the artifact root. They record the outcome,

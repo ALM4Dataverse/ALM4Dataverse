@@ -716,8 +716,8 @@ function Invoke-Alm4dConfigIntent {
                 $backup['environments'] = @(Get-Alm4dIntentArray -Options $o -Name 'backup-environment' | ForEach-Object { [string]$_ })
             }
             $root['backup'] = $backup
-            if (-not $root.Contains('preflight')) { $root['preflight'] = $true }
-            if (-not $root.Contains('verification')) { $root['verification'] = $true }
+            if (-not $root.Contains('preflight')) { $root['preflight'] = $false }
+            if (-not $root.Contains('verification')) { $root['verification'] = $false }
             $assuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config $Config
             $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration | Where-Object Severity -eq 'Error')
             if ($issues.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$issues[0].Message) }

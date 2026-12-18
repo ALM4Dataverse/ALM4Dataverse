@@ -60,8 +60,8 @@
     # verifies the deployed state afterwards and optionally creates a
     # per-environment backup checkpoint before a DEPLOY. Backup is opt-in.
     deploymentAssurance = @{
-        preflight    = $true
-        verification = $true
+        preflight    = $false
+        verification = $false
         backup       = @{
             environments = @()
         }
