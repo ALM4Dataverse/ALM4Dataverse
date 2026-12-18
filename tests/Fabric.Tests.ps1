@@ -254,6 +254,18 @@ Describe 'Fabric CLI version and configuration' {
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'BAD-NAME' }) } } } | Should -Throw '*valid process environment variable name*'
     }
 
+    It 'treats case-variant workspace paths as duplicate or overlapping on case-insensitive filesystems' -Skip:(-not $IsWindows) {
+        $duplicatePaths = @{ fabric = @{ workspaces = @(@{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'A' }, @{ name = 'two'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'B' }) } }
+        { Get-AlmFabricConfiguration -Config $duplicatePaths -BaseDirectory $TestDrive } | Should -Throw "*shares path*"
+        $overlapPaths = @{ fabric = @{ workspaces = @(@{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'A' }, @{ name = 'two'; path = 'FABRIC/sales/child'; workspaceIdEnvironmentVariable = 'B' }) } }
+        { Get-AlmFabricConfiguration -Config $overlapPaths -BaseDirectory $TestDrive } | Should -Throw '*overlaps another configured workspace path*'
+    }
+
+    It 'keeps case-distinct workspace paths separate on case-sensitive filesystems' -Skip:$IsWindows {
+        $caseDistinct = @{ fabric = @{ workspaces = @(@{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'A' }, @{ name = 'two'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'B' }) } }
+        { Get-AlmFabricConfiguration -Config $caseDistinct -BaseDirectory $TestDrive } | Should -Not -Throw
+    }
+
     It 'validates item types, parameter files and unpublish safety' {
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'A'; itemTypes = 'Report' }) } } } | Should -Throw '*itemTypes must be an array*'
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'A'; itemTypes = @('') }) } } } | Should -Throw '*non-empty strings*'
@@ -764,6 +776,42 @@ Describe 'Fabric guided setup configuration' {
         $names | Should -Not -Contain 'AZURE_CLIENT_SECRET'
         $names | Should -Not -Contain 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
         $names | Should -Not -Contain 'FAB_TOKEN'
+    }
+
+    It 'reports case-variant duplicate and overlapping setup paths on case-insensitive filesystems' -Skip:(-not $IsWindows) {
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'FABRIC_ONE' }
+                    @{ name = 'two'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_TWO' }
+                )
+            }
+        }
+        $messages = @(Test-SetupFabricConfiguration -Configuration $configuration -RepositoryRoot $TestDrive | ForEach-Object Message)
+        $messages | Should -Contain "Fabric workspace 'two' shares path 'fabric/sales' with another workspace."
+
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'FABRIC_ONE' }
+                    @{ name = 'two'; path = 'FABRIC/sales/child'; workspaceIdEnvironmentVariable = 'FABRIC_TWO' }
+                )
+            }
+        }
+        $messages = @(Test-SetupFabricConfiguration -Configuration $configuration -RepositoryRoot $TestDrive | ForEach-Object Message)
+        $messages | Should -Contain "Fabric workspace 'two' path 'FABRIC/sales/child' overlaps another configured workspace path."
+    }
+
+    It 'keeps case-distinct setup paths separate on case-sensitive filesystems' -Skip:$IsWindows {
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'one'; path = 'fabric/Sales'; workspaceIdEnvironmentVariable = 'FABRIC_ONE' }
+                    @{ name = 'two'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_TWO' }
+                )
+            }
+        }
+        @(Test-SetupFabricConfiguration -Configuration $configuration -RepositoryRoot $TestDrive) | Should -HaveCount 0
     }
 
     It 'renders the Fabric editor form and table with configured rows' {

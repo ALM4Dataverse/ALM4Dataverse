@@ -162,7 +162,9 @@ function Get-AlmFabricConfiguration {
 
     $baseFull = [System.IO.Path]::GetFullPath($BaseDirectory)
     $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $paths = [System.Collections.Generic.List[string]]::new()
+    $pathComparer = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
+    $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $paths = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $result = [System.Collections.Generic.List[object]]::new()
     $index = 0
     foreach ($workspace in @($configured)) {
@@ -194,12 +196,12 @@ function Get-AlmFabricConfiguration {
             throw "Fabric workspace '$name' shares path '$path' with another workspace."
         }
         foreach ($existingPath in $paths) {
-            if ($normalizedFull.StartsWith("$existingPath$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) -or
-                $existingPath.StartsWith("$normalizedFull$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)) {
+            if ($normalizedFull.StartsWith("$existingPath$([System.IO.Path]::DirectorySeparatorChar)", $pathComparison) -or
+                $existingPath.StartsWith("$normalizedFull$([System.IO.Path]::DirectorySeparatorChar)", $pathComparison)) {
                 throw "Fabric workspace '$name' path '$path' overlaps another configured workspace path."
             }
         }
-        $paths.Add($normalizedFull)
+        $null = $paths.Add($normalizedFull)
 
         $variable = [string]$workspace['workspaceIdEnvironmentVariable']
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {

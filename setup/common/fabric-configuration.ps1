@@ -143,7 +143,9 @@ function Test-SetupFabricConfiguration {
         [System.IO.Path]::GetFullPath($RepositoryRoot)
     }
     $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $fullPaths = [System.Collections.Generic.List[string]]::new()
+    $pathComparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $pathComparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $fullPaths = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $workspaceIndex = 0
     foreach ($workspace in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Workspaces')) {
         $workspaceIndex++
@@ -174,13 +176,13 @@ function Test-SetupFabricConfiguration {
                     & $addIssue "Fabric workspace '$label' shares path '$path' with another workspace."
                 }
                 elseif (@($fullPaths | Where-Object {
-                            $normalized.StartsWith("$_$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) -or
-                            $_.StartsWith("$normalized$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)
+                            $normalized.StartsWith("$_$([System.IO.Path]::DirectorySeparatorChar)", $pathComparison) -or
+                            $_.StartsWith("$normalized$([System.IO.Path]::DirectorySeparatorChar)", $pathComparison)
                         }).Count -gt 0) {
                     & $addIssue "Fabric workspace '$label' path '$path' overlaps another configured workspace path."
                 }
                 else {
-                    $fullPaths.Add($normalized)
+                    $null = $fullPaths.Add($normalized)
                     $parameterFile = ([string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'parameterFile')) -replace '\\', '/'
                     if (-not [string]::IsNullOrWhiteSpace($parameterFile)) {
                         if ([System.IO.Path]::IsPathRooted($parameterFile)) {
