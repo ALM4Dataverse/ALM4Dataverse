@@ -528,8 +528,10 @@ function Set-GitHubPrefixedEnvironmentCredential {
         [Parameter(Mandatory)][string]$Repo,
         [Parameter(Mandatory)][string]$EnvironmentName,
         [Parameter(Mandatory)][object]$Credentials,
-        [Parameter(Mandatory)][string]$DataverseUrl,
-        [Parameter(Mandatory)][string]$ServiceAccountUPN,
+        [Parameter()][AllowEmptyString()][string]$DataverseUrl = '',
+        [Parameter()][AllowEmptyString()][string]$PowerPlatformEnvironmentId = '',
+        [Parameter()][bool]$RequiresDataverse = $true,
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountUPN = '',
         [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = '',
         [Parameter()][bool]$UseEnvironmentPrefix = $true
     )
@@ -550,7 +552,12 @@ function Set-GitHubPrefixedEnvironmentCredential {
             -SecretName 'AZURE_CLIENT_SECRET' -SecretValue $clientSecret
     }
 
-    Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_URL" -VariableValue $DataverseUrl
-    Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN" -VariableValue $ServiceAccountUPN
-    Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" -VariableValue $ServiceAccountBusinessUnit
+    if ($RequiresDataverse) {
+        Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_URL" -VariableValue $DataverseUrl
+        Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN" -VariableValue $ServiceAccountUPN
+        Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" -VariableValue $ServiceAccountBusinessUnit
+    }
+    else {
+        Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}POWER_PLATFORM_ENVIRONMENT_ID" -VariableValue $PowerPlatformEnvironmentId
+    }
 }

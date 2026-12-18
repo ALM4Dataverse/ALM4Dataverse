@@ -286,10 +286,14 @@ variable or explicitly selected secret mapped to that exact runtime name (for ex
 variable contributes no principals. Guided setup checks each environment's
 variables and secrets and can create or update these values in its **Environment values**
 item. See [CMR role assignments](../config/alm-config.md#role-assignments). When
-`requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each GitHub
-environment or as a prefixed repository variable so Dataverse-independent EXPORT, BUILD
-and DEPLOY can resolve the target environment without `DATAVERSE_URL`. Connections must
-exist in the target environment; the variables supply IDs, not credentials.
+`requiresDataverse = $false`, guided setup selects or accepts a manually entered Power
+Platform environment ID for each branch environment and stores it as
+`POWER_PLATFORM_ENVIRONMENT_ID` in the GitHub environment or prefixed repository
+variables. For manual setup, provide that variable so Dataverse-independent EXPORT,
+BUILD and DEPLOY can resolve the target environment without `DATAVERSE_URL`. WIF/OIDC
+and client-secret credentials both work on GitHub because no service-connection URL is
+needed. Connections must exist in the target environment; the variables supply IDs, not
+credentials.
 
 > [!WARNING]
 > **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
@@ -327,6 +331,7 @@ Store the following in each GitHub environment (Settings > Environments > {Envir
 | `AZURE_CLIENT_ID` | Azure app registration (client) ID | `00000000-0000-0000-0000-000000000001` |
 | `AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
 | `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. Guided setup writes and reads this value and does not require it at deployment runtime. | `Contoso Sales` |
 
@@ -436,6 +441,7 @@ in each location that supplies them and validate the new credential before delet
 | `AZURE_CLIENT_ID` | Azure app registration (client) ID | `00000000-0000-0000-0000-000000000001` |
 | `AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
 | `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. | `Contoso Sales` |
 
@@ -496,7 +502,8 @@ Examples in the tables below use `TEST_MAIN_` (for `TEST-main` environment) and
 | `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_UPN` | Dataverse service account UPN | `svc-dataverse@contoso.com` |
 | `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT` | Optional Dataverse business unit name for the service account; empty means the root business unit | `Contoso Sales` |
 | `{PREFIX}DATAVERSE_URL` | Dataverse environment URL | `https://yourorg-test.crm.dynamics.com` |
-| `{PREFIX}DATAVERSE_CONN_REFS` | JSON — connection reference values | See below |
+| `{PREFIX}POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
+| `{PREFIX}DATAVERSE_CONN_REFS` | JSON - connection reference values | See below |
 | `{PREFIX}DataverseConnRef_<schema_name>` | Individual connection reference value | `12345678-1234-1234-1234-123456789abc` |
 | `{PREFIX}DataverseEnvVar_<schema_name>` | Individual Dataverse environment variable value | `https://api.test.contoso.com` |
 
@@ -613,7 +620,7 @@ The ALM4Dataverse PowerShell scripts use the following OS environment variables:
 | `AZURE_TENANT_ID` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `AZURE_CLIENT_SECRET` | Explicitly passed in `secrets-json` from the selected repository or GitHub environment secret |
 | `DATAVERSE_URL` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
-| `POWER_PLATFORM_ENVIRONMENT_ID` | Optional target Power Platform environment ID, auto-mapped from an unprefixed or environment-prefixed repository variable or supplied directly as a GitHub environment variable. Required for Dataverse-independent operations when `requiresDataverse = $false` and `DATAVERSE_URL` is not used. |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | GitHub environment variable or prefixed repository variable written by guided setup for `requiresDataverse = $false`; auto-mapped from an unprefixed or environment-prefixed repository variable. Shipped pipelines for non-Dataverse repositories use this instead of `DATAVERSE_URL`. |
 | `DATAVERSESERVICEACCOUNTUPN` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Guided setup environment variable, or discovered from an unprefixed or environment-prefixed repository variable. Deployment scripts do not require it; setup uses it to place the service account and assign its business-unit role. |
 | `DataverseConnRef_<name>` | GitHub environment variable (direct), repository variable auto-mapped, **or** expanded from connection-reference JSON |

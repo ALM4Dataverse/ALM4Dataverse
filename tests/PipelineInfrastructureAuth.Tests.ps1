@@ -14,9 +14,10 @@ BeforeAll {
     }
 
     function ConvertTo-TestScript {
-        param([string]$Script, [bool]$UseExtension, [string]$BaselineId = '')
+        param([string]$Script, [bool]$UseExtension, [string]$BaselineId = '', [bool]$RequiresDataverse = $true)
 
         $Script = $Script.Replace('${{ parameters.useAlm4DataverseExtension }}', $UseExtension.ToString().ToLowerInvariant())
+        $Script = $Script.Replace('${{ parameters.requiresDataverse }}', $RequiresDataverse.ToString().ToLowerInvariant())
         $Script = $Script.Replace('$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)', 'https://example.crm.dynamics.com')
         $Script = $Script.Replace('$(Pipeline.Workspace)', '/workspace')
         $Script = $Script.Replace('$(Build.ArtifactStagingDirectory)', '/candidate')
@@ -262,6 +263,24 @@ Describe 'Azure DevOps infrastructure authentication' {
         Should -Invoke Exit-TestBaseline -Times 1 -Exactly
         Should -Invoke Invoke-TestAzure -Times 0 -Exactly
         Should -Invoke Invoke-TestDeploy -Times 0 -Exactly
+    }
+
+    It 'uses variable-group client-secret credentials without a service connection for Dataverse-independent <Step>' -ForEach @(
+        @{ Step = 'Connect and Import Solutions'; Template = 'import' }
+        @{ Step = 'Deploy baseline and candidate to BUILD validation environment'; Template = 'build' }
+    ) {
+        $text = if ($Template -eq 'import') { $script:importTemplate } else { $script:buildTemplate }
+        $step = Get-PipelineScript -Template $text -DisplayName $Step
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -RequiresDataverse $false -BaselineId '123')
+        Should -Invoke Invoke-TestAzure -Times 1 -Exactly
+        Should -Invoke Invoke-TestDataverse -Times 1 -Exactly
+        if ($Template -eq 'import') {
+            Should -Invoke Invoke-TestImport -Times 1 -Exactly
+        }
+        else {
+            Should -Invoke Invoke-TestDeploy -Times 2 -Exactly
+        }
+        $script:activityLog | Should -Contain 'azure:example-client/example-tenant/example-secret'
     }
 
     It 'passes extension federated credentials through to Azure sign-in for <Step>' -ForEach @(

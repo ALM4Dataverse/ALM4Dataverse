@@ -301,14 +301,18 @@ function Get-PowerPlatformSCCredential {
         [Parameter()][string]$ProjectName,
         [Parameter()][string]$EnvironmentName,
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][object]$ExistingCredential
     )
+
+    $allowWif = $UseAlm4DataverseExtension -and $RequiresDataverse
 
     # 1. Try to find existing Service Connection to see if we can reuse its App ID
     $existingEndpoint = $null
     $existingScAppId = $null
     $existingWifIssuer = $null
     $existingWifSubject = $null
+    if ($RequiresDataverse) {
     try {
         $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
         $existingEndpoint = $endpoints |
@@ -340,6 +344,7 @@ function Get-PowerPlatformSCCredential {
         else {
             throw
         }
+    }
     }
 
     if (-not $ExistingCredential -and $existingEndpoint -and -not [string]::IsNullOrWhiteSpace($existingScAppId)) {
@@ -397,7 +402,11 @@ function Get-PowerPlatformSCCredential {
     $menuActions = @() # To track what each item does
     $dimMenuItems = @()
 
-    if ($ExistingCredential -and -not [string]::IsNullOrWhiteSpace($ExistingCredential.ApplicationId)) {
+    if (
+        $ExistingCredential -and
+        -not [string]::IsNullOrWhiteSpace($ExistingCredential.ApplicationId) -and
+        ($allowWif -or $ExistingCredential.AuthType -eq 'Secret')
+    ) {
         $existingLabel = "Use existing: $($ExistingCredential.Name) ($($ExistingCredential.ApplicationId))"
         if ($ExistingCredential.AuthType -eq 'Secret' -and $ExistingCredential.HasExistingSecret) {
             $existingLabel += ' [secret already configured]'
@@ -417,7 +426,7 @@ function Get-PowerPlatformSCCredential {
         $recommendedApp = $foundApps | Where-Object { $_.appId -eq $existingScAppId } | Select-Object -First 1
     }
 
-    if ($UseAlm4DataverseExtension -and $recommendedApp) {
+    if ($allowWif -and $recommendedApp) {
         $menuItems += "Use existing: $($recommendedApp.displayName) ($($recommendedApp.appId))"
         $menuActions += @{ Type = 'ExistingSCApp'; App = $recommendedApp }
 
@@ -454,7 +463,10 @@ function Get-PowerPlatformSCCredential {
         # A reused WIF credential needs a new federated identity credential for this
         # environment's service connection, which requires ownership or an admin role.
         $cachedAuthType = [string](Get-OptionalObjectPropertyValue -InputObject $c -PropertyName 'AuthType')
-        if ($UseAlm4DataverseExtension -and $cachedAuthType -eq 'WIF') {
+        if (-not $allowWif -and $cachedAuthType -eq 'WIF') {
+            continue
+        }
+        if ($allowWif -and $cachedAuthType -eq 'WIF') {
             $cachedTenantId = [string](Get-OptionalObjectPropertyValue -InputObject $c -PropertyName 'TenantId')
             if ([string]::IsNullOrWhiteSpace($cachedTenantId)) {
                 $cachedTenantId = $TenantId
@@ -473,12 +485,21 @@ function Get-PowerPlatformSCCredential {
         $menuActions += @{ Type = 'Cached'; Creds = $c }
     }
 
-    $guidanceLines = @(
-        'Service Principal credentials authenticate the pipeline to Dataverse.',
-        'Use a separate App Registration per environment and prefer Workload Identity Federation when extension mode is enabled.',
-        'Select existing credentials or create new Service Principal credentials for this environment.',
-        'Prefer workload identity federation when available to reduce client secret management.'
-    )
+    $guidanceLines = if ($RequiresDataverse) {
+        @(
+            'Service Principal credentials authenticate the pipeline to Dataverse.',
+            'Use a separate App Registration per environment and prefer Workload Identity Federation when extension mode is enabled.',
+            'Select existing credentials or create new Service Principal credentials for this environment.',
+            'Prefer workload identity federation when available to reduce client secret management.'
+        )
+    }
+    else {
+        @(
+            'Service Principal credentials authenticate the pipeline to the Power Platform environment.',
+            'Dataverse-independent environments require client-secret authentication because they do not use a Power Platform service connection.',
+            'Select existing credentials or create new Service Principal credentials for this environment.'
+        )
+    }
     if ($dimMenuItems.Count -gt 0) {
         $guidanceLines += 'Dimmed actions need Entra ID app-registration permissions that the signed-in account does not have. Ask an Entra administrator or choose another option.'
     }
@@ -598,7 +619,7 @@ function Get-PowerPlatformSCCredential {
         }
         elseif ($action.Type -eq 'CreateNew') {
             $authType = 'Secret'
-            if ($UseAlm4DataverseExtension) {
+            if ($allowWif) {
                 # Prompt for authentication type
                 Write-Host ""
                 $authTypeItems = @(
@@ -617,7 +638,7 @@ function Get-PowerPlatformSCCredential {
                 $authType = if ($authTypeSelection -eq 1) { 'Secret' } else { 'WIF' }
             }
             else {
-                Write-Host "Using Service Principal with Secret authentication because ALM4Dataverse extension mode is disabled." -ForegroundColor Yellow
+                Write-Host $(if ($RequiresDataverse) { 'Using Service Principal with Secret authentication because ALM4Dataverse extension mode is disabled.' } else { 'Using Service Principal with Secret authentication because Dataverse-independent environments do not use a Power Platform service connection.' }) -ForegroundColor Yellow
             }
 
             $appName = "$ProjectName - $EnvironmentName - deployment"
@@ -638,8 +659,8 @@ function Get-PowerPlatformSCCredential {
             }
         }
         elseif ($action.Type -eq 'ExistingSCApp') {
-            if (-not $UseAlm4DataverseExtension) {
-                throw "Reusing existing service connection credentials requires ALM4Dataverse extension mode. Enable extension mode or enter Service Principal details manually."
+            if (-not $allowWif) {
+                throw "Reusing existing service connection credentials requires ALM4Dataverse extension mode and a Dataverse-required environment. Enable extension mode or enter Service Principal details manually."
             }
             $app = $action.App
             Write-Host "Using existing service connection with App: $($app.displayName) ($($app.appId))" -ForegroundColor Cyan
@@ -668,7 +689,7 @@ function Get-PowerPlatformSCCredential {
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
-                -DisableWorkloadIdentityFederation:(-not $UseAlm4DataverseExtension) `
+                -DisableWorkloadIdentityFederation:(-not $allowWif) `
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
@@ -691,7 +712,7 @@ function Get-PowerPlatformSCCredential {
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
-                -DisableWorkloadIdentityFederation:(-not $UseAlm4DataverseExtension) `
+                -DisableWorkloadIdentityFederation:(-not $allowWif) `
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
@@ -722,7 +743,7 @@ function Get-PowerPlatformSCCredential {
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
-                -DisableWorkloadIdentityFederation:(-not $UseAlm4DataverseExtension) `
+                -DisableWorkloadIdentityFederation:(-not $allowWif) `
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 

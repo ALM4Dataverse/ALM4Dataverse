@@ -805,6 +805,12 @@ function Invoke-GitHubBranchAwareSetupApply {
         }
     }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $CloneRoot)
+    $requiresDataverse = if ($null -ne $cmrConfiguration) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')
+    }
+    else {
+        $true
+    }
 
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
@@ -959,6 +965,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         BuildValidationEnvironmentConfiguration   = $(if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null })
         BuildValidationEnvironmentConfigurations   = @($enabledBuildBranches | ForEach-Object { $_.BuildValidationEnvironmentConfiguration })
         UseImmutableWifSubject                    = $useImmutableWifSubject
+        RequiresDataverse                         = $requiresDataverse
         PublishResults                            = @($publishResults)
     }
 }
@@ -985,6 +992,7 @@ function Get-GitHubSetupResourceChange {
         [Parameter()][bool]$PullRequestCreationPolicyUpdatedDuringSetup = $false,
         [Parameter()][int[]]$RequiredReviewerIds = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][bool]$IsNewRepository = $false,
         [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState
     )
@@ -1232,6 +1240,10 @@ function Get-GitHubSetupResourceChange {
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
         $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+        $powerPlatformEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId'))
+        if (-not $RequiresDataverse -and -not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $powerPlatformEnvironmentId)) {
+            throw "No valid Power Platform environment ID was captured for GitHub environment '$environmentName'."
+        }
         $hasClientSecret = -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret'))
         $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
         $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
@@ -1308,9 +1320,14 @@ function Get-GitHubSetupResourceChange {
             $variableEnvironmentName = $environmentName
             $desiredVariables['AZURE_CLIENT_ID'] = [string]$applicationId
             $desiredVariables['AZURE_TENANT_ID'] = [string]$tenantId
-            $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
-            $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
-            $desiredVariables['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = $serviceAccountBusinessUnit
+            if ($RequiresDataverse) {
+                $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
+                $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
+                $desiredVariables['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = $serviceAccountBusinessUnit
+            }
+            else {
+                $desiredVariables['POWER_PLATFORM_ENVIRONMENT_ID'] = $powerPlatformEnvironmentId
+            }
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $desiredVariables[$runtimeVariableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
             }
@@ -1324,9 +1341,14 @@ function Get-GitHubSetupResourceChange {
             }
             $desiredVariables["${prefix}AZURE_CLIENT_ID"] = [string]$applicationId
             $desiredVariables["${prefix}AZURE_TENANT_ID"] = [string]$tenantId
-            $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
-            $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
-            $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"] = $serviceAccountBusinessUnit
+            if ($RequiresDataverse) {
+                $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
+                $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
+                $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"] = $serviceAccountBusinessUnit
+            }
+            else {
+                $desiredVariables["${prefix}POWER_PLATFORM_ENVIRONMENT_ID"] = $powerPlatformEnvironmentId
+            }
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $variableName = if ($UseRepositoryVariablePrefix) { "${prefix}$runtimeVariableName" } else { $runtimeVariableName }
                 $desiredVariables[$variableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
@@ -1458,15 +1480,17 @@ function Get-GitHubSetupResourceChange {
             }
         }
 
-        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
-                -EnvironmentUrl ([string]$environment.Url) `
-                -EnvironmentName $environmentName `
-                -ApplicationId $applicationId `
-                -ServiceAccountUPN $serviceAccountUPN `
-                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
-                -TenantId $tenantId)
-        foreach ($principalChange in $principalChanges) {
-            $changes.Add($principalChange)
+        if ($RequiresDataverse) {
+            $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl ([string]$environment.Url) `
+                    -EnvironmentName $environmentName `
+                    -ApplicationId $applicationId `
+                    -ServiceAccountUPN $serviceAccountUPN `
+                    -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
+                    -TenantId $tenantId)
+            foreach ($principalChange in $principalChanges) {
+                $changes.Add($principalChange)
+            }
         }
     }
 
@@ -1512,6 +1536,8 @@ function Invoke-GitHubSetupPostApply {
         $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
     }
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
+    $requiresDataverseValue = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RequiresDataverse'
+    $requiresDataverse = if ($null -eq $requiresDataverseValue) { $true } else { [bool]$requiresDataverseValue }
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     # A null value means the token could not read the admin-only setting, so it must
     # be left alone rather than treated as disabled.
@@ -1563,6 +1589,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoOwnerId $RepoOwnerId `
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
+                        -RequiresDataverse $requiresDataverse `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
@@ -1609,6 +1636,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoOwnerId $RepoOwnerId `
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
+                        -RequiresDataverse $requiresDataverse `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
@@ -1638,7 +1666,12 @@ function Invoke-GitHubSetupPostApply {
         foreach ($branchState in $branchStates) {
             foreach ($environment in @($branchState.DeploymentEnvironments)) {
                 Write-Section -Message "Applying environment configuration '$($environment.ShortName)' for branch '$($branchState.BranchName)'"
-                Write-Host "Dataverse URL: $($environment.Url)" -ForegroundColor DarkGray
+                if ($requiresDataverse) {
+                    Write-Host "Dataverse URL: $($environment.Url)" -ForegroundColor DarkGray
+                }
+                else {
+                    Write-Host "Power Platform environment ID: $($environment.PowerPlatformEnvironmentId)" -ForegroundColor DarkGray
+                }
                 Write-Host ''
 
                 Invoke-WithErrorHandling `
@@ -1654,6 +1687,7 @@ function Invoke-GitHubSetupPostApply {
                             -RepoOwnerId $RepoOwnerId `
                             -RepoId $RepoId `
                             -UseImmutableWifSubject $useImmutableWifSubject `
+                            -RequiresDataverse $requiresDataverse `
                             -RuntimeValueRequirements $runtimeValueRequirements `
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `

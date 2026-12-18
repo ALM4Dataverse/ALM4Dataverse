@@ -265,23 +265,28 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | [build](../../pipelines/templates/build.yml) | `buildEnvironmentName` | String | `''` | Validation service connection and `Environment-<name>` variable group used only when no branch mapping is configured. The selected service connection is compiled as a literal pipeline input. |
 | build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names; a matching branch compiles its service connection as a literal and selects its `Environment-<name>` variable group. A non-empty map is authoritative: branches without an entry do not validate. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
 | build | `useAlm4DataverseExtension` | Boolean | `true` | Use the ALM4Dataverse connection-variable task. |
+| build | `requiresDataverse` | Boolean | `true` | When `false`, BUILD resolves the validation target from `POWER_PLATFORM_ENVIRONMENT_ID` and `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET` in the variable group instead of a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | build | `sharedTemplateVersion` | String | `''` | Shared template version this workflow was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | build | `secretVariables` | List of names | `[]` | Secret variables from the selected validation group to expose to connected build and validation-deployment steps. Ignored when validation is disabled globally and for every branch. |
 | [export](../../pipelines/templates/export.yml) | `commitMessage` | String | Required | Commit message for exported changes. |
 | export | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
+| export | `requiresDataverse` | Boolean | `true` | When `false`, EXPORT resolves the development target from `POWER_PLATFORM_ENVIRONMENT_ID` and variable-group credentials without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | export | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | export | `secretVariables` | List of names | `[]` | Secret variables from the development group to expose to export scripts and hooks. |
 | [import](../../pipelines/templates/import.yml) | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
+| import | `requiresDataverse` | Boolean | `true` | When `false`, IMPORT resolves the development target from `POWER_PLATFORM_ENVIRONMENT_ID` and variable-group credentials without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | import | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | import | `secretVariables` | List of names | `[]` | Secret variables from the development group to expose to build/deployment scripts and hooks. |
 | [deploy stage](../../pipelines/templates/stages/deploy-environment.yml) | `environmentName` | String | Required | Service connection, Azure DevOps environment, and `Environment-<name>` variable group. |
 | deploy stage | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
+| deploy stage | `requiresDataverse` | Boolean | `true` | When `false`, DEPLOY resolves the target from `POWER_PLATFORM_ENVIRONMENT_ID` and credentials in `Environment-<name>` without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | deploy stage | `sharedTemplateVersion` | String | `''` | Shared template version this stage was generated for; a missing or stale value fails the stage's first step with a regeneration instruction. |
 | deploy stage | `timeoutInMinutes` | Number | `360` | Deployment job timeout in minutes. |
 | deploy stage | `secretVariables` | List of names | `[]` | Secret variables from `Environment-<environmentName>` to expose to the deployment script and hooks. |
 | [analysis stage](../../pipelines/templates/stages/analyze-environment.yml) | `targetId` | String | Required | Unique generated stage identifier. |
 | analysis stage | `targetBranch`, `environmentName`, `buildPipelineName` | String | Required | Selects the latest successful BUILD for the branch and the deployed pointer for the environment. The stage exports and inspects the environment without importing or publishing solutions. |
 | analysis stage | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
+| analysis stage | `requiresDataverse` | Boolean | `true` | When `false`, Environment Analysis resolves the target from `POWER_PLATFORM_ENVIRONMENT_ID` and variable-group credentials without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | analysis stage | `sharedTemplateVersion` | String | `''` | Shared template version this stage was generated for; a missing or stale value fails the stage's first step with a regeneration instruction. |
 | analysis stage | `secretVariables` | List of names | `[]` | Secret values from `Environment-<environmentName>` to expose to analysis, including sensitive `DataverseEnvVar_<name>` values. |
 | analysis stage | `timeoutInMinutes` | Number | `360` | Analysis job timeout in minutes. |
@@ -307,7 +312,7 @@ other extra stage parameters for DEPLOY environments that are still selected. It
 also preserves per-branch/environment `secretVariables` lists in
 `COMPARE.yml`.
 
-With `useAlm4DataverseExtension: false`, the Microsoft Power Platform Build Tools task is used and **client-secret authentication is required**. WIF requires the ALM4Dataverse extension. Tool installation keeps `AddToolsToPath: false` so the configured PAC version is used.
+With `useAlm4DataverseExtension: false`, the Microsoft Power Platform Build Tools task is used and **client-secret authentication is required**. WIF requires the ALM4Dataverse extension. Tool installation keeps `AddToolsToPath: false` so the configured PAC version is used. With `requiresDataverse: false`, the service-connection task and PAC installation are skipped, Azure DevOps uses client-secret credentials from the attached variable group, and `AZURE_CLIENT_SECRET` is supplied through `secretVariables`. See [Azure DevOps environment variable groups](azdo-environment-variable-group.md#dataverse-independent-environments).
 
 EXPORT and IMPORT resolve their development service connection from `Dev-$(Build.SourceBranchName)`. Azure DevOps's `Build.SourceBranchName` is the final branch path component: `feature/customer-import` resolves to `Dev-customer-import`, unlike GitHub's full branch name. Avoid branch-leaf collisions or customize the naming logic consistently.
 

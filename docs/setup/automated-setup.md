@@ -20,7 +20,10 @@ Have the following ready:
   from Dataverse discovery, but you can also enter an environment URL for a deployment
   or BUILD validation target that is not listed or that your account cannot access;
   Preview warns when it cannot inspect that environment. A DEV environment still needs
-  access when you use **Configure solutions** to discover solutions.
+  access when you use **Configure solutions** to discover solutions. For a repository
+  with `requiresDataverse = $false`, you instead need Power Platform environments
+  (including environments without Dataverse); setup lists them from the Power Platform
+  admin API and also accepts a manually entered environment ID.
 - An Entra application for each target, or permission to create one and configure its
   authentication. Prefer workload identity federation (WIF) over a client secret.
 - A licensed user in each environment to own and activate flows and other processes.
@@ -237,12 +240,19 @@ Open **Choose branches and environments**:
    Dataverse cloud domains (for example `https://contoso.crm.dynamics.com`). Setup also
    offers a saved environment URL when discovery does not return it. To discover solutions
    from DEV in **Configure solutions**, your account needs access to that environment.
+   When `requiresDataverse = $false`, setup lists Power Platform environments from the
+   Power Platform admin API (including environments without Dataverse), lets you select
+   one, or accepts a manually entered environment ID. The selected ID is stored as
+   `POWER_PLATFORM_ENVIRONMENT_ID`, and the service-account steps below are skipped.
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes. Optionally
    choose the Dataverse business unit for that service account; leave it empty for the
    root business unit. Setup creates a missing service-account user in that business
    unit, moves an existing user when it is in another business unit, and assigns the
-   System Administrator role from that business unit.
+   System Administrator role from that business unit. Dataverse-independent environments
+   skip the service-account steps; Azure DevOps environments use client-secret
+   authentication in their variable group instead of a Power Platform service
+   connection.
 
    ![Choosing the optional service account business unit](./screenshots/service-account-business-unit.png)
 4. Add a non-production deployment environment, give it a short name such as `TEST`, and

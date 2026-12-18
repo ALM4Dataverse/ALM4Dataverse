@@ -32,6 +32,7 @@
         'common/module-management.ps1'
         'common/setup-progress.ps1'
         'common/cloud-configuration.ps1'
+        'common/power-platform-environment-selection.ps1'
         'common/authentication.ps1'
         'common/service-account-business-unit.ps1'
         'common/service-account-validation.ps1'

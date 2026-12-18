@@ -2116,9 +2116,17 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'power-platform-environment-selection'
+            Provider = 'common'
+            ExpectedText = 'Contoso Portal (22222222-2222-2222-2222-222222222222) - no Dataverse'
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'Enter a Power Platform environment ID'
+        },
+        [pscustomobject]@{
             Name = 'dataverse-runtime-values-menu'
             Provider = 'common'
-            ExpectedText = 'Environment values: action needed (2 missing: DataverseEnvVar_contoso_APIKey, POWER_PLATFORM_ENVIRONMENT_ID)'
+            ExpectedText = 'Environment values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
             Rows = 36
             Interactions = @()
         },
@@ -2761,6 +2769,35 @@ function New-EntraIdApplication {
         ClientSecret = $null
         IsExistingServiceConnection = $false
     }
+}
+
+function Get-SetupPowerPlatformEnvironmentCatalog {
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$ForceRefresh,
+        [Parameter()][switch]$ShowStatus
+    )
+    $null = @($ForceRefresh, $ShowStatus)
+    return @(
+        [pscustomobject]@{
+            PowerPlatformEnvironmentId = '11111111-1111-1111-1111-111111111111'
+            FriendlyName               = 'Contoso Development'
+            HasDataverse               = $true
+            DataverseUrl               = 'https://contoso-development.crm.dynamics.com'
+        },
+        [pscustomobject]@{
+            PowerPlatformEnvironmentId = '22222222-2222-2222-2222-222222222222'
+            FriendlyName               = 'Contoso Portal'
+            HasDataverse               = $false
+            DataverseUrl               = ''
+        },
+        [pscustomobject]@{
+            PowerPlatformEnvironmentId = '33333333-3333-3333-3333-333333333333'
+            FriendlyName               = 'Contoso Test'
+            HasDataverse               = $true
+            DataverseUrl               = 'https://contoso-test.crm.dynamics.com'
+        }
+    )
 }
 
 $script:dataverseEnvironmentCatalog = @(
@@ -6099,13 +6136,6 @@ IsOptional = $true
                 IsSensitive = $true
                 HasDefaultValue = $false
             }
-            [pscustomobject]@{
-                Kind = 'CMR'
-                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
-                DisplayName = 'Power Platform environment ID'
-                IsSensitive = $false
-                HasDefaultValue = $false
-            }
         )
         $branchState = [pscustomobject]@{
             BranchName = 'main'
@@ -6193,13 +6223,6 @@ IsOptional = $true
                 RuntimeName = 'DataverseEnvVar_contoso_APIKey'
                 DisplayName = 'API key'
                 IsSensitive = $true
-                HasDefaultValue = $false
-            }
-            [pscustomobject]@{
-                Kind = 'CMR'
-                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
-                DisplayName = 'Power Platform environment ID'
-                IsSensitive = $false
                 HasDefaultValue = $false
             }
             [pscustomobject]@{
@@ -6367,6 +6390,17 @@ IsOptional = $true
     }
     'github-deployment-environment-selection' {
         Select-DataverseEnvironment -Prompt "Select a Dataverse environment for branch 'main'" -ExcludeUrl $developmentEnvironment.Url
+    }
+    'power-platform-environment-selection' {
+        Select-SetupPowerPlatformEnvironment `
+            -Prompt "Select the DEV Power Platform environment for branch 'main'" `
+            -ExcludeEnvironmentId '22222222-2222-2222-2222-222222222221' `
+            -PromptGuidanceLines @(
+                'Choose the Power Platform environment used for development, CMR app export and deployment.'
+                'Environments without Dataverse can be selected for Dataverse-independent repositories.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/cmr.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'deployment-short-name' {
         Read-TextWithDefault -Prompt 'Enter a short name for this environment' -DefaultValue ''

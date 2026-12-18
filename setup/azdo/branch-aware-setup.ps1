@@ -293,7 +293,8 @@ function Invoke-AzDoBranchAwareSetup {
         -not $IsNewRepository -and
         (Test-BranchEnvironmentConfigurationComplete `
             -BranchStates @($wizardState.BranchStates) `
-            -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion)
+            -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion `
+            -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse))
     )
 
     $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
@@ -399,18 +400,25 @@ function Invoke-AzDoBranchAwareSetup {
                         $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
                         $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
 
+                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                         if ($initialConfiguration) {
                             $existingDevEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $initialConfiguration -PropertyName 'Url')
+                            $existingDevEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $initialConfiguration -PropertyName 'PowerPlatformEnvironmentId')
                             $existingDevEnvironmentFriendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $initialConfiguration -PropertyName 'FriendlyName')
                             if (-not [string]::IsNullOrWhiteSpace($existingDevEnvironmentUrl)) {
                                 Write-Host "Existing DEV environment: $existingDevEnvironmentFriendlyName ($existingDevEnvironmentUrl)" -ForegroundColor DarkGray
+                            }
+                            elseif (-not [string]::IsNullOrWhiteSpace($existingDevEnvironmentId)) {
+                                Write-Host "Existing DEV environment: $existingDevEnvironmentFriendlyName ($existingDevEnvironmentId)" -ForegroundColor DarkGray
                             }
                         }
 
                         $updatedDevConfiguration = Invoke-WithErrorHandling -OperationName "Configuring DEV environment for branch '$($mappingToEdit.BranchName)'" -ScriptBlock {
                             Invoke-AzDoEnvironmentConfigurationWizard `
                                 -Title "Configure DEV environment for branch '$($mappingToEdit.BranchName)'" `
+                                -RequiresDataverse $requiresDataverse `
                                 -DataverseEnvironmentPrompt "Select the DEV environment for branch '$($mappingToEdit.BranchName)'" `
+                                -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$($mappingToEdit.BranchName)'" `
                                 -InitialConfiguration $initialConfiguration `
                                 -InitialTargetName "Dev-$($mappingToEdit.BranchName)" `
                                 -TargetNameStepName 'Target name' `
@@ -423,8 +431,8 @@ function Invoke-AzDoBranchAwareSetup {
                                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                                 -IsDevelopmentEnvironment $true `
                                 -PromptGuidanceLines @(
-                                    'Choose the branch-specific Dataverse environment used for development and solution discovery.',
-                                    'Credentials and service-account ownership are configured in separate steps.'
+                                    $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
+                                    $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
                                 ) `
                                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                 -PromptGuidanceRef $ALM4DataverseRef `
@@ -457,17 +465,23 @@ function Invoke-AzDoBranchAwareSetup {
                         Write-Section `
                             -Message "Deployment environments for branch '$($mappingToEdit.BranchName)'"
 
+                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                         $excludedUrl = $null
+                        $excludedEnvironmentId = ''
                         if ($mappingToEdit.DevEnvironmentConfiguration) {
                             $excludedUrl = $mappingToEdit.DevEnvironmentConfiguration.Url
+                            $excludedEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $mappingToEdit.DevEnvironmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')
                         }
                         elseif ($mappingToEdit.ExistingDevEnvironment) {
                             $excludedUrl = [string](Get-OptionalObjectPropertyValue -InputObject $mappingToEdit.ExistingDevEnvironment -PropertyName 'Url')
+                            $excludedEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $mappingToEdit.ExistingDevEnvironment -PropertyName 'PowerPlatformEnvironmentId')
                         }
 
                         $updatedDeploymentEnvironments = @(Invoke-WithErrorHandling -OperationName "Selecting deployment environments for branch '$($mappingToEdit.BranchName)'" -ScriptBlock {
                             Get-DataverseEnvironmentsSelection `
                                 -ExcludedUrl $excludedUrl `
+                                -ExcludedPowerPlatformEnvironmentId $excludedEnvironmentId `
+                                -RequiresDataverse $requiresDataverse `
                                 -Branch $mappingToEdit.BranchName `
                                 -ProjectName $SelectedProject.Name `
                                 -InitialEnvironments @($mappingToEdit.Environments) `
@@ -581,10 +595,13 @@ function Invoke-AzDoBranchAwareSetup {
                             }
                             & $selectBuildValidationBaselineEnvironmentCommand @baselineParameters
                         }.GetNewClosure()
+                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                         $buildValidationConfiguration = Invoke-WithErrorHandling -OperationName "Configuring BUILD validation for branch '$branchName'" -ScriptBlock {
                             Invoke-AzDoEnvironmentConfigurationWizard `
                                 -Title "Configure BUILD validation for branch '$branchName'" `
+                                -RequiresDataverse $requiresDataverse `
                                 -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
+                                -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
                                 -InitialConfiguration $existingBuildValidationEnvironment `
                                 -InitialTargetName $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { "Build-$branchName" } else { $existingBuildValidationEnvironmentName }) `
                                 -TargetNameStepName 'Service connection name' `
@@ -600,7 +617,7 @@ function Invoke-AzDoBranchAwareSetup {
                                 -IsDevelopmentEnvironment $false `
                                 -IsBuildValidationEnvironment $true `
                                 -PromptGuidanceLines @(
-                                    'Choose the Dataverse environment that BUILD should validate deployments against.',
+                                    $(if ($requiresDataverse) { 'Choose the Dataverse environment that BUILD should validate deployments against.' } else { 'Choose the Power Platform environment that BUILD should validate deployments against.' }),
                                     'A separate deployment environment can be selected as the baseline source.'
                                 ) `
                                 -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
@@ -776,10 +793,10 @@ function Invoke-AzDoBranchAwareSetup {
             }
             Warning = {
                 $warnings = @()
-                if ($null -eq $wizardState.SolutionData -or @($wizardState.SolutionData.Solutions).Count -eq 0) {
+                if ([bool]$wizardState.Cmr.RequiresDataverse -and ($null -eq $wizardState.SolutionData -or @($wizardState.SolutionData.Solutions).Count -eq 0)) {
                     $warnings += 'Recommended: add at least one solution.'
                 }
-                else {
+                elseif ([bool]$wizardState.Cmr.RequiresDataverse) {
                     $environmentNames = @(
                         @(
                             foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
@@ -812,6 +829,10 @@ function Invoke-AzDoBranchAwareSetup {
                 else { '' }
                 Write-Section `
                     -Message 'Configure solutions'
+                if (-not [bool]$wizardState.Cmr.RequiresDataverse) {
+                    Write-Host 'Solutions are not available when requiresDataverse is $false. Configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
+                    return
+                }
                 if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
                             -SolutionData $wizardState.SolutionData `
                             -SolutionName $initialSolutionName `
@@ -1582,6 +1603,7 @@ function Invoke-AzDoBranchAwareSetup {
                             -SharedRepositoryState $SharedRepositoryState `
                             -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
                             -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot) `
+                            -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
                             -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
                     'The list shows only changes that remain to be made.'
                 }

@@ -40,9 +40,28 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | Custom key named by `solutions[].serviceAccountUpnConfigKey` | A solution that overrides its process owner | UPN of that solution's owner. The runner reads the uppercased key. |
 | `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. You can instead supply a JSON map in `DATAVERSE_CONNECTION_REFS` or `DATAVERSE_CONN_REFS`. |
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Target Power Platform environment ID GUID (or `Default-<guid>` for the default environment). |
+| `AZURE_CLIENT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra application/client ID for pipeline authentication. |
+| `AZURE_TENANT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra tenant GUID or domain. |
+| `AZURE_CLIENT_SECRET` | Dataverse-independent environments (`requiresDataverse = $false`) | Secret value for the Entra application; mark it secret and list it under each caller's `secretVariables`. |
 
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
+
+### Dataverse-independent environments
+
+When `requiresDataverse = $false`, guided setup does not create an Azure DevOps Power
+Platform service connection because that connection type requires a Dataverse URL.
+Instead, it stores `POWER_PLATFORM_ENVIRONMENT_ID`, `AZURE_CLIENT_ID` and
+`AZURE_TENANT_ID` as variables and `AZURE_CLIENT_SECRET` as a secret in each
+`Environment-<name>` group. These environments require client-secret authentication;
+WIF is not used without a service connection. Setup adds `AZURE_CLIENT_SECRET` to the
+generated caller `secretVariables` lists as an explicitly mapped secret. The generated
+pipelines skip the Set Connection Variables task and PAC installer and expose the
+client ID, tenant ID and client secret directly to the connected step. The environment
+wizard selects an environment from the Power Platform admin API (including environments
+without Dataverse) or accepts a manually entered environment ID and stores it as
+`POWER_PLATFORM_ENVIRONMENT_ID`.
 
 ### Service Account Business Unit
 
@@ -126,10 +145,11 @@ map a selected secret to that runtime name with the normal variable-group secret
 mapping. Missing placeholder variables fail deployment; an existing empty variable
 contributes no principals. Guided setup checks each environment's
 variable group and can create or update these values in its **Environment values** item.
-When `requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target
-variable group so Dataverse-independent operations can resolve the environment without a
-Dataverse URL. Connections must already exist in the target environment; these variables
-supply IDs, not credentials or connection creation. See
+When `requiresDataverse = $false`, guided setup stores the selected or manually entered
+`POWER_PLATFORM_ENVIRONMENT_ID` in each target variable group so Dataverse-independent
+operations can resolve the environment without a Dataverse URL. Connections must already
+exist in the target environment; these variables supply IDs, not credentials or
+connection creation. See
 [CMR connection references](../config/alm-config.md#connection-references),
 [per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides),
 [configuration files](../config/alm-config.md#configuration-files) and

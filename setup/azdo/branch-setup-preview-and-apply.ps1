@@ -24,6 +24,7 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][object]$ExportPipeline,
         [Parameter()][object]$DeployPipeline,
         [Parameter()][object]$AnalysisPipeline,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources,
         [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
@@ -33,8 +34,17 @@ function Set-AzDoEnvironmentConfiguration {
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
 
     $creds = $EnvironmentConfiguration.Credentials
-    $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountUPN')
     $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+    $powerPlatformEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'PowerPlatformEnvironmentId'))
+    if (-not $RequiresDataverse) {
+        if (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $powerPlatformEnvironmentId)) {
+            throw "Environment '$($EnvironmentConfiguration.ShortName)' has no valid Power Platform environment ID. Select or enter one before applying."
+        }
+        if ([string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'AuthType') -ne 'Secret') {
+            throw "Dataverse-independent Azure DevOps environment '$($EnvironmentConfiguration.ShortName)' requires client-secret authentication because no Dataverse URL can be stored in a Power Platform service connection."
+        }
+    }
     $isDevelopmentEnvironment = $false
     if ($EnvironmentConfiguration.PSObject.Properties.Name -contains 'IsDevelopmentEnvironment') {
         $isDevelopmentEnvironment = [bool]$EnvironmentConfiguration.IsDevelopmentEnvironment
@@ -56,7 +66,7 @@ function Set-AzDoEnvironmentConfiguration {
 
     $endpoint = $null
     $endpointInspectionWarningIssued = $false
-    if (-not $creds.IsExistingServiceConnection) {
+    if ($RequiresDataverse -and -not $creds.IsExistingServiceConnection) {
         $endpointParams = @{
             ProjectName         = $ProjectName
             ServiceEndpointName = $EnvironmentConfiguration.ShortName
@@ -133,7 +143,7 @@ function Set-AzDoEnvironmentConfiguration {
             }
         }
     }
-    else {
+    elseif ($RequiresDataverse) {
         try {
             $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
             $endpoint = $endpoints |
@@ -182,11 +192,22 @@ function Set-AzDoEnvironmentConfiguration {
         }
     }
 
-    Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $creds.TenantId
-    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId -BusinessUnitName $serviceAccountBusinessUnit
+    if ($RequiresDataverse) {
+        Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $creds.TenantId
+        Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId -BusinessUnitName $serviceAccountBusinessUnit
+    }
 
     $groupName = "Environment-$($EnvironmentConfiguration.ShortName)"
-    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
+    $variables = if ($RequiresDataverse) {
+        Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
+    }
+    else {
+        @{
+            'POWER_PLATFORM_ENVIRONMENT_ID' = $powerPlatformEnvironmentId
+            'AZURE_CLIENT_ID'               = [string]$creds.ApplicationId
+            'AZURE_TENANT_ID'               = [string]$creds.TenantId
+        }
+    }
 
     $varGroup = Initialize-AzDoVariableGroup `
         -Organization $OrganizationName `
@@ -242,7 +263,28 @@ function Set-AzDoEnvironmentConfiguration {
     foreach ($runtimeVariableName in $runtimeValueWriteSet.Variables.Keys) {
         $variableUpdates[[string]$runtimeVariableName] = $runtimeValueWriteSet.Variables[$runtimeVariableName]
     }
-    if ($null -ne $varGroup -and $varGroup.PSObject.Properties.Name -contains 'variables') {
+    if (-not $RequiresDataverse) {
+        $variableUpdates['POWER_PLATFORM_ENVIRONMENT_ID'] = $powerPlatformEnvironmentId
+        $variableUpdates['AZURE_CLIENT_ID'] = [string]$creds.ApplicationId
+        $variableUpdates['AZURE_TENANT_ID'] = [string]$creds.TenantId
+        $clientSecret = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ClientSecret')
+        if (
+            [string]::IsNullOrWhiteSpace($clientSecret) -and
+            [bool](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'RotateSecret')
+        ) {
+            $rotationApplicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ApplicationObjectId')
+            $rotationTenantId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'TenantId')
+            if ([string]::IsNullOrWhiteSpace($rotationApplicationObjectId) -or [string]::IsNullOrWhiteSpace($rotationTenantId)) {
+                throw 'Deferred client-secret rotation requires ApplicationObjectId and TenantId.'
+            }
+            Write-Host 'Generating the client secret requested during setup...' -ForegroundColor Yellow
+            $clientSecret = New-EntraIdApplicationSecret -ApplicationObjectId $rotationApplicationObjectId -TenantId $rotationTenantId
+        }
+        if (-not [string]::IsNullOrWhiteSpace($clientSecret)) {
+            $runtimeValueWriteSet.SecretVariables['AZURE_CLIENT_SECRET'] = $clientSecret
+        }
+    }
+    if ($RequiresDataverse -and $null -ne $varGroup -and $varGroup.PSObject.Properties.Name -contains 'variables') {
         $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $varGroup -VariableName 'DataverseServiceAccountBusinessUnit'
         $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
         $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
@@ -325,7 +367,16 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
+    $requiresDataverse = if ($null -ne $CmrConfiguration) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $CmrConfiguration -PropertyName 'RequiresDataverse')
+    }
+    else {
+        $true
+    }
     $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $SolutionData -CmrConfiguration $CmrConfiguration -FabricConfiguration $FabricConfiguration -RepositoryRoot $RepoRoot))
+    if (-not $requiresDataverse) {
+        $dataverseRuntimeSecretNames = @(@($dataverseRuntimeSecretNames) + 'AZURE_CLIENT_SECRET' | Select-Object -Unique)
+    }
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -354,6 +405,7 @@ function Get-AzDoSetupArtifactsPreview {
             -SharedRepositoryRef $SharedRepositoryRef `
             -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $BranchStates[0] -PropertyName 'BranchName')) `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+            -RequiresDataverse $requiresDataverse `
             -Solutions $solutions `
             -Data $Data `
             -DataJobSettings $DataJobSettings `
@@ -434,6 +486,12 @@ function Invoke-AzDoBranchAwareSetupApply {
         }
     }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot)
+    $requiresDataverse = if ($null -ne $cmrConfiguration) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')
+    }
+    else {
+        $true
+    }
 
     $branchStates = @($WizardState.BranchStates)
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $branchStates
@@ -524,6 +582,9 @@ function Invoke-AzDoBranchAwareSetupApply {
         }
     })
     $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements)
+    if (-not $requiresDataverse) {
+        $dataverseRuntimeSecretNames = @(@($dataverseRuntimeSecretNames) + 'AZURE_CLIENT_SECRET' | Select-Object -Unique)
+    }
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -541,6 +602,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -SharedRepositoryName $SharedRepositoryName `
                 -SharedRepositoryRef $SharedRepositoryRef `
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+                -RequiresDataverse $requiresDataverse `
                 -Solutions $solutions `
                 -Data $data `
                 -DataJobSettings $dataJobSettings `
@@ -583,6 +645,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         BuildValidationBaselineRelease            = $(if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationBaselineRelease } else { '' })
         BuildValidationEnvironmentConfiguration   = $(if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null })
         BuildValidationEnvironmentConfigurations   = @($enabledBuildBranches | ForEach-Object { $_.BuildValidationEnvironmentConfiguration })
+        RequiresDataverse                         = $requiresDataverse
         PublishResults                            = @($publishResults)
     }
 }
@@ -944,6 +1007,7 @@ function Get-AzDoSetupResourceChange {
         [Parameter()][System.Collections.IDictionary]$SharedRepositoryState,
         [Parameter()][AllowEmptyCollection()][string[]]$InstalledExtensionsDuringSetup = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][bool]$IsNewRepository = $false
     )
 
@@ -1169,27 +1233,39 @@ function Get-AzDoSetupResourceChange {
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
         $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
-        $serviceEndpointPlan = Get-AzDoSetupServiceEndpointPlan `
-            -ProjectName $SelectedProject.Name `
-            -EnvironmentConfiguration $environment
-        if ($serviceEndpointPlan.Change) {
-            $changes.Add($serviceEndpointPlan.Change)
+        $powerPlatformEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId'))
+        if (-not $RequiresDataverse) {
+            if (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $powerPlatformEnvironmentId)) {
+                throw "No valid Power Platform environment ID was captured for Azure DevOps environment '$environmentName'."
+            }
+            if ($authType -ne 'Secret') {
+                throw "Dataverse-independent Azure DevOps environment '$environmentName' requires client-secret authentication."
+            }
         }
+        $serviceEndpointPlan = $null
+        if ($RequiresDataverse) {
+            $serviceEndpointPlan = Get-AzDoSetupServiceEndpointPlan `
+                -ProjectName $SelectedProject.Name `
+                -EnvironmentConfiguration $environment
+            if ($serviceEndpointPlan.Change) {
+                $changes.Add($serviceEndpointPlan.Change)
+            }
 
-        if (
-            -not [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection') -and
-            $authType -eq 'WIF' -and
-            (
-                [bool]$serviceEndpointPlan.WillChange -or
-                (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
-            )
-        ) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Create'
-                    Resource = 'Entra federated identity credential'
-                    Target   = "$($SelectedProject.Name)/$environmentName"
-                    Details  = "Configure Entra app '$applicationName' (client ID $applicationId, tenant $tenantId) for service connection '$environmentName' and Dataverse URL '$($environment.Url)'. Azure DevOps generates the issuer and subject when the service connection is created."
-                })
+            if (
+                -not [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection') -and
+                $authType -eq 'WIF' -and
+                (
+                    [bool]$serviceEndpointPlan.WillChange -or
+                    (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+                )
+            ) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Create'
+                        Resource = 'Entra federated identity credential'
+                        Target   = "$($SelectedProject.Name)/$environmentName"
+                        Details  = "Configure Entra app '$applicationName' (client ID $applicationId, tenant $tenantId) for service connection '$environmentName' and Dataverse URL '$($environment.Url)'. Azure DevOps generates the issuer and subject when the service connection is created."
+                    })
+            }
         }
 
         $permissionPipelineNames = @($environmentTarget.PipelineName)
@@ -1199,27 +1275,29 @@ function Get-AzDoSetupResourceChange {
         $permissionPipelineNames = @($permissionPipelineNames | Select-Object -Unique)
         $permissionPipelines = @($pipelinePlan.Definitions |
             Where-Object { $permissionPipelineNames -contains [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') })
-        $serviceEndpointId = [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Endpoint -PropertyName 'id')
-        $isMissingSelectedEndpoint = (
-            $serviceEndpointPlan.Change -and
-            [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Change -PropertyName 'Action') -eq 'Review'
-        )
-        $endpointPermissionChanges = if ($isMissingSelectedEndpoint) {
-            @()
-        }
-        else {
-            @(Get-AzDoSetupResourcePipelinePermissionChanges `
-                    -OrganizationName $OrganizationName `
-                    -SelectedProject $SelectedProject `
-                    -ResourceType 'endpoint' `
-                    -ResourceName 'service connection' `
-                    -Target "$($SelectedProject.Name)/$environmentName" `
-                    -ResourceId $serviceEndpointId `
-                    -ForceAuthorize ([bool]$serviceEndpointPlan.WillChange) `
-                    -PipelineDefinitions $permissionPipelines)
-        }
-        foreach ($permissionChange in $endpointPermissionChanges) {
-            $changes.Add($permissionChange)
+        if ($RequiresDataverse) {
+            $serviceEndpointId = [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Endpoint -PropertyName 'id')
+            $isMissingSelectedEndpoint = (
+                $serviceEndpointPlan.Change -and
+                [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Change -PropertyName 'Action') -eq 'Review'
+            )
+            $endpointPermissionChanges = if ($isMissingSelectedEndpoint) {
+                @()
+            }
+            else {
+                @(Get-AzDoSetupResourcePipelinePermissionChanges `
+                        -OrganizationName $OrganizationName `
+                        -SelectedProject $SelectedProject `
+                        -ResourceType 'endpoint' `
+                        -ResourceName 'service connection' `
+                        -Target "$($SelectedProject.Name)/$environmentName" `
+                        -ResourceId $serviceEndpointId `
+                        -ForceAuthorize ([bool]$serviceEndpointPlan.WillChange) `
+                        -PipelineDefinitions $permissionPipelines)
+            }
+            foreach ($permissionChange in $endpointPermissionChanges) {
+                $changes.Add($permissionChange)
+            }
         }
 
         if (-not $environmentTarget.IsDevelopmentEnvironment) {
@@ -1264,9 +1342,18 @@ function Get-AzDoSetupResourceChange {
         $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $existingVariableGroup = @(Get-AzDoVariableGroupByName -ProjectName $SelectedProject.Name -GroupName $variableGroupName -ErrorAction Stop | Select-Object -First 1)
         if ($existingVariableGroup.Count -eq 0) {
-            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables `
-                -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')) `
-                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
+            $seedVariables = if ($RequiresDataverse) {
+                Get-AzDoDataverseVariableGroupSeedVariables `
+                    -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')) `
+                    -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
+            }
+            else {
+                @{
+                    'POWER_PLATFORM_ENVIRONMENT_ID' = $powerPlatformEnvironmentId
+                    'AZURE_CLIENT_ID'               = $applicationId
+                    'AZURE_TENANT_ID'               = $tenantId
+                }
+            }
             $seedValuesDisplay = ($seedVariables.Keys | Sort-Object | ForEach-Object {
                     $valueDisplay = ConvertTo-Json -InputObject ([string]$seedVariables[$_]) -Compress
                     "'$_' = $valueDisplay"
@@ -1278,7 +1365,7 @@ function Get-AzDoSetupResourceChange {
                     Details  = "Create variable group '$variableGroupName' with seed values: $seedValuesDisplay. Runtime variable and secret changes are listed separately."
                 })
         }
-        else {
+        elseif ($RequiresDataverse) {
             $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName 'DataverseServiceAccountBusinessUnit'
             $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
             $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
@@ -1299,6 +1386,52 @@ function Get-AzDoSetupResourceChange {
                     })
             }
         }
+        if (-not $RequiresDataverse) {
+            $identityVariables = [ordered]@{
+                'POWER_PLATFORM_ENVIRONMENT_ID' = $powerPlatformEnvironmentId
+                'AZURE_CLIENT_ID'               = $applicationId
+                'AZURE_TENANT_ID'               = $tenantId
+            }
+            foreach ($identityVariableName in $identityVariables.Keys) {
+                $existingIdentityVariable = if ($existingVariableGroup.Count -gt 0) {
+                    Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName $identityVariableName
+                }
+                else {
+                    $null
+                }
+                $existingIdentityValue = Get-OptionalObjectPropertyValue -InputObject $existingIdentityVariable -PropertyName 'value'
+                $existingIdentityIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingIdentityVariable -PropertyName 'isSecret')
+                if (
+                    $null -eq $existingIdentityVariable -or
+                    $existingIdentityIsSecret -or
+                    -not [string]::Equals([string]$existingIdentityValue, [string]$identityVariables[$identityVariableName], [System.StringComparison]::Ordinal)
+                ) {
+                    $valueDisplay = ConvertTo-Json -InputObject ([string]$identityVariables[$identityVariableName]) -Compress
+                    $changes.Add([pscustomobject]@{
+                            Action   = if ($null -eq $existingIdentityVariable) { 'Create' } else { 'Update' }
+                            Resource = 'Azure DevOps variable group variable'
+                            Target   = "$($SelectedProject.Name)/$variableGroupName"
+                            Details  = "Set variable '$identityVariableName' to $valueDisplay for Power Platform environment '$powerPlatformEnvironmentId'."
+                        })
+                }
+            }
+            $hasClientSecret = -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret'))
+            $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
+            if ($hasClientSecret -or $rotateSecret) {
+                $existingSecretVariable = if ($existingVariableGroup.Count -gt 0) {
+                    Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName 'AZURE_CLIENT_SECRET'
+                }
+                else {
+                    $null
+                }
+                $changes.Add([pscustomobject]@{
+                        Action   = if ($null -eq $existingSecretVariable) { 'Create' } else { 'Update' }
+                        Resource = 'Azure DevOps variable group secret'
+                        Target   = "$($SelectedProject.Name)/$variableGroupName"
+                        Details  = "Set secret 'AZURE_CLIENT_SECRET' for Entra application '$applicationId'; its value is hidden and cannot be compared with the existing value."
+                    })
+            }
+        }
         foreach ($runtimeVariableName in $runtimeVariableNames) {
             $existingVariable = if ($existingVariableGroup.Count -gt 0) {
                 Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName $runtimeVariableName
@@ -1313,11 +1446,12 @@ function Get-AzDoSetupResourceChange {
                 -not [string]::Equals([string]$existingValue, [string]$runtimeValueWriteSet.Variables[$runtimeVariableName], [System.StringComparison]::Ordinal)
             ) {
                 $valueDisplay = ConvertTo-Json -InputObject ([string]$runtimeValueWriteSet.Variables[$runtimeVariableName]) -Compress
+                $environmentLabel = if ($RequiresDataverse) { "Dataverse URL '$($environment.Url)'" } else { "Power Platform environment '$powerPlatformEnvironmentId'" }
                 $changes.Add([pscustomobject]@{
                         Action   = if ($null -eq $existingVariable) { 'Create' } else { 'Update' }
                         Resource = 'Azure DevOps variable group variable'
                         Target   = "$($SelectedProject.Name)/$variableGroupName"
-                        Details  = "Set runtime variable '$runtimeVariableName' to $valueDisplay for Dataverse URL '$($environment.Url)'."
+                        Details  = "Set runtime variable '$runtimeVariableName' to $valueDisplay for $environmentLabel."
                     })
             }
         }
@@ -1398,15 +1532,17 @@ function Get-AzDoSetupResourceChange {
         foreach ($permissionChange in $variableGroupPermissionChanges) {
             $changes.Add($permissionChange)
         }
-        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
-                -EnvironmentUrl ([string]$environment.Url) `
-                -EnvironmentName $environmentName `
-                -ApplicationId $applicationId `
-                -ServiceAccountUPN $serviceAccountUPN `
-                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
-                -TenantId $tenantId)
-        foreach ($principalChange in $principalChanges) {
-            $changes.Add($principalChange)
+        if ($RequiresDataverse) {
+            $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl ([string]$environment.Url) `
+                    -EnvironmentName $environmentName `
+                    -ApplicationId $applicationId `
+                    -ServiceAccountUPN $serviceAccountUPN `
+                    -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
+                    -TenantId $tenantId)
+            foreach ($principalChange in $principalChanges) {
+                $changes.Add($principalChange)
+            }
         }
     }
 
@@ -1440,6 +1576,8 @@ function Invoke-AzDoSetupPostApply {
         $publishBranch = [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch')
     }
     $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
+    $requiresDataverseValue = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RequiresDataverse'
+    $requiresDataverse = if ($null -eq $requiresDataverseValue) { $true } else { [bool]$requiresDataverseValue }
     $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
     if ($null -eq $runtimeValueRequirements) {
@@ -1552,6 +1690,7 @@ function Invoke-AzDoSetupPostApply {
                         -ExportPipeline $exportPipeline `
                         -DeployPipeline $deployPipeline `
                         -AnalysisPipeline $analysisPipeline `
+                        -RequiresDataverse $requiresDataverse `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -EnvironmentValueSources $environmentValueSources `
                         -PublishBranch $publishBranch `
@@ -1595,6 +1734,7 @@ function Invoke-AzDoSetupPostApply {
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $null `
                         -DeployPipeline $buildPipeline `
+                        -RequiresDataverse $requiresDataverse `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -EnvironmentValueSources $environmentValueSources `
                         -PublishBranch $publishBranch `
@@ -1626,6 +1766,7 @@ function Invoke-AzDoSetupPostApply {
                             -ExportPipeline $exportPipeline `
                             -DeployPipeline $deployPipeline `
                             -AnalysisPipeline $analysisPipeline `
+                            -RequiresDataverse $requiresDataverse `
                             -RuntimeValueRequirements $runtimeValueRequirements `
                             -EnvironmentValueSources $environmentValueSources `
                             -PublishBranch $publishBranch `

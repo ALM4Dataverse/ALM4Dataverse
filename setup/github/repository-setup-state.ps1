@@ -670,6 +670,7 @@ function Get-GitHubExistingEnvironmentState {
     $environmentClientId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'AZURE_CLIENT_ID'
     $environmentTenantId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'AZURE_TENANT_ID'
     $environmentUrl = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'DATAVERSE_URL'
+    $environmentPowerPlatformId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'POWER_PLATFORM_ENVIRONMENT_ID'))
     $environmentServiceAccount = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'DATAVERSESERVICEACCOUNTUPN'
     $environmentServiceAccountBusinessUnit = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT'
     $environmentSecretExists = Test-GitHubActionSecretExistence -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName -SecretName 'AZURE_CLIENT_SECRET'
@@ -678,6 +679,7 @@ function Get-GitHubExistingEnvironmentState {
     $prefixedClientId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}AZURE_CLIENT_ID"
     $prefixedTenantId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}AZURE_TENANT_ID"
     $prefixedUrl = ConvertTo-NormalizedEnvironmentUrl -Url (Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_URL")
+    $prefixedPowerPlatformId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}POWER_PLATFORM_ENVIRONMENT_ID"))
     $prefixedServiceAccount = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"
     $prefixedServiceAccountBusinessUnit = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"
     $prefixedSecretExists = Test-GitHubActionSecretExistence -Owner $Owner -Repo $Repo -SecretName "${prefix}AZURE_CLIENT_SECRET"
@@ -685,6 +687,7 @@ function Get-GitHubExistingEnvironmentState {
     $repositoryClientId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'AZURE_CLIENT_ID'
     $repositoryTenantId = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'AZURE_TENANT_ID'
     $repositoryUrl = ConvertTo-NormalizedEnvironmentUrl -Url (Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSE_URL')
+    $repositoryPowerPlatformId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'POWER_PLATFORM_ENVIRONMENT_ID'))
     $repositoryServiceAccount = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSESERVICEACCOUNTUPN'
     if ([string]::IsNullOrWhiteSpace($repositoryServiceAccount)) {
         $repositoryServiceAccount = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSE_SERVICE_ACCOUNT_UPN'
@@ -697,22 +700,26 @@ function Get-GitHubExistingEnvironmentState {
 
     $hasEnvironmentValues = -not [string]::IsNullOrWhiteSpace($environmentClientId) -or
         -not [string]::IsNullOrWhiteSpace($environmentUrl) -or
+        -not [string]::IsNullOrWhiteSpace($environmentPowerPlatformId) -or
         -not [string]::IsNullOrWhiteSpace($environmentServiceAccount) -or
         $null -ne $environmentServiceAccountBusinessUnit
 
     $applicationId = if (-not [string]::IsNullOrWhiteSpace($environmentClientId)) { $environmentClientId } elseif (-not [string]::IsNullOrWhiteSpace($prefixedClientId)) { $prefixedClientId } else { $repositoryClientId }
     $resolvedTenantId = if (-not [string]::IsNullOrWhiteSpace($environmentTenantId)) { $environmentTenantId } elseif (-not [string]::IsNullOrWhiteSpace($prefixedTenantId)) { $prefixedTenantId } else { $repositoryTenantId }
     $environmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $(if (-not [string]::IsNullOrWhiteSpace($environmentUrl)) { $environmentUrl } elseif (-not [string]::IsNullOrWhiteSpace($prefixedUrl)) { $prefixedUrl } else { $repositoryUrl })
+    $powerPlatformEnvironmentId = if (-not [string]::IsNullOrWhiteSpace($environmentPowerPlatformId)) { $environmentPowerPlatformId } elseif (-not [string]::IsNullOrWhiteSpace($prefixedPowerPlatformId)) { $prefixedPowerPlatformId } else { $repositoryPowerPlatformId }
     $serviceAccountUPN = if (-not [string]::IsNullOrWhiteSpace($environmentServiceAccount)) { $environmentServiceAccount } elseif (-not [string]::IsNullOrWhiteSpace($prefixedServiceAccount)) { $prefixedServiceAccount } else { $repositoryServiceAccount }
     $serviceAccountBusinessUnit = if ($null -ne $environmentServiceAccountBusinessUnit) { $environmentServiceAccountBusinessUnit } elseif ($null -ne $prefixedServiceAccountBusinessUnit) { $prefixedServiceAccountBusinessUnit } else { $repositoryServiceAccountBusinessUnit }
     $hasExistingSecret = $environmentSecretExists -or $prefixedSecretExists -or $repositorySecretExists
 
     $hasPrefixedRepositoryValues = -not [string]::IsNullOrWhiteSpace($prefixedClientId) -or
         -not [string]::IsNullOrWhiteSpace($prefixedUrl) -or
+        -not [string]::IsNullOrWhiteSpace($prefixedPowerPlatformId) -or
         -not [string]::IsNullOrWhiteSpace($prefixedServiceAccount) -or
         $null -ne $prefixedServiceAccountBusinessUnit
     $hasUnprefixedRepositoryValues = -not [string]::IsNullOrWhiteSpace($repositoryClientId) -or
         -not [string]::IsNullOrWhiteSpace($repositoryUrl) -or
+        -not [string]::IsNullOrWhiteSpace($repositoryPowerPlatformId) -or
         -not [string]::IsNullOrWhiteSpace($repositoryServiceAccount) -or
         $null -ne $repositoryServiceAccountBusinessUnit
 
@@ -755,16 +762,22 @@ function Get-GitHubExistingEnvironmentState {
         }
     }
 
-    $friendlyName = Resolve-DataverseEnvironmentFriendlyName -EnvironmentUrl $environmentUrl -FallbackName $EnvironmentName
+    $friendlyName = if (-not [string]::IsNullOrWhiteSpace($environmentUrl)) {
+        Resolve-DataverseEnvironmentFriendlyName -EnvironmentUrl $environmentUrl -FallbackName $EnvironmentName
+    }
+    else {
+        $EnvironmentName
+    }
 
     return [pscustomobject]@{
-        ShortName                 = $EnvironmentName
-        FriendlyName              = $friendlyName
-        Url                       = $environmentUrl
-        Credentials               = $existingCredential
-        ServiceAccountUPN         = $serviceAccountUPN
-        ServiceAccountBusinessUnit = $serviceAccountBusinessUnit
-        StorageScope              = $storageScope
+        ShortName                      = $EnvironmentName
+        FriendlyName                   = $friendlyName
+        Url                            = $environmentUrl
+        PowerPlatformEnvironmentId     = $powerPlatformEnvironmentId
+        Credentials                    = $existingCredential
+        ServiceAccountUPN              = $serviceAccountUPN
+        ServiceAccountBusinessUnit     = $serviceAccountBusinessUnit
+        StorageScope                   = $storageScope
     }
 }
 

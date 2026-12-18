@@ -381,6 +381,7 @@ function Update-AzDoBuildPipelineInWorkingTree {
                 [Parameter()][string]$SharedRepositoryRef = 'main',
                 [Parameter(Mandatory)][AllowEmptyString()][string]$BuildEnvironmentName,
                 [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
+                [Parameter()][bool]$RequiresDataverse = $true,
                 [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
                 [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
         )
@@ -390,6 +391,7 @@ function Update-AzDoBuildPipelineInWorkingTree {
         $buildPipelinePath = Join-Path $RepoRoot 'pipelines/BUILD.yml'
 
         $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
+        $requiresDataverseLiteral = if ($RequiresDataverse) { 'true' } else { 'false' }
         $escapedBuildEnvironmentName = ([string]$BuildEnvironmentName).Replace("'", "''")
         $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
         $templateVersion = Get-AlmSharedTemplateVersion
@@ -422,6 +424,7 @@ stages:
 - template: pipelines/templates/build.yml@ALM4Dataverse
   parameters:
     useAlm4DataverseExtension: $extensionLiteral
+    requiresDataverse: $requiresDataverseLiteral
     buildEnvironmentName: '$escapedBuildEnvironmentName'
     buildValidationEnvironments: $validationEnvironmentsJson
     runner: $runnerJson
@@ -455,6 +458,7 @@ function Update-AzDoExportPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
@@ -463,6 +467,7 @@ function Update-AzDoExportPipelineInWorkingTree {
     $exportPipelinePath = Join-Path $RepoRoot 'pipelines/EXPORT.yml'
 
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
+    $requiresDataverseLiteral = if ($RequiresDataverse) { 'true' } else { 'false' }
     $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
@@ -503,6 +508,7 @@ stages:
   parameters:
     commitMessage: `${{ parameters.commitMessage }}
     useAlm4DataverseExtension: $extensionLiteral
+    requiresDataverse: $requiresDataverseLiteral
     runner: $runnerJson
     sharedTemplateVersion: '$templateVersion'$secretVariableBlock
 "@
@@ -534,6 +540,7 @@ function Update-AzDoImportPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
@@ -542,6 +549,7 @@ function Update-AzDoImportPipelineInWorkingTree {
     $importPipelinePath = Join-Path $RepoRoot 'pipelines/IMPORT.yml'
 
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
+    $requiresDataverseLiteral = if ($RequiresDataverse) { 'true' } else { 'false' }
     $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope import -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
@@ -576,6 +584,7 @@ stages:
 - template: pipelines/templates/import.yml@ALM4Dataverse
   parameters:
     useAlm4DataverseExtension: $extensionLiteral
+    requiresDataverse: $requiresDataverseLiteral
     runner: $runnerJson
     sharedTemplateVersion: '$templateVersion'$secretVariableBlock
 "@
@@ -762,6 +771,32 @@ function Get-AzDoExistingEnvironmentServiceAccountUPN {
     return $null
 }
 
+function Get-AzDoExistingEnvironmentPowerPlatformEnvironmentId {
+    # Returns the stored Power Platform environment ID for Dataverse-independent
+    # environments, or null when the variable group or variable is absent.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    try {
+        $existingVarGroup = Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName "Environment-$EnvironmentName" -ErrorAction SilentlyContinue
+        if (
+            $existingVarGroup -and
+            $existingVarGroup.variables -and
+            $existingVarGroup.variables.PSObject.Properties.Name -contains 'POWER_PLATFORM_ENVIRONMENT_ID'
+        ) {
+            return ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string]$existingVarGroup.variables.POWER_PLATFORM_ENVIRONMENT_ID.value)
+        }
+    }
+    catch {
+        return $null
+    }
+
+    return $null
+}
+
 function Get-AzDoExistingEnvironmentServiceAccountBusinessUnit {
     # A missing group or variable yields null, which callers treat as the root default.
     # Permission or transient lookup failures propagate so discovery never silently
@@ -803,6 +838,7 @@ function Get-AzDoExistingEnvironmentState {
 
     $serviceAccountUPN = Get-AzDoExistingEnvironmentServiceAccountUPN -ProjectName $ProjectName -EnvironmentName $EnvironmentName
     $serviceAccountBusinessUnit = Get-AzDoExistingEnvironmentServiceAccountBusinessUnit -ProjectName $ProjectName -EnvironmentName $EnvironmentName
+    $powerPlatformEnvironmentId = Get-AzDoExistingEnvironmentPowerPlatformEnvironmentId -ProjectName $ProjectName -EnvironmentName $EnvironmentName
     $endpoint = $null
     try {
         $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
@@ -864,16 +900,42 @@ function Get-AzDoExistingEnvironmentState {
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($environmentUrl) -and -not $credentials -and [string]::IsNullOrWhiteSpace($serviceAccountUPN)) {
+    if (-not $credentials -and -not [string]::IsNullOrWhiteSpace($powerPlatformEnvironmentId)) {
+        $varGroup = Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName "Environment-$EnvironmentName" -ErrorAction SilentlyContinue
+        $variableNames = if ($varGroup -and $varGroup.variables) { @($varGroup.variables.PSObject.Properties.Name) } else { @() }
+        $applicationId = if ($variableNames -contains 'AZURE_CLIENT_ID') { [string]$varGroup.variables.AZURE_CLIENT_ID.value } else { '' }
+        $resolvedTenantId = if ($variableNames -contains 'AZURE_TENANT_ID') { [string]$varGroup.variables.AZURE_TENANT_ID.value } elseif (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($applicationId)) {
+            $application = Resolve-EntraIdApplicationByAppId -ApplicationId $applicationId -TenantId $resolvedTenantId
+            $hasSecretVariable = $variableNames -contains 'AZURE_CLIENT_SECRET'
+            $credentials = [pscustomobject]@{
+                Name                 = $(if ($application -and -not [string]::IsNullOrWhiteSpace($application.displayName)) { $application.displayName } else { "Existing-$EnvironmentName" })
+                ApplicationId        = $applicationId
+                ApplicationObjectId  = $(if ($application) { $application.id } else { $null })
+                ClientSecret         = $null
+                TenantId             = $resolvedTenantId
+                AuthType             = 'Secret'
+                HasExistingSecret    = $hasSecretVariable
+                IsExistingCredential = $true
+            }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($environmentUrl) -and -not $credentials -and [string]::IsNullOrWhiteSpace($serviceAccountUPN) -and [string]::IsNullOrWhiteSpace($powerPlatformEnvironmentId)) {
         return $null
     }
 
+    if ([string]::IsNullOrWhiteSpace($environmentUrl) -and -not [string]::IsNullOrWhiteSpace($powerPlatformEnvironmentId)) {
+        $friendlyName = $EnvironmentName
+    }
+
     return [pscustomobject]@{
-        ShortName                 = $EnvironmentName
-        FriendlyName              = $friendlyName
-        Url                       = $environmentUrl
-        Credentials               = $credentials
-        ServiceAccountUPN         = $serviceAccountUPN
+        ShortName                  = $EnvironmentName
+        FriendlyName               = $friendlyName
+        Url                        = $environmentUrl
+        PowerPlatformEnvironmentId = $powerPlatformEnvironmentId
+        Credentials                = $credentials
+        ServiceAccountUPN          = $serviceAccountUPN
         ServiceAccountBusinessUnit = $serviceAccountBusinessUnit
     }
 }

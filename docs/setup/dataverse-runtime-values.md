@@ -5,13 +5,17 @@ the solutions you select. It does not read existing Dataverse values. You provid
 target-specific values for each configured environment, including DEV, BUILD validation,
 and deployment targets.
 
-Configured CMR apps also contribute environment prerequisites to the same list:
-`POWER_PLATFORM_ENVIRONMENT_ID` when `requiresDataverse = $false`, each
+Configured CMR apps also contribute environment prerequisites to the same list: each
 `$(ENV_VAR)` placeholder used by CMR display names, role assignments, connection
 reference overrides, app settings or declared configuration files, and one
 `CMR_CONNECTION_REF_<app-key>` JSON variable per app when the exported source app
 metadata uses shared connections. Setup checks provider variables and secrets where it
 can and warns when any prerequisite is missing.
+
+The target Power Platform environment ID for repositories with
+`requiresDataverse = $false` is not an environment value item. Guided setup selects or
+accepts manual entry for it in the branch environment editor and stores it directly as
+`POWER_PLATFORM_ENVIRONMENT_ID` in the provider environment configuration.
 
 ## Find And Edit Values
 
@@ -35,8 +39,7 @@ secrets; setup detects either. Each app with shared source connections has one
 `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection reference names to target
 connection IDs. Placeholders used by connection reference metadata overrides, app
 settings and configuration files are stored the same way and resolved per target
-environment at DEPLOY. `POWER_PLATFORM_ENVIRONMENT_ID` identifies the target Power
-Platform environment when Dataverse is not required.
+environment at DEPLOY.
 
 ![Environment menu with a missing required value](./screenshots/dataverse-runtime-values-menu.png)
 

@@ -19,6 +19,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$SharedRepositoryRef,
         [Parameter(Mandatory)][string]$BuildPipelineName,
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][System.Collections.IDictionary]$SecretVariablesByTarget = @{}
     )
 
@@ -177,6 +178,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         $lines.Add("        environmentName: '$environmentYaml'")
         $lines.Add("        buildPipelineName: '$buildName'")
         $lines.Add("        useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())")
+        $lines.Add("        requiresDataverse: $($RequiresDataverse.ToString().ToLowerInvariant())")
         $lines.Add("        sharedTemplateVersion: '$templateVersion'")
         $secretNames = [System.Collections.Generic.List[string]]::new()
         if ($preservedSecretsByTarget.ContainsKey([string]$target.Key)) {
@@ -240,6 +242,7 @@ function Update-DeployPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][string]$BuildPipelineName = 'BUILD',
         [Parameter()][System.Collections.IDictionary]$SecretVariablesByEnvironment = @{},
         [Parameter()][switch]$PreserveBuildPipelineSource
@@ -354,7 +357,7 @@ stages:
                         $inExtraParameter = $false
                         $inSecretVariables = $false
                     }
-                    elseif ($parameterLine -match '^\s{6}useAlm4DataverseExtension:') {
+                    elseif ($parameterLine -match '^\s{6}(useAlm4DataverseExtension|requiresDataverse):') {
                         $inExtraParameter = $false
                         $inSecretVariables = $false
                     }
@@ -399,6 +402,7 @@ stages:
         $newStages += "    parameters:`n"
         $newStages += "      environmentName: $($env.ShortName)`n"
         $newStages += "      useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())`n"
+        $newStages += "      requiresDataverse: $($RequiresDataverse.ToString().ToLowerInvariant())`n"
         $newStages += "      runner: $runnerJson`n"
         $newStages += "      sharedTemplateVersion: '$templateVersion'`n"
         $secretNames = [System.Collections.Generic.List[string]]::new()
@@ -595,6 +599,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$Branch,
         [Parameter()][AllowEmptyString()][string]$DefaultBranch = '',
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
@@ -681,6 +686,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryRef $SharedRepositoryRef `
         -BuildEnvironmentName $(if ($BuildValidationEnabled) { $BuildValidationEnvironmentName } else { '' }) `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -RequiresDataverse $RequiresDataverse `
         -BuildValidationEnvironments $BuildValidationEnvironments `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
@@ -689,6 +695,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -RequiresDataverse $RequiresDataverse `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     Update-AzDoImportPipelineInWorkingTree `
@@ -696,6 +703,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -RequiresDataverse $RequiresDataverse `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     foreach ($deployDefinition in $deployBranchDefinitions) {
@@ -706,6 +714,7 @@ function Invoke-AzDoSetupArtifactGeneration {
             -SharedRepositoryName $SharedRepositoryName `
             -SharedRepositoryRef $SharedRepositoryRef `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+            -RequiresDataverse $RequiresDataverse `
             -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
             -SecretVariablesByEnvironment $runtimeSecretVariablesByEnvironment `
             -PreserveBuildPipelineSource:$PreserveDeployBuildPipelineSource | Out-Null
@@ -729,6 +738,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryRef $SharedRepositoryRef `
         -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -RequiresDataverse $RequiresDataverse `
         -SecretVariablesByTarget $runtimeSecretVariablesByTarget | Out-Null
 }
 
@@ -759,6 +769,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
@@ -902,6 +913,7 @@ function Publish-AzDoBranchSetupChange {
             -Branch $ConfiguredBranch `
             -DefaultBranch $DefaultBranch `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+            -RequiresDataverse $RequiresDataverse `
             -Solutions $Solutions `
             -Data $Data `
             -DataJobSettings $DataJobSettings `
