@@ -268,6 +268,38 @@ Describe 'CMR app configuration and build artifacts' {
         $manifest.buildCommand | Should -Be 'npm run build'
     }
 
+    It 'ignores linked files inside excluded node_modules when staging source' {
+        $sourceRoot = Join-Path $TestDrive 'source-linked-dependencies'
+        $artifactRoot = Join-Path $TestDrive 'artifacts-linked-dependencies'
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path (Join-Path $appPath 'src'), (Join-Path $appPath 'dist'), (Join-Path $appPath 'node_modules/example') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $appPath 'src/main.ts') -Value 'export const app = true'
+        Set-Content -LiteralPath (Join-Path $appPath 'dist/index.html') -Value '<html>built</html>'
+        Set-Content -LiteralPath (Join-Path $appPath 'node_modules/example/index.js') -Value 'dependency'
+        $linkPath = Join-Path $appPath 'node_modules/example/linked-tool'
+        if ($IsWindows) {
+            New-Item -ItemType Junction -Path $linkPath -Target (Join-Path $appPath 'src') | Out-Null
+        }
+        else {
+            New-Item -ItemType SymbolicLink -Path $linkPath -Target (Join-Path $appPath 'src') | Out-Null
+        }
+        New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
+        Mock Invoke-CmrNpmCommand {}
+        Mock Invoke-CmrCli { '{}' }
+
+        Build-CmrApp -Config @{
+            cmrApps = @(@{ key = $appId; deploymentMode = 'source' })
+            cmrCliVersion = '1.0.1'
+            cmrNodeVersion = '24.11.1'
+        } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot
+
+        $sourceArtifact = Join-Path $artifactRoot (Join-Path (Join-Path 'cmr-apps' $appId) 'source')
+        Test-Path (Join-Path $sourceArtifact 'src/main.ts') | Should -BeTrue
+        Test-Path (Join-Path $sourceArtifact 'node_modules') | Should -BeFalse
+    }
+
     It 'rejects secret-like filenames in the source deployment payload' {
         $sourceRoot = Join-Path $TestDrive 'source'
         $artifactRoot = Join-Path $TestDrive 'artifacts'
