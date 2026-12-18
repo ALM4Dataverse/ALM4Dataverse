@@ -120,6 +120,19 @@ function Get-CmrPreflightTargetConnection {
     if ($response -isnot [System.Collections.IDictionary]) {
         return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response was not a JSON object.' }
     }
+    if ($response.Count -eq 0) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response contained no readiness metadata.' }
+    }
+    $hasReadinessData = $false
+    foreach ($propertyName in @('connectorId', 'connectorName', 'connector', 'status', 'ready')) {
+        if ($response.Contains($propertyName) -and $null -ne $response[$propertyName] -and -not [string]::IsNullOrWhiteSpace([string]$response[$propertyName])) {
+            $hasReadinessData = $true
+            break
+        }
+    }
+    if (-not $hasReadinessData) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response contained no connector or readiness status.' }
+    }
     return [pscustomobject]@{ Status = 'Known'; Connection = $response; Reason = '' }
 }
 

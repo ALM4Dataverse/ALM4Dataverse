@@ -196,7 +196,7 @@ function Invoke-AlmDeploymentPreflight {
             try {
                 $user = Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $upn}
                 if ($null -eq $user) {
-                    & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Service account user '$upn' was not found in Dataverse for solution '$solutionName'." 'Create the application user in the target or correct the configured UPN key.'
+                    & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Service account user configured by '$serviceAccountKey' was not found in Dataverse for solution '$solutionName'." 'Create the application user in the target or correct the configured UPN key.'
                 }
                 else {
                     $serviceAccountUsers[$solutionName] = $user
@@ -215,24 +215,14 @@ function Invoke-AlmDeploymentPreflight {
             foreach ($record in $records) {
                 $installedSolutions[[string]$record.uniquename] = $record
             }
-            & $addFinding 'preflight.pendingUpgrades' 'Solutions' 'Passed' 'Target solution state was read before deployment.'
+            & $addFinding 'preflight.solutionState' 'Solutions' 'Passed' 'Target solution state was read before deployment.'
         }
         catch {
-            & $addFinding 'preflight.pendingUpgrades' 'Solutions' 'Unassessable' "Target solution state could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Check solution state in the target before retrying.'
+            & $addFinding 'preflight.solutionState' 'Solutions' 'Unassessable' "Target solution state could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Check solution state in the target before retrying.'
         }
-        foreach ($solution in @($Solutions)) {
-            $solutionName = [string]$solution.Name
-            if ([string]::IsNullOrWhiteSpace($solutionName)) { continue }
-            $record = $installedSolutions[$solutionName]
-            if ($null -ne $record) {
-                foreach ($propertyName in @('pendingUpgrade', 'isPendingUpgrade', 'upgradeState', 'status')) {
-                    $property = $record.PSObject.Properties[$propertyName]
-                    if ($null -ne $property -and $property.Value -is [bool] -and $property.Value) {
-                        & $addFinding "preflight.pendingUpgrade.$solutionName" 'Solutions' 'Blocked' "Solution '$solutionName' has a pending upgrade in the target." 'Apply or resolve the pending upgrade before deploying.'
-                    }
-                }
-            }
-        }
+        # Pending-upgrade state is not exposed by the solution entity columns the
+        # deployment queries; Import-DataverseSolution and Invoke-DataverseSolutionUpgrade
+        # remain the authoritative checks before staging or applying upgrades.
     }
 
     if ($Config.Contains('d365Apps') -and @($Config['d365Apps']).Count -gt 0) {

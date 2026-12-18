@@ -42,4 +42,17 @@ Describe 'alm4d assurance commands' {
         $show3 = Invoke-Alm4dCli -Arguments @('assurance', 'show', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
         $show3.Envelope.data.deploymentAssurance.backup.environments.Count | Should -Be 0
     }
+
+    It 'rejects backup environments that are not configured branches' {
+        $before = Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw
+        $invalidSet = Invoke-Alm4dCli -Arguments @('assurance', 'set', '--backup-environment', 'NOT_A_BRANCH_ENV', '--local', $script:Repo, '--output', 'json', '--yes') -StateDir $script:State
+        $invalidSet.ExitCode | Should -Be 2
+        (Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw) | Should -Be $before
+
+        ($before -replace "environments = @\(\)", "environments = @('UNKNOWN_ENV')") | Set-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        $validate = Invoke-Alm4dCli -Arguments @('config', 'validate', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $validate.ExitCode | Should -Be 0
+        $validate.Envelope.data.valid | Should -BeFalse
+        @($validate.Envelope.data.issues | Where-Object Path -eq 'deploymentAssurance').Count | Should -BeGreaterThan 0
+    }
 }

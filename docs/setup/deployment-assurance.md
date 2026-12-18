@@ -25,7 +25,9 @@ starting point:
   (default `$false`). When enabled, DEPLOY checks installed solution versions, applied runtime
   values, process activation and ownership, configuration data where feasible,
   and runs verification hooks. A failure reports that changes were applied but
-  verification failed.
+  verification failed. Managed-identity deployment assertions also always run as
+  a separate mandatory gate; when verification is enabled their failure is reported
+  as verification failed.
 - **Backup environments** sets `deploymentAssurance.backup.environments`.
   Leave it empty to keep backups off. Enter a comma-separated list of configured
   deployment environment names to opt those environments into a backup
@@ -49,15 +51,17 @@ restore prerequisites before opting an environment in.
 ## Verification hooks
 
 Add a verification script to `hooks.postDeployVerification` in the assets and
-hooks step. Hooks run after built-in checks and receive the operation, target
-environment, build identity, deployment id and receipt path in `$Context`.
-See [Deployment assurance](../config/alm-config.md#deployment-assurance) and
+hooks step. Hooks run after built-in checks and the mandatory managed-identity
+assertion and receive the operation, target environment, build identity, deployment
+id and receipt path in `$Context`. Hook console output is not stored in receipts;
+only pass/fail status and sanitized error messages are recorded. See
+[Deployment assurance](../config/alm-config.md#deployment-assurance) and
 [Writing hooks](../usage/writing-hooks.md).
 
 ## Validation and apply
 
 Setup validates the Boolean settings, rejects duplicate or empty backup
-environment names, and warns when a name is not a configured environment.
-The same rules apply in apply and in `alm4d config validate`. Use
+environment names, and rejects names that are not a configured deployment
+environment. The same rules apply in apply and in `alm4d config validate`. Use
 `alm4d assurance show` and `alm4d assurance set` for the equivalent CLI
 configuration commands.

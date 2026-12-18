@@ -106,6 +106,12 @@ Describe 'CMR readiness lookup helpers' {
         (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'Bool').Status | Should -Be 'Unassessable'
         Mock Invoke-CmrApi { return @{ value = @() } }
         (Get-CmrPreflightRoleDefinition -EnvironmentId $envId -Scope 'app').Status | Should -Be 'Unassessable'
+        Mock Invoke-CmrApi { return @{} }
+        $emptyConnection = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
+        $emptyConnection.Status | Should -Be 'Unassessable'
+        $emptyConnection.Reason | Should -Match 'readiness'
+        Mock Invoke-CmrApi { return @{ unrelated = 'x' } }
+        (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Status | Should -Be 'Unassessable'
         Mock Invoke-CmrApi { throw 'Forbidden 12345678-1234-1234-1234-1234567890ab user@example.com' }
         (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Reason | Should -Not -Match '12345678|user@example.com'
     }

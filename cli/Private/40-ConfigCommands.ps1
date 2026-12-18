@@ -719,7 +719,8 @@ function Invoke-Alm4dConfigIntent {
             if (-not $root.Contains('preflight')) { $root['preflight'] = $false }
             if (-not $root.Contains('verification')) { $root['verification'] = $false }
             $assuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config $Config
-            $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration | Where-Object Severity -eq 'Error')
+            $knownAssuranceEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig -Config $Config)
+            $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments $knownAssuranceEnvironments | Where-Object Severity -eq 'Error')
             if ($issues.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$issues[0].Message) }
         }
         '^infrastructure-module add$|^infrastructure-module set$|^infrastructure-module remove$' {

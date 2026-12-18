@@ -421,9 +421,14 @@ Post-deployment verification is also off by default; set
 `deploymentAssurance.verification = $true` to enable it. After deployment,
 built-in verification checks installed solution versions, applied
 environment-variable and connection-reference values, process activation and
-ownership, configuration data where feasible, and managed identities, then runs
-any `postDeployVerification` hooks. Verification failures report that changes
+ownership, and configuration data where feasible, then runs any
+`postDeployVerification` hooks. Verification failures report that changes
 were applied but verification failed and prevent success tags from moving.
+Managed-identity deployment assertions remain a separate mandatory gate after
+post-deployment hooks regardless of the verification setting; their failures are
+reported as verification failures when verification is enabled and as deployment
+failures otherwise. Hook console output is not copied into receipts; the receipt
+records hook status and sanitized errors only.
 Deployment receipts and summaries are published from the artifact even when
 deployment or verification fails. Opt-in backup checkpoints are configured
 through `deploymentAssurance.backup.environments` and run only for DEPLOY; see the

@@ -227,19 +227,22 @@ Describe 'Deployment preflight and verification' {
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
     }
 
-    It 'blocks missing service account, target records, pending upgrades and CMR findings' {
+    It 'blocks missing service account and target records without exposing the UPN' {
         $savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
         $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
         try {
             Mock Get-DataverseRecord {
                 if ($TableName -eq 'systemuser') { return $null }
-                if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; pendingUpgrade = $true }) }
+                if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0'; solutionid = 's1' }) }
                 return @()
             }
             $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }); requiresDataverse = $true }
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
             $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'x.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
-            @($result.Findings | Where-Object Status -eq 'Blocked').Count | Should -BeGreaterThan 0
+            $blocked = @($result.Findings | Where-Object Status -eq 'Blocked')
+            $blocked.Count | Should -BeGreaterThan 0
+            ($blocked | Where-Object Id -like 'preflight.serviceAccount.*').Message | Should -Not -Match 'svc@example\.com'
+            ($result.Findings | Where-Object Id -eq 'preflight.solutionState').Status | Should -Be 'Passed'
             $context.Preflight.Status | Should -Be 'Blocked'
         }
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
@@ -306,18 +309,31 @@ Describe 'Deployment preflight and verification' {
 
             $hookDir = Join-Path $TestDrive 'verify-hooks'
             New-Item -ItemType Directory -Path $hookDir -Force | Out-Null
-            $passHook = Join-Path $hookDir 'pass.ps1'
-            Set-Content -LiteralPath $passHook -Value 'param($Context); Write-Output "checked $($Context.TargetEnvironment.Name)"'
-            $failHook = Join-Path $hookDir 'fail.ps1'
-            Set-Content -LiteralPath $failHook -Value 'param($Context); throw "failed with secret-value"'
-            Mock Get-DataverseConnection { [pscustomobject]@{ IsReady = $true } }
-            $configHook = @{ deploymentAssurance = @{ verification = $true }; solutions = @(); hooks = @{ postDeployVerification = @($passHook, $failHook) } }
-            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $configHook -Operation 'DEPLOY' -EnvironmentName 'TEST'
-            Mock Get-DataverseRecord { return @() }
-            $findings = @(Invoke-AlmDeploymentVerification -Context $context -Config $configHook -ArtifactsPath $TestDrive -Solutions @() -ServiceAccountUsers @{} -ConnectionReferences @{} -EnvironmentVariables @{})
-            @($findings | Where-Object Status -eq 'Blocked').Count | Should -BeGreaterThan 0
-            $context.Verification.Hooks.Count | Should -Be 2
-            $context.Verification.Status | Should -Be 'Failed'
+            $savedHookSecret = $env:ALM_TEST_HOOK_SECRET
+            $env:ALM_TEST_HOOK_SECRET = 'arbitrary-secret-value'
+            try {
+                $passHook = Join-Path $hookDir 'pass.ps1'
+                Set-Content -LiteralPath $passHook -Value 'param($Context); Write-Output "checked $($Context.TargetEnvironment.Name)"; Write-Output $env:ALM_TEST_HOOK_SECRET'
+                $failHook = Join-Path $hookDir 'fail.ps1'
+                Set-Content -LiteralPath $failHook -Value 'param($Context); throw "failed with $env:ALM_TEST_HOOK_SECRET at user@example.com"'
+                Mock Get-DataverseConnection { [pscustomobject]@{ IsReady = $true } }
+                $configHook = @{ deploymentAssurance = @{ verification = $true }; solutions = @(); hooks = @{ postDeployVerification = @($passHook, $failHook) } }
+                $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $configHook -Operation 'DEPLOY' -EnvironmentName 'TEST'
+                Mock Get-DataverseRecord { return @() }
+                $findings = @(Invoke-AlmDeploymentVerification -Context $context -Config $configHook -ArtifactsPath $TestDrive -Solutions @() -ServiceAccountUsers @{} -ConnectionReferences @{} -EnvironmentVariables @{})
+                @($findings | Where-Object Status -eq 'Blocked').Count | Should -BeGreaterThan 0
+                $context.Verification.Hooks.Count | Should -Be 2
+                $context.Verification.Status | Should -Be 'Failed'
+                $hookOutput = $context.Verification.Hooks | ConvertTo-Json -Depth 10
+                $hookOutput | Should -Not -Match 'arbitrary-secret-value'
+                $hookOutput | Should -Match '<EMAIL>'
+                $findingText = @($findings | ForEach-Object { "$($_.Message) $($_.Remediation)" }) -join "`n"
+                $findingText | Should -Not -Match 'arbitrary-secret-value'
+                $findingText | Should -Match '<EMAIL>'
+            }
+            finally {
+                $env:ALM_TEST_HOOK_SECRET = $savedHookSecret
+            }
             (Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{ ref = 'x' } -EnvironmentVariables @{ Var = 'v' }) | Should -Not -BeNullOrEmpty
         }
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
@@ -335,6 +351,15 @@ Describe 'Deployment preflight and verification' {
         $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'IMPORT' -EnvironmentName 'DEV'
         $results = @(Invoke-AlmDeploymentVerificationHook -Context $context -Config $config)
         $results[0].Status | Should -Be 'Passed'
+
+        $skippedHook = Join-Path $TestDrive 'skipped-hook.ps1'
+        Set-Content -LiteralPath $skippedHook -Value 'param($Context); throw "should not run"'
+        $skipConfig = @{ requiresDataverse = $false; hooks = @{ postDeployVerification = @(@{ path = $skippedHook; skipWhenDataverseDisabled = $true }) } }
+        $skipContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $skipConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        @(Invoke-AlmDeploymentVerificationHook -Context $skipContext -Config $skipConfig).Count | Should -Be 0
+
+        $resolved = Resolve-AlmHookPath -Path '[alm]/custom-hooks/verify.ps1'
+        $resolved | Should -Be ($repoRoot + '/custom-hooks/verify.ps1')
     }
 }
 

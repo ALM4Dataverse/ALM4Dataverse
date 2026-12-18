@@ -341,7 +341,8 @@ function Test-Alm4dConfigData {
     if ($Config.Contains('deploymentAssurance')) {
         try {
             $assuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config $Config
-            foreach ($issue in @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration)) {
+            $knownAssuranceEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig -Config $Config)
+            foreach ($issue in @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments $knownAssuranceEnvironments)) {
                 $issues.Add([pscustomobject]@{ Severity = ([string]$issue.Severity).ToLowerInvariant(); Path = 'deploymentAssurance'; Message = [string]$issue.Message })
             }
         }

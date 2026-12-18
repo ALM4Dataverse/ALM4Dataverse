@@ -54,6 +54,22 @@ Describe 'Guided setup deployment assurance configuration' {
         $names | Should -Contain 'PROD'
         $names | Should -Contain 'Build-main'
 
+        $configNames = @(Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig -Config @{
+                branches = @{
+                    main = @{
+                        developmentEnvironment      = 'Dev-main'
+                        deploymentEnvironments      = @('TEST', 'PROD')
+                        scheduledAnalysisEnvironments = @('TEST')
+                        buildValidation             = @{ environmentName = 'Build-main' }
+                    }
+                }
+            })
+        $configNames | Should -Contain 'Dev-main'
+        $configNames | Should -Contain 'TEST'
+        $configNames | Should -Contain 'PROD'
+        $configNames | Should -Contain 'Build-main'
+        $configNames.Count | Should -Be 4
+
         $configuration = Get-SetupDeploymentAssuranceConfiguration -Config @{}
         Mock Write-Section {}
         Mock Select-FromMenu { return $null }

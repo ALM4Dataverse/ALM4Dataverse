@@ -2350,9 +2350,12 @@ preflight section.
 
 `verification` also defaults to `$false`. When enabled, DEPLOY checks installed
 solution versions, applied environment-variable and connection-reference values,
-process activation and ownership, configured configuration data where feasible, and
-existing managed-identity checks after deployment work completes. A failure reports
-that changes were applied but verification failed.
+process activation and ownership, and configured configuration data where feasible
+after deployment work completes. A failure reports that changes were applied but
+verification failed. Managed-identity deployment assertions always run after
+post-deployment hooks as a mandatory gate, independent of `verification`; a failure
+is reported as verification failure when `verification` is enabled and as a failed
+deployment otherwise.
 
 `backup.environments` is empty by default. List exact deployment environment names to
 opt into a backup checkpoint before DEPLOY changes the target. Backup requires the
@@ -2369,9 +2372,11 @@ fails. Guided setup edits this block in the **Configure deployment assurance** s
 `alm4d assurance show` and `alm4d assurance set` provide the matching CLI commands.
 
 `hooks.postDeployVerification` is a supported verification hook stage. It runs
-after built-in checks and managed-identity verification and receives `Operation`,
-`TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath` and
-`ArtifactsPath` in addition to the standard hook context. See
+after built-in checks and after the mandatory managed-identity assertion, and
+receives `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`,
+`ReceiptPath` and `ArtifactsPath` in addition to the standard hook context.
+Hook console output is not copied into receipts; the receipt records hook pass/fail
+status and sanitized error messages only. See
 [Deployment assurance setup](../setup/deployment-assurance.md) and
 [Writing hooks](../usage/writing-hooks.md).
 
@@ -2440,7 +2445,7 @@ hooks = @{
 | `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
 | `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
 | `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and configured `data` entries are deployed. |
-| `postDeployVerification` | DEPLOY, IMPORT, BUILD validation | After built-in verification checks and managed-identity verification. A failing verification hook fails deployment verification. |
+| `postDeployVerification` | DEPLOY, IMPORT, BUILD validation | After built-in verification checks and the mandatory managed-identity assertion. A failing verification hook fails deployment verification. |
 
 Hooks run in their listed order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
 

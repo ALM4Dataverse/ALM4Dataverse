@@ -102,6 +102,55 @@ function Get-SetupDeploymentAssuranceKnownEnvironmentName {
     return [string[]]@($names.ToArray())
 }
 
+function Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig {
+    <#
+    .SYNOPSIS
+        Lists configured environment names from a merged alm-config.psd1.
+    .DESCRIPTION
+        Matches the runtime deployment assurance validator by reading development,
+        deployment, scheduled analysis and BUILD validation environment names from
+        branches. CLI validation uses it so unknown backup environments fail before
+        configuration is written.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
+    )
+
+    $names = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -eq $Config -or -not $Config.Contains('branches') -or $Config['branches'] -isnot [System.Collections.IDictionary]) {
+        return [string[]]@()
+    }
+    foreach ($branch in $Config['branches'].Values) {
+        if ($branch -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($key in @('developmentEnvironment', 'environmentName')) {
+            if ($branch.Contains($key) -and -not [string]::IsNullOrWhiteSpace([string]$branch[$key])) {
+                $name = ([string]$branch[$key]).Trim()
+                if ($seen.Add($name)) { $names.Add($name) }
+            }
+        }
+        foreach ($key in @('deploymentEnvironments', 'scheduledAnalysisEnvironments')) {
+            if (-not $branch.Contains($key) -or $null -eq $branch[$key]) { continue }
+            foreach ($environment in @($branch[$key])) {
+                if (-not [string]::IsNullOrWhiteSpace([string]$environment)) {
+                    $name = ([string]$environment).Trim()
+                    if ($seen.Add($name)) { $names.Add($name) }
+                }
+            }
+        }
+        if ($branch.Contains('buildValidation') -and $branch['buildValidation'] -is [System.Collections.IDictionary]) {
+            $buildValidation = $branch['buildValidation']
+            if ($buildValidation.Contains('environmentName') -and -not [string]::IsNullOrWhiteSpace([string]$buildValidation['environmentName'])) {
+                $name = ([string]$buildValidation['environmentName']).Trim()
+                if ($seen.Add($name)) { $names.Add($name) }
+            }
+        }
+    }
+    return [string[]]@($names.ToArray())
+}
+
 function Test-SetupDeploymentAssuranceConfiguration {
     <#
     .SYNOPSIS
