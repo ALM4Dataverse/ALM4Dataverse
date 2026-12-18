@@ -104,6 +104,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
+. (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
 $deploymentTargetLabel = if (-not [string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) { [string]$env:ALM_ENVIRONMENT_NAME } elseif (-not [string]::IsNullOrWhiteSpace([string]$env:DATAVERSE_URL)) { [string]$env:DATAVERSE_URL } else { 'the connected environment' }
 Write-AlmCiSection "Deploying to $deploymentTargetLabel"
@@ -111,6 +112,7 @@ Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
+$workaroundSettings = Get-AlmWorkaroundSetting -Config $solutionsConfig
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
 $assuranceContext['UseUnmanagedSolutions'] = [bool]$UseUnmanagedSolutions
 $startTargetMutation = {
@@ -396,6 +398,19 @@ foreach ($solution in $solutions) {
 # Managed identities are solution components. Replace the development application
 # and tenant IDs in place before staging so the import keeps a managed layer.
 $managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
+
+# Repair agent attachment entry names in already-built packages too, so deploying
+# an artifact created before this workaround still imports successfully.
+if ($workaroundSettings['agentFileAttachmentPaths']) {
+    foreach ($solution in $solutions) {
+        if (-not (Test-Path -LiteralPath $solution.File -PathType Leaf)) {
+            continue
+        }
+        foreach ($repair in @(Repair-AlmAgentFileAttachmentPackage -PackagePath $solution.File)) {
+            Write-Host "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in solution '$($solution.Name)'."
+        }
+    }
+}
 
 $connectionReferences = $preflightResult.ConnectionReferences
 $environmentVariables = $preflightResult.EnvironmentVariables

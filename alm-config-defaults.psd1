@@ -174,6 +174,18 @@
         devWorkflow        = $true
     }
 
+    # Temporary workarounds for upstream platform defects. Enabled by default;
+    # set a workaround to $false only when the defect is fixed upstream or the
+    # affected content is not used.
+    workarounds = @{
+        # Repairs PAC CLI decoding percent-encoded botcomponent file attachment
+        # names into folders or decoded characters during EXPORT, BUILD and
+        # deployment, including legacy decoded source before BUILD packs it.
+        # https://github.com/microsoft/powerplatform-build-tools/issues/1528
+        # https://github.com/microsoft/powerplatform-build-tools/issues/1253
+        agentFileAttachmentPaths = $true
+    }
+
     # PAC solution check configuration used during BUILD.
     # Set enabled = $true globally or per-solution to activate checks.
     solutionCheck = @{

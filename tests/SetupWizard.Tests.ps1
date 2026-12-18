@@ -1109,7 +1109,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         foreach ($stepName in @(
                 'Version base and branch overrides'
                 'Export concurrency'
-                'Build concurrency and version collision guard'
+                'Build concurrency, workarounds and version collision guard'
                 'Import timeout'
             )) {
             $script:allSetupWizardSteps | Should -Contain $stepName

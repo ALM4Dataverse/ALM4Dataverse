@@ -704,7 +704,11 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
         # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
         # capture it and delegate through the capture.
         $null = Get-PesterRealCommand -Name Test-Path
-        Mock Compress-DataverseSolutionFile { Set-Content -LiteralPath $OutputPath -Value 'packed' }
+        Mock Compress-DataverseSolutionFile {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
+        }
         Mock Register-AlmSolutionContent { throw 'IMPORT must not claim a solution version.' }
         Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
         Mock Get-Module {

@@ -10469,6 +10469,7 @@ Describe 'Setup build, export and deployment tuning' {
         $defaults['build.parallel'] | Should -Be $shared.build.parallel
         $defaults['build.maxParallel'] | Should -Be $shared.build.maxParallel
         $defaults['build.versionCollisionGuard'] | Should -Be $shared.build.versionCollisionGuard
+        $defaults['workarounds.agentFileAttachmentPaths'] | Should -Be $shared.workarounds.agentFileAttachmentPaths
         $defaults['importTimeoutSeconds'] | Should -Be $shared.importTimeoutSeconds
     }
 
@@ -10477,6 +10478,7 @@ Describe 'Setup build, export and deployment tuning' {
             buildVersion         = @{ default = '2.1'; branches = @{ main = '3.0' } }
             export               = @{ parallel = $false; maxParallel = ''; maxConcurrentOperations = 6 }
             build                = @{ parallel = $null; maxParallel = 3; versionCollisionGuard = $false }
+            workarounds          = @{ agentFileAttachmentPaths = $false }
             importTimeoutSeconds = 3600
         }
 
@@ -10487,10 +10489,12 @@ Describe 'Setup build, export and deployment tuning' {
             'export.maxConcurrentOperations'
             'build.maxParallel'
             'build.versionCollisionGuard'
+            'workarounds.agentFileAttachmentPaths'
             'importTimeoutSeconds'
         )
         $settings['export.parallel'] | Should -BeFalse
         $settings['build.versionCollisionGuard'] | Should -BeFalse
+        $settings['workarounds.agentFileAttachmentPaths'] | Should -BeFalse
         $settings['buildVersion.branches']['main'] | Should -Be '3.0'
     }
 
@@ -10533,10 +10537,10 @@ Describe 'Setup build, export and deployment tuning' {
         $effective['export.maxParallel'] | Should -Be 2
 
         Get-SetupBuildExportTuningSummary -Settings $settings |
-            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on); import timeout 10800s'
+            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on, agent attachment paths on); import timeout 10800s'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Version | Should -Be '2.0; main=3.0'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Be 'Sequential; max parallel 2; 4 concurrent operations'
-        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on; agent attachment paths on'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Import | Should -Be 'Import timeout 10800s'
         Get-SetupBuildExportTuningWarning -Settings $settings | Should -BeNullOrEmpty
     }
@@ -10580,6 +10584,7 @@ Describe 'Setup build, export and deployment tuning' {
             'build.parallel'                 = $false
             'build.maxParallel'              = 4
             'build.versionCollisionGuard'    = $false
+            'workarounds.agentFileAttachmentPaths' = $false
             'importTimeoutSeconds'           = 9000
         }
 
@@ -10595,6 +10600,7 @@ Describe 'Setup build, export and deployment tuning' {
         $saved.build.parallel | Should -BeFalse
         $saved.build.maxParallel | Should -Be 4
         $saved.build.versionCollisionGuard | Should -BeFalse
+        $saved.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $saved.importTimeoutSeconds | Should -Be 9000
         $saved.dataJobs.maxParallel | Should -Be 4
         $saved.dataJobs.auditTrail | Should -Be 'keep'
@@ -10740,11 +10746,12 @@ Describe 'Setup build, export and deployment tuning' {
 
     It 'resets a whole scope' {
         Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
-        foreach ($answer in @(3, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(4, 5)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $settings = [ordered]@{
             'build.parallel'              = $false
             'build.maxParallel'           = 6
             'build.versionCollisionGuard' = $false
+            'workarounds.agentFileAttachmentPaths' = $false
             'export.parallel'             = $false
         }
 

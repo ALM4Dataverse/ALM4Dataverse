@@ -293,7 +293,7 @@ function Invoke-GitHubBranchAwareSetup {
         $buildExportTuningSteps = @(
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $documentationRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $documentationRef
-            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $documentationRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $wizardState -HelpRef $documentationRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $documentationRef
         )
         $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $documentationRef

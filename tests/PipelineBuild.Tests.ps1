@@ -1183,7 +1183,9 @@ throw "Build command '$Name' did not overlap with the other command."
         Set-Content -LiteralPath $packModulePath -Value @'
 function Compress-DataverseSolutionFile {
     param($Path, $OutputPath, $PackageType, $MappingFile)
-    Set-Content -LiteralPath $OutputPath -Value packed
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
 }
 Export-ModuleMember -Function Compress-DataverseSolutionFile
 '@
@@ -1244,7 +1246,14 @@ function Compress-DataverseSolutionFile {
     `$deadline = [datetime]::UtcNow.AddSeconds(15)
     while ([datetime]::UtcNow -lt `$deadline) {
         if ((Test-Path (Join-Path '$barrierDirectory' 'First.started')) -and (Test-Path (Join-Path '$barrierDirectory' 'Second.started'))) {
-            Set-Content -LiteralPath `$OutputPath -Value "packed `$solutionName"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            `$archive = [System.IO.Compression.ZipFile]::Open(`$OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                `$entry = `$archive.CreateEntry('packed.txt')
+                `$writer = [System.IO.StreamWriter]::new(`$entry.Open())
+                try { `$writer.Write("packed `$solutionName") } finally { `$writer.Dispose() }
+            }
+            finally { `$archive.Dispose() }
             return
         }
         Start-Sleep -Milliseconds 25
@@ -1274,8 +1283,17 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
             $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
         }
 
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/First.zip') -Raw).Trim() | Should -Be 'packed First'
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Second.zip') -Raw).Trim() | Should -Be 'packed Second'
+        foreach ($expected in @(
+                @{ Package = 'First.zip'; Content = 'packed First' }
+                @{ Package = 'Second.zip'; Content = 'packed Second' }
+            )) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $script:artifactDirectory "solutions/$($expected.Package)"))
+            try {
+                $reader = [System.IO.StreamReader]::new($archive.GetEntry('packed.txt').Open())
+                try { $reader.ReadToEnd() | Should -Be $expected.Content } finally { $reader.Dispose() }
+            }
+            finally { $archive.Dispose() }
+        }
     }
 
 }

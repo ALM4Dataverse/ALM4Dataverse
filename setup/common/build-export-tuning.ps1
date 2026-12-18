@@ -78,6 +78,13 @@ function Get-SetupBuildExportTuningDefinition {
             Description = 'Rejects different solution content that shares one solution version.'
         }
         [pscustomobject]@{
+            Path        = 'workarounds.agentFileAttachmentPaths'
+            Scope       = 'Build'
+            Label       = 'Agent file attachment path workaround'
+            Kind        = 'Boolean'
+            Description = 'Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment.'
+        }
+        [pscustomobject]@{
             Path        = 'importTimeoutSeconds'
             Scope       = 'Import'
             Label       = 'Import timeout (seconds)'
@@ -120,6 +127,7 @@ function Get-SetupBuildExportTuningDefaultSettings {
         'build.parallel'                  = $true
         'build.maxParallel'               = 2
         'build.versionCollisionGuard'     = $true
+        'workarounds.agentFileAttachmentPaths' = $true
         'importTimeoutSeconds'            = 10800
     }
 }
@@ -142,6 +150,7 @@ function Get-SetupBuildExportTuningBlockDefinition {
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildVersion'; Keys = @('default', 'branches') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'export'; Keys = @('parallel', 'maxParallel', 'maxConcurrentOperations') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'build'; Keys = @('parallel', 'maxParallel', 'versionCollisionGuard') }
+        [pscustomobject]@{ Kind = 'Block'; Name = 'workarounds'; Keys = @('agentFileAttachmentPaths') }
         [pscustomobject]@{ Kind = 'Root'; Name = 'importTimeoutSeconds'; Keys = @() }
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildValidation'; Keys = @('baselineRelease') }
     )
@@ -644,7 +653,8 @@ function Get-SetupBuildExportTuningScopeSummary {
         'Build' {
             $mode = if ([bool]$effective['build.parallel']) { 'Parallel' } else { 'Sequential' }
             $guard = if ([bool]$effective['build.versionCollisionGuard']) { 'collision guard on' } else { 'collision guard off' }
-            return "$mode; max parallel $($effective['build.maxParallel']); $guard"
+            $workaround = if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'agent attachment paths on' } else { 'agent attachment paths off' }
+            return "$mode; max parallel $($effective['build.maxParallel']); $guard; $workaround"
         }
         'Import' {
             return "Import timeout $($effective['importTimeoutSeconds'])s"
@@ -673,7 +683,7 @@ function Get-SetupBuildExportTuningSummary {
     $branchCount = @($effective['buildVersion.branches'].Keys).Count
     $versionText = "Version $($effective['buildVersion.default'])$(if ($branchCount -gt 0) { " ($branchCount branch override(s))" } else { '' })"
     $exportText = "export $(if ([bool]$effective['export.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['export.maxParallel'])/$($effective['export.maxConcurrentOperations']))"
-    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['build.maxParallel']), collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' }))"
+    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['build.maxParallel']), collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' }), agent attachment paths $(if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'on' } else { 'off' }))"
     return "$versionText; $exportText; $buildText; import timeout $($effective['importTimeoutSeconds'])s"
 }
 
@@ -1005,7 +1015,7 @@ function Invoke-SetupBuildExportTuningEditor {
     $title = switch ($Scope) {
         'Version' { 'Version base and branch overrides' }
         'Export' { 'Export concurrency' }
-        'Build' { 'Build concurrency and version collision guard' }
+        'Build' { 'Build concurrency, workarounds and version collision guard' }
         'Import' { 'Import timeout' }
     }
     $resetLabel = switch ($Scope) {
@@ -1035,6 +1045,7 @@ function Invoke-SetupBuildExportTuningEditor {
                 'Build commands and solution packing each use maxParallel independently; all build commands finish before packing starts.'
                 'The version collision guard rejects different solution content that shares one solution version.'
                 'Disabling the guard saves a content comparison but permits silent overwrites in the build artifact.'
+                'The agent file attachment workaround restores encoded botcomponent file attachment names during export, build and deployment.'
             )
         }
         'Import' {
