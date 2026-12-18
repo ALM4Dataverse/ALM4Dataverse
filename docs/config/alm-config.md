@@ -2158,9 +2158,10 @@ Fabric deployment reuses the existing pipeline identity. The child Fabric CLI pr
 receives the configured service-principal credentials (client secret, federated token
 file, or a GitHub Actions OIDC token exchange) in an isolated Fabric CLI home directory,
 or uses its Azure CLI sign-in mode when only a local `az login` session is available.
-Credentials and tokens are never written to repository configuration or logs. Only the
-public cloud is supported in this release; other clouds are rejected until their Fabric
-endpoints are verified.
+Federated assertions are resolved again before each workspace deployment so multi-workspace
+runs use fresh short-lived tokens. Credentials and tokens are never written to repository
+configuration or logs. Only the public cloud is supported in this release; other clouds
+are rejected until their Fabric endpoints are verified.
 
 The Fabric tenant administrator must allow service principals to call Fabric APIs
 (**Service principals can call Fabric public APIs**, formerly **Allow service

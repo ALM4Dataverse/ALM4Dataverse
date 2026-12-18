@@ -449,11 +449,12 @@ function Resolve-AlmFabricAuthentication {
         Selects how the child Fabric CLI authenticates as the pipeline identity.
     .DESCRIPTION
         Derives Fabric CLI service-principal variables from the configured pipeline
-        identity: AZURE_CLIENT_SECRET, a refreshable AZURE_FEDERATED_TOKEN_FILE, or
-        the GitHub Actions OIDC request endpoint. When none is available, the Fabric
-        CLI uses its Azure CLI sign-in mode so a local developer login still works.
-        Credentials are returned only for the child process environment and are
-        never logged or written to configuration files.
+        identity: AZURE_CLIENT_SECRET, a federated token read from
+        AZURE_FEDERATED_TOKEN_FILE, or a fresh token from the GitHub Actions OIDC
+        request endpoint. When none is available, the Fabric CLI uses its Azure CLI
+        sign-in mode so a local developer login still works. Credentials are returned
+        only for the child process environment and are never logged or written to
+        configuration files.
     #>
     [CmdletBinding()]
     param()
@@ -589,9 +590,37 @@ function Set-AlmFabricAuthenticationEnvironment {
         throw
     }
     return [pscustomobject]@{
-        Mode     = $Authentication.Mode
-        Saved    = $saved
-        TempHome = $tempHome
+        Mode          = $Authentication.Mode
+        Saved         = $saved
+        TempHome      = $tempHome
+        VariableNames = $fabricVariables
+    }
+}
+
+function Update-AlmFabricAuthenticationEnvironment {
+    <#
+    .SYNOPSIS
+        Refreshes Fabric CLI service-principal variables before a CLI invocation.
+    .DESCRIPTION
+        Fabric CLI environment-token authentication does not refresh tokens itself,
+        so federated assertions and GitHub Actions OIDC tokens are resolved again
+        before each workspace deployment. The existing isolated home directory and
+        saved process values remain in place until the final restore.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Refreshes process-scoped environment variables that are restored after deployment.')]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Context)
+
+    if ($Context.Mode -ne 'ServicePrincipal') { return }
+    $authentication = Resolve-AlmFabricAuthentication
+    if ($authentication.Mode -ne 'ServicePrincipal') {
+        throw 'Fabric CLI service-principal credentials are no longer available.'
+    }
+    foreach ($name in $Context.VariableNames) {
+        [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process')
+    }
+    foreach ($name in $authentication.Variables.Keys) {
+        [Environment]::SetEnvironmentVariable($name, [string]$authentication.Variables[$name], 'Process')
     }
 }
 
@@ -620,9 +649,10 @@ function Invoke-AlmFabricDeploy {
     .DESCRIPTION
         Validates all workspace configuration, environment variables and parameter
         replacement values before deploying the first workspace. Authenticates the
-        child Fabric CLI with the existing pipeline identity, runs fab deploy with a
-        generated fabric-cicd configuration file, and restores all changed process
-        environment values afterward. Service-principal credentials use an isolated
+        child Fabric CLI with the existing pipeline identity, refreshes service-principal
+        assertions before each workspace deployment, runs fab deploy with a generated
+        fabric-cicd configuration file, and restores all changed process environment
+        values afterward. Service-principal credentials use an isolated
         Fabric CLI home directory so they do not disturb a developer's Fabric CLI
         session; when no service-principal credential is available the CLI uses its
         Azure CLI sign-in mode. Deployment is not transactional: workspaces processed
@@ -678,6 +708,7 @@ function Invoke-AlmFabricDeploy {
             $configPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-fabric-$($workspace.Name)-$([guid]::NewGuid().ToString('N')).yml")
             try {
                 Set-Content -LiteralPath $configPath -Value (Get-AlmFabricDeploymentConfig -Workspace $workspace -EnvironmentName $environmentName) -Encoding utf8
+                Update-AlmFabricAuthenticationEnvironment -Context $authenticationContext
                 Write-Host "##[group]Deploying Fabric workspace '$($workspace.Name)' to target environment '$environmentName'"
                 $arguments = @('deploy', '--config', $configPath, '--target_env', $environmentName, '--force')
                 $output = @(& $fabricCommand.Source @arguments 2>&1)

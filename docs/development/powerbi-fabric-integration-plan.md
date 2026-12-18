@@ -30,7 +30,7 @@ and provider contract without containing workspace GUIDs or other environment va
 
 | Area | Implementation |
 | --- | --- |
-| Runtime config | `pipelines/scripts/fabric.ps1` validates workspaces, resolves paths, item types, parameter files and workspace GUIDs, generates fabric-cicd YAML, and invokes `fab deploy` authenticated as the existing pipeline identity (client secret, refreshable federated token, GitHub OIDC exchange or Azure CLI sign-in fallback). |
+| Runtime config | `pipelines/scripts/fabric.ps1` validates workspaces, resolves paths, item types, parameter files and workspace GUIDs, generates fabric-cicd YAML, and invokes `fab deploy` authenticated as the existing pipeline identity (client secret, federated token file, GitHub OIDC exchange or Azure CLI sign-in fallback). Federated credentials are resolved again before each workspace deployment. |
 | Dependencies | `installdependencies.ps1` installs pinned `ms-fabric-cli` in an isolated Python virtual environment under `HOME/.alm4dataverse/tools`, validates exact cached versions, and records `fabricCliVersion` in `scriptDependencies.lock.json`. |
 | BUILD | `build.ps1` validates configured workspace folders and packages them automatically without duplicating them in `assets`, in both Dataverse and Dataverse-independent paths. |
 | DEPLOY / IMPORT | `deploy.ps1` validates Fabric configuration before changing the target and deploys workspaces after data, SharePoint, Power Pages and CMR apps, before `postDeploy`. Works with `requiresDataverse = $false`. |

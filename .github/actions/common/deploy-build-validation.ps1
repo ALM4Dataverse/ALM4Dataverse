@@ -14,6 +14,10 @@
     Diagnostic label; the caller must already establish the Dataverse connection.
 .PARAMETER BranchName
     Source branch whose BUILD validation baseline should be resolved.
+.PARAMETER InstallDependenciesScript
+    Current shared dependency installer used to switch infrastructure CLI locks
+    between baseline and candidate artifacts. Defaults to the pipeline script
+    shipped beside this action.
 .NOTES
     Requires installed dependencies; baseline lookup also needs GITHUB_TOKEN,
     GITHUB_REPOSITORY, gh and writable RUNNER_TEMP. Temporary downloads/extractions
@@ -23,8 +27,13 @@
 param(
     [Parameter(Mandatory)][string]$ArtifactsPath,
     [Parameter(Mandatory)][string]$EnvironmentName,
-    [Parameter()][AllowEmptyString()][string]$BranchName = ''
+    [Parameter()][AllowEmptyString()][string]$BranchName = '',
+    [Parameter()][string]$InstallDependenciesScript = ''
 )
+
+if ([string]::IsNullOrWhiteSpace($InstallDependenciesScript)) {
+    $InstallDependenciesScript = Join-Path $PSScriptRoot '../../../pipelines/scripts/installdependencies.ps1'
+}
 
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command Get-AlmBuildValidationConfiguration -ErrorAction SilentlyContinue)) {
@@ -323,6 +332,48 @@ function Expand-BaselineArchive {
     }
 }
 
+function Test-BuildArtifactHasInfrastructureDependencies {
+    # Modules or Fabric workspaces need CLI lock switching before deployment. Read
+    # bundled main and defaults tables so older packages without defaults still work.
+    param([Parameter(Mandatory)][string]$BuildArtifactsPath)
+
+    $tables = @()
+    $configurationPath = Join-Path $BuildArtifactsPath 'alm-config.psd1'
+    if (Test-Path -LiteralPath $configurationPath -PathType Leaf) {
+        $tables += Import-PowerShellDataFile -LiteralPath $configurationPath
+    }
+    $defaultsPath = Join-Path $BuildArtifactsPath 'alm/alm-config-defaults.psd1'
+    if (Test-Path -LiteralPath $defaultsPath -PathType Leaf) {
+        $tables += Import-PowerShellDataFile -LiteralPath $defaultsPath
+    }
+    foreach ($table in $tables) {
+        if ($null -eq $table -or $table -isnot [System.Collections.IDictionary]) { continue }
+        if ($table.Contains('modules') -and $null -ne $table['modules'] -and @($table['modules']).Count -gt 0) {
+            return $true
+        }
+        if ($table.Contains('fabric') -and $null -ne $table['fabric'] -and $table['fabric'] -is [System.Collections.IDictionary] -and
+            $table['fabric'].Contains('workspaces') -and $null -ne $table['fabric']['workspaces'] -and
+            @($table['fabric']['workspaces']).Count -gt 0) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Restore-BuildInfrastructureDependencies {
+    # Run the current shared installer from the selected artifact so its lock file
+    # and configuration control infrastructure and Fabric CLI versions.
+    param([Parameter(Mandatory)][string]$BuildArtifactsPath)
+
+    Push-Location $BuildArtifactsPath
+    try {
+        & $InstallDependenciesScript -InfrastructureOnly
+    }
+    finally {
+        Pop-Location
+    }
+}
+
 function Save-BaselineReleaseAsset {
     <#
     .SYNOPSIS
@@ -404,16 +455,25 @@ if ($null -eq $baseline) {
     return
 }
 
+$candidateHasInfrastructure = Test-BuildArtifactHasInfrastructureDependencies -BuildArtifactsPath $ArtifactsPath
 $baselineArtifactsPath = Join-Path $env:RUNNER_TEMP "alm4dataverse-baseline-$([guid]::NewGuid().ToString('N'))"
 # Use each package's bundled deployment implementation, but the caller's current
 # connection/dependencies. A baseline failure must stop before candidate deployment.
 try {
     $baselineReleaseTag = Resolve-BaselineReleaseTag -Baseline $baseline
     Save-BaselineReleaseAsset -ReleaseTag $baselineReleaseTag -DestinationPath $baselineArtifactsPath
+    $baselineHasInfrastructure = Test-BuildArtifactHasInfrastructureDependencies -BuildArtifactsPath $baselineArtifactsPath
+    if ($baselineHasInfrastructure) {
+        Restore-BuildInfrastructureDependencies -BuildArtifactsPath $baselineArtifactsPath
+    }
 
     Write-Host "Deploying GitHub Release '$baselineReleaseTag' (BUILD run $($baseline.RunId)) to validation environment '$EnvironmentName'."
     & (Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $baselineArtifactsPath
 
+    if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
+        # Restore the candidate's CLI lock after deploying the baseline.
+        Restore-BuildInfrastructureDependencies -BuildArtifactsPath $ArtifactsPath
+    }
     Write-Host "Deploying candidate BUILD artifacts to validation environment '$EnvironmentName'."
     & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
 }

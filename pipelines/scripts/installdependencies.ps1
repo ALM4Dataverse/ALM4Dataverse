@@ -8,8 +8,9 @@
     sites; Node.js is installed only when that operation has at least one configured
     code app or code site. Configured CMR apps install their pinned cmrNodeVersion for
     every pipeline phase.
-    Use -InfrastructureOnly to install only the configured infrastructure CLIs,
-    including when no infrastructure modules are configured in the current directory.
+    Use -InfrastructureOnly to install only the configured infrastructure CLIs and
+    the Fabric CLI when workspaces are configured, including when no infrastructure
+    modules are configured in the current directory.
     Configured Power BI and Fabric workspaces install the pinned ms-fabric-cli package
     in an isolated Python virtual environment under HOME/.alm4dataverse/tools.
 
@@ -539,12 +540,13 @@ if ($InfrastructureOnly) {
     $lockFile = Join-Path $configDirectory 'scriptDependencies.lock.json'
     if (Test-Path $lockFile) {
         $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
-        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'fabricCliVersion')) {
             if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
         }
         Write-Host "Using pinned infrastructure CLI versions from lock file"
     }
     Install-ConfiguredInfrastructureTool -Config $config
+    Install-ConfiguredFabricCli -Config $config
     Write-Host "##[endgroup]"
     return
 }

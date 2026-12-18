@@ -76,17 +76,22 @@ Describe 'Azure DevOps infrastructure authentication' {
         $env:AZURE_FEDERATED_TOKEN_FILE = $null
         $script:activityLog = [System.Collections.Generic.List[string]]::new()
         $script:candidateModules = @(@{ type = 'bicep' })
+        $script:candidateFabric = @()
         $script:baselineModules = @()
+        $script:baselineFabric = @()
         $script:baselineDefaultModules = @()
+        $script:baselineDefaultFabric = @()
         $script:baselineDefaultsExist = $true
         $script:inBaseline = $false
         Mock Initialize-TestCommon {}
         Mock Enter-TestBaseline { $script:inBaseline = $true }
         Mock Exit-TestBaseline { $script:inBaseline = $false }
-        Mock Get-AlmConfig { return @{ modules = $script:candidateModules } }
+        Mock Get-AlmConfig { return @{ modules = $script:candidateModules; fabric = @{ workspaces = $script:candidateFabric } } }
         Mock Import-PowerShellDataFile {
-            if ($Path -match '[\\/]alm[\\/]alm-config-defaults\.psd1$') { return @{ modules = $script:baselineDefaultModules } }
-            return @{ modules = $script:baselineModules }
+            if ($Path -match '[\\/]alm[\\/]alm-config-defaults\.psd1$') {
+                return @{ modules = $script:baselineDefaultModules; fabric = @{ workspaces = $script:baselineDefaultFabric } }
+            }
+            return @{ modules = $script:baselineModules; fabric = @{ workspaces = $script:baselineFabric } }
         }
         Mock Invoke-TestInstall {
             $installEvent = if (-not $InfrastructureOnly) { 'install' }
@@ -173,6 +178,50 @@ Describe 'Azure DevOps infrastructure authentication' {
 
     It 'switches CLI locks without reinstalling PowerShell dependencies when both artifacts have modules' {
         $script:baselineModules = @(@{ type = 'terraform' })
+        $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Deploy baseline and candidate to BUILD validation environment'
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
+        $script:activityLog | Should -Be @(
+            'install', 'install:infrastructure:baseline',
+            'azure:example-client/example-tenant/example-secret', 'dataverse',
+            'deploy:/workspace/build-validation-baseline', 'install:infrastructure:candidate',
+            'azure:example-client/example-tenant/example-secret', 'deploy:/candidate'
+        )
+    }
+
+    It 'installs the baseline Fabric CLI without Azure sign-in when only the baseline has Fabric workspaces from <Source>' -ForEach @(
+        @{ Source = 'configuration' }
+        @{ Source = 'defaults' }
+    ) {
+        $script:candidateModules = @()
+        $fabricWorkspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' })
+        if ($Source -eq 'configuration') { $script:baselineFabric = $fabricWorkspaces }
+        else { $script:baselineDefaultFabric = $fabricWorkspaces }
+        $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Deploy baseline and candidate to BUILD validation environment'
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
+        $script:activityLog | Should -Be @(
+            'install', 'install:infrastructure:baseline', 'dataverse',
+            'deploy:/workspace/build-validation-baseline', 'deploy:/candidate'
+        )
+        Should -Invoke Invoke-TestInstall -Times 1 -Exactly -ParameterFilter { $InfrastructureOnly }
+    }
+
+    It 'restores candidate Fabric CLI lock without Azure sign-in when only Fabric is configured' {
+        $script:candidateModules = @()
+        $fabricWorkspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' })
+        $script:baselineFabric = $fabricWorkspaces
+        $script:candidateFabric = $fabricWorkspaces
+        $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Deploy baseline and candidate to BUILD validation environment'
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
+        $script:activityLog | Should -Be @(
+            'install', 'install:infrastructure:baseline', 'dataverse',
+            'deploy:/workspace/build-validation-baseline', 'install:infrastructure:candidate',
+            'deploy:/candidate'
+        )
+        Should -Invoke Invoke-TestAzure -Times 0 -Exactly
+    }
+
+    It 'restores candidate modules after a Fabric baseline before signing in and deploying' {
+        $script:baselineFabric = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' })
         $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Deploy baseline and candidate to BUILD validation environment'
         & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
         $script:activityLog | Should -Be @(

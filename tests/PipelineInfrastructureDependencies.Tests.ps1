@@ -162,6 +162,24 @@ Describe 'Azure CLI infrastructure dependency' {
         }
     }
 
+    It 'installs the locked Fabric CLI in infrastructure-only mode without configured modules' {
+        $fabricDirectory = Join-Path $script:homePath '.alm4dataverse/tools/fabric-cli/prerelease'
+        $fabricExecutableDirectory = Join-Path $fabricDirectory $(if ($IsWindows) { 'Scripts' } else { 'bin' })
+        New-Item -ItemType Directory -Path $fabricExecutableDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $fabricExecutableDirectory $(if ($IsWindows) { 'fab.exe' } else { 'fab' })) -Value 'cached'
+        Set-Content -LiteralPath (Join-Path $script:homePath 'alm-config.psd1') -Value "@{ azureCliVersion = ''; bicepCliVersion = ''; terraformCliVersion = ''; fabricCliVersion = 'invalid'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        @{ fabricCliVersion = 'prerelease' } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $script:homePath 'scriptDependencies.lock.json')
+        Push-Location $script:homePath
+        try {
+            { & $source -InfrastructureOnly } | Should -Not -Throw
+            ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
+                Should -Be $fabricExecutableDirectory
+            (Get-Content -LiteralPath $env:GITHUB_PATH) | Should -Contain $fabricExecutableDirectory
+        }
+        finally { Pop-Location }
+    }
+
     It 'selects the baseline lock using current defaults, then restores candidate CLI versions' {
         $baseline = Join-Path $script:homePath 'baseline'
         $candidate = Join-Path $script:homePath 'candidate'

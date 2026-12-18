@@ -65,6 +65,9 @@ if ($CliArgs.Count -ge 3 -and $CliArgs[0] -eq 'config' -and $CliArgs[1] -eq 'set
         exit ([int]$env:FAKE_FAB_CONFIG_EXIT_CODE)
     }
     $CliArgs | Set-Content -LiteralPath (Join-Path $log 'config-set.txt')
+    if ($env:FAKE_FAB_ROTATE_TOKEN_FILE) {
+        Set-Content -LiteralPath $env:FAKE_FAB_ROTATE_TOKEN_FILE -Value $env:FAKE_FAB_ROTATED_TOKEN -NoNewline
+    }
     Write-Output 'fake fabric config ok'
     exit 0
 }
@@ -87,6 +90,7 @@ foreach ($name in @('FAB_TOKEN', 'FAB_TOKEN_ONELAKE', 'FAB_SPN_CLIENT_ID', 'FAB_
     $snapshot[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $snapshot | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $log 'env.json')
+$snapshot | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $log 'env-log.jsonl')
 $configIndex = [Array]::IndexOf($CliArgs, '--config')
 if ($configIndex -ge 0 -and $configIndex + 1 -lt $CliArgs.Count -and (Test-Path -LiteralPath $CliArgs[$configIndex + 1])) {
     Copy-Item -LiteralPath $CliArgs[$configIndex + 1] -Destination (Join-Path $log 'config.yml')
@@ -112,7 +116,7 @@ exit 0
             'FAB_TOKEN', 'FAB_TOKEN_ONELAKE', 'FAB_TOKEN_AZURE', 'FAB_SPN_CLIENT_ID', 'FAB_SPN_CLIENT_SECRET',
             'FAB_SPN_CERT_PATH', 'FAB_SPN_CERT_PASSWORD', 'FAB_SPN_FEDERATED_TOKEN', 'FAB_MANAGED_IDENTITY', 'FAB_TENANT_ID'
         )
-        $names = @('PATH', 'ALM_ENVIRONMENT_NAME', 'FABRIC_WORKSPACE_SALES', 'FAKE_FAB_LOG_DIR', 'FAKE_FAB_EXIT_CODE', 'FAKE_FAB_LOGIN_EXIT_CODE', 'FAKE_FAB_CONFIG_EXIT_CODE', 'HOME', 'USERPROFILE') + $credentialNames
+        $names = @('PATH', 'ALM_ENVIRONMENT_NAME', 'FABRIC_WORKSPACE_SALES', 'FABRIC_WORKSPACE_FINANCE', 'FAKE_FAB_LOG_DIR', 'FAKE_FAB_EXIT_CODE', 'FAKE_FAB_LOGIN_EXIT_CODE', 'FAKE_FAB_CONFIG_EXIT_CODE', 'FAKE_FAB_ROTATE_TOKEN_FILE', 'FAKE_FAB_ROTATED_TOKEN', 'HOME', 'USERPROFILE') + $credentialNames
         $previous = @{}
         foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
         try {
@@ -416,7 +420,7 @@ Describe 'Fabric deployment orchestration' {
         Test-Path -LiteralPath $arguments[2] | Should -BeFalse
     }
 
-    It 'passes a refreshable federated token file to the Fabric CLI' {
+    It 'passes a federated token file from the pipeline environment to the Fabric CLI' {
         $fixture = New-FabricTestWorkspace
         $config = New-FabricTestConfig -ItemTypes $null
         $logDirectory = Join-Path $TestDrive 'logs-federated'
@@ -443,14 +447,56 @@ Describe 'Fabric deployment orchestration' {
         $snapshot.FAB_SPN_CLIENT_SECRET | Should -BeNullOrEmpty
     }
 
-    It 'requests a GitHub Actions OIDC token for workload identity federation' {
+    It 're-reads the federated token file before each workspace deployment' {
         $fixture = New-FabricTestWorkspace
         $config = New-FabricTestConfig -ItemTypes $null
+        $logDirectory = Join-Path $TestDrive 'logs-federated-refresh'
+        $fake = New-FabricTestCli -LogDirectory $logDirectory
+        $path = "$($fake.Directory)$([IO.Path]::PathSeparator)$env:PATH"
+        $tokenFile = Join-Path $TestDrive ("federated-token-" + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $tokenFile -Value 'federated-token-before' -NoNewline
+        $oldCloud = $script:AlmCloudConfiguration
+        try {
+            $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud public
+            $action = {
+                $env:FAKE_FAB_LOG_DIR = $logDirectory
+                $env:FAKE_FAB_ROTATE_TOKEN_FILE = $tokenFile
+                $env:FAKE_FAB_ROTATED_TOKEN = 'federated-token-after'
+                Invoke-AlmFabricDeploy -Config $config -BaseDirectory $fixture.Root
+            }
+            Invoke-WithFabricEnvironment -Path $path -EnvironmentName 'TEST' -WorkspaceId ([guid]::NewGuid().ToString()) -Environment @{
+                AZURE_CLIENT_ID            = '11111111-1111-1111-1111-111111111111'
+                AZURE_TENANT_ID            = '22222222-2222-2222-2222-222222222222'
+                AZURE_FEDERATED_TOKEN_FILE = $tokenFile
+            } -Action $action
+        }
+        finally { $script:AlmCloudConfiguration = $oldCloud }
+        $snapshot = Get-Content -LiteralPath (Join-Path $logDirectory 'env.json') -Raw | ConvertFrom-Json -AsHashtable
+        $snapshot.FAB_SPN_FEDERATED_TOKEN | Should -Be 'federated-token-after'
+    }
+
+    It 'requests a fresh GitHub Actions OIDC token for each workspace deployment' {
+        $fixture = New-FabricTestWorkspace
+        $financePath = Join-Path $fixture.Root 'fabric/finance'
+        New-Item -ItemType Directory -Path (Join-Path $financePath 'Finance.SemanticModel') -Force | Out-Null
+        $config = @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }
+                    @{ name = 'finance'; path = 'fabric/finance'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_FINANCE' }
+                )
+            }
+            cloud = 'public'
+        }
         $logDirectory = Join-Path $TestDrive 'logs-oidc'
         $fake = New-FabricTestCli -LogDirectory $logDirectory
         $path = "$($fake.Directory)$([IO.Path]::PathSeparator)$env:PATH"
         $oldCloud = $script:AlmCloudConfiguration
-        Mock Invoke-RestMethod { [pscustomobject]@{ value = 'github-oidc-token' } }
+        $script:oidcTokenRequestCount = 0
+        Mock Invoke-RestMethod {
+            $script:oidcTokenRequestCount++
+            [pscustomobject]@{ value = "github-oidc-token-$($script:oidcTokenRequestCount)" }
+        }
         try {
             $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud public
             $action = {
@@ -458,18 +504,21 @@ Describe 'Fabric deployment orchestration' {
                 Invoke-AlmFabricDeploy -Config $config -BaseDirectory $fixture.Root
             }
             Invoke-WithFabricEnvironment -Path $path -EnvironmentName 'TEST' -WorkspaceId ([guid]::NewGuid().ToString()) -Environment @{
-                AZURE_CLIENT_ID              = '11111111-1111-1111-1111-111111111111'
-                AZURE_TENANT_ID              = '22222222-2222-2222-2222-222222222222'
-                ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/id?api-version=2.0'
+                AZURE_CLIENT_ID                = '11111111-1111-1111-1111-111111111111'
+                AZURE_TENANT_ID                = '22222222-2222-2222-2222-222222222222'
+                ACTIONS_ID_TOKEN_REQUEST_URL   = 'https://token.actions.githubusercontent.com/id?api-version=2.0'
                 ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'request-token'
+                FABRIC_WORKSPACE_FINANCE       = [guid]::NewGuid().ToString()
             } -Action $action
         }
         finally { $script:AlmCloudConfiguration = $oldCloud }
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter {
             $Uri -like '*audience=api%3A%2F%2FAzureADTokenExchange*' -and $Headers.Authorization -eq 'Bearer request-token'
         }
-        $snapshot = Get-Content -LiteralPath (Join-Path $logDirectory 'env.json') -Raw | ConvertFrom-Json -AsHashtable
-        $snapshot.FAB_SPN_FEDERATED_TOKEN | Should -Be 'github-oidc-token'
+        $snapshots = @(Get-Content -LiteralPath (Join-Path $logDirectory 'env-log.jsonl') | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+        $snapshots.Count | Should -Be 2
+        $snapshots[0].FAB_SPN_FEDERATED_TOKEN | Should -Be 'github-oidc-token-2'
+        $snapshots[1].FAB_SPN_FEDERATED_TOKEN | Should -Be 'github-oidc-token-3'
     }
 
     It 'falls back to Fabric CLI Azure CLI sign-in when no service-principal credential is available' {
