@@ -817,6 +817,13 @@ function Invoke-GitHubBranchAwareSetupApply {
         }
     }
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $assuranceConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Assurance'
+    if ($null -ne $assuranceConfiguration) {
+        Assert-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($WizardState.BranchStates))
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'AssuranceChanged')) {
+            Set-SetupDeploymentAssuranceConfigurationSetting -Settings $ConfigurationSettings -Configuration $assuranceConfiguration
+        }
+    }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $CloneRoot)
     $requiresDataverse = if ($null -ne $cmrConfiguration) {
         [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')

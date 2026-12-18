@@ -70,9 +70,9 @@ BeforeAll {
     }
 
     function Get-DataverseConnection {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [CmdletBinding()]
         param([switch]$GetDefault)
+        return [pscustomobject]@{ IsReady = $true; GetDefault = $GetDefault }
     }
     function Connect-PnPOnline {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -355,6 +355,11 @@ Describe 'Deployment options' {
     postDeployPowerPlatformSettings = @{
         PowerApps_AllowCodeApps = $false
     }
+    hooks = @{
+        preDeploy = @('scripts/preDeploy.ps1')
+        dataMigrations = @('scripts/dataMigrations.ps1')
+        postDeploy = @('scripts/postDeploy.ps1')
+    }
 }
 '@
         Mock Set-DataverseOrganizationSettings {
@@ -488,6 +493,16 @@ Describe 'Deployment options' {
             Write-DeploymentConfig
             [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_conflict', 'prefixed-connection-id', 'Process')
             $env:DATAVERSE_CONNECTION_REFS = '{"contoso_jsononly":"json-only-connection-id","contoso_conflict":"json-winning-connection-id"}'
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'connectionreference') {
+                    return @(
+                        [pscustomobject]@{ connectionreferencelogicalname = 'contoso_jsononly'; connectionid = 'json-only-connection-id' }
+                        [pscustomobject]@{ connectionreferencelogicalname = 'contoso_conflict'; connectionid = 'json-winning-connection-id' }
+                    )
+                }
+                if ($TableName -eq 'systemuser') { return @{ fullname = 'Service Account'; Id = 'user-id' } }
+                return @()
+            }
 
             & $script:deployScript -ArtifactsPath $TestDrive
 
@@ -882,5 +897,62 @@ Describe 'Declarative configuration data deployment' {
 
         { & $script:deployScript -ArtifactsPath $TestDrive } | Should -Not -Throw
         Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'contoso_pending' }
+    }
+}
+
+Describe 'Deployment assurance verification context' {
+    BeforeEach {
+        $script:savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'solutions'), (Join-Path $TestDrive 'hooks') -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($packageName in @('Example_managed.zip', 'Example.zip')) {
+            $packagePath = Join-Path $TestDrive "solutions/$packageName"
+            $zip = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                $entry = $zip.CreateEntry('solution.xml')
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write('<ImportExportXml><SolutionManifest><Version>1.0.0.0</Version></SolutionManifest></ImportExportXml>') }
+                finally { $writer.Dispose() }
+            }
+            finally { $zip.Dispose() }
+        }
+        $hookPath = (Join-Path $TestDrive 'hooks/verify.ps1')
+        Set-Content -LiteralPath $hookPath -Value 'param($Context); Set-Content -LiteralPath (Join-Path $Context.ArtifactsPath "hook-context.txt") -Value "$($Context.Operation)|$($Context.UseUnmanagedSolutions)"'
+        $hookConfigPath = $hookPath.Replace('\', '/').Replace("'", "''")
+        $script:verificationHookPath = $hookConfigPath
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    deploymentAssurance = @{ preflight = `$false; verification = `$true }
+    hooks = @{ postDeployVerification = @('$hookConfigPath') }
+}
+"@
+        Mock Import-DataverseSolution {}
+        Mock Invoke-DataverseSolutionUpgrade {}
+        Mock Publish-DataverseCustomizations {}
+        Mock Update-SolutionCodeAppPackage {}
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'systemuser') { return @(@{ fullname = 'Service Account'; Id = 'user-id' }) }
+            if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0' }) }
+            if ($TableName -eq 'workflow' -and @($Columns) -contains 'ownerid') {
+                return @(@{ name = 'Flow'; workflowid = 'flow-1'; statecode = 1; ownerid = [pscustomobject]@{ Id = 'user-id' } })
+            }
+            return @()
+        }
+    }
+
+    AfterEach {
+        $env:DATAVERSESERVICEACCOUNTUPN = $script:savedUpn
+    }
+
+    It 'resolves the service account for verification without preflight and passes IMPORT context to verification hooks' {
+        & $script:deployScript -ArtifactsPath $TestDrive -UseUnmanagedSolutions -Operation IMPORT
+
+        Get-Content -LiteralPath (Join-Path $TestDrive 'hook-context.txt') | Should -Be 'IMPORT|True'
+        $receiptFile = Get-ChildItem -LiteralPath (Join-Path $TestDrive 'deployment-receipts') -Filter '*.json' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+        $receipt = Get-Content -LiteralPath $receiptFile.FullName -Raw | ConvertFrom-Json
+        ($receipt.verification.findings | Where-Object id -eq 'verification.processes.Example').status | Should -Be 'Passed'
+        ($receipt.verification.findings | Where-Object id -eq "verification.hook.$($script:verificationHookPath)").status | Should -Be 'Passed'
     }
 }

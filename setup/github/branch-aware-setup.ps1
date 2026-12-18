@@ -107,6 +107,7 @@ function Invoke-GitHubBranchAwareSetup {
     $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
     $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
     $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
+    $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
 
     $cachedCredentials = @()
     $cachedServiceAccounts = @()
@@ -229,6 +230,8 @@ function Invoke-GitHubBranchAwareSetup {
             CmrChanged = $false
             Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             FabricChanged = $false
+            Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            AssuranceChanged = $false
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
             RuntimeDependenciesChanged = $false
@@ -253,6 +256,9 @@ function Invoke-GitHubBranchAwareSetup {
         }
         if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
             Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+        }
+        if ($existingConfiguration.Contains('deploymentAssurance')) {
+            Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
         }
         # Preview must see the committed or default subject format even when the
         # Advanced step has not been opened in this run.
@@ -1609,6 +1615,32 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure deployment assurance'
+                Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
+                HelpDocRelativePath = 'docs/setup/deployment-assurance.md'
+                IsOptional = $true
+                UnavailableReason = $deploymentAssuranceGate.Reason
+                UnavailableWarning = $deploymentAssuranceGate.Warning
+                InputSignature = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
+                Summary = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
+                Warning = {
+                    $knownEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates))
+                    $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments $knownEnvironments | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) { "Fix $($issues.Count) deployment assurance issue(s) before applying: $($issues[0].Message)" }
+                }
+                Action = {
+                    param($menuTarget)
+                    $knownEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates))
+                    $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $wizardState.Assurance -KnownEnvironments $knownEnvironments -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef $documentationRef
+                    if ($null -eq $result) { return }
+                    $wizardState.Assurance = $result.Configuration
+                    if ($result.Changed) {
+                        $wizardState.AssuranceChanged = $true
+                        Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
+                    }
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Configure classic Power Pages sites'
                 Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
                 HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
@@ -1892,6 +1924,11 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
                         return $false
                     }
+                    $assuranceErrors = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates)) | Where-Object Severity -eq 'Error')
+                    if ($assuranceErrors.Count -gt 0) {
+                        Write-Host "Fix the deployment assurance configuration before previewing: $($assuranceErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
 
                     $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                             -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
@@ -2025,6 +2062,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                             'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
+                            'Deployment assurance'    = "$(Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance)$(if ($wizardState.AssuranceChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })

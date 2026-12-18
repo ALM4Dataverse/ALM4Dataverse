@@ -148,9 +148,9 @@ environment's provider variables or secrets before packaging or pushing.
 
 Select an app, then choose **Add role assignment rule**. A rule needs:
 
-- **Role**: an actual platform role name. App roles start with `MicrosoftApp`, such as
-  `MicrosoftAppReader` or `MicrosoftAppContributor`. Repository roles start with
-  `Repository`, such as `RepositoryContributor`, and are allowed only for
+- **Role**: an actual platform role name. App roles are `MicrosoftAppReader`,
+  `MicrosoftAppContributor` and `MicrosoftAppTestOperator`. Repository roles are
+  `RepositoryContributor` and `RepositoryOwner`, and are allowed only for
   `deploymentMode = 'source'`.
 - **Principals**: comma-separated email addresses, Microsoft Entra object IDs, or
   `$(ENV_VAR)` placeholders. Missing placeholder variables fail DEPLOY with a clear
@@ -185,6 +185,30 @@ Setup checks provider storage where it can and warns when a prerequisite is miss
 Configured CMR prerequisite runtime names are included in generated GitHub
 `secrets-json` bindings and Azure DevOps caller `secretVariables` lists, so storing a CMR
 prerequisite as a normal variable or a secret both work.
+
+## Deployment preflight
+
+Before EXPORT, BUILD or DEPLOY changes anything, CMR configuration validation
+checks the shared configuration rules, artifact metadata, cloud and deployment-mode
+combinations, display names and connection-reference mappings.
+
+Deployment preflight is an opt-in preview feature: set
+`deploymentAssurance.preflight = $true` to run the read-only target checks.
+When enabled, DEPLOY checks governance settings, target app access and
+permissions, target connection readiness and configured role names before making
+changes. Role names are checked against the CMR platform app and repository roles
+(`MicrosoftAppReader`, `MicrosoftAppContributor`, `MicrosoftAppTestOperator`,
+`RepositoryContributor` and `RepositoryOwner`). A configured target connection that
+is absent from the target environment's connection list is blocked. Checks that
+cannot be assessed with the current preview API or identity are reported as
+unassessable with a reason rather than assumed to pass. Findings refer to app keys
+and reference names and never print connection IDs, secrets, emails or object
+identifiers.
+
+When preflight is enabled, COMPARE also shows these read-only checks in the
+**Deployment preflight** section of its report, without creating a deployment
+attempt, receipt or target change. When preflight is disabled (the default),
+COMPARE omits that section.
 
 ## Validation and apply
 

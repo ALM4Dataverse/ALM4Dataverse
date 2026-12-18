@@ -504,6 +504,13 @@ function Invoke-AzDoBranchAwareSetupApply {
         }
     }
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $assuranceConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Assurance'
+    if ($null -ne $assuranceConfiguration) {
+        Assert-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($WizardState.BranchStates))
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'AssuranceChanged')) {
+            Set-SetupDeploymentAssuranceConfigurationSetting -Settings $ConfigurationSettings -Configuration $assuranceConfiguration
+        }
+    }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot)
     $requiresDataverse = if ($null -ne $cmrConfiguration) {
         [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')

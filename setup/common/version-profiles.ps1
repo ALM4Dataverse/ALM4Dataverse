@@ -35,8 +35,8 @@ function Get-AlmVersionProfileCatalog {
             Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
         }
         'current' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '11'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '12'; Floating = $true
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -166,6 +166,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(value-source|environment-value-sources)(\s|$)') { return 'environment-value-sources' }
     if ($command -match '^solution-check(\s|$)') { return 'solution-check' }
     if ($command -match '^(environment|identity|value)(\s|$)') { return 'environments-identities' }
+    if ($command -match '^(assurance|deployment assurance)(\s|$)') { return 'deployment-assurance' }
     if ($command -match '^(deployment)(\s|$)') { return 'deployment' }
     if ($command -match '^(solution)(\s|$)') { return 'solutions' }
     return 'core'
@@ -194,6 +195,7 @@ function Get-AlmConfigKeyCapability {
         '^(environmentValueSources)$' { return 'environment-value-sources' }
         '^(solutions)$' { return 'solutions' }
         '^(branches)$' { return 'environments-identities' }
+        '^(deploymentAssurance)$' { return 'deployment-assurance' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
         default { return 'core' }
     }
@@ -313,6 +315,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'hooks' { return 'hooks' }
         'runner-configuration' { return 'job runner configuration' }
         'managed-identities' { return 'managed identities' }
+        'deployment-assurance' { return 'deployment assurance' }
         'environments-identities' { return 'environments and identities' }
         'deployment' { return 'deployment strategy' }
         'solutions' { return 'solutions' }
@@ -336,7 +339,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities'
+            'managed-identities', 'deployment-assurance'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -524,6 +527,11 @@ function Test-AlmSetupFeatureConfigured {
                     return $true
                 }
             }
+            return $false
+        }
+        'deployment-assurance' {
+            if ($Configuration.Contains('deploymentAssurance') -and (Test-AlmSetupConfigurationValue -Value $Configuration['deploymentAssurance'])) { return $true }
+            if ($Configuration.Contains('hooks') -and $Configuration['hooks'] -is [System.Collections.IDictionary] -and $Configuration['hooks'].Contains('postDeployVerification') -and (Test-AlmSetupConfigurationValue -Value $Configuration['hooks']['postDeployVerification'])) { return $true }
             return $false
         }
         'hooks' {
@@ -863,6 +871,13 @@ function Get-AlmUnsupportedConfigKey {
     if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $managedIdentitiesCapability) -and
         (Test-AlmSetupFeatureConfigured -Capability $managedIdentitiesCapability -Configuration $Config)) {
         $unsupported += [pscustomobject]@{ Key = 'solutions.managedIdentities'; Capability = $managedIdentitiesCapability; Profile = [string]$VersionProfile.ProfileId }
+    }
+    $deploymentAssuranceCapability = Get-AlmConfigKeyCapability -Key 'deploymentAssurance'
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $deploymentAssuranceCapability) -and
+        $Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary] -and
+        $Config['hooks'].Contains('postDeployVerification') -and
+        (Test-AlmSetupConfigurationValue -Value $Config['hooks']['postDeployVerification'])) {
+        $unsupported += [pscustomobject]@{ Key = 'hooks.postDeployVerification'; Capability = $deploymentAssuranceCapability; Profile = [string]$VersionProfile.ProfileId }
     }
     return @($unsupported)
 }

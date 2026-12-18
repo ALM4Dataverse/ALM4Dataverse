@@ -288,7 +288,7 @@ function Test-Alm4dConfigData {
         }
     }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
-        $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'dataMigrations')
+        $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'postDeployVerification', 'dataMigrations')
         foreach ($stage in @($Config['hooks'].Keys)) {
             if ([string]$stage -notin $validStages) {
                 $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = "hooks.$stage"; Message = "Hook stage '$stage' is not recognized by the runtime and is preserved." })
@@ -336,6 +336,18 @@ function Test-Alm4dConfigData {
         }
         catch {
             $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'playwright'; Message = $_.Exception.Message })
+        }
+    }
+    if ($Config.Contains('deploymentAssurance')) {
+        try {
+            $assuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config $Config
+            $knownAssuranceEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig -Config $Config)
+            foreach ($issue in @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments $knownAssuranceEnvironments)) {
+                $issues.Add([pscustomobject]@{ Severity = ([string]$issue.Severity).ToLowerInvariant(); Path = 'deploymentAssurance'; Message = [string]$issue.Message })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'deploymentAssurance'; Message = $_.Exception.Message })
         }
     }
     if ($Config.Contains('environmentValueSources') -and $null -ne $Config['environmentValueSources']) {

@@ -311,6 +311,16 @@ stages:
               $ErrorActionPreference = 'Stop'
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
 
+              function Test-ArtifactDeployScriptSupportsOperation {
+                param([string]$ScriptPath)
+                if (-not [System.IO.File]::Exists($ScriptPath)) { return $true }
+                $tokens = $null
+                $parseErrors = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+                return @($parseErrors).Count -eq 0 -and $null -ne $ast.ParamBlock -and
+                  @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -ieq 'Operation' }).Count -gt 0
+              }
+
               $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
               $environmentUrl = ''
               if ($requiresDataverse) {
@@ -421,7 +431,13 @@ stages:
 
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
-                & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
+                if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath $baselineDeployScript) {
+                  & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
+                }
+                else {
+                  Write-Warning "The baseline artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the baseline with the current ALM4Dataverse version to enable deployment assurance."
+                  & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
+                }
               }
 
               if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
@@ -432,8 +448,16 @@ stages:
                 }
               }
               Write-Host '##[section]Deploying candidate build artifacts to the BUILD validation environment'
-              & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
-                -ArtifactsPath "$(Build.ArtifactStagingDirectory)"
+              if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1") {
+                & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
+                  -ArtifactsPath "$(Build.ArtifactStagingDirectory)" `
+                  -Operation BUILD_VALIDATION
+              }
+              else {
+                Write-Warning "The candidate artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the artifact using the current ALM4Dataverse version to enable deployment assurance."
+                & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
+                  -ArtifactsPath "$(Build.ArtifactStagingDirectory)"
+              }
             displayName: 'Deploy baseline and candidate to BUILD validation environment'
             condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Build.ArtifactStagingDirectory)'

@@ -256,7 +256,7 @@ options returned by `alm4d schema --output json`.
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md), [playwright](playwright.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [runtime](runtime.md),
-  [deployment](deployment.md), [config](config.md)
+  [deployment](deployment.md), [assurance](assurance.md), [config](config.md)
 - **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),
   [result](result.md)
 - **Operations:** [generate](generate.md), [export](export.md), [build](build.md),
