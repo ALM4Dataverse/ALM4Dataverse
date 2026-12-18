@@ -368,6 +368,85 @@ function Get-AlmFabricParameterEnvironmentVariables {
     return [string[]]@($names.ToArray())
 }
 
+function Get-AlmFabricActiveParameterEnvironmentVariables {
+    <#
+    .SYNOPSIS
+        Lists parameter.yml environment variable names required for a target environment.
+    .DESCRIPTION
+        fabric-cicd selects replace_value and connection_id mappings for the target
+        environment, or an _ALL_ mapping. This preflight walks YAML mapping
+        indentation so missing values in inactive environment entries do not block a
+        deployment to another environment. Tokens outside environment mappings stay
+        required because fabric-cicd replaces them globally.
+    .OUTPUTS
+        System.String[] Unique active environment variable names in first-seen order.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all active environment variable names referenced by a parameter file.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Content = '',
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    $environmentMappingKeys = @('replace_value', 'connection_id')
+    $names = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $stack = [System.Collections.Generic.List[object]]::new()
+    foreach ($line in @($Content -split '\r?\n')) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line -match '^\s*#') { continue }
+        $indent = ([regex]::Match($line, '^\s*')).Length
+        $trimmed = $line.Trim()
+        $lineIndent = $indent
+        if ($trimmed.StartsWith('- ')) {
+            $trimmed = $trimmed.Substring(2).TrimStart()
+            $lineIndent += 2
+        }
+        while ($stack.Count -gt 0 -and $stack[$stack.Count - 1].Indent -ge $lineIndent) {
+            $stack.RemoveAt($stack.Count - 1)
+        }
+
+        $key = ''
+        $hasKey = $false
+        if ($trimmed -match '^(?<key>"[^"]*"|''[^'']*''|[^:#][^:]*?)\s*:\s*(?<value>.*)$') {
+            $hasKey = $true
+            $key = $Matches['key'].Trim().Trim('"').Trim("'")
+        }
+        $parentKey = if ($stack.Count -gt 0) { [string]$stack[$stack.Count - 1].Key } else { '' }
+        $isEnvironmentMapping = $hasKey -and ($parentKey -in $environmentMappingKeys)
+        $environmentKey = if ($isEnvironmentMapping) {
+            $key
+        }
+        else {
+            $ancestorKey = ''
+            for ($stackIndex = $stack.Count - 1; $stackIndex -ge 0; $stackIndex--) {
+                if ([bool]$stack[$stackIndex].IsEnvironmentMapping) {
+                    $ancestorKey = [string]$stack[$stackIndex].Key
+                    break
+                }
+            }
+            $ancestorKey
+        }
+        $isActive = ($environmentKey -eq '') -or
+            ($environmentKey -ieq '_ALL_') -or
+            [string]::Equals($environmentKey, $EnvironmentName, [System.StringComparison]::Ordinal)
+        if ($isActive) {
+            foreach ($match in [regex]::Matches($line, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
+                $name = $match.Groups['name'].Value
+                if ($seen.Add($name)) { $names.Add($name) }
+            }
+        }
+        if ($hasKey) {
+            $stack.Add([pscustomobject]@{
+                    Indent                = $lineIndent
+                    Key                   = $key
+                    IsEnvironmentMapping  = $isEnvironmentMapping
+                })
+        }
+    }
+    return [string[]]@($names.ToArray())
+}
+
 function Get-AlmFabricDeploymentConfig {
     <#
     .SYNOPSIS
@@ -420,20 +499,33 @@ function Get-AlmFabricDeploymentConfig {
 function Assert-AlmFabricParameterEnvironmentVariables {
     <#
     .SYNOPSIS
-        Ensures every $ENV:NAME token in configured parameter files has a value.
+        Ensures active $ENV:NAME tokens in configured parameter files have values.
     .DESCRIPTION
         fabric-cicd leaves unresolved $ENV: tokens unchanged, which could deploy
-        literal placeholders. Failing before any workspace is deployed makes the
-        missing provider value explicit and prevents partial deployment.
+        literal placeholders. Only tokens active for the target environment or an
+        _ALL_ mapping are required. Failing before any workspace is deployed makes
+        the missing provider value explicit and prevents partial deployment.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates all environment variable names across configured parameter files.')]
     [CmdletBinding()]
-    param([Parameter(Mandatory)][object[]]$Workspaces)
+    param(
+        [Parameter(Mandatory)][object[]]$Workspaces,
+        [Parameter()][AllowEmptyString()][string]$EnvironmentName = ''
+    )
 
+    if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
+        $EnvironmentName = [string]$env:ALM_ENVIRONMENT_NAME
+    }
     foreach ($workspace in @($Workspaces)) {
         if ([string]::IsNullOrWhiteSpace([string]$workspace.ParameterFilePath)) { continue }
         $content = Get-Content -LiteralPath $workspace.ParameterFilePath -Raw -ErrorAction Stop
-        foreach ($variableName in @(Get-AlmFabricParameterEnvironmentVariables -Content $content)) {
+        $variableNames = if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
+            @(Get-AlmFabricParameterEnvironmentVariables -Content $content)
+        }
+        else {
+            @(Get-AlmFabricActiveParameterEnvironmentVariables -Content $content -EnvironmentName $EnvironmentName)
+        }
+        foreach ($variableName in $variableNames) {
             if (Test-AlmFabricEnvironmentNameReserved -Name $variableName) {
                 throw "Fabric workspace '$($workspace.Name)' parameter file references reserved environment variable '$variableName'."
             }
@@ -676,7 +768,7 @@ function Invoke-AlmFabricDeploy {
         throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
     }
     $fabricCommand = Assert-AlmFabricPrerequisite
-    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces
+    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName $environmentName
 
     $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
     $scopeProperty = $cloud.PSObject.Properties['FabricApiScope']

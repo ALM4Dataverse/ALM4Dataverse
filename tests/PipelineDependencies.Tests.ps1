@@ -326,13 +326,25 @@ $global:LASTEXITCODE = 0
         (Get-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG -Raw) | Should -Match '-m\s+venv'
     }
 
-    It 'reuses a cached Fabric CLI environment for prerelease selectors' {
+    It 'reinstalls cached Fabric CLI environments for floating selector <Selector>' -ForEach @(
+        @{ Selector = ''; CacheKey = 'latest' }
+        @{ Selector = 'prerelease'; CacheKey = 'prerelease' }
+    ) {
+        $fakePython = Join-Path $script:dependencyDirectory 'fake-python.ps1'
+        Set-Content -LiteralPath $fakePython -Value @'
+$args | Set-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG
+$global:LASTEXITCODE = 0
+'@
+        Mock Get-Command { [pscustomobject]@{ Source = $fakePython } } -ParameterFilter { @($Name) -contains 'python' }
+        $env:FAKE_FABRIC_PYTHON_LOG = Join-Path $script:dependencyDirectory 'fabric-python-args.txt'
         Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
-        $fabricToolsDirectory = Join-Path $script:dependencyDirectory '.alm4dataverse/tools/fabric-cli/prerelease'
+        $fabricToolsDirectory = Join-Path $script:dependencyDirectory ".alm4dataverse/tools/fabric-cli/$CacheKey"
         New-Item -ItemType Directory -Path $fabricToolsDirectory -Force | Out-Null
-        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabricCliVersion = 'prerelease'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
-        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
-        (Get-Content -LiteralPath $env:GITHUB_PATH -Raw) | Should -Match 'fabric-cli[/\\]prerelease'
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ fabricCliVersion = '$Selector'; fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) } }"
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw
+        $arguments = Get-Content -LiteralPath $env:FAKE_FABRIC_PYTHON_LOG -Raw
+        $arguments | Should -Match '-m\s+venv'
+        $arguments | Should -Match ("fabric-cli[\\/]" + [regex]::Escape($CacheKey))
     }
 
     It 'fails Fabric CLI setup when Python is unavailable' {

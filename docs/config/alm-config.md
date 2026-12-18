@@ -2134,8 +2134,9 @@ Keep target-specific values in the provider environment for each configured targ
 - `parameter.yml` supports fabric-cicd `$ENV:NAME` tokens. ALM4Dataverse enables the
   `enable_environment_variable_replacement` feature for you; each `$ENV:NAME` token
   resolves from the plain environment variable `NAME`, which the provider supplies for
-  that target environment. Missing or empty variables fail deployment before any
-  workspace changes. For example:
+  that target environment. Only tokens in mappings for the target environment or an
+  `_ALL_` mapping need values in that target. Missing or empty active variables fail
+  deployment before any workspace changes. For example:
 
 ```yaml
 find_replace:
@@ -2324,7 +2325,7 @@ the shared value, and resets an item by removing its key. See
 | Setting | Resolved by | Notes |
 | --- | --- | --- |
 | `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the installed version in `scriptDependencies.lock.json`. |
-| `fabricCliVersion` | BUILD, DEPLOY, IMPORT, Environment Analysis | Installed only when Fabric workspaces are configured; BUILD records the concrete installed package version in `scriptDependencies.lock.json` even when a floating selector is configured. |
+| `fabricCliVersion` | BUILD, DEPLOY, IMPORT, Environment Analysis | Installed only when Fabric workspaces are configured; BUILD records the concrete installed package version in `scriptDependencies.lock.json` even when a floating selector is configured. Exact cached versions are reused; floating selectors are reinstalled so cached tools cannot stay stale. |
 | `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps` or `codeSites`. |
 | `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the exact loaded versions in the lock file. |
 | `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Exact versions; DEPLOY and IMPORT load the assemblies for filtered placeholders. |

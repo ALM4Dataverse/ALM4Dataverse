@@ -111,7 +111,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         if ([string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) {
             throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
         }
-        Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces
+        Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
     }
     Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
         ArtifactsPath = $ArtifactsPath
@@ -150,7 +150,7 @@ if ($fabricWorkspaces.Count -gt 0) {
     if ([string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) {
         throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
     }
-    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces
+    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
 }
 # Resolve module parameters for this deployment only. Hooks receive the merged
 # configuration with unresolved module declarations and environment-variable names,

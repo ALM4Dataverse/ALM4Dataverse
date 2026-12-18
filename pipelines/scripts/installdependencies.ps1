@@ -276,7 +276,7 @@ function Test-FabricCliEnvironment {
 function Initialize-FabricCliEnvironment {
     param(
         [Parameter(Mandatory)][string]$Directory,
-        [Parameter(Mandatory)][string]$Version
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Version
     )
 
     $python = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -304,10 +304,11 @@ function Install-ConfiguredFabricCli {
     .SYNOPSIS
         Installs the pinned Microsoft Fabric CLI when Fabric workspaces are configured.
     .DESCRIPTION
-        Uses an isolated Python virtual environment under the existing tools directory
-        and verifies an exact installed package version before reusing the cache.
-        Adds the environment's executable directory to PATH for this process and the
-        current CI job.
+        Uses an isolated Python virtual environment under the existing tools directory.
+        Exact package versions are verified before reusing the cache; floating
+        selectors ('latest' or prerelease) are reinstalled so cached tools cannot stay
+        stale across runs. Adds the environment's executable directory to PATH for
+        this process and the current CI job.
     #>
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
 
@@ -322,8 +323,10 @@ function Install-ConfiguredFabricCli {
     $executable = Join-Path $dir $(if ($IsWindows) { 'Scripts/fab.exe' } else { 'bin/fab' })
     $venvPython = Join-Path $dir $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
     $verifyVersion = if ($versionSelector -match '^\d+\.\d+\.\d+') { $versionSelector } else { '' }
+    $reuseCache = -not [string]::IsNullOrWhiteSpace($verifyVersion) -and
+        (Test-FabricCliEnvironment -Executable $executable -Python $venvPython -Version $verifyVersion)
 
-    if (-not (Test-FabricCliEnvironment -Executable $executable -Python $venvPython -Version $verifyVersion)) {
+    if (-not $reuseCache) {
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         try {
             Initialize-FabricCliEnvironment -Directory $dir -Version $versionSelector
@@ -337,7 +340,12 @@ function Install-ConfiguredFabricCli {
         }
     }
     Add-ToolDirectoryToPath -Directory (Split-Path -Parent $executable)
-    Write-Host "Using Fabric CLI selector '$versionSelector' from cache"
+    if ($reuseCache) {
+        Write-Host "Using Fabric CLI selector '$versionSelector' from cache"
+    }
+    else {
+        Write-Host "Installed Fabric CLI selector '$versionSelector'"
+    }
 }
 
 function Install-ConfiguredInfrastructureTool {

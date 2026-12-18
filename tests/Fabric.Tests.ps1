@@ -313,6 +313,55 @@ Describe 'Fabric CLI version and configuration' {
         }
     }
 
+    It 'validates only parameter tokens active for the target environment' {
+        $content = @'
+find_replace:
+  - find_value: old-value
+    replace_value:
+      TEST: "$ENV:FABRIC_TEST_VALUE"
+      PROD: "$ENV:FABRIC_PROD_VALUE"
+  - find_value: another-value
+    replace_value:
+      _ALL_: "$ENV:FABRIC_ALL_VALUE"
+semantic_model_binding:
+  - semantic_model_name: Sales
+    connection_id:
+      TEST: "$ENV:FABRIC_TEST_CONNECTION"
+      PROD: "$ENV:FABRIC_PROD_CONNECTION"
+'@
+        $fixture = New-FabricTestWorkspace -ParameterFileContent $content
+        $config = New-FabricTestConfig -ParameterFile 'parameter.yml'
+        $workspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles)
+        $names = @('FABRIC_TEST_VALUE', 'FABRIC_PROD_VALUE', 'FABRIC_ALL_VALUE', 'FABRIC_TEST_CONNECTION', 'FABRIC_PROD_CONNECTION')
+        $saved = @{}
+        try {
+            foreach ($name in $names) {
+                $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+                [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+            }
+            [Environment]::SetEnvironmentVariable('FABRIC_TEST_VALUE', 'test-value', 'Process')
+            [Environment]::SetEnvironmentVariable('FABRIC_TEST_CONNECTION', 'test-connection', 'Process')
+            [Environment]::SetEnvironmentVariable('FABRIC_ALL_VALUE', 'all-value', 'Process')
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName 'TEST' } | Should -Not -Throw
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName 'PROD' } | Should -Throw '*FABRIC_PROD_VALUE*not set or is empty*'
+            [Environment]::SetEnvironmentVariable('FABRIC_PROD_VALUE', 'prod-value', 'Process')
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName 'PROD' } | Should -Throw '*FABRIC_PROD_CONNECTION*not set or is empty*'
+            [Environment]::SetEnvironmentVariable('FABRIC_PROD_CONNECTION', 'prod-connection', 'Process')
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName 'PROD' } | Should -Not -Throw
+            [Environment]::SetEnvironmentVariable('FABRIC_TEST_VALUE', $null, 'Process')
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces -EnvironmentName 'TEST' } | Should -Throw '*FABRIC_TEST_VALUE*not set or is empty*'
+            $unscoped = New-FabricTestWorkspace -ParameterFileContent 'find_replace: replace: "$ENV:FABRIC_UNSCOPED_VALUE"'
+            $unscopedConfig = New-FabricTestConfig -ParameterFile 'parameter.yml'
+            $unscopedWorkspaces = @(Get-AlmFabricConfiguration -Config $unscopedConfig -BaseDirectory $unscoped.Root -RequirePaths -RequireParameterFiles)
+            { Assert-AlmFabricParameterEnvironmentVariables -Workspaces $unscopedWorkspaces -EnvironmentName 'TEST' } | Should -Throw '*FABRIC_UNSCOPED_VALUE*not set or is empty*'
+        }
+        finally {
+            foreach ($name in $names) {
+                [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+            }
+        }
+    }
+
     It 'generates a fabric-cicd configuration with quoting, item scope, parameter file and unpublish' {
         $fixture = New-FabricTestWorkspace -ItemFolders @("Sales's Report.Report") -ParameterFileContent 'find_replace: []'
         $workspaces = @(Get-AlmFabricConfiguration -Config (New-FabricTestConfig -RelativePath $fixture.RelativePath -ParameterFile 'parameter.yml' -Unpublish $true) -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles)
