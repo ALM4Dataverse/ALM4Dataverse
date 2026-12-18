@@ -104,8 +104,10 @@ function Invoke-AlmDeploymentPreflight {
 
     if (-not $Context.Settings.Preflight) {
         & $addFinding 'preflight.disabled' 'Preflight' 'Skipped' 'Deployment preflight is disabled by deploymentAssurance.preflight.'
-        try { $connectionReferences = Get-AlmDeploymentPreflightConnectionReference } catch { $connectionReferences = @{} }
-        try { $environmentVariables = Get-AlmDeploymentPreflightEnvironmentVariable } catch { $environmentVariables = @{} }
+        # Keep the original deployment input validation even when optional preflight
+        # checks are off so malformed maps still fail before any target change.
+        $connectionReferences = Get-AlmDeploymentPreflightConnectionReference
+        $environmentVariables = Get-AlmDeploymentPreflightEnvironmentVariable
         $Context.Preflight = [ordered]@{ Status = 'Skipped'; Findings = @($findings.ToArray()) }
         return [pscustomobject]@{
             Findings                 = @($findings.ToArray())
@@ -149,29 +151,60 @@ function Invoke-AlmDeploymentPreflight {
     }
 
     if ($requiresDataverse) {
+        $ambiguousConnectionReferenceCount = 0
+        $absentConnectionReferenceCount = 0
         if ($connectionReferences.Count -gt 0) {
             try {
                 $targetReferences = @(Get-DataverseRecord -TableName connectionreference -Columns @('connectionreferencelogicalname', 'connectionid'))
                 foreach ($name in @($connectionReferences.Keys)) {
                     $foundReferences = @($targetReferences | Where-Object { [string]$_.connectionreferencelogicalname -ieq [string]$name })
-                    if ($foundReferences.Count -ne 1) {
-                        & $addFinding "preflight.connectionReference.$name" 'Runtime values' 'Blocked' "Target connection reference '$name' was not found exactly once." 'Create the connection reference in the target or correct the provider variable name.'
+                    if ($foundReferences.Count -gt 1) {
+                        $ambiguousConnectionReferenceCount++
+                        & $addFinding "preflight.connectionReference.$name" 'Runtime values' 'Blocked' "Target connection reference '$name' was found more than once." 'Resolve duplicate connection-reference records in the target and retry.'
+                    }
+                    elseif ($foundReferences.Count -eq 0) {
+                        $absentConnectionReferenceCount++
+                        & $addFinding "preflight.connectionReference.$name" 'Runtime values' 'Unassessable' "Target connection reference '$name' is not present yet; the selected solution may create it during import." 'Confirm the selected solution includes the connection reference or create it in the target.'
                     }
                 }
-                & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Passed' 'Configured connection-reference names were checked against the target.'
+                if ($ambiguousConnectionReferenceCount -gt 0) {
+                    & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Blocked' "$ambiguousConnectionReferenceCount configured connection-reference name(s) matched multiple target records." 'Resolve duplicate connection-reference records in the target and retry.'
+                }
+                elseif ($absentConnectionReferenceCount -gt 0) {
+                    & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Unassessable' "$absentConnectionReferenceCount configured connection-reference target record(s) were not present before import." 'Confirm the selected solution creates them or create them in the target.'
+                }
+                else {
+                    & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Passed' 'Configured connection-reference names were checked against the target.'
+                }
             }
             catch {
                 & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Unassessable' "Target connection-reference metadata could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Verify the connection references exist in the target environment.'
             }
         }
+        $ambiguousEnvironmentVariableCount = 0
+        $absentEnvironmentVariableCount = 0
         if ($environmentVariables.Count -gt 0) {
             try {
                 $definitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('schemaname'))
                 foreach ($name in @($environmentVariables.Keys)) {
                     $foundDefinitions = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
-                    if ($foundDefinitions.Count -ne 1) {
-                        & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Blocked' "Target environment-variable definition '$name' was not found exactly once." 'Create the environment-variable definition in the target or correct the provider variable name.'
+                    if ($foundDefinitions.Count -gt 1) {
+                        $ambiguousEnvironmentVariableCount++
+                        & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Blocked' "Target environment-variable definition '$name' was found more than once." 'Resolve duplicate environment-variable definitions in the target and retry.'
                     }
+                    elseif ($foundDefinitions.Count -eq 0) {
+                        $absentEnvironmentVariableCount++
+                        & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Unassessable' "Target environment-variable definition '$name' is not present yet; the selected solution may create it during import." 'Confirm the selected solution includes the definition or create it in the target.'
+                    }
+                }
+                if ($ambiguousEnvironmentVariableCount -gt 0) {
+                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Blocked' "$ambiguousEnvironmentVariableCount configured environment-variable name(s) matched multiple target definitions." 'Resolve duplicate environment-variable definitions in the target and retry.'
+                }
+                elseif ($absentEnvironmentVariableCount -gt 0) {
+                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Unassessable' "$absentEnvironmentVariableCount configured environment-variable definition(s) were not present before import." 'Confirm the selected solution creates them or create them in the target.'
+                }
+                else {
+                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Passed' 'Configured environment-variable definitions were checked against the target.'
                 }
             }
             catch {
@@ -194,12 +227,15 @@ function Invoke-AlmDeploymentPreflight {
                 continue
             }
             try {
-                $user = Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $upn}
-                if ($null -eq $user) {
+                $users = @(Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $upn} | Where-Object { $null -ne $_ })
+                if ($users.Count -eq 0) {
                     & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Service account user configured by '$serviceAccountKey' was not found in Dataverse for solution '$solutionName'." 'Create the application user in the target or correct the configured UPN key.'
                 }
+                elseif ($users.Count -gt 1) {
+                    & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Multiple Dataverse users match the service account configured by '$serviceAccountKey' for solution '$solutionName'." 'Resolve duplicate or ambiguous system users and configure an unambiguous account.'
+                }
                 else {
-                    $serviceAccountUsers[$solutionName] = $user
+                    $serviceAccountUsers[$solutionName] = $users[0]
                     & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Passed' "Service account user is available for solution '$solutionName'."
                 }
             }

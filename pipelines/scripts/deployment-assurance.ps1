@@ -622,30 +622,21 @@ function Invoke-AlmDeploymentVerificationHook {
         Runs the safe verification hook contract and records each hook outcome.
     .DESCRIPTION
         Adapters supply the safe context values. This helper does not log full hook
-        context. It captures hook output and errors, records only a pass summary or
-        redacted error message so arbitrary hook output cannot leak secrets into the
-        receipt, and applies the shared hook path and skip rules.
+        context and does not pass Config or resolved runtime values. It records only
+        a pass summary or a generic failure message so arbitrary hook output or
+        exception text cannot leak secrets into the receipt, and applies the shared
+        hook path and skip rules.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][hashtable]$Context,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
-        [Parameter()][string[]]$Secrets = @()
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config
     )
 
     $results = [System.Collections.Generic.List[object]]::new()
     $entries = @(Get-AlmHookEntries -Config $Config -HookType 'postDeployVerification')
     $skipDataverseHooks = -not (Test-AlmRequiresDataverse -Config $Config)
-    $redactionSecrets = [System.Collections.Generic.List[string]]::new()
-    foreach ($secret in @($Secrets)) {
-        if (-not [string]::IsNullOrEmpty([string]$secret)) { $redactionSecrets.Add([string]$secret) }
-    }
-    foreach ($item in @(Get-ChildItem Env:)) {
-        if ($item.Name -match '(?i)(SECRET|PASSWORD|TOKEN|CERTIFICATE)' -and -not [string]::IsNullOrEmpty([string]$item.Value)) {
-            $redactionSecrets.Add([string]$item.Value)
-        }
-    }
     foreach ($entry in $entries) {
         if ($entry.SkipWhenDataverseDisabled -and $skipDataverseHooks) {
             Write-Host "Skipping postDeployVerification hook '$($entry.Path)' because requiresDataverse is `$false and the hook is marked skipWhenDataverseDisabled."
@@ -655,7 +646,6 @@ function Invoke-AlmDeploymentVerificationHook {
         $safeContext = @{
             HookType              = 'postDeployVerification'
             BaseDirectory         = $Context.ArtifactsPath
-            Config                = $Config
             Operation             = $Context.Operation
             TargetEnvironment     = $Context.TargetEnvironment
             BuildIdentity         = $Context.BuildIdentity
@@ -668,23 +658,23 @@ function Invoke-AlmDeploymentVerificationHook {
         $status = 'Passed'
         try {
             if (-not (Test-Path $hookPath)) {
-                throw "Hook script not found: $hookPath"
+                throw 'Hook script not found.'
             }
             # Capture output so hooks cannot write arbitrary content into the receipt.
             $null = @(& $hookPath -Context $safeContext 2>&1)
             if (-not $?) {
-                throw "Verification hook '$($entry.Path)' failed."
+                throw 'Verification hook returned a non-success status.'
             }
         }
         catch {
             $status = 'Blocked'
-            $message = "Verification hook '$($entry.Path)' failed: $([string]$_.Exception.Message)"
+            # Never copy arbitrary hook output or exception text into the receipt.
+            $message = "Verification hook '$($entry.Path)' failed. Review the deployment log and hook script for details."
         }
-        $safeMessage = ConvertTo-AlmDeploymentSafeText -Text $message -Secrets @($redactionSecrets.ToArray())
         $results.Add([ordered]@{
                 Path    = $entry.Path
                 Status  = $status
-                Message = $safeMessage
+                Message = $message
             })
         $Context.Verification.Hooks = @($results.ToArray())
     }

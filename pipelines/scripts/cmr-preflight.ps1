@@ -246,6 +246,7 @@ function Invoke-CmrDeploymentPreflight {
         $key = $plan.Entry.Key
         $permission = if ($plan.Mode -eq 'artifact') { 'Repositories.MicrosoftApps.Play.Read' } else { 'Repositories.Repositories.Write' }
         $targetExists = $false
+        $targetMatches = @()
         try {
             if (-not $appListCache.ContainsKey($permission)) {
                 $appListCache[$permission] = @(Get-CmrApiAppList -EnvironmentId $environmentId -Permission $permission)

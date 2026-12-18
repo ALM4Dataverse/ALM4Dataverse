@@ -198,13 +198,63 @@ Describe 'Deployment backup checkpoints' {
 }
 
 Describe 'Deployment preflight and verification' {
-    It 'reads connection references and environment variables and blocks invalid inputs when preflight disabled' {
-        $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $false } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
-        $result = Invoke-AlmDeploymentPreflight -Context $context -Config @{ deploymentAssurance = @{ preflight = $false } } -ArtifactsPath $TestDrive -Solutions @()
-        $context.Preflight.Status | Should -Be 'Skipped'
-        $result.ConnectionReferences | Should -BeOfType [hashtable]
-        $result.EnvironmentVariables | Should -BeOfType [hashtable]
-        (Get-AlmDeploymentPreflightConnectionReference).Count | Should -Be 0
+    It 'reads connection references and environment variables and fails malformed inputs even when preflight disabled' {
+        $savedConnectionRefs = [Environment]::GetEnvironmentVariable('DATAVERSE_CONNECTION_REFS')
+        $savedEnvironmentVariable = [Environment]::GetEnvironmentVariable('DataverseEnvVar_PreflightTest')
+        try {
+            Remove-Item -LiteralPath 'Env:\DATAVERSE_CONNECTION_REFS' -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath 'Env:\DataverseEnvVar_PreflightTest' -ErrorAction SilentlyContinue
+            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $false } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
+            $result = Invoke-AlmDeploymentPreflight -Context $context -Config @{ deploymentAssurance = @{ preflight = $false } } -ArtifactsPath $TestDrive -Solutions @()
+            $context.Preflight.Status | Should -Be 'Skipped'
+            $result.ConnectionReferences | Should -BeOfType [hashtable]
+            $result.EnvironmentVariables | Should -BeOfType [hashtable]
+            (Get-AlmDeploymentPreflightConnectionReference).Count | Should -Be 0
+
+            $env:DATAVERSE_CONNECTION_REFS = '{bad'
+            { Invoke-AlmDeploymentPreflight -Context $context -Config @{ deploymentAssurance = @{ preflight = $false } } -ArtifactsPath $TestDrive -Solutions @() } | Should -Throw '*not valid JSON*'
+        }
+        finally {
+            if ($null -eq $savedConnectionRefs) { Remove-Item -LiteralPath 'Env:\DATAVERSE_CONNECTION_REFS' -ErrorAction SilentlyContinue } else { $env:DATAVERSE_CONNECTION_REFS = $savedConnectionRefs }
+            if ($null -eq $savedEnvironmentVariable) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_PreflightTest' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_PreflightTest = $savedEnvironmentVariable }
+        }
+    }
+
+    It 'does not block absent target runtime records and blocks multiple service-account matches' {
+        $savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $savedConnectionRefs = [Environment]::GetEnvironmentVariable('DATAVERSE_CONNECTION_REFS')
+        $savedEnvironmentVariable = [Environment]::GetEnvironmentVariable('DataverseEnvVar_PreflightTest')
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        try {
+            $env:DATAVERSE_CONNECTION_REFS = '{"ref":"connection-id"}'
+            $env:DataverseEnvVar_PreflightTest = 'value'
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'systemuser') { return @(@{ fullname = 'Service'; Id = 'user-1' }) }
+                if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0' }) }
+                return @()
+            }
+            $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) }
+            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
+            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'x.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            @($result.Findings | Where-Object Status -eq 'Blocked').Count | Should -Be 0
+            ($result.Findings | Where-Object Id -eq 'preflight.connectionReferenceTargets').Status | Should -Be 'Unassessable'
+            ($result.Findings | Where-Object Id -eq 'preflight.environmentVariableTargets').Status | Should -Be 'Unassessable'
+
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'systemuser') { return @(@{ fullname = 'One'; Id = 'user-1' }, @{ fullname = 'Two'; Id = 'user-2' }) }
+                if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0' }) }
+                return @()
+            }
+            $ambiguous = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'x.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            $serviceAccountFinding = $ambiguous.Findings | Where-Object Id -eq 'preflight.serviceAccount.Example'
+            $serviceAccountFinding.Status | Should -Be 'Blocked'
+            $serviceAccountFinding.Message | Should -Not -Match 'svc@example\.com'
+        }
+        finally {
+            $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn
+            if ($null -eq $savedConnectionRefs) { Remove-Item -LiteralPath 'Env:\DATAVERSE_CONNECTION_REFS' -ErrorAction SilentlyContinue } else { $env:DATAVERSE_CONNECTION_REFS = $savedConnectionRefs }
+            if ($null -eq $savedEnvironmentVariable) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_PreflightTest' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_PreflightTest = $savedEnvironmentVariable }
+        }
     }
 
     It 'passes preflight with mocked target records and resolves the service account' {
@@ -326,10 +376,11 @@ Describe 'Deployment preflight and verification' {
                 $context.Verification.Status | Should -Be 'Failed'
                 $hookOutput = $context.Verification.Hooks | ConvertTo-Json -Depth 10
                 $hookOutput | Should -Not -Match 'arbitrary-secret-value'
-                $hookOutput | Should -Match '<EMAIL>'
+                $hookOutput | Should -Not -Match 'user@example\.com'
+                $hookOutput | Should -Match 'Review the deployment log'
                 $findingText = @($findings | ForEach-Object { "$($_.Message) $($_.Remediation)" }) -join "`n"
                 $findingText | Should -Not -Match 'arbitrary-secret-value'
-                $findingText | Should -Match '<EMAIL>'
+                $findingText | Should -Not -Match 'user@example\.com'
             }
             finally {
                 $env:ALM_TEST_HOOK_SECRET = $savedHookSecret
@@ -346,7 +397,7 @@ Describe 'Deployment preflight and verification' {
         $context.Verification.Status | Should -Be 'Skipped'
 
         $hook = Join-Path $TestDrive 'safe-hook.ps1'
-        Set-Content -LiteralPath $hook -Value 'param($Context); $Context.Operation | Set-Content -LiteralPath (Join-Path $env:TEMP "alm-hook-operation.txt")'
+        Set-Content -LiteralPath $hook -Value 'param($Context); if ($Context.ContainsKey("Config")) { throw "Config must not be passed" }; $Context.Operation | Set-Content -LiteralPath (Join-Path $env:TEMP "alm-hook-operation.txt")'
         $config = @{ hooks = @{ postDeployVerification = @($hook) } }
         $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'IMPORT' -EnvironmentName 'DEV'
         $results = @(Invoke-AlmDeploymentVerificationHook -Context $context -Config $config)

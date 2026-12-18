@@ -52,9 +52,11 @@ restore prerequisites before opting an environment in.
 
 Add a verification script to `hooks.postDeployVerification` in the assets and
 hooks step. Hooks run after built-in checks and the mandatory managed-identity
-assertion and receive the operation, target environment, build identity, deployment
-id and receipt path in `$Context`. Hook console output is not stored in receipts;
-only pass/fail status and sanitized error messages are recorded. See
+assertion and receive the restricted context `HookType`, `BaseDirectory`,
+`Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`,
+`ArtifactsPath` and `UseUnmanagedSolutions`; `Config` and resolved runtime values
+are not passed. Hook console output and exception text are not stored in receipts;
+only pass/fail status and a generic failure message are recorded. See
 [Deployment assurance](../config/alm-config.md#deployment-assurance) and
 [Writing hooks](../usage/writing-hooks.md).
 

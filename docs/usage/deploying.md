@@ -427,8 +427,8 @@ were applied but verification failed and prevent success tags from moving.
 Managed-identity deployment assertions remain a separate mandatory gate after
 post-deployment hooks regardless of the verification setting; their failures are
 reported as verification failures when verification is enabled and as deployment
-failures otherwise. Hook console output is not copied into receipts; the receipt
-records hook status and sanitized errors only.
+failures otherwise. Hook console output and exception text are not copied into receipts; the receipt
+records hook status and a generic failure message only.
 Deployment receipts and summaries are published from the artifact even when
 deployment or verification fails. Opt-in backup checkpoints are configured
 through `deploymentAssurance.backup.environments` and run only for DEPLOY; see the

@@ -2372,11 +2372,13 @@ fails. Guided setup edits this block in the **Configure deployment assurance** s
 `alm4d assurance show` and `alm4d assurance set` provide the matching CLI commands.
 
 `hooks.postDeployVerification` is a supported verification hook stage. It runs
-after built-in checks and after the mandatory managed-identity assertion, and
-receives `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`,
-`ReceiptPath` and `ArtifactsPath` in addition to the standard hook context.
-Hook console output is not copied into receipts; the receipt records hook pass/fail
-status and sanitized error messages only. See
+after built-in checks and after the mandatory managed-identity assertion. The
+restricted hook context contains `HookType`, `BaseDirectory`, `Operation`,
+`TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`,
+`ArtifactsPath` and `UseUnmanagedSolutions`; it does not receive `Config` or
+resolved runtime values. Hook console output and exception text are not copied into
+receipts; the receipt records hook pass/fail status and a generic failure message
+only. See
 [Deployment assurance setup](../setup/deployment-assurance.md) and
 [Writing hooks](../usage/writing-hooks.md).
 
@@ -2479,7 +2481,7 @@ Each hook script receives a `$Context` parameter containing:
   - `postExportSolution` hook output is collected by solution in `SolutionHookResults` and passed to the `postExport` hook.
   - `parallelExportSolution` hook output is collected by solution in `ParallelExportSolutionHookResults` and passed to the `postExport` hook.
   - **preDeploy, dataMigrations, postDeploy**: `ArtifactsPath`, `UseUnmanagedSolutions`. The switch is true for IMPORT, which forces unmanaged packages; DEPLOY and BUILD validation leave it false, even when a solution is configured with `deployUnmanaged`.
-  - **postDeployVerification**: the deployment context plus `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath` and `ArtifactsPath`. The context contains safe identifiers only and never resolved runtime values, connection maps or secrets.
+  - **postDeployVerification**: the restricted deployment context `HookType`, `BaseDirectory`, `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`, `ArtifactsPath` and `UseUnmanagedSolutions`. It does not include `Config`, resolved runtime values, connection maps or secrets, and receipts store only a generic failure message rather than hook exception text.
 
 The context does not name the target environment or say whether a deployment hook is
 running for DEPLOY or BUILD validation. If a hook must behave differently per target,

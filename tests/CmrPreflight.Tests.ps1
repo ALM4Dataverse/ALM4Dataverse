@@ -167,6 +167,25 @@ Describe 'CMR deployment preflight' {
         }
     }
 
+    It 'continues CMR checks when listing target apps fails' {
+        $artifacts = Join-Path $TestDrive 'preflight-app-list-failure'
+        New-CmrPreflightArtifact -ArtifactsPath $artifacts -Key 'app'
+        $savedConn = [Environment]::GetEnvironmentVariable('CMR_CONNECTION_REF_app')
+        try {
+            $env:CMR_CONNECTION_REF_app = '{"11111111-2222-3333-4444-555555555555":"connection-id"}'
+            Mock Get-CmrApiAppList { throw 'list failed' }
+            Mock Get-CmrPreflightGovernanceSetting { return [pscustomobject]@{ Status = 'Known'; Value = $true; Reason = '' } }
+            Mock Get-CmrPreflightTargetConnection { return [pscustomobject]@{ Status = 'Known'; Reason = ''; Connection = @{ connectorId = 'shared_commondataserviceforapps'; status = 'Connected' } } }
+            $config = @{ requiresDataverse = $false; cmrApps = @(@{ key = 'app'; deploymentMode = 'artifact' }) }
+            $result = Invoke-CmrDeploymentPreflight -Config $config -ArtifactsPath $artifacts -EnvironmentContext @{ EnvironmentId = '12345678-1234-1234-1234-1234567890ab' }
+            ($result.Findings | Where-Object Id -eq 'cmr.appList.app').Status | Should -Be 'Blocked'
+            @($result.Findings | Where-Object Id -eq 'cmr.governance.appCreation.app').Count | Should -Be 1
+        }
+        finally {
+            if ($null -eq $savedConn) { Remove-Item -LiteralPath 'Env:\CMR_CONNECTION_REF_app' -ErrorAction SilentlyContinue } else { $env:CMR_CONNECTION_REF_app = $savedConn }
+        }
+    }
+
     It 'blocks disabled governance settings, missing targets and wrong connections and reports unassessable checks' {
         $artifacts = Join-Path $TestDrive 'preflight-blocked'
         New-CmrPreflightArtifact -ArtifactsPath $artifacts -Key 'app'

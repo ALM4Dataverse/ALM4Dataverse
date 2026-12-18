@@ -44,6 +44,11 @@
     The path to the artifacts containing the solutions to deploy.
 .PARAMETER UseUnmanagedSolutions
     Forces unmanaged packages for every solution, overriding per-solution preferences.
+.PARAMETER Operation
+    Selects the deployment operation context for assurance receipts and verification
+    hooks: DEPLOY (default), IMPORT or BUILD_VALIDATION. Backup checkpoints run only
+    for DEPLOY; IMPORT and BUILD validation callers force unmanaged packages with
+    UseUnmanagedSolutions as appropriate.
 .NOTES
     Requires installed dependencies and a default Dataverse connection. Reads
     alm-config.psd1 from the artifacts root. Solutions must be listed in dependency
@@ -107,8 +112,15 @@ Write-Host "##[section]Deploying "
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
 $startTargetMutation = {
-    if (-not $assuranceContext.ChangesApplied) {
-        $assuranceContext.ChangesApplied = $true
+    $mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
+    if ($mutationStage.Count -eq 0) {
+        Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Running'
+    }
+}
+$completeTargetMutation = {
+    $assuranceContext.ChangesApplied = $true
+    $mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
+    if ($mutationStage.Count -eq 0) {
         Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Running'
     }
 }
@@ -150,32 +162,50 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     if ($independentBackup.Status -eq 'Succeeded') {
         $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $independentBackup.Reference; CreatedAt = $independentBackup.CreatedAt; RestoreUrl = $independentBackup.RestoreUrl; Findings = @($independentBackup.Finding) }
     }
-    if (@(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy').Count -gt 0 -or
-        @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'dataMigrations').Count -gt 0 -or
-        @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'postDeploy').Count -gt 0 -or
-        $sharePointPnpSets.Count -gt 0 -or
-        $fabricWorkspaces.Count -gt 0 -or
-        ($solutionsConfig.Contains('cmrApps') -and @($solutionsConfig['cmrApps']).Count -gt 0)) {
+    $preDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy')
+    if ($preDeployHookEntries.Count -gt 0) {
         & $startTargetMutation
+        Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+        & $completeTargetMutation
     }
-    Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
-    }
-    Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    $dataMigrationHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'dataMigrations')
+    if ($dataMigrationHookEntries.Count -gt 0) {
+        & $startTargetMutation
+        Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+        & $completeTargetMutation
     }
     if ($sharePointPnpSets.Count -gt 0) {
+        & $startTargetMutation
         Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
+        & $completeTargetMutation
     }
-    Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext @{}
-    Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
-    Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    if ($solutionsConfig.Contains('cmrApps') -and @($solutionsConfig['cmrApps']).Count -gt 0) {
+        & $startTargetMutation
+        Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext @{}
+        & $completeTargetMutation
     }
-    if ($assuranceContext.ChangesApplied) {
+    if ($fabricWorkspaces.Count -gt 0) {
+        & $startTargetMutation
+        Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
+        & $completeTargetMutation
+    }
+    $postDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'postDeploy')
+    if ($postDeployHookEntries.Count -gt 0) {
+        & $startTargetMutation
+        Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+        & $completeTargetMutation
+    }
+    $mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
+    if ($mutationStage.Count -gt 0) {
         Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Succeeded'
     }
     $independentVerification = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions @() -ServiceAccountUsers $independentPreflight.ServiceAccountUsers -ConnectionReferences $independentPreflight.ConnectionReferences -EnvironmentVariables $independentPreflight.EnvironmentVariables)
@@ -309,6 +339,7 @@ if ($d365Apps.Count -gt 0) {
         -EnvironmentId $d365AppEnvironment.EnvironmentId `
         -AccessToken $d365AppEnvironment.AccessToken `
         -TimeoutSeconds ([int]$solutionsConfig.importTimeoutSeconds)
+    & $completeTargetMutation
 }
 
 $organizationSettingsContext = @{
@@ -324,17 +355,23 @@ $preDeploySettingsConfigured = (
     ($solutionsConfig.Contains('orgDbOrgSettings') -and $solutionsConfig['orgDbOrgSettings'] -is [System.Collections.IDictionary] -and $solutionsConfig['orgDbOrgSettings'].Count -gt 0) -or
     ($solutionsConfig.Contains('powerPlatformSettings') -and $solutionsConfig['powerPlatformSettings'] -is [System.Collections.IDictionary] -and $solutionsConfig['powerPlatformSettings'].Count -gt 0)
 )
-if ($preDeploySettingsConfigured -or @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy').Count -gt 0) {
-    & $startTargetMutation
-}
-Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.organizationSettings -SettingMapName 'organizationSettings' -Context $organizationSettingsContext
-Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.orgDbOrgSettings -SettingMapName 'orgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
 $powerPlatformEnvironmentContext = @{}
-Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.powerPlatformSettings -SettingMapName 'powerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+if ($preDeploySettingsConfigured) {
+    & $startTargetMutation
+    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.organizationSettings -SettingMapName 'organizationSettings' -Context $organizationSettingsContext
+    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.orgDbOrgSettings -SettingMapName 'orgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
+    Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.powerPlatformSettings -SettingMapName 'powerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    & $completeTargetMutation
+}
 
-Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-    ArtifactsPath = $ArtifactsPath
-    UseUnmanagedSolutions = $UseUnmanagedSolutions
+$preDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy')
+if ($preDeployHookEntries.Count -gt 0) {
+    & $startTargetMutation
+    Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    & $completeTargetMutation
 }
 
 # Pre-deploy UI tests gate the target before any solution import. The test project
@@ -351,6 +388,7 @@ if (@($resolvedModules).Count -gt 0) {
     & $startTargetMutation
     Write-Host "##[section]Deploying infrastructure modules"
     Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
+    & $completeTargetMutation
 }
 
 Write-Host "##[section]Preparing Code App solution packages"
@@ -408,14 +446,19 @@ foreach ($solution in $solutions) {
         -OverwriteUnmanagedCustomizations:(-not $solution.DeployUnmanaged) `
         -SkipIfSameVersion `
         -UseUpdateIfVersionMajorMinorMatches:(-not $solution.DeployUnmanaged)
+    & $completeTargetMutation
     Write-Host "##[endgroup]"
 }
 
 
-if (@(Get-AlmHookEntries -Config $solutionsConfig -HookType 'dataMigrations').Count -gt 0) { & $startTargetMutation }
-Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-    ArtifactsPath = $ArtifactsPath
-    UseUnmanagedSolutions = $UseUnmanagedSolutions
+$dataMigrationHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'dataMigrations')
+if ($dataMigrationHookEntries.Count -gt 0) {
+    & $startTargetMutation
+    Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    & $completeTargetMutation
 }
 
 # Apply upgrades in reverse order (most dependent first)
@@ -509,6 +552,7 @@ if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0) { & $startTargetMuta
 foreach ($codeSitePath in $codeSitePaths) {
     Write-Host "##[group]Uploading Power Pages code site from '$codeSitePath'"
     Publish-CodeSite -CodeSitePath $codeSitePath
+    & $completeTargetMutation
     Write-Host "##[endgroup]"
 }
 foreach ($plan in $classicSitePlans) {
@@ -516,6 +560,7 @@ foreach ($plan in $classicSitePlans) {
     $profileText = if ($plan.ProfileName) { "deployment profile '$($plan.ProfileName)'" } else { 'the PAC default deployment profile' }
     Write-Host "Using $profileText. Records listed in .portalconfig/manifest.yml are deleted from this environment."
     Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
+    & $completeTargetMutation
     Write-Host "##[endgroup]"
 }
 
@@ -553,6 +598,7 @@ foreach ($solution in $solutions) {
             foreach ($line in $pacOutput) {
                 Write-Host ([string]$line)
             }
+            & $completeTargetMutation
         }
         finally {
             Pop-Location
@@ -563,27 +609,42 @@ foreach ($solution in $solutions) {
 
 # Declarative configuration data runs after customizations are published and
 # before postDeploy hooks so hooks and post-deployment settings see the records.
-if (@(Get-AlmDataEntry -Config $solutionsConfig).Count -gt 0) { & $startTargetMutation }
-Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext @{
-    ArtifactsPath = $ArtifactsPath
-    UseUnmanagedSolutions = $UseUnmanagedSolutions
+$dataEntriesConfigured = @(Get-AlmDataEntry -Config $solutionsConfig).Count -gt 0
+if ($dataEntriesConfigured) {
+    & $startTargetMutation
+    Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    & $completeTargetMutation
 }
 
 if ($sharePointPnpSets.Count -gt 0) {
     & $startTargetMutation
     Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
+    & $completeTargetMutation
 }
 
-if ($solutionsConfig.Contains('cmrApps') -and @($solutionsConfig['cmrApps']).Count -gt 0) { & $startTargetMutation }
-Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext $powerPlatformEnvironmentContext
+if ($solutionsConfig.Contains('cmrApps') -and @($solutionsConfig['cmrApps']).Count -gt 0) {
+    & $startTargetMutation
+    Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext $powerPlatformEnvironmentContext
+    & $completeTargetMutation
+}
 
-if ($fabricWorkspaces.Count -gt 0) { & $startTargetMutation }
-Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
+if ($fabricWorkspaces.Count -gt 0) {
+    & $startTargetMutation
+    Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
+    & $completeTargetMutation
+}
 
-if (@(Get-AlmHookEntries -Config $solutionsConfig -HookType 'postDeploy').Count -gt 0) { & $startTargetMutation }
-Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-    ArtifactsPath = $ArtifactsPath
-    UseUnmanagedSolutions = $UseUnmanagedSolutions
+$postDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'postDeploy')
+if ($postDeployHookEntries.Count -gt 0) {
+    & $startTargetMutation
+    Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    & $completeTargetMutation
 }
 
 if ($securityAssignmentConfiguration.RuleCount -gt 0) {
@@ -606,6 +667,7 @@ if ($securityAssignmentConfiguration.RuleCount -gt 0) {
         -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
     & $startTargetMutation
     Invoke-AlmSecurityAssignmentPlan -Plan $securityAssignmentPlan -Connection $securityConnection
+    & $completeTargetMutation
 }
 
 $organizationSettingsContext.HookType = 'postDeploy'
@@ -614,13 +676,17 @@ $postDeploySettingsConfigured = (
     ($solutionsConfig.Contains('postDeployOrgDbOrgSettings') -and $solutionsConfig['postDeployOrgDbOrgSettings'] -is [System.Collections.IDictionary] -and $solutionsConfig['postDeployOrgDbOrgSettings'].Count -gt 0) -or
     ($solutionsConfig.Contains('postDeployPowerPlatformSettings') -and $solutionsConfig['postDeployPowerPlatformSettings'] -is [System.Collections.IDictionary] -and $solutionsConfig['postDeployPowerPlatformSettings'].Count -gt 0)
 )
-if ($postDeploySettingsConfigured) { & $startTargetMutation }
-Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
-Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
-Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+if ($postDeploySettingsConfigured) {
+    & $startTargetMutation
+    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
+    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
+    Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    & $completeTargetMutation
+}
 
 # Mutations are complete before post-deployment checks and verification run.
-if ($assuranceContext.ChangesApplied) {
+$mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
+if ($mutationStage.Count -gt 0) {
     Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Succeeded'
 }
 
@@ -674,11 +740,9 @@ catch {
     $assuranceContext.ErrorMessage = ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message)
     if ($assuranceContext.Outcome -eq 'in_progress') {
         $assuranceContext.Outcome = if ($assuranceContext.Preflight.Status -eq 'Blocked') { 'failed_preflight' } else { 'failed_deployment' }
-        if ($assuranceContext.ChangesApplied) {
-            $mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
-            if ($mutationStage.Count -eq 0 -or $mutationStage[0].Status -eq 'Running') {
-                Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Failed' -Message 'Deployment failed; previous side effects may remain.'
-            }
+        $mutationStage = @($assuranceContext.Stages | Where-Object { $_.Name -eq 'Mutate target' } | Select-Object -Last 1)
+        if ($mutationStage.Count -gt 0 -and $mutationStage[0].Status -eq 'Running') {
+            Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Failed' -Message 'Deployment failed; previous side effects may remain.'
         }
         try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-Warning "Could not write deployment receipt: $($_.Exception.Message)" }
     }

@@ -117,16 +117,17 @@ without running them, so hook effects remain unassessed.
 
 ## What A Hook Can Use
 
-A `postDeployVerification` hook runs after built-in deployment verification. In
-addition to the standard context it receives `Operation` (`DEPLOY`, `IMPORT` or
-`BUILD_VALIDATION`), `TargetEnvironment` (name, URL and cloud),
-`BuildIdentity`, `DeploymentId`, `ReceiptPath` and `ArtifactsPath`. The context
-contains safe identifiers only and never resolved runtime values, connection
-maps or secrets. Paths support the shared `[alm]` root placeholder and
+A `postDeployVerification` hook runs after built-in deployment verification. It
+receives a restricted context: `HookType`, `BaseDirectory`, `Operation` (`DEPLOY`,
+`IMPORT` or `BUILD_VALIDATION`), `TargetEnvironment` (name, URL and cloud),
+`BuildIdentity`, `DeploymentId`, `ReceiptPath`, `ArtifactsPath` and
+`UseUnmanagedSolutions`. It does not receive `Config` or resolved runtime values,
+connection maps or secrets. Paths support the shared `[alm]` root placeholder and
 `skipWhenDataverseDisabled` marker. Receipts record whether the hook passed and a
-sanitized error message; hook console output is not copied into receipts. A hook
-that throws fails verification with a clear "changes applied, verification failed"
-outcome; record cleanup or other side effects as repeatable. See the
+generic failure message; hook console output and exception text are not copied into
+receipts. A hook that throws fails verification with a clear "changes applied,
+verification failed" outcome; record cleanup or other side effects as repeatable.
+See the
 [deployment smoke-test example](../config/example-hooks/deployment-smoke-test.md).
 
 Every connected operation signs in before its hooks run:
