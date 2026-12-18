@@ -231,6 +231,23 @@ Describe 'Playwright setup editor' {
         $null = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         Should -Invoke New-SetupPlaywrightScaffold -Times 1
     }
+
+    It 'rejects scaffold paths outside the repository without creating files' {
+        $repository = Join-Path $TestDrive 'scaffold-repository'
+        New-Item -ItemType Directory -Path $repository -Force | Out-Null
+        $outside = Join-Path (Split-Path $repository -Parent) 'outside-project'
+        { New-SetupPlaywrightScaffold -RepositoryRoot $repository -Configuration @{ path = '../outside-project' } } | Should -Throw '*repository-relative*'
+        Test-Path -LiteralPath $outside | Should -BeFalse
+
+        { New-SetupPlaywrightScaffold -RepositoryRoot $repository -Configuration @{ path = $outside } } | Should -Throw '*repository-relative*'
+        Test-Path -LiteralPath $outside | Should -BeFalse
+
+        $result = New-SetupPlaywrightScaffold -RepositoryRoot $repository -Configuration @{ path = 'tests/playwright' }
+        Test-Path -LiteralPath (Join-Path $repository 'tests/playwright/package.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') | Should -BeTrue
+        Get-Content -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'waitForOtpOrCompletion'
+        $result.Created | Should -Contain 'package.json'
+    }
 }
 
 Describe 'Playwright account value editor' {
@@ -290,6 +307,23 @@ Describe 'Playwright account value editor' {
             'ALM_TEST_MAKER_TOTP_SECRET'
         )
         @(Get-SetupPlaywrightSecretVariableNames -Accounts @('maker') -Authentication Certificate) | Should -Be @(
+            'ALM_TEST_MAKER_CERTIFICATE'
+            'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        )
+    }
+
+    It 'lists no provider secret names while UI tests are disabled' {
+        @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration @{ enabled = $false; accounts = @('maker') }) | Should -HaveCount 0
+        @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $null) | Should -HaveCount 0
+        @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration @{ enabled = $true; accounts = @('maker') }) | Should -Be @(
+            'ALM_TEST_MAKER_PASSWORD'
+            'ALM_TEST_MAKER_TOTP_SECRET'
+        )
+        @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration ([pscustomobject]@{
+                    enabled               = $true
+                    accounts              = @('maker')
+                    accountAuthentication = 'Certificate'
+                })) | Should -Be @(
             'ALM_TEST_MAKER_CERTIFICATE'
             'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
         )

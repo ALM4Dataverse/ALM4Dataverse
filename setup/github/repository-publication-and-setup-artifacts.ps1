@@ -850,7 +850,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
-    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements) + @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $playwrightConfiguration) | Select-Object -Unique)
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'

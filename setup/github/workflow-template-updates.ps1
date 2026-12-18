@@ -1212,7 +1212,7 @@ function Update-TestWorkflowInRepoClone {
     $templateVersion = Get-AlmSharedTemplateVersion
     $defaultBranchValue = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch }
     $secretExpressions = [ordered]@{}
-    foreach ($secretName in @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Playwright))) {
+    foreach ($secretName in @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $Playwright)) {
         $secretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
     }
     $secretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $secretExpressions -Indent 12

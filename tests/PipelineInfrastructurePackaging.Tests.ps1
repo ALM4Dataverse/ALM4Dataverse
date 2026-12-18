@@ -111,6 +111,42 @@ Describe 'Infrastructure packaging' {
         }
     }
 
+    It 'applies Playwright exclusions when an asset path overlaps the test project' {
+        $project = Join-Path $script:source 'tests/playwright'
+        New-Item -ItemType Directory -Path (Join-Path $project 'tests'), (Join-Path $project 'node_modules/pkg'), (Join-Path $project '.auth'), (Join-Path $script:source 'tests/other') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $project 'tests/example.spec.ts') -Value 'test'
+        Set-Content -LiteralPath (Join-Path $project 'node_modules/pkg/index.js') -Value 'dependency'
+        Set-Content -LiteralPath (Join-Path $project '.auth/user.json') -Value 'token'
+        Set-Content -LiteralPath (Join-Path $project '.env.local') -Value 'secret'
+        Set-Content -LiteralPath (Join-Path $project 'private-key.pem') -Value 'secret'
+        Set-Content -LiteralPath (Join-Path $script:source 'tests/other/keep.txt') -Value 'keep'
+
+        Copy-AlmBuildAsset -Config @{ assets = @('tests'); playwright = @{ enabled = $true; path = 'tests/playwright' } } -SourceRoot $script:source -DestinationRoot $script:stage
+
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/other/keep.txt') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/package.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/tests/example.spec.ts') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/node_modules') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/.auth') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/.env.local') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/private-key.pem') | Should -BeFalse
+    }
+
+    It 'does not copy a descendant Playwright asset outside the guarded project copier' {
+        $project = Join-Path $script:source 'tests/playwright'
+        New-Item -ItemType Directory -Path (Join-Path $project 'tests'), (Join-Path $project 'node_modules/pkg') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $project 'tests/example.spec.ts') -Value 'test'
+        Set-Content -LiteralPath (Join-Path $project 'node_modules/pkg/index.js') -Value 'dependency'
+
+        Copy-AlmBuildAsset -Config @{ assets = @('tests/playwright/node_modules', 'tests/playwright/tests'); playwright = @{ enabled = $true; path = 'tests/playwright' } } -SourceRoot $script:source -DestinationRoot $script:stage
+
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/package.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/tests/example.spec.ts') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/node_modules') | Should -BeFalse
+    }
+
     It 'requires asset staging for explicit assets or an enabled Playwright project' {
         Test-AlmBuildAssetCopyRequired -Config @{} | Should -BeFalse
         Test-AlmBuildAssetCopyRequired -Config @{ assets = @() } | Should -BeFalse
