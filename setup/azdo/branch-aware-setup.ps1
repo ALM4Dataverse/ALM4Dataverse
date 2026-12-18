@@ -218,6 +218,8 @@ function Invoke-AzDoBranchAwareSetup {
         CmrChanged = $false
         Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         FabricChanged = $false
+        Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        AssuranceChanged = $false
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
         RuntimeDependenciesChanged = $false
@@ -241,6 +243,9 @@ function Invoke-AzDoBranchAwareSetup {
     }
     if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
         Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+    }
+    if ($existingConfiguration.Contains('deploymentAssurance')) {
+        Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
     }
     # The settings writer leaves unrelated root keys and comments untouched, so a
     # cloud change is written only when the guided selection differs from the
@@ -1356,6 +1361,29 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure deployment assurance'
+            Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
+            HelpDocRelativePath = 'docs/setup/deployment-assurance.md'
+            IsOptional = $true
+            InputSignature = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
+            Summary = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
+            Warning = {
+                $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates)) | Where-Object Severity -eq Error)
+                if ($issues.Count -gt 0) { "Fix $($issues.Count) deployment assurance issue(s) before applying: $($issues[0].Message)" }
+            }
+            Action = {
+                param($menuTarget)
+                $knownEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates))
+                $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $wizardState.Assurance -KnownEnvironments $knownEnvironments -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef $ALM4DataverseRef
+                if ($null -eq $result) { return }
+                $wizardState.Assurance = $result.Configuration
+                if ($result.Changed) {
+                    $wizardState.AssuranceChanged = $true
+                    Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
+                }
+            }
+        },
+        [pscustomobject]@{
             Name = 'Configure classic Power Pages sites'
             Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
             HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
@@ -1577,6 +1605,11 @@ function Invoke-AzDoBranchAwareSetup {
                     Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
                     return $false
                 }
+                $assuranceErrors = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates)) | Where-Object Severity -eq 'Error')
+                if ($assuranceErrors.Count -gt 0) {
+                    Write-Host "Fix the deployment assurance configuration before previewing: $($assuranceErrors[0].Message)" -ForegroundColor Yellow
+                    return $false
+                }
 
                 $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                         -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
@@ -1696,6 +1729,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                         'CMR apps'                  = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
+                        'Deployment assurance'      = "$(Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance)$(if ($wizardState.AssuranceChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Data configuration'        = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })

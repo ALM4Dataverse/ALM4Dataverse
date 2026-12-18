@@ -186,6 +186,20 @@ Configured CMR prerequisite runtime names are included in generated GitHub
 `secrets-json` bindings and Azure DevOps caller `secretVariables` lists, so storing a CMR
 prerequisite as a normal variable or a secret both work.
 
+## Deployment preflight
+
+Before EXPORT, BUILD or DEPLOY changes anything, CMR validation checks the shared
+configuration rules, artifact metadata, cloud and deployment-mode combinations,
+display names, connection-reference mappings, governance settings, target app
+access and permissions, target connection readiness and configured role names.
+Checks that cannot be assessed with the current preview API or identity are
+reported as unassessable with a reason rather than assumed to pass. Findings
+refer to app keys and reference names and never print connection IDs, secrets,
+emails or object identifiers.
+
+COMPARE also shows these read-only checks in the **Deployment preflight** section
+of its report, without creating a deployment attempt, receipt or target change.
+
 ## Validation and apply
 
 The editor shows validation errors inline and blocks **Done** until the draft is valid.

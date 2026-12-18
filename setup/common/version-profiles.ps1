@@ -194,6 +194,7 @@ function Get-AlmConfigKeyCapability {
         '^(environmentValueSources)$' { return 'environment-value-sources' }
         '^(solutions)$' { return 'solutions' }
         '^(branches)$' { return 'environments-identities' }
+        '^(deploymentAssurance)$' { return 'deployment' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
         default { return 'core' }
     }

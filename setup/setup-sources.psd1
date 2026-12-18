@@ -1,6 +1,8 @@
 @{
     Common = @(
         'common/shared-template-version.ps1'
+        '../pipelines/scripts/cmr-configuration-rules.ps1'
+        'common/assurance-configuration.ps1'
         'common/version-profiles.ps1'
         'common/console-runtime-and-rendering.ps1'
         'common/file-change-review.ps1'

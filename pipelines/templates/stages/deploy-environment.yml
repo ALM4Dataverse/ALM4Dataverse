@@ -154,7 +154,8 @@ stages:
                     # Run the deployment script FROM THE ARTIFACTS
                     # This ensures the script version matches the solution version being deployed
                     & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/deploy.ps1" `
-                      -ArtifactsPath "$(Pipeline.Workspace)/build/artifacts"
+                      -ArtifactsPath "$(Pipeline.Workspace)/build/artifacts" `
+                      -Operation DEPLOY
                   displayName: 'Connect and Run Deployment Script from Artifacts'
                   workingDirectory: '$(Pipeline.Workspace)/build/artifacts'
                   env:
@@ -203,6 +204,24 @@ stages:
                     }
                   displayName: 'Publish Playwright test results'
                   condition: always()
+
+                # Publish the deployment receipt and summary even when deployment
+                # or verification fails, without changing the step's failure state.
+                - pwsh: |
+                    $ErrorActionPreference = 'Continue'
+                    $receiptDirectory = Join-Path '$(Pipeline.Workspace)/build/artifacts' 'deployment-receipts'
+                    if (-not (Test-Path -LiteralPath $receiptDirectory -PathType Container)) { return }
+                    $latest = Get-ChildItem -LiteralPath $receiptDirectory -Filter '*.json' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+                    if ($null -eq $latest) { return }
+                    $summaryPath = [System.IO.Path]::ChangeExtension($latest.FullName, '.md')
+                    if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
+                      Write-Host "##vso[task.uploadsummary]$summaryPath"
+                    }
+                    Write-Host "##vso[artifact.upload artifactname=deployment-receipt]$($latest.FullName)"
+                    Write-Host "Deployment receipt: $($latest.FullName)"
+                  displayName: 'Publish Deployment Receipt'
+                  condition: always()
+                  workingDirectory: '$(Pipeline.Workspace)/build/artifacts'
 
                 # Move the environment pointer only after deployment succeeds.
                 # Metadata binds the selected run to its source; older artifacts

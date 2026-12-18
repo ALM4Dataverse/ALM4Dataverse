@@ -56,6 +56,17 @@
         workspaces = @()
     }
 
+    # Deployment assurance validates preflight inputs before mutation,
+    # verifies the deployed state afterwards and optionally creates a
+    # per-environment backup checkpoint before a DEPLOY. Backup is opt-in.
+    deploymentAssurance = @{
+        preflight    = $true
+        verification = $true
+        backup       = @{
+            environments = @()
+        }
+    }
+
     # Whether every configured Power Platform environment must include Dataverse.
     # Set to $false for repositories whose environments omit Dataverse. EXPORT, BUILD and DEPLOY then allow
     # CMR apps and fail clearly when Dataverse-dependent features are configured.

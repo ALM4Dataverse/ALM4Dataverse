@@ -1,0 +1,283 @@
+function Get-AlmDeploymentVerificationSolutionCheck {
+    <#
+    .SYNOPSIS
+        Verifies installed solution versions against the selected packages.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Context,
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @()
+    )
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    $null = $Context
+    foreach ($solution in @($Solutions)) {
+        $name = [string]$solution.Name
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $file = [string]$solution.File
+        if ([string]::IsNullOrWhiteSpace($file) -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Unassessable' -Message "Solution package for '$name' is not present in the artifact, so installed version cannot be compared." -Remediation 'Rebuild the artifact and confirm the solution package is included.'))
+            continue
+        }
+        try {
+            $expectedVersion = Get-AlmSolutionPackageVersion -PackagePath $file
+        }
+        catch {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Unassessable' -Message "Solution package for '$name' could not be read for version verification." -Remediation 'Rebuild the artifact with a valid solution package.'))
+            continue
+        }
+        try {
+            $installed = @(Get-DataverseRecord -TableName solution -FilterValues @{ uniquename = $name } -Columns @('uniquename', 'version', 'solutionid'))
+        }
+        catch {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Unassessable' -Message "Installed solution '$name' could not be read for verification." -Remediation 'Verify the solution record in the target environment.'))
+            continue
+        }
+        if ($installed.Count -ne 1) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Blocked' -Message "Installed solution '$name' was not found exactly once after deployment." -Remediation 'Inspect the deployment logs and solution import result.'))
+            continue
+        }
+        $actualVersion = [string]$installed[0].version
+        if ($actualVersion -ne $expectedVersion) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Blocked' -Message "Installed solution '$name' version '$actualVersion' does not match build version '$expectedVersion'." -Remediation 'Check whether the solution import completed or was skipped, then redeploy.'))
+        }
+        else {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.solution.$name" -Category 'Solutions' -Status 'Passed' -Message "Installed solution '$name' matches version '$expectedVersion'."))
+        }
+    }
+    return @($findings.ToArray())
+}
+
+function Get-AlmDeploymentVerificationRuntimeValueCheck {
+    <#
+    .SYNOPSIS
+        Verifies applied environment variables and connection-reference bindings.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$ConnectionReferences,
+        [Parameter(Mandatory)][hashtable]$EnvironmentVariables
+    )
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    if ($EnvironmentVariables.Count -gt 0) {
+        try {
+            $definitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('environmentvariabledefinitionid', 'schemaname', 'defaultvalue'))
+            $values = @(Get-DataverseRecord -TableName environmentvariablevalue -Columns @('environmentvariabledefinitionid', 'schemaname', 'value'))
+            foreach ($name in @($EnvironmentVariables.Keys | Sort-Object)) {
+                $definition = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
+                if ($definition.Count -ne 1) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' is not defined exactly once in the target." -Remediation 'Create or correct the environment-variable definition and redeploy.'))
+                    continue
+                }
+                $definitionId = [string]$definition[0].environmentvariabledefinitionid
+                $currentValue = @($values | Where-Object { [string]$_.environmentvariabledefinitionid -ieq $definitionId })
+                $actual = if ($currentValue.Count -eq 1 -and $null -ne $currentValue[0].value) { [string]$currentValue[0].value } elseif ($currentValue.Count -eq 0) { [string]$definition[0].defaultvalue } else { $null }
+                if ($null -eq $actual) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Unassessable' -Message "Environment variable '$name' has multiple current values and cannot be verified." -Remediation 'Review the current value in the target environment.'))
+                }
+                elseif ($actual -cne [string]$EnvironmentVariables[$name]) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' does not have the configured value after deployment." -Remediation 'Check the solution import and environment-variable input value, then redeploy.'))
+                }
+                else {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Passed' -Message "Environment variable '$name' has the configured value."))
+                }
+            }
+        }
+        catch {
+            $findings.Add((New-AlmDeploymentFinding -Id 'verification.environmentVariables' -Category 'Runtime values' -Status 'Unassessable' -Message "Environment-variable values could not be read for verification: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" -Remediation 'Verify environment variables in the target environment.'))
+        }
+    }
+    if ($ConnectionReferences.Count -gt 0) {
+        try {
+            $targets = @(Get-DataverseRecord -TableName connectionreference -Columns @('connectionreferencelogicalname', 'connectionid'))
+            foreach ($name in @($ConnectionReferences.Keys | Sort-Object)) {
+                $foundReferences = @($targets | Where-Object { [string]$_.connectionreferencelogicalname -ieq [string]$name })
+                if ($foundReferences.Count -ne 1) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.connectionReference.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Connection reference '$name' was not found exactly once after deployment." -Remediation 'Check the connection reference definition in the target.'))
+                    continue
+                }
+                if ([string]$foundReferences[0].connectionid -cne [string]$ConnectionReferences[$name]) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.connectionReference.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Connection reference '$name' does not point at the configured target connection." -Remediation 'Check the connection-reference input and redeploy.'))
+                }
+                else {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.connectionReference.$name" -Category 'Runtime values' -Status 'Passed' -Message "Connection reference '$name' points at the configured connection."))
+                }
+            }
+        }
+        catch {
+            $findings.Add((New-AlmDeploymentFinding -Id 'verification.connectionReferences' -Category 'Runtime values' -Status 'Unassessable' -Message "Connection-reference bindings could not be read for verification: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" -Remediation 'Verify connection references in the target environment.'))
+        }
+    }
+    return @($findings.ToArray())
+}
+
+function Get-AlmDeploymentVerificationProcessCheck {
+    <#
+    .SYNOPSIS
+        Verifies processes are active and owned by the configured service account.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter()][hashtable]$ServiceAccountUsers = @{}
+    )
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    foreach ($solution in @($Solutions)) {
+        $name = [string]$solution.Name
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        if (-not $ServiceAccountUsers.ContainsKey($name)) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.processes.$name" -Category 'Processes' -Status 'Unassessable' -Message "Process ownership for solution '$name' cannot be verified without the resolved service account user." -Remediation 'Check the process owner in the target environment.'))
+            continue
+        }
+        $user = $ServiceAccountUsers[$name]
+        try {
+            $processes = @(Get-DataverseRecord -TableName workflow -FilterValues @{'solution.uniquename' = $name} -Columns @('name', 'workflowid', 'statecode', 'ownerid'))
+            $failed = 0
+            foreach ($process in $processes) {
+                $ownerMatches = [string]$process.ownerid -eq [string]$user.Id
+                $active = $process.statecode -eq 1 -or [string]$process.statecode -eq 'Active'
+                if (-not $ownerMatches -or -not $active) {
+                    $failed++
+                }
+            }
+            if ($failed -gt 0) {
+                $findings.Add((New-AlmDeploymentFinding -Id "verification.processes.$name" -Category 'Processes' -Status 'Blocked' -Message "$failed process(es) in solution '$name' are not active under the configured service account." -Remediation 'Check process activation and ownership in the target environment, then redeploy.'))
+            }
+            else {
+                $findings.Add((New-AlmDeploymentFinding -Id "verification.processes.$name" -Category 'Processes' -Status 'Passed' -Message "Processes in solution '$name' are active under the configured service account ($($processes.Count) checked)."))
+            }
+        }
+        catch {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.processes.$name" -Category 'Processes' -Status 'Unassessable' -Message "Processes for solution '$name' could not be read for verification: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" -Remediation 'Review process state in the target environment.'))
+        }
+    }
+    return @($findings.ToArray())
+}
+
+function Get-AlmDeploymentVerificationDataCheck {
+    <#
+    .SYNOPSIS
+        Verifies configured data records exist in the target where feasible.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$ArtifactsPath
+    )
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    $entries = @(Get-AlmDataEntry -Config $Config)
+    foreach ($entry in $entries) {
+        $label = if (-not [string]::IsNullOrWhiteSpace([string]$entry.Name)) { [string]$entry.Name } elseif (-not [string]::IsNullOrWhiteSpace([string]$entry.TableName)) { [string]$entry.TableName } else { [string]$entry.Path }
+        $entryPath = Join-Path $ArtifactsPath ([string]$entry.Path)
+        if (-not (Test-Path -LiteralPath $entryPath -PathType Container)) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Skipped' -Message "Data folder for '$label' is not packaged; nothing to verify."))
+            continue
+        }
+        $parameters = if ($entry.DeployParameters -is [System.Collections.IDictionary]) { $entry.DeployParameters } else { @{} }
+        if ($null -ne $entry.OnDelete -and $entry.OnDelete -is [scriptblock]) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data entry '$label' uses a scriptblock deletion handler, so presence cannot be verified automatically." -Remediation 'Verify the records in the target environment.'))
+            continue
+        }
+        $jsonFiles = @(Get-ChildItem -LiteralPath $entryPath -Filter '*.json' -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]deletions[\\/]' })
+        if ($jsonFiles.Count -eq 0) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data folder for '$label' has no JSON records to verify." -Remediation 'Confirm the data folder content and verify records in the target.'))
+            continue
+        }
+        $keyNames = @()
+        if ($null -ne $entry.MatchOn -and @($entry.MatchOn).Count -gt 0) { $keyNames = @($entry.MatchOn | ForEach-Object { [string]$_ }) }
+        elseif ($null -ne $entry.IdProperties -and @($entry.IdProperties).Count -gt 0) { $keyNames = @($entry.IdProperties | ForEach-Object { [string]$_ }) }
+        else { $keyNames = @('Id') }
+        $missing = 0
+        $checked = 0
+        $unassessable = $false
+        foreach ($file in $jsonFiles) {
+            try {
+                $record = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+            }
+            catch {
+                $unassessable = $true
+                break
+            }
+            if ($record -isnot [System.Collections.IDictionary]) { $unassessable = $true; break }
+            $filter = @{}
+            foreach ($keyName in $keyNames) {
+                $actualKey = @($record.Keys | Where-Object { [string]$_ -ieq $keyName } | Select-Object -First 1)
+                if ($actualKey.Count -eq 0) { $filter = @{}; break }
+                $filter[$keyName] = $record[$actualKey[0]]
+            }
+            if ($filter.Count -eq 0) { $unassessable = $true; break }
+            try {
+                $found = @(Get-DataverseRecord -TableName ([string]$entry.TableName) -FilterValues $filter)
+                $checked++
+                if ($found.Count -eq 0) { $missing++ }
+            }
+            catch {
+                $unassessable = $true
+                break
+            }
+        }
+        if ($unassessable) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data entry '$label' could not be fully verified from its configured files." -Remediation 'Verify the records in the target environment.'))
+        }
+        elseif ($missing -gt 0) {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Blocked' -Message "$missing of $checked configured record(s) for '$label' were not found in the target after deployment." -Remediation 'Check the data deployment logs and target records, then redeploy.'))
+        }
+        else {
+            $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Passed' -Message "Configured data records for '$label' are present ($checked checked)."))
+        }
+    }
+    return @($findings.ToArray())
+}
+
+function Invoke-AlmDeploymentVerification {
+    <#
+    .SYNOPSIS
+        Runs built-in post-deployment checks and verification hooks.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Context,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$ArtifactsPath,
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter()][hashtable]$ServiceAccountUsers = @{},
+        [Parameter()][hashtable]$ConnectionReferences = @{},
+        [Parameter()][hashtable]$EnvironmentVariables = @{}
+    )
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    if (-not $Context.Settings.Verification) {
+        $findings.Add((New-AlmDeploymentFinding -Id 'verification.disabled' -Category 'Verification' -Status 'Skipped' -Message 'Post-deployment verification is disabled by deploymentAssurance.verification.'))
+        $Context.Verification = [ordered]@{ Status = 'Skipped'; Findings = @($findings.ToArray()); Hooks = @() }
+        return @($findings.ToArray())
+    }
+
+    foreach ($finding in @(Get-AlmDeploymentVerificationSolutionCheck -Context $Context -Solutions $Solutions)) { $findings.Add($finding) }
+    foreach ($finding in @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences $ConnectionReferences -EnvironmentVariables $EnvironmentVariables)) { $findings.Add($finding) }
+    foreach ($finding in @(Get-AlmDeploymentVerificationProcessCheck -Solutions $Solutions -ServiceAccountUsers $ServiceAccountUsers)) { $findings.Add($finding) }
+    foreach ($finding in @(Get-AlmDeploymentVerificationDataCheck -Config $Config -ArtifactsPath $ArtifactsPath)) { $findings.Add($finding) }
+
+    $hookResults = @(Invoke-AlmDeploymentVerificationHook -Context $Context -Config $Config)
+    foreach ($hook in $hookResults) {
+        $status = if ($hook.Status -eq 'Passed') { 'Passed' } else { 'Blocked' }
+        $findings.Add((New-AlmDeploymentFinding -Id "verification.hook.$($hook.Path)" -Category 'Verification hook' -Status $status -Message $(if ($status -eq 'Passed') { "Verification hook '$($hook.Path)' passed." } else { [string]$hook.Message }) -Remediation $(if ($status -eq 'Passed') { '' } else { 'Correct the failed check reported by the verification hook and retry.' })))
+    }
+
+    $blocked = @($findings | Where-Object Status -eq 'Blocked').Count -gt 0
+    $unassessable = @($findings | Where-Object Status -eq 'Unassessable').Count -gt 0
+    $status = if ($blocked) { 'Failed' } elseif ($unassessable) { 'PartiallyAssessed' } else { 'Passed' }
+    $Context.Verification = [ordered]@{
+        Status   = $status
+        Findings = @($findings.ToArray())
+        Hooks    = @($hookResults)
+    }
+    return @($findings.ToArray())
+}

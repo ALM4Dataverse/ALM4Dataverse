@@ -39,7 +39,7 @@ function Get-AnalysisUnsupportedConfiguredComponent {
         }
     }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
-        foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy')) {
+        foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy', 'postDeployVerification')) {
             $hookIndex = 0
             foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
                 $hookIndex++

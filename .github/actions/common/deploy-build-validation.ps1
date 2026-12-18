@@ -440,7 +440,7 @@ $baselineSelector = [string]$buildValidationConfiguration.BaselineRelease
 
 if ([string]::IsNullOrWhiteSpace($baselineSelector)) {
     Write-Host 'No BUILD validation baseline is configured; deploying only the candidate artifacts.'
-    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
+    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
     return
 }
 
@@ -451,7 +451,7 @@ if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN) -or [string]::IsNullOrWhiteS
 $baseline = Resolve-Baseline -Selector $baselineSelector
 if ($null -eq $baseline) {
     Write-Warning "No successful deployment pointer exists for '$($baselineSelector.Substring(1))'; skipping the baseline and validating the candidate only."
-    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
+    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
     return
 }
 
@@ -468,14 +468,14 @@ try {
     }
 
     Write-Host "Deploying GitHub Release '$baselineReleaseTag' (BUILD run $($baseline.RunId)) to validation environment '$EnvironmentName'."
-    & (Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $baselineArtifactsPath
+    & (Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
 
     if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
         # Restore the candidate's CLI lock after deploying the baseline.
         Restore-BuildInfrastructureDependency -BuildArtifactsPath $ArtifactsPath
     }
     Write-Host "Deploying candidate BUILD artifacts to validation environment '$EnvironmentName'."
-    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
+    & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
 }
 finally {
     if (Test-Path -LiteralPath $baselineArtifactsPath) {

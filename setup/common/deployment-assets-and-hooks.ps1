@@ -22,6 +22,7 @@ function Get-SetupDeploymentHookStageName {
         'preDeploy'
         'dataMigrations'
         'postDeploy'
+        'postDeployVerification'
     )
 }
 

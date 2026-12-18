@@ -31,6 +31,7 @@ that run it, and the exact `$Context` values it receives.
 | Prepare the target before solutions are imported | `preDeploy` |
 | Move data that needs both old and new schema | `dataMigrations` |
 | Run custom data logic or finish setup after import | `postDeploy` |
+| Verify application behavior after built-in deployment checks | `postDeployVerification` |
 
 Deployment hooks run in **three** situations: DEPLOY to a target, IMPORT to a
 development environment, and BUILD validation against its validation environment.
@@ -115,6 +116,16 @@ deployed build and the proposed build. It reports added, changed and removed fil
 without running them, so hook effects remain unassessed.
 
 ## What A Hook Can Use
+
+A `postDeployVerification` hook runs after built-in deployment verification. In
+addition to the standard context it receives `Operation` (`DEPLOY`, `IMPORT` or
+`BUILD_VALIDATION`), `TargetEnvironment` (name, URL and cloud),
+`BuildIdentity`, `DeploymentId`, `ReceiptPath` and `ArtifactsPath`. The context
+contains safe identifiers only and never resolved runtime values, connection
+maps or secrets. A hook that throws fails verification with a clear
+"changes applied, verification failed" outcome; record cleanup or other side
+effects as repeatable. See the
+[deployment smoke-test example](../config/example-hooks/deployment-smoke-test.md).
 
 Every connected operation signs in before its hooks run:
 

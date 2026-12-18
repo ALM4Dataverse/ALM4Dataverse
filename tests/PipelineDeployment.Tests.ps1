@@ -70,9 +70,9 @@ BeforeAll {
     }
 
     function Get-DataverseConnection {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [CmdletBinding()]
         param([switch]$GetDefault)
+        return [pscustomobject]@{ IsReady = $true; GetDefault = $GetDefault }
     }
     function Connect-PnPOnline {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -488,6 +488,16 @@ Describe 'Deployment options' {
             Write-DeploymentConfig
             [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_conflict', 'prefixed-connection-id', 'Process')
             $env:DATAVERSE_CONNECTION_REFS = '{"contoso_jsononly":"json-only-connection-id","contoso_conflict":"json-winning-connection-id"}'
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'connectionreference') {
+                    return @(
+                        [pscustomobject]@{ connectionreferencelogicalname = 'contoso_jsononly'; connectionid = 'json-only-connection-id' }
+                        [pscustomobject]@{ connectionreferencelogicalname = 'contoso_conflict'; connectionid = 'json-winning-connection-id' }
+                    )
+                }
+                if ($TableName -eq 'systemuser') { return @{ fullname = 'Service Account'; Id = 'user-id' } }
+                return @()
+            }
 
             & $script:deployScript -ArtifactsPath $TestDrive
 

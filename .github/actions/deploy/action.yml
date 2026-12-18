@@ -254,7 +254,36 @@ runs:
 
         & "./alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
         & "./alm/pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
-        & "./alm/pipelines/scripts/deploy.ps1" -ArtifactsPath "."
+        & "./alm/pipelines/scripts/deploy.ps1" -ArtifactsPath "." -Operation DEPLOY
+
+    - name: Publish deployment receipt
+      if: always()
+      shell: pwsh
+      run: |
+        $receiptDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/deployment-receipts'
+        if (-not (Test-Path -LiteralPath $receiptDirectory -PathType Container)) {
+          Write-Host 'No deployment receipt was written for this run.'
+          exit 0
+        }
+        $latest = Get-ChildItem -LiteralPath $receiptDirectory -Filter '*.json' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+        if ($null -eq $latest) {
+          Write-Host 'No deployment receipt was written for this run.'
+          exit 0
+        }
+        $summaryPath = [System.IO.Path]::ChangeExtension($latest.FullName, '.md')
+        if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
+          Get-Content -LiteralPath $summaryPath -Raw | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+        }
+        Write-Host "Deployment receipt: $($latest.FullName)"
+
+    - name: Upload deployment receipt
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: deployment-receipt
+        path: artifacts/deployment-receipts/
+        if-no-files-found: ignore
+        retention-days: 30
 
     # Keep the interactive Playwright report and JUnit results even when a pre- or
     # post-deploy gate fails. The report root contains one folder per stage.

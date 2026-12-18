@@ -79,7 +79,7 @@ function Get-AnalysisConfiguredHookPath {
     }
 
     $hooks = [System.Collections.Generic.List[object]]::new()
-    foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy')) {
+    foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy', 'postDeployVerification')) {
         $index = 0
         foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
             $index++

@@ -421,7 +421,7 @@ stages:
 
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
-                & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
+                & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
               }
 
               if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
@@ -433,7 +433,8 @@ stages:
               }
               Write-Host '##[section]Deploying candidate build artifacts to the BUILD validation environment'
               & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
-                -ArtifactsPath "$(Build.ArtifactStagingDirectory)"
+                -ArtifactsPath "$(Build.ArtifactStagingDirectory)" `
+                -Operation BUILD_VALIDATION
             displayName: 'Deploy baseline and candidate to BUILD validation environment'
             condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Build.ArtifactStagingDirectory)'

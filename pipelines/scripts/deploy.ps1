@@ -81,13 +81,20 @@ param(
 
     # This switch indicates whether to deploy unmanaged solutions.
     # Used for the IMPORT scenario.
-    [switch]$UseUnmanagedSolutions
+    [switch]$UseUnmanagedSolutions,
+
+    [Parameter()]
+    [ValidateSet('DEPLOY', 'IMPORT', 'BUILD_VALIDATION')]
+    [string]$Operation = 'DEPLOY'
 )
 
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
+. (Join-Path $PSScriptRoot 'deployment-assurance.ps1')
+. (Join-Path $PSScriptRoot 'deployment-preflight.ps1')
+. (Join-Path $PSScriptRoot 'deployment-verification.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
@@ -98,6 +105,8 @@ Write-Host "##[section]Deploying "
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
+$assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
+try {
 # Repositories with requiresDataverse false deploy configured Dataverse-independent apps without requiring a Dataverse
 # connection or any Dataverse-dependent settings.
 if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operation 'DEPLOY') {
@@ -114,6 +123,29 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         }
         Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
     }
+    $independentPreflight = Invoke-AlmDeploymentPreflight -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions @() -EnvironmentContext @{}
+    foreach ($finding in @($independentPreflight.Findings | Where-Object Status -ne 'Passed')) {
+        Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
+    }
+    if (@($independentPreflight.Findings | Where-Object Status -eq 'Blocked').Count -gt 0) {
+        $assuranceContext.Outcome = 'failed_preflight'
+        $assuranceContext.ErrorMessage = 'Deployment preflight failed before changes were applied.'
+        $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+        Assert-AlmDeploymentFinding -Findings $independentPreflight.Findings -Phase 'Preflight' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+    }
+    $independentBackup = Invoke-AlmDeploymentBackup -Context $assuranceContext -Config $solutionsConfig
+    if ($independentBackup.Status -eq 'Blocked') {
+        $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; RestoreUrl = ''; Findings = @($independentBackup.Finding) }
+        $assuranceContext.Outcome = 'failed_preflight'
+        $assuranceContext.ErrorMessage = 'Backup checkpoint failed before changes were applied.'
+        $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+        Assert-AlmDeploymentFinding -Findings @($independentBackup.Finding) -Phase 'Backup' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+    }
+    if ($independentBackup.Status -eq 'Succeeded') {
+        $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $independentBackup.Reference; CreatedAt = $independentBackup.CreatedAt; RestoreUrl = $independentBackup.RestoreUrl; Findings = @($independentBackup.Finding) }
+    }
+    $assuranceContext.ChangesApplied = $true
+    Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Running'
     Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
         ArtifactsPath = $ArtifactsPath
         UseUnmanagedSolutions = $UseUnmanagedSolutions
@@ -131,6 +163,19 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         ArtifactsPath = $ArtifactsPath
         UseUnmanagedSolutions = $UseUnmanagedSolutions
     }
+    Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Succeeded'
+    $independentVerification = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions @() -ServiceAccountUsers $independentPreflight.ServiceAccountUsers -ConnectionReferences $independentPreflight.ConnectionReferences -EnvironmentVariables $independentPreflight.EnvironmentVariables)
+    foreach ($finding in @($independentVerification | Where-Object Status -ne 'Passed')) {
+        Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
+    }
+    if (@($independentVerification | Where-Object Status -eq 'Blocked').Count -gt 0) {
+        $assuranceContext.Outcome = 'verification_failed'
+        $assuranceContext.ErrorMessage = 'Changes were applied but post-deployment verification failed.'
+        $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+        Assert-AlmDeploymentFinding -Findings $independentVerification -Phase 'Verification' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+    }
+    $assuranceContext.Outcome = 'succeeded'
+    $null = Write-AlmDeploymentReceipt -Context $assuranceContext
     Write-Host "##[section]Deployment  completed successfully!"
     return
 }
@@ -183,8 +228,65 @@ if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNull
     throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
 }
 
+# Define solutions to deploy before preflight so package selection and
+# service-account requirements can be validated before any mutation.
+$solutions = @()
+foreach ($solutionConfig in $solutionsConfig.solutions) {
+    $solutionPackage = Get-AlmSolutionPackageSelection -SolutionConfig $solutionConfig -UseUnmanagedSolutions:$UseUnmanagedSolutions
+    $deployUnmanaged = $solutionPackage.DeployUnmanaged
+    $fileName = $solutionPackage.FileName
+
+    $serviceAccountUpnKey = 'DataverseServiceAccountUpn'
+    if ($solutionConfig.ContainsKey('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace($solutionConfig.serviceAccountUpnConfigKey)) {
+        $serviceAccountUpnKey = $solutionConfig.serviceAccountUpnConfigKey
+    }
+
+    $codeAppPublishMethod = 'solution'
+    if ($solutionConfig.ContainsKey('codeAppPublishMethod') -and
+        -not [string]::IsNullOrWhiteSpace([string]$solutionConfig.codeAppPublishMethod)) {
+        $codeAppPublishMethod = ([string]$solutionConfig.codeAppPublishMethod).Trim().ToLowerInvariant()
+    }
+    if ($codeAppPublishMethod -notin @('solution', 'pac')) {
+        throw "Solution '$($solutionConfig.name)' codeAppPublishMethod '$codeAppPublishMethod' is invalid. Use 'solution' or 'pac'."
+    }
+
+    $solutions += @{
+        Name = $solutionPackage.Name
+        File = Join-Path -Path $ArtifactsPath -ChildPath solutions -AdditionalChildPath $fileName
+        DeployUnmanaged = $deployUnmanaged
+        ServiceAccountUpnConfigKey = $serviceAccountUpnKey
+        CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
+        CodeAppPublishMethod = $codeAppPublishMethod
+    }
+}
+
+$preflightResult = Invoke-AlmDeploymentPreflight -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -EnvironmentContext @{}
+foreach ($finding in @($preflightResult.Findings | Where-Object Status -ne 'Passed')) {
+    Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
+}
+if (@($preflightResult.Findings | Where-Object Status -eq 'Blocked').Count -gt 0) {
+    $assuranceContext.Outcome = 'failed_preflight'
+    $assuranceContext.ErrorMessage = 'Deployment preflight failed before changes were applied.'
+    $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+    Assert-AlmDeploymentFinding -Findings $preflightResult.Findings -Phase 'Preflight' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+}
+
+$backupResult = Invoke-AlmDeploymentBackup -Context $assuranceContext -Config $solutionsConfig
+if ($backupResult.Status -eq 'Blocked') {
+    $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; RestoreUrl = ''; Findings = @($backupResult.Finding) }
+    $assuranceContext.Outcome = 'failed_preflight'
+    $assuranceContext.ErrorMessage = 'Backup checkpoint failed before changes were applied.'
+    $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+    Assert-AlmDeploymentFinding -Findings @($backupResult.Finding) -Phase 'Backup' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+}
+if ($backupResult.Status -eq 'Succeeded') {
+    $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $backupResult.Reference; CreatedAt = $backupResult.CreatedAt; RestoreUrl = $backupResult.RestoreUrl; Findings = @($backupResult.Finding) }
+}
+
 # App installs are irreversible, so resolve every requirement and upgrade the
 # required packages before settings, hooks, infrastructure, or solution imports run.
+$assuranceContext.ChangesApplied = $true
+Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Running'
 if ($d365Apps.Count -gt 0) {
     $d365AppEnvironment = Get-AlmD365AppEnvironmentContext
     Invoke-AlmD365AppDeployment `
@@ -227,37 +329,6 @@ if (@($resolvedModules).Count -gt 0) {
     Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
 }
 
-# Define solutions to deploy
-$solutions = @()
-foreach ($solutionConfig in $solutionsConfig.solutions) {
-    $solutionPackage = Get-AlmSolutionPackageSelection -SolutionConfig $solutionConfig -UseUnmanagedSolutions:$UseUnmanagedSolutions
-    $deployUnmanaged = $solutionPackage.DeployUnmanaged
-    $fileName = $solutionPackage.FileName
-
-    $serviceAccountUpnKey = 'DataverseServiceAccountUpn'
-    if ($solutionConfig.ContainsKey('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace($solutionConfig.serviceAccountUpnConfigKey)) {
-        $serviceAccountUpnKey = $solutionConfig.serviceAccountUpnConfigKey
-    }
-
-    $codeAppPublishMethod = 'solution'
-    if ($solutionConfig.ContainsKey('codeAppPublishMethod') -and
-        -not [string]::IsNullOrWhiteSpace([string]$solutionConfig.codeAppPublishMethod)) {
-        $codeAppPublishMethod = ([string]$solutionConfig.codeAppPublishMethod).Trim().ToLowerInvariant()
-    }
-    if ($codeAppPublishMethod -notin @('solution', 'pac')) {
-        throw "Solution '$($solutionConfig.name)' codeAppPublishMethod '$codeAppPublishMethod' is invalid. Use 'solution' or 'pac'."
-    }
-
-    $solutions += @{
-        Name = $solutionPackage.Name
-        File = Join-Path -Path $ArtifactsPath -ChildPath solutions -AdditionalChildPath $fileName
-        DeployUnmanaged = $deployUnmanaged
-        ServiceAccountUpnConfigKey = $serviceAccountUpnKey
-        CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
-        CodeAppPublishMethod = $codeAppPublishMethod
-    }
-}
-
 Write-Host "##[section]Preparing Code App solution packages"
 foreach ($solution in $solutions) {
     if ($solution.CodeAppPublishMethod -ne 'solution') {
@@ -275,15 +346,8 @@ foreach ($solution in $solutions) {
 # and tenant IDs in place before staging so the import keeps a managed layer.
 $managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
 
-$connectionReferences = Get-AlmConnectionReferenceMap
-
-$environmentVariables = @{}
-
-# Find all env vars prefixed with "DataverseEnvVar_" to set as environment variables
-Get-ChildItem Env: | Where-Object { $_.Name -like "DataverseEnvVar_*" } | ForEach-Object {
-    $envVarName = $_.Name.Substring(16) # Remove "DataverseEnvVar_" prefix
-    $environmentVariables[$envVarName] = $_.Value
-}
+$connectionReferences = $preflightResult.ConnectionReferences
+$environmentVariables = $preflightResult.EnvironmentVariables
 
 # Holding solutions keep old components available until every dependent package
 # is staged and dataMigrations has run; removal upgrades then run most-dependent first.
@@ -348,22 +412,23 @@ foreach ($solution in $solutions) {
     Write-Host "##[group]Activating processes for solution: $($solution.Name)"
 
     $serviceAccountUpnKey = $solution.ServiceAccountUpnConfigKey.ToUpperInvariant()
-    [string] $serviceAccountUpn = [System.Environment]::GetEnvironmentVariable($serviceAccountUpnKey)
-    if ([string]::IsNullOrEmpty($serviceAccountUpn)) {
-        Write-Host "##[error]Service account UPN not specified in environment variable '$serviceAccountUpnKey'."
-        throw "Service account UPN not specified."
-    } else {
-        Write-Host "##[debug]Using service account UPN from environment variable '$serviceAccountUpnKey': $serviceAccountUpn"
-    }
-
-    $serviceAccountUser = Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $serviceAccountUpn}
-
+    $serviceAccountUser = if ($preflightResult.ServiceAccountUsers.ContainsKey([string]$solution.Name)) { $preflightResult.ServiceAccountUsers[[string]$solution.Name] } else { $null }
     if ($null -eq $serviceAccountUser) {
-        Write-Host "##[error]Service account user with UPN '$serviceAccountUpn' not found in Dataverse."
-        throw "Service account user not found."
-    } else {
-        Write-Host "##[debug]Found service account user: $($serviceAccountUser.fullname) (ID: $($serviceAccountUser.Id))"
+        [string] $serviceAccountUpn = [System.Environment]::GetEnvironmentVariable($serviceAccountUpnKey)
+        if ([string]::IsNullOrEmpty($serviceAccountUpn)) {
+            Write-Host "##[error]Service account UPN not specified in environment variable '$serviceAccountUpnKey'."
+            throw "Service account UPN not specified."
+        } else {
+            Write-Host "##[debug]Using service account UPN from environment variable '$serviceAccountUpnKey': $serviceAccountUpn"
+        }
+
+        $serviceAccountUser = Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $serviceAccountUpn}
+        if ($null -eq $serviceAccountUser) {
+            Write-Host "##[error]Service account user with UPN '$serviceAccountUpn' not found in Dataverse."
+            throw "Service account user not found."
+        }
     }
+    Write-Host "##[debug]Found service account user: $($serviceAccountUser.fullname) (ID: $($serviceAccountUser.Id))"
 
     $processes = @(Get-DataverseRecord -TableName workflow `
         -FilterValues @{"and" = @(
@@ -525,5 +590,29 @@ $null = Invoke-AlmPlaywrightTestRun `
     -EnvironmentName $deployEnvironmentName `
     -BaseUrl ([string]$env:DATAVERSE_URL) `
     -Config $solutionsConfig
+$verificationFindings = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -ServiceAccountUsers $preflightResult.ServiceAccountUsers -ConnectionReferences $preflightResult.ConnectionReferences -EnvironmentVariables $preflightResult.EnvironmentVariables)
+foreach ($finding in @($verificationFindings | Where-Object Status -ne 'Passed')) {
+    Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
+}
+if (@($verificationFindings | Where-Object Status -eq 'Blocked').Count -gt 0) {
+    $assuranceContext.Outcome = 'verification_failed'
+    $assuranceContext.ErrorMessage = 'Changes were applied but post-deployment verification failed.'
+    $null = Write-AlmDeploymentReceipt -Context $assuranceContext
+    Assert-AlmDeploymentFinding -Findings $verificationFindings -Phase 'Verification' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
+}
+
+Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Succeeded'
+$assuranceContext.Outcome = 'succeeded'
+$null = Write-AlmDeploymentReceipt -Context $assuranceContext
 
 Write-Host "##[section]Deployment  completed successfully!"
+}
+catch {
+    $assuranceContext.ErrorMessage = ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message)
+    if ($assuranceContext.Outcome -eq 'in_progress') {
+        $assuranceContext.Outcome = if ($assuranceContext.Preflight.Status -eq 'Blocked') { 'failed_preflight' } else { 'failed_deployment' }
+        Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Failed' -Message 'Deployment failed; previous side effects may remain.'
+        try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-Warning "Could not write deployment receipt: $($_.Exception.Message)" }
+    }
+    throw
+}

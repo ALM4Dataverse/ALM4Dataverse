@@ -150,6 +150,7 @@ modules = @(
 | `securityAssignments` | Hashtable | Absent in the template; optional role, column security profile, and owner-team membership rules applied after data and the `postDeploy` hook. See [Security assignments](#security-assignments). |
 | `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. The configured Playwright test folder is packaged automatically too. |
 | `playwright` | Hashtable | Disabled by default; opt-in Playwright UI tests with per-environment account slots. See [Playwright UI tests](#playwright-ui-tests). |
+| `deploymentAssurance` | Hashtable | `preflight = $true`, `verification = $true`, `backup.environments = @()`; read-only preflight, built-in post-deployment verification and opt-in per-environment backup checkpoints. See [Deployment assurance](#deployment-assurance). |
 | `hooks` | Hashtable of hook-entry arrays | Empty in the template. Each entry is a script path string or a hashtable with `path` and optional `skipWhenDataverseDisabled`. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
@@ -2325,6 +2326,40 @@ and can scaffold a working Playwright project. See
 from the CLI with `alm4d playwright show` and `alm4d playwright set`; see
 [Playwright commands](../cli/playwright.md).
 
+### Deployment assurance
+
+Deployment assurance controls read-only preflight checks, built-in post-deployment
+verification and optional backup checkpoints:
+
+```powershell
+deploymentAssurance = @{
+    preflight    = $true
+    verification = $true
+    backup       = @{
+        environments = @()
+    }
+}
+```
+
+- `preflight` defaults to `$true`. DEPLOY runs read-only checks before any target or package change and fails with no changes applied when a check is blocked. COMPARE runs the same checks for the proposed build and reports the findings without creating a deployment attempt or changing the target.
+- `verification` defaults to `$true`. After deployment work completes, DEPLOY checks installed solution versions, applied environment-variable and connection-reference values, process activation and ownership, configured configuration data where feasible, and existing managed-identity checks. A failure reports that changes were applied but verification failed.
+- `backup.environments` is empty by default. List exact deployment environment names to opt into a backup checkpoint before DEPLOY changes the target. Backup requires the Power Platform environment backup permission, does not run for IMPORT or BUILD validation, and is not assessed or created by COMPARE. A failed or denied backup stops before target changes.
+
+Every deployment attempt writes a JSON receipt and Markdown summary under
+`deployment-receipts/` in the artifact root. They record the outcome,
+`changesApplied`, preflight and verification findings, backup reference and stage
+outcomes without secret values, connection IDs or principal identifiers. DEPLOY
+publishes the summary and receipt artifact even when deployment or verification
+fails. Guided setup edits this block in the **Configure deployment assurance** step;
+`alm4d assurance show` and `alm4d assurance set` provide the matching CLI commands.
+
+`hooks.postDeployVerification` is a supported verification hook stage. It runs
+after built-in checks and managed-identity verification and receives `Operation`,
+`TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath` and
+`ArtifactsPath` in addition to the standard hook context. See
+[Deployment assurance setup](../setup/deployment-assurance.md) and
+[Writing hooks](../usage/writing-hooks.md).
+
 ### Hooks
 
 Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook stage is an ordered array of script paths relative to the repository root (or hook-entry hashtables) executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
@@ -2370,6 +2405,7 @@ hooks = @{
     preDeploy              = @()
     dataMigrations         = @()
     postDeploy             = @()
+    postDeployVerification = @()
     preBuild               = @()
     postBuild              = @()
 }
@@ -2389,6 +2425,7 @@ hooks = @{
 | `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
 | `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
 | `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and configured `data` entries are deployed. |
+| `postDeployVerification` | DEPLOY, IMPORT, BUILD validation | After built-in verification checks and managed-identity verification. A failing verification hook fails deployment verification. |
 
 Hooks run in their listed order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
 
@@ -2422,6 +2459,7 @@ Each hook script receives a `$Context` parameter containing:
   - `postExportSolution` hook output is collected by solution in `SolutionHookResults` and passed to the `postExport` hook.
   - `parallelExportSolution` hook output is collected by solution in `ParallelExportSolutionHookResults` and passed to the `postExport` hook.
   - **preDeploy, dataMigrations, postDeploy**: `ArtifactsPath`, `UseUnmanagedSolutions`. The switch is true for IMPORT, which forces unmanaged packages; DEPLOY and BUILD validation leave it false, even when a solution is configured with `deployUnmanaged`.
+  - **postDeployVerification**: the deployment context plus `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath` and `ArtifactsPath`. The context contains safe identifiers only and never resolved runtime values, connection maps or secrets.
 
 The context does not name the target environment or say whether a deployment hook is
 running for DEPLOY or BUILD validation. If a hook must behave differently per target,

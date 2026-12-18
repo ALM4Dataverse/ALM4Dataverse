@@ -779,6 +779,19 @@
     #     devWorkflow           = $true
     # }
 
+    # Deployment assurance runs read-only preflight checks before mutation,
+    # verifies built-in state after deployment and optionally takes a backup
+    # checkpoint for listed DEPLOY environments. Verification hooks run from
+    # hooks.postDeployVerification after built-in checks.
+    deploymentAssurance = @{
+        preflight    = $true
+        verification = $true
+        backup       = @{
+            # Configured deployment environment names that opt into backup.
+            environments = @()
+        }
+    }
+
     # Hook scripts executed by the pipeline scripts.
     #
     # Each hook accepts a script path string or an array of script paths.
@@ -850,6 +863,12 @@
 
         # Called by `pipelines/scripts/build.ps1` before packing solutions.
         preBuild   = @()
+
+        # Called by `pipelines/scripts/deploy.ps1` after built-in verification
+        # checks run. Receives Operation, TargetEnvironment, BuildIdentity,
+        # DeploymentId, ReceiptPath and ArtifactsPath in addition to the
+        # standard context keys. Failure fails deployment verification.
+        postDeployVerification = @()
 
         # Called by `pipelines/scripts/build.ps1` after packing solutions/copying assets.
         postBuild  = @()

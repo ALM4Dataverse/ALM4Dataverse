@@ -56,7 +56,8 @@ Write-Host "##[group]Step 2: Deploying"
 # Step 2: Deploy the packed solutions using the deploy script
 & "$PSScriptRoot/deploy.ps1" `
     -ArtifactsPath "$ArtifactStagingDirectory" `
-    -UseUnmanagedSolutions
+    -UseUnmanagedSolutions `
+    -Operation IMPORT
 
 if (-not $?) {
     Write-Host "##[error]Deploy step failed"

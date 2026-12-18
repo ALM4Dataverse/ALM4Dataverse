@@ -84,9 +84,13 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
+. (Join-Path $PSScriptRoot 'deployment-assurance.ps1')
+. (Join-Path $PSScriptRoot 'deployment-preflight.ps1')
+. (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'shared.ps1')
 . (Join-Path $analysisModuleRoot 'security-assignments.ps1')
+. (Join-Path $analysisModuleRoot 'preflight.ps1')
 . (Join-Path $analysisModuleRoot 'data.ps1')
 . (Join-Path $analysisModuleRoot 'environment-settings.ps1')
 . (Join-Path $analysisModuleRoot 'runtime-values.ps1')
@@ -114,6 +118,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\fabric-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\d365-apps-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\security-assignment-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\preflight-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\summary.ps1')
 
 
@@ -368,6 +373,11 @@ $hookImpact = Get-AnalysisDeploymentHookImpact `
     -CandidateArtifactsPath $CandidateArtifactsPath `
     -BaselineConfig $baselineConfiguration `
     -CandidateConfig $candidateConfiguration
+$deploymentPreflight = Get-AnalysisDeploymentPreflight `
+    -CandidateArtifactsPath $CandidateArtifactsPath `
+    -Config $candidateConfiguration `
+    -EnvironmentName $EnvironmentName `
+    -UseUnmanagedSolutions:$UseUnmanagedSolutions
 $configuredSettingImpact = if ($requiresDataverse) {
     Get-AnalysisConfiguredSettingImpact -Config $candidateConfiguration -Connection $connection
 }
@@ -516,6 +526,7 @@ try {
         GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
         EnvironmentName = $EnvironmentName
         ReadOnly = $true
+        DeploymentPreflight = $deploymentPreflight
         Builds = [pscustomobject]@{
             Baseline = [pscustomobject]@{
                 State = $resolvedBaselineState

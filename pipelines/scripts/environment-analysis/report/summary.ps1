@@ -10,6 +10,7 @@ function Get-AnalysisMarkdownSummary {
     Add-AnalysisSettingsReportSection -Lines $lines -Report $Report
     Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $Report
     Add-AnalysisSecurityAssignmentReportSection -Lines $lines -Report $Report
+    Add-AnalysisPreflightReportSection -Lines $lines -Report $Report
     Add-AnalysisPowerPagesReportSection -Lines $lines -Report $Report
     Add-AnalysisCodeAppReportSection -Lines $lines -Report $Report
     Add-AnalysisDeploymentHookReportSection -Lines $lines -Report $Report

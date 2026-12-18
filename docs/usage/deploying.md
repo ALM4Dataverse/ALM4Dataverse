@@ -400,6 +400,31 @@ separately with the same build identity.
 > timeout or cancellation may leave an import running server-side. Hooks may already
 > have partially changed data; repeated execution must be safe.
 
+## Deployment Assurance And Preflight
+
+Before making any target change, DEPLOY runs read-only preflight checks for
+credentials, service accounts, runtime inputs, target solution state, settings
+prerequisites and CMR readiness. Blocked checks fail before changes are applied
+and produce a `failed_preflight` receipt.
+
+To inspect the same checks without creating a deployment attempt, run
+**COMPARE** for the branch and environment. Its read-only report includes a
+**Deployment preflight** section showing each check, finding, remediation and
+status (`Passed`, `Warning`, `Blocked` or `Unassessable`). COMPARE does not
+create a backup, receipt, tag or deployment record, and a passing result does
+not replace the preflight that DEPLOY runs again immediately before mutation.
+
+After deployment, built-in verification checks installed solution versions,
+applied environment-variable and connection-reference values, process activation
+and ownership, configuration data where feasible, and managed identities, then
+runs any `postDeployVerification` hooks. Verification failures report that
+changes were applied but verification failed and prevent success tags from
+moving. Deployment receipts and summaries are published from the artifact even
+when deployment or verification fails. Opt-in backup checkpoints are configured
+through `deploymentAssurance.backup.environments` and run only for DEPLOY; see
+[Deployment assurance](../config/alm-config.md#deployment-assurance) and the
+[setup guide](../setup/deployment-assurance.md).
+
 ## Deployment Sequence
 
 `DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence.

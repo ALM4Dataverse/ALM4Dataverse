@@ -31,9 +31,11 @@ before production depends on the automation.
 
 ### Quality
 
-- **Testing your application.** A successful deployment means the automation completed,
-  not that the application works. Solution Checker checks package quality, not
-  behavior.
+- **Testing your application.** A successful deployment means the built-in checks and
+  any verification hooks completed, not that the application works. Preflight and
+  post-deployment verification check declared state and configured smoke tests; they
+  do not replace functional or user acceptance testing. Solution Checker checks package
+  quality, not behavior.
 - **Reviewing changes before they reach a deployment branch.** The generated workflows and pipelines
   don't require pull requests or status checks. Configure branch policies or rulesets
   yourself; see [branching strategies](../usage/branching-strategies.md).
