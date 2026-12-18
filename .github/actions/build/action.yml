@@ -276,6 +276,32 @@ runs:
           Write-Host '##[endgroup]'
         }
 
+    # BUILD validation runs the same pre- and post-deploy gates from the staged
+    # artifact. Keep the interactive report and JUnit results even when a gate fails.
+    - name: Upload Playwright report
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-report
+        path: artifacts/playwright-report
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Upload Playwright results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-results
+        path: artifacts/playwright-results
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Summarize Playwright report
+      if: always()
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory 'artifacts/playwright-report'
+
     # Only a completed pre-deployment snapshot is eligible for publication, even
     # after failure or cancellation. Partial builds retain their checker diagnostics.
     - name: Upload build artifacts

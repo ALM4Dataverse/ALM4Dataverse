@@ -146,6 +146,15 @@ Describe 'Workflow and pipeline YAML validation' {
         $testTemplate | Should -Not -Match 'Build\.SourcesDirectory'
     }
 
+    It 'publishes Playwright reports from every GitHub pipeline action' {
+        foreach ($actionName in @('build', 'deploy', 'export', 'import')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $action | Should -Match 'name: playwright-report'
+            $action | Should -Match 'name: playwright-results'
+            $action | Should -Match 'write-playwright-summary\.ps1'
+        }
+    }
+
     It 'handles legacy Azure DevOps collection URIs and scopes GitHub action credentials' {
         $applyConfigTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/apply-config.yml') -Raw
         $legacyHostCheck = $applyConfigTemplate.IndexOf("if (`$organizationUri.Host -match '^([^.]+)\.visualstudio\.com$')")
