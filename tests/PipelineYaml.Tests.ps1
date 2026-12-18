@@ -229,7 +229,7 @@ Describe 'Workflow and pipeline YAML validation' {
         @($parameter[0].default).Count | Should -Be 0
 
         $text = Get-Content -LiteralPath $path -Raw
-        $mappings = [regex]::Matches($text, '\$\{\{ each secretVariable in parameters\.secretVariables \}\}:\s+\$\{\{ secretVariable \}\}: \$\(\$\{\{ secretVariable \}\}\)')
+        $mappings = [regex]::Matches($text, '\$\{\{ each secretVariable in parameters\.secretVariables \}\}:\s+\$\{\{ if or\(ne\(parameters\.requiresDataverse, true\), ne\(secretVariable, ''AZURE_CLIENT_SECRET''\)\) \}\}:\s+\$\{\{ secretVariable \}\}: \$\(\$\{\{ secretVariable \}\}\)')
         $mappings.Count | Should -Be $ConnectedSteps
         [regex]::Matches($text, 'connect\.ps1').Count | Should -Be $ConnectedSteps
     }
