@@ -247,6 +247,7 @@ Describe 'Playwright setup editor' {
         Test-Path -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') | Should -BeTrue
         Get-Content -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'waitForOtpOrCompletion'
         Get-Content -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'certauth\.login\.microsoftonline\.com'
+        Get-Content -LiteralPath (Join-Path $repository 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'Use a certificate or smart card'
         $result.Created | Should -Contain 'package.json'
     }
 }

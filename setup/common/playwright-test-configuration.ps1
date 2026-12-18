@@ -665,6 +665,8 @@ const passwordSelectors = [
 ];
 const certificateLinkSelectors = [
   '#idA_PWD_SwitchToCertificate:visible',
+  'a:has-text("Use a certificate or smart card"):visible',
+  'button:has-text("Use a certificate or smart card"):visible',
   'a:has-text("Sign in with a certificate"):visible',
   'button:has-text("Sign in with a certificate"):visible',
 ];
