@@ -1087,8 +1087,14 @@ Describe 'Pipeline hooks' {
         }
         $script:capturedHookLogMessages = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host { $script:capturedHookLogMessages.Add([string]$Object[0]) }
-
-        Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config $config
+        $savedDebug = $env:ALM_CI_DEBUG
+        try {
+            $env:ALM_CI_DEBUG = 'true'
+            Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config $config
+        }
+        finally {
+            $env:ALM_CI_DEBUG = $savedDebug
+        }
 
         $logText = $script:capturedHookLogMessages -join "`n"
         $logText | Should -Match '\[REDACTED\]'

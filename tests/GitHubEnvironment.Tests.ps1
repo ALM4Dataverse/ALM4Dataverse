@@ -19,7 +19,13 @@ Describe 'GitHub environment mapping and authentication validation' {
 
     AfterEach {
         foreach ($name in $script:savedActionEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $script:savedActionEnvironment[$name])
+            $savedValue = $script:savedActionEnvironment[$name]
+            if ([string]::IsNullOrEmpty($savedValue)) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, $savedValue)
+            }
         }
     }
 
