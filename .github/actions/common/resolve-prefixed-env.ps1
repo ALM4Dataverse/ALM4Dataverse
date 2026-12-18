@@ -13,6 +13,8 @@
 #>
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+
 function ConvertTo-HashtableSafe([string]$jsonText) {
     # Optional vars context is best-effort: blank/null/parse failure becomes an
     # empty map. Successfully parsed values are returned without object validation.
@@ -29,7 +31,7 @@ function ConvertTo-HashtableSafe([string]$jsonText) {
         return $result
     }
     catch {
-        Write-Warning 'Could not parse JSON context for prefixed mapping. Continuing without it.'
+        Write-AlmCiWarning 'Could not parse JSON context for prefixed mapping. Continuing without it.'
         return @{}
     }
 }

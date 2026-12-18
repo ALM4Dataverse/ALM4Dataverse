@@ -15,6 +15,7 @@ jobs:
   # This workflow does not wait on Repository Validation. Release-tag publication
   # must be governed by maintainer policy; a tag trigger alone is not a test gate.
   create-stable-release:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

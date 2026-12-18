@@ -126,13 +126,7 @@ function Add-ToolDirectoryToPath {
     $remainingPaths = @($env:PATH -split [regex]::Escape([string]$pathSeparator) | Where-Object { $_ -ne $Directory })
     $env:PATH = (@($Directory) + $remainingPaths) -join $pathSeparator
 
-    if ($env:GITHUB_PATH) {
-        $Directory | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-    }
-
-    if ($env:TF_BUILD -eq 'True') {
-        Write-Host "##vso[task.prependpath]$Directory"
-    }
+    Add-AlmCiPath -Directory $Directory
 }
 
 function Get-ExternalToolVersion {
@@ -543,7 +537,7 @@ function Install-ConfiguredNodeVersion {
     Write-Host "Using Node.js $installedNodeVersion and npm from $resolvedNodeDirectory"
 }
 
-Write-Host "##[group] Installing Dependencies"
+Start-AlmCiGroup " Installing Dependencies"
 
 $configDirectory = (Get-Location).Path
 $config = Get-AlmConfig -BaseDirectory $configDirectory
@@ -559,7 +553,7 @@ if ($InfrastructureOnly) {
     }
     Install-ConfiguredInfrastructureTool -Config $config
     Install-ConfiguredFabricCli -Config $config
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
     return
 }
 
@@ -680,7 +674,7 @@ foreach ($module in $dependencyModules) {
     $moduletoload = get-installedmodule -Name $module -RequiredVersion $installedModule.Version -AllowPrerelease:($installedModule.Version.Contains("-"))
 
     if (-not $moduletoload) {
-        Write-Host "##[error]Failed to find installed module $module version $($installedModule.Version)"
+        Write-AlmCiError "Failed to find installed module $module version $($installedModule.Version)"
 
         throw "Failed to find installed module $module version $($installedModule.Version)"
     }
@@ -694,7 +688,7 @@ Install-AlmConfiguredNuGetDependency -Config $config
 if (-not $requiresDataverse) {
     Write-Host 'requiresDataverse is $false; skipping PAC CLI and infrastructure dependency installation for Dataverse-independent operations.'
     Write-Host 'Dependencies Installed'
-    Write-Host '##[endgroup]'
+    Stop-AlmCiGroup
     return
 }
 if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
@@ -816,13 +810,7 @@ if (-not (($env:PATH -split [regex]::Escape([string]$pathSeparator)) -contains $
     $env:PATH = "$pacToolPath$pathSeparator$env:PATH"
 }
 
-if ($env:GITHUB_PATH) {
-    $pacToolPath | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-}
-
-if ($env:TF_BUILD -eq 'True') {
-    Write-Host "##vso[task.prependpath]$pacToolPath"
-}
+Add-AlmCiPath -Directory $pacToolPath
 
 if (-not (Test-Path $pacExecutablePath)) {
     throw "PAC CLI installation completed but $pacExecutableName was not found at $pacExecutablePath"
@@ -836,4 +824,4 @@ if ([string]::IsNullOrWhiteSpace($pacVersion)) {
 Write-Host "Installed PAC CLI version $pacVersion"
 
 Write-Host "Dependencies Installed"
-Write-Host "##[endgroup]"
+Stop-AlmCiGroup

@@ -76,8 +76,7 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
-        path: |
-          ~/.local/share/powershell/Modules
+        path: ${{ steps.dependency-cache.outputs.module_cache_path || '~/.local/share/powershell/Modules' }}
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
@@ -237,6 +236,7 @@ runs:
     # No source changes means no BUILD request. Dispatch the actual pushed SHA so
     # BUILD need not race the branch tip; selected dispatch token wins over job token.
     - name: Trigger BUILD via repository_dispatch
+      id: trigger-build
       if: steps.commit-and-push.outputs.pushed == 'true'
       shell: pwsh
       env:
@@ -275,4 +275,44 @@ runs:
           throw "Failed to send repository_dispatch event: $errorText"
         }
 
-        Write-Host 'repository_dispatch event sent successfully.'
+        Write-Host "Sent repository_dispatch event '$eventType' for branch '$($env:BUILD_WORKFLOW_REF)' at commit '$($env:BUILD_SOURCE_SHA)'. Delivery is not confirmed; if no BUILD run appears, check that the BUILD workflow exists on the default branch and that the token has permission to dispatch workflows."
+
+    - name: Summarize export
+      if: always()
+      shell: pwsh
+      env:
+        COMMIT_OUTCOME: ${{ steps.commit-and-push.outcome }}
+        TRIGGER_OUTCOME: ${{ steps.trigger-build.outcome }}
+        PUSHED: ${{ steps.commit-and-push.outputs.pushed }}
+        PUSHED_SHA: ${{ steps.commit-and-push.outputs.pushed_sha }}
+        ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+        DEV_LABEL: ${{ inputs.dev-environment-label != '' && inputs.dev-environment-label || format('Dev-{0}', github.ref_name) }}
+        BRANCH: ${{ github.ref_name }}
+        ACTOR: ${{ github.actor }}
+        RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
+        $status = if ($env:COMMIT_OUTCOME -ne 'success' -or ($env:PUSHED -eq 'true' -and $env:TRIGGER_OUTCOME -ne 'success')) { 'Failed' } else { 'Succeeded' }
+        $changeResult = if ($status -eq 'Failed') {
+            'Failed; inspect the first failed step.'
+        }
+        elseif ($env:PUSHED -eq 'true') {
+            "Committed and pushed $($env:PUSHED_SHA)"
+        }
+        else {
+            'No source changes were exported.'
+        }
+        $fields = [ordered]@{
+            'Environment'   = "$($env:ENVIRONMENT_NAME) (label: $($env:DEV_LABEL))"
+            'Branch'        = $env:BRANCH
+            'Exported by'   = $env:ACTOR
+            'Result'        = $changeResult
+            'Build request' = if ($env:PUSHED -eq 'true') { "Requested via repository_dispatch 'alm4dataverse-export-build' for $($env:PUSHED_SHA); delivery is not confirmed." } else { 'Not requested because there were no source changes.' }
+            'Diagnostics'   = 'export-logs artifact when present; Playwright summary when UI tests ran'
+            'Workflow run'  = "[$env:GITHUB_RUN_ID]($env:RUN_URL)"
+        }
+        $notes = @()
+        if ($status -eq 'Failed') {
+            $notes += 'The development environment may already contain versions reserved before the failure. Review the logs and environment state before rerunning.'
+        }
+        Write-AlmCiOperationSummary -Operation 'EXPORT' -Status $status -Fields $fields -Notes $notes

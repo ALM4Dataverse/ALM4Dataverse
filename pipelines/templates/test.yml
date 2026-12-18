@@ -13,6 +13,10 @@ parameters:
     default:
       pool:
         vmImage: windows-2022
+  # Timeout for the Playwright UI test job in minutes.
+  - name: timeoutInMinutes
+    type: number
+    default: 120
   # Version of the shared templates this caller was generated for. The first step
   # rejects stale caller files and instructs setup regeneration.
   - name: sharedTemplateVersion
@@ -32,7 +36,7 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Playwright UI tests'
-        timeoutInMinutes: 120
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
         variables:
           - group: 'Environment-Dev-${{ parameters.branch }}'
         steps:

@@ -712,6 +712,37 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
         }
         finally { $global:LASTEXITCODE = $savedExitCode }
     }
+
+    It 'reports a build failure from import with the failing step message' {
+        $missingSource = Join-Path $TestDrive ('missing-import-source-' + [guid]::NewGuid().ToString('N'))
+        { & (Join-Path $repoRoot 'pipelines/scripts/import.ps1') -SourceDirectory $missingSource -ArtifactStagingDirectory (Join-Path $TestDrive 'missing-import-artifacts') } |
+            Should -Throw '*alm-config.psd1 not found*'
+    }
+
+    It 'reports a deployment failure after import builds artifacts' {
+        Write-DeploymentConfig -VersionCollisionGuard $true
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        $null = Get-PesterRealCommand -Name Test-Path
+        Mock Compress-DataverseSolutionFile { Set-Content -LiteralPath $OutputPath -Value 'packed' }
+        Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
+        Mock Get-Module {
+            if ($Name -eq 'Az.Accounts') {
+                return [pscustomobject]@{ Version = [version]'5.5.0'; PrivateData = @{ PSData = @{} } }
+            }
+            [pscustomobject]@{ Version = [version]'3.0.4'; PrivateData = @{ PSData = @{ Prerelease = 'preview.1' } } }
+        } -ParameterFilter { $Name -in @('Az.Accounts', 'Rnwood.Dataverse.Data.PowerShell') }
+        Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-DeploymentTestDotnet' } } -ParameterFilter { $Name -eq 'dotnet' }
+        Mock Test-Path { $true } -ParameterFilter { $Path -match '[\\/]\.alm4dataverse[\\/]tools$' }
+        Mock Test-Path { Invoke-PesterRealCommand -Name Test-Path -Parameters $PesterBoundParameters }
+        Mock Invoke-DeploymentTestDotnet { $global:LASTEXITCODE = 0; 'microsoft.powerapps.cli.tool 2.16.1 pac' }
+        Mock Import-DataverseSolution { throw 'simulated import failure' }
+        $savedExitCode = $global:LASTEXITCODE
+        try {
+            { & (Join-Path $repoRoot 'pipelines/scripts/import.ps1') -SourceDirectory $TestDrive -ArtifactStagingDirectory (Join-Path $TestDrive 'artifacts') } |
+                Should -Throw '*simulated import failure*'
+        }
+        finally { $global:LASTEXITCODE = $savedExitCode }
+    }
 }
 
 Describe 'Declarative configuration data deployment' {

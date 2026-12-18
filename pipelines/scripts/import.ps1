@@ -34,34 +34,48 @@ $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
-Write-Host "##[section]Importing"
+Write-AlmCiSection "Importing"
 
 # Build and deploy use the same configuration. Dataverse-backed repositories
 # import their solutions; otherwise they build and deploy Dataverse-independent features.
 # Step 1: Build/pack the solutions
-Write-Host "##[group]Step 1: Packing solutions"
-& "$PSScriptRoot/build.ps1" `
-    -SourceDirectory $SourceDirectory `
-    -ArtifactStagingDirectory $ArtifactStagingDirectory `
-    -SkipVersionCollisionGuard
-
-if (-not $?) {
-    Write-Host "##[error]Build/pack step failed"
-    throw "Build/pack step failed"
+Start-AlmCiGroup "Step 1: Packing solutions"
+$buildFailure = $null
+try {
+    & "$PSScriptRoot/build.ps1" `
+        -SourceDirectory $SourceDirectory `
+        -ArtifactStagingDirectory $ArtifactStagingDirectory `
+        -SkipVersionCollisionGuard
+    if (-not $?) { throw 'Build/pack step failed.' }
 }
-Write-Host "##[endgroup]"
-
-Write-Host "##[group]Step 2: Deploying"
-
-# Step 2: Deploy the packed solutions using the deploy script
-& "$PSScriptRoot/deploy.ps1" `
-    -ArtifactsPath "$ArtifactStagingDirectory" `
-    -UseUnmanagedSolutions
-
-if (-not $?) {
-    Write-Host "##[error]Deploy step failed"
-    throw "Deploy step failed"
+catch {
+    $buildFailure = $_
+}
+finally {
+    Stop-AlmCiGroup
+}
+if ($null -ne $buildFailure) {
+    Write-AlmCiError "Build/pack step failed: $($buildFailure.Exception.Message)"
+    throw $buildFailure
 }
 
-Write-Host "##[endgroup]"
-Write-Host "##[section]Import completed successfully!"
+Start-AlmCiGroup "Step 2: Deploying"
+$deployFailure = $null
+try {
+    # Deploy the packed solutions using the deploy script.
+    & "$PSScriptRoot/deploy.ps1" `
+        -ArtifactsPath "$ArtifactStagingDirectory" `
+        -UseUnmanagedSolutions
+    if (-not $?) { throw 'Deploy step failed.' }
+}
+catch {
+    $deployFailure = $_
+}
+finally {
+    Stop-AlmCiGroup
+}
+if ($null -ne $deployFailure) {
+    Write-AlmCiError "Deploy step failed: $($deployFailure.Exception.Message)"
+    throw $deployFailure
+}
+Write-AlmCiSection "Import completed successfully!"

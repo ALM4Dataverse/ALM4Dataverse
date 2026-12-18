@@ -1,8 +1,11 @@
 # Troubleshooting
 
-Start with the **first failing step**, not only the final job result. Record the operation,
-platform, branch/SHA, build identity, target environment, and relevant error text. Do not
-post access tokens, client secrets, connection strings, or exported personal data in an issue.
+Start with the **first failing step**, not only the final job result. Each BUILD, EXPORT,
+IMPORT, DEPLOY and COMPARE job writes a Markdown summary with its result, target, build
+identity, artifacts or tags, and next action; warnings and errors appear as annotations
+where the platform supports them. Record the operation, platform, branch/SHA, build
+identity, target environment, and relevant error text. Do not post access tokens, client
+secrets, connection strings, or exported personal data in an issue.
 
 ## Setup Or Resource Authorization
 

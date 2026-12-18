@@ -36,6 +36,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDependenciesScript)) {
 }
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
 if (-not (Get-Command Get-AlmBuildValidationConfiguration -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot '../../../pipelines/scripts/common.ps1')
 }
@@ -450,7 +451,7 @@ if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN) -or [string]::IsNullOrWhiteS
 
 $baseline = Resolve-Baseline -Selector $baselineSelector
 if ($null -eq $baseline) {
-    Write-Warning "No successful deployment pointer exists for '$($baselineSelector.Substring(1))'; skipping the baseline and validating the candidate only."
+    Write-AlmCiWarning "No successful deployment pointer exists for '$($baselineSelector.Substring(1))'; skipping the baseline and validating the candidate only."
     & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
     return
 }

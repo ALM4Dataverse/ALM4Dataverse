@@ -14,6 +14,8 @@
     not fully assessed.
 #>
 
+. (Join-Path $PSScriptRoot 'ci-output.ps1')
+
 $script:AlmSecurityAssignmentScriptPath = if (-not [string]::IsNullOrWhiteSpace($PSCommandPath)) {
     $PSCommandPath
 }
@@ -1019,7 +1021,7 @@ function Get-AlmSecurityAssignmentPlan {
                 $_.Action -eq 'Remove' -and $roleCatalog.ById.ContainsKey($_.Id) -and $roleCatalog.ById[$_.Id].AutoAssigned
             })
         if ($removingAutoAssigned.Count -gt 0) {
-            Write-Warning "Security role rule $sequence will remove auto-assigned role(s) $((@($removingAutoAssigned | ForEach-Object { $_.Name }))) for '$($principal.Name)'. Include them in roles if that is not intended."
+            Write-AlmCiWarning "Security role rule $sequence will remove auto-assigned role(s) $((@($removingAutoAssigned | ForEach-Object { $_.Name }))) for '$($principal.Name)'. Include them in roles if that is not intended."
         }
 
         $ruleResults.Add((New-AlmSecurityRuleResult -Sequence $sequence -Collection 'securityRoles' -CollectionIndex $rule.Index -Type 'SecurityRole' -Mode $rule.Mode -PrincipalType $principal.Type -PrincipalName $principal.Name -PrincipalId $principalId -PrincipalUrl $principalUrl -RoleBusinessUnit $roleBusinessUnit -RoleBusinessUnitId $unit.BusinessUnit.Id -GroupKey $principalKey -Changes @($changes.ToArray())))
@@ -1181,7 +1183,7 @@ function Invoke-AlmSecurityAssignmentGroup {
     foreach ($rule in @($Rules | Sort-Object Sequence)) {
         $ruleMode = if ($null -ne $rule.PSObject.Properties['Mode']) { [string]$rule.Mode } else { '' }
         $modeLabel = if ([string]::IsNullOrWhiteSpace($ruleMode)) { '' } else { " $ruleMode" }
-        Write-Host "##[group]Security assignment: $($rule.Type)$modeLabel for $($rule.PrincipalType) '$($rule.PrincipalName)'"
+        Start-AlmCiGroup "Security assignment: $($rule.Type)$modeLabel for $($rule.PrincipalType) '$($rule.PrincipalName)'"
         try {
             switch ($rule.Type) {
                 'SecurityRole' {
@@ -1230,7 +1232,7 @@ function Invoke-AlmSecurityAssignmentGroup {
             }
         }
         finally {
-            Write-Host '##[endgroup]'
+            Stop-AlmCiGroup
         }
     }
 }
@@ -1274,7 +1276,7 @@ function Invoke-AlmSecurityAssignmentPlan {
     $modulePath = if ($null -ne $module) { $module.Path } else { '' }
     $maxParallel = [int]$Plan.MaxParallel
     if ($maxParallel -gt 1 -and [string]::IsNullOrWhiteSpace($modulePath) -and @($Plan.Groups).Count -gt 1) {
-        Write-Warning 'Parallel security assignments require the Rnwood.Dataverse.Data.PowerShell module. Running sequentially.'
+        Write-AlmCiWarning 'Parallel security assignments require the Rnwood.Dataverse.Data.PowerShell module. Running sequentially.'
         $maxParallel = 1
     }
     if ($maxParallel -gt 1 -and @($Plan.Groups).Count -gt 1 -and $null -ne $Connection) {
@@ -1282,7 +1284,7 @@ function Invoke-AlmSecurityAssignmentPlan {
             $_.Name -eq 'Clone' -and $_.GetParameters().Count -eq 1
         } | Select-Object -First 1
         if (-not $cloneMethod) {
-            Write-Warning 'Parallel security assignments require a cloneable Dataverse connection. Running sequentially.'
+            Write-AlmCiWarning 'Parallel security assignments require a cloneable Dataverse connection. Running sequentially.'
             $maxParallel = 1
         }
     }

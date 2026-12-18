@@ -236,6 +236,14 @@ $solutionNames = @(
         Sort-Object -Unique |
         ForEach-Object { [string]$_ }
 )
+Write-AlmCiSection "Analyzing environment '$EnvironmentName' (read-only)"
+Write-AlmCiInfo "Candidate artifacts: $CandidateArtifactsPath"
+if (-not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+    Write-AlmCiInfo "Baseline artifacts: $BaselineArtifactsPath (state: $resolvedBaselineState)"
+}
+else {
+    Write-AlmCiInfo "Baseline: no deployed build recorded (state: $resolvedBaselineState)"
+}
 $connection = $null
 if ($requiresDataverse) {
     $connection = Get-DataverseConnection -GetDefault
@@ -249,6 +257,7 @@ $availableEntityNames = [System.Collections.Generic.HashSet[string]]::new([Syste
 $componentTypeCountRows = @()
 $componentDefinitionRows = @()
 if ($requiresDataverse) {
+    Write-AlmCiInfo 'Reading Dataverse metadata and solution inventory...'
     $componentTypeMetadata = Get-DataverseAttributeMetadata `
         -EntityName 'solutioncomponent' `
         -AttributeName 'componenttype' `
@@ -299,6 +308,7 @@ if ($requiresDataverse) {
     }
 }
 $securityAssignmentConfiguration = $candidateConfiguration
+Write-AlmCiInfo 'Comparing configured data, settings, runtime values, sites and apps...'
 $dataImpact = if ($requiresDataverse) {
     Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection -Config $candidateConfiguration
 }
@@ -398,6 +408,7 @@ $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse
 New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
 try {
     if ($requiresDataverse) {
+        Write-AlmCiInfo 'Comparing solution packages and the live environment...'
         $solutionImpact = Get-AnalysisSolutionImpact `
             -BaselineArtifactsPath $BaselineArtifactsPath `
             -CandidateArtifactsPath $CandidateArtifactsPath `
@@ -645,6 +656,7 @@ try {
         Solutions = @($solutionReports)
     }
 
+    Write-AlmCiInfo 'Writing environment analysis reports...'
     $reportFullPath = [System.IO.Path]::GetFullPath($ReportPath)
     $reportDirectory = Split-Path -Parent $reportFullPath
     if (-not [string]::IsNullOrWhiteSpace($reportDirectory) -and -not (Test-Path -LiteralPath $reportDirectory -PathType Container)) {

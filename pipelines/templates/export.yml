@@ -12,6 +12,10 @@ parameters:
 - name: requiresDataverse
   type: boolean
   default: true
+# Timeout for the EXPORT job in minutes.
+- name: timeoutInMinutes
+  type: number
+  default: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
 # Version of the shared templates this caller was generated for. The first step
 # rejects stale caller files and instructs setup regeneration.
 - name: sharedTemplateVersion
@@ -37,7 +41,12 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Export'
-        timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - name: ExportCompleted
+            value: 'false'
+          - name: ExportNewCommit
+            value: ''
         steps:
         # Reject stale caller files before any checkout or connection work runs.
         - template: steps/validate-shared-template-version.yml
@@ -209,9 +218,10 @@ stages:
             # UI test reports are run evidence, not source changes.
             git add -- . ':(exclude)playwright-report' ':(exclude)playwright-results'
             if ($LASTEXITCODE -ne 0) { throw "git add failed with exit code $LASTEXITCODE" }
+            $exportNewCommit = ''
             git commit -m "${{ parameters.commitMessage }}"
             if ($LASTEXITCODE -eq 0) {
-                # Committed successfully
+                $exportNewCommit = (git rev-parse HEAD).Trim()
             } elseif ($LASTEXITCODE -eq 1) {
                 Write-Host "No changes to commit"
             } else {
@@ -219,5 +229,45 @@ stages:
             }
             git push origin HEAD:$(Build.SourceBranch)
             if ($LASTEXITCODE -ne 0) { throw "git push failed with exit code $LASTEXITCODE" }
+            if (-not [string]::IsNullOrWhiteSpace($exportNewCommit)) {
+              Write-Host "##vso[task.setvariable variable=ExportNewCommit]$exportNewCommit"
+              Write-Host "Committed and pushed export changes as $exportNewCommit."
+            }
+            Write-Host "##vso[task.setvariable variable=ExportCompleted]true"
           displayName: 'Commit Changes'
           workingDirectory: '$(Pipeline.Workspace)/self'
+
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $helper = '$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1'
+            if (-not (Test-Path -LiteralPath $helper)) { return }
+            . $helper
+            $status = if ('$(ExportCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $newCommit = '$(ExportNewCommit)'
+            if ($newCommit -match '^\$\(.+\)$') { $newCommit = '' }
+            $resultText = if ($status -eq 'Failed') {
+                'Failed; inspect the first failed step.'
+            }
+            elseif ($newCommit) {
+                "Committed and pushed $newCommit to $(Build.SourceBranch)."
+            }
+            else {
+                'No source changes were exported.'
+            }
+            $fields = [ordered]@{
+                'Environment' = "Dev-$(Build.SourceBranchName)"
+                'Branch'      = '$(Build.SourceBranch)'
+                'Result'      = $resultText
+                'Diagnostics' = 'export-logs artifact when present; playwright-report and playwright-results when UI tests ran'
+                'Run'         = '[$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+            }
+            $notes = @()
+            if ($status -eq 'Failed') {
+                $notes += 'The development environment may already contain versions reserved before the failure. Review the logs and environment state before rerunning.'
+            }
+            elseif ($newCommit) {
+                $notes += 'The push to the source branch triggers the BUILD pipeline configured for that branch.'
+            }
+            Write-AlmCiOperationSummary -Operation 'EXPORT' -Status $status -Fields $fields -Notes $notes
+          displayName: 'Publish EXPORT run summary'
+          condition: always()

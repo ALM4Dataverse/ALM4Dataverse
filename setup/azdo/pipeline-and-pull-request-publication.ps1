@@ -37,6 +37,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
 
     $analysisPath = Join-Path $RepoRoot 'pipelines\COMPARE.yml'
     $targets = [System.Collections.Generic.List[object]]::new()
+    $targetIdSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($definition in @($BranchDefinitions)) {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
         if ([string]::IsNullOrWhiteSpace($branchName)) { continue }
@@ -48,11 +49,19 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
             }
             $key = "$branchName|$environmentName"
             if (@($targets | Where-Object { $_.Key -ieq $key }).Count -gt 0) { continue }
+            $targetBaseId = (("$branchName`_$environmentName" -replace '[^A-Za-z0-9]+', '_').Trim('_'))
+            if ([string]::IsNullOrWhiteSpace($targetBaseId)) { $targetBaseId = "target_$($targets.Count + 1)" }
+            $targetId = $targetBaseId
+            $suffix = 2
+            while (-not $targetIdSet.Add($targetId)) {
+                $targetId = "${targetBaseId}_$suffix"
+                $suffix++
+            }
             $targets.Add([pscustomobject]@{
                     BranchName      = $branchName
                     EnvironmentName = $environmentName
                     Key             = $key
-                    TargetId        = [string]($targets.Count + 1)
+                    TargetId        = $targetId
                     ScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ScheduledAnalysisEnabled')
                 })
         }

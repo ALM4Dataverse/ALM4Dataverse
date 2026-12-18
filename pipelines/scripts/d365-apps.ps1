@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'ci-output.ps1')
+
 function Get-AlmD365AppPropertyValue {
     <#
     .SYNOPSIS
@@ -189,7 +191,7 @@ function Get-AlmD365AppPackageList {
     foreach ($row in @($rows)) {
         $uniqueName = [string](Get-AlmD365AppPropertyValue -InputObject $row -Name @('uniqueName', 'packageUniqueName', 'applicationUniqueName'))
         if ([string]::IsNullOrWhiteSpace($uniqueName)) {
-            Write-Warning "Ignoring a Dynamics 365 app package without a unique name in state '$State'."
+            Write-AlmCiWarning "Ignoring a Dynamics 365 app package without a unique name in state '$State'."
             continue
         }
         $lastOperation = Get-AlmD365AppPropertyValue -InputObject $row -Name @('lastOperation')
@@ -486,7 +488,7 @@ function Invoke-AlmD365AppDeployment {
     }
 
     foreach ($item in $plan | Where-Object Status -eq 'Ready') {
-        Write-Host "##[section]$($item.Operation) Dynamics 365 app '$($item.UniqueName)' ($($item.Reason))"
+        Write-AlmCiSection "$($item.Operation) Dynamics 365 app '$($item.UniqueName)' ($($item.Reason))"
         $null = Invoke-AlmD365AppPackageInstall `
             -EnvironmentId $EnvironmentId `
             -UniqueName $item.UniqueName `

@@ -969,7 +969,7 @@ function Invoke-AlmFabricDeploy {
             try {
                 Set-Content -LiteralPath $configPath -Value (Get-AlmFabricDeploymentConfig -Workspace $workspace -EnvironmentName $environmentName) -Encoding utf8
                 Update-AlmFabricAuthenticationEnvironment -Context $authenticationContext
-                Write-Host "##[group]Deploying Fabric workspace '$($workspace.Name)' to target environment '$environmentName'"
+                Start-AlmCiGroup "Deploying Fabric workspace '$($workspace.Name)' to target environment '$environmentName'"
                 $arguments = @('deploy', '--config', $configPath, '--target_env', $environmentName, '--force')
                 $output = @(& $fabricCommand.Source @arguments 2>&1)
                 $exitCode = $LASTEXITCODE
@@ -978,7 +978,7 @@ function Invoke-AlmFabricDeploy {
                     $outputText = ($output | ForEach-Object { [string]$_ }) -join "`n"
                     throw "Fabric deployment failed for workspace '$($workspace.Name)' with exit code $exitCode.`n$outputText"
                 }
-                Write-Host "##[endgroup]"
+                Stop-AlmCiGroup
             }
             finally {
                 if (Test-Path -LiteralPath $configPath) {

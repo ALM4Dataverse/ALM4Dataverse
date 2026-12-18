@@ -772,13 +772,13 @@ function Test-AlmManagedIdentityPackage {
             throw "Managed identity '$($entry.Name)' in solution '$SolutionName' contains a client secret. Remove it and use credentialsource 2 (IsManaged) so no secret is packaged."
         }
         if ($null -ne $entry.Version -and $null -ne $identity.Version -and $entry.Version -ne $identity.Version) {
-            Write-Host "##[debug]Managed identity '$($entry.Name)' in '$SolutionName' will change version $($identity.Version) -> $($entry.Version). Update the federated credential before running the plug-in." -ForegroundColor Yellow
+            Write-AlmCiDebug "Managed identity '$($entry.Name)' in '$SolutionName' will change version $($identity.Version) -> $($entry.Version). Update the federated credential before running the plug-in."
         }
         if ($null -ne $entry.Version -and $null -eq $identity.Version) {
             throw "Managed identity '$($entry.Name)' in solution '$SolutionName' has no <version> element. Re-export the record with the current Dataverse schema."
         }
         if ($null -eq $entry.Version -and $null -ne $identity.Version -and $identity.Version -lt 2) {
-            Write-Host "##[warning]Managed identity '$($entry.Name)' in '$SolutionName' uses version $($identity.Version). Version 2 is recommended and avoids AADSTS70050 for non-ASCII or comma-containing certificate names." -ForegroundColor Yellow
+            Write-AlmCiWarning "Managed identity '$($entry.Name)' in '$SolutionName' uses version $($identity.Version). Version 2 is recommended and avoids AADSTS70050 for non-ASCII or comma-containing certificate names."
         }
 
         $identityGuid = ConvertTo-AlmGuidString -Value $identity.ManagedIdentityId
@@ -806,7 +806,7 @@ function Test-AlmManagedIdentityPackage {
                         (ConvertTo-AlmGuidString -Value $_.IdentityId) -eq $identityGuid
                     })
                 if ($assemblyMatches.Count -gt 0) {
-                    Write-Host "##[warning]Managed identity '$($entry.Name)' is also bound to plug-in assembly '$($entry.ComponentName)'. Keep the binding on the package when the assembly is packaged, because the link does not carry between component types." -ForegroundColor Yellow
+                    Write-AlmCiWarning "Managed identity '$($entry.Name)' is also bound to plug-in assembly '$($entry.ComponentName)'. Keep the binding on the package when the assembly is packaged, because the link does not carry between component types."
                 }
             }
         }
@@ -989,7 +989,7 @@ function Read-AlmManagedIdentityManifest {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
     }
     catch {
-        Write-Host "##[warning]Managed identity manifest '$manifestPath' is invalid and FIC values will not be reported: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-AlmCiWarning "Managed identity manifest '$manifestPath' is invalid and FIC values will not be reported: $($_.Exception.Message)"
         return $result
     }
 
@@ -1099,7 +1099,7 @@ function Assert-AlmManagedIdentityBuild {
     }
 
     $manifestPath = Write-AlmManagedIdentityManifest -ArtifactsPath $ArtifactStagingDirectory -Identities @($manifestIdentities.ToArray())
-    Write-Host "##[debug]Managed identity manifest written to $manifestPath"
+    Write-AlmCiDebug "Managed identity manifest written to $manifestPath"
     return @($manifestIdentities.ToArray())
 }
 
@@ -1172,7 +1172,7 @@ function Invoke-AlmManagedIdentityDeployment {
         if ($values.Count -gt 0) {
             $changes = @(Set-AlmSolutionManagedIdentityValues -PackagePath $packagePath -SolutionName $solutionName -Values $values -Confirm:$false)
             foreach ($change in $changes) {
-                Write-Host "##[debug]Managed identity '$($change.Name)' in '$solutionName': $($change.Element) $($change.OldValue) -> $($change.NewValue)"
+                Write-AlmCiDebug "Managed identity '$($change.Name)' in '$solutionName': $($change.Element) $($change.OldValue) -> $($change.NewValue)"
             }
         }
 
@@ -1257,7 +1257,7 @@ function Invoke-AlmManagedIdentityFederatedCredentialCheck {
     if ($null -eq $pacCommand) {
         $message = 'PAC CLI was not found, so the federated identity credential could not be verified.'
         if ($CheckMode -eq 'error') { throw $message }
-        Write-Host "##[warning]$message" -ForegroundColor Yellow
+        Write-AlmCiWarning "$message"
         return $false
     }
 
@@ -1279,17 +1279,17 @@ function Invoke-AlmManagedIdentityFederatedCredentialCheck {
     if ($unavailable) {
         $message = "PAC CLI cannot verify managed identity federated credentials in this environment: $text"
         if ($CheckMode -eq 'error') { throw $message }
-        Write-Host "##[warning]$message" -ForegroundColor Yellow
+        Write-AlmCiWarning "$message"
         return $false
     }
     if ($failed) {
         $message = "Federated identity credential verification failed for $ComponentType '$ComponentId': $text"
         if ($CheckMode -eq 'error') { throw $message }
-        Write-Host "##[warning]$message" -ForegroundColor Yellow
+        Write-AlmCiWarning "$message"
         return $false
     }
 
-    Write-Host "##[debug]Federated identity credential verified for $ComponentType '$ComponentId'."
+    Write-AlmCiDebug "Federated identity credential verified for $ComponentType '$ComponentId'."
     return $true
 }
 
@@ -1496,7 +1496,7 @@ function Assert-AlmManagedIdentityDeployment {
             }
 
             if ($entry.FederatedCredentialCheck -eq 'off') {
-                Write-Host "##[debug]$entryLabel federated identity credential check is off."
+                Write-AlmCiDebug "$entryLabel federated identity credential check is off."
                 continue
             }
 
@@ -1504,7 +1504,7 @@ function Assert-AlmManagedIdentityDeployment {
             if ($effectiveVersion -lt 2) {
                 $message = "$entryLabel uses managed identity version $effectiveVersion. Federated identity credential reporting supports version 2; upgrade the record before using the printed values."
                 if ($entry.FederatedCredentialCheck -eq 'error') { throw $message }
-                Write-Host "##[warning]$message" -ForegroundColor Yellow
+                Write-AlmCiWarning "$message"
                 continue
             }
 
@@ -1514,7 +1514,7 @@ function Assert-AlmManagedIdentityDeployment {
                 [string]::IsNullOrWhiteSpace([string]$manifestIdentity['certificateType'])) {
                 $message = "$entryLabel has no certificate metadata in the build manifest. Add certificatePath and rebuild to report the federated identity credential values."
                 if ($entry.FederatedCredentialCheck -eq 'error') { throw $message }
-                Write-Host "##[warning]$message" -ForegroundColor Yellow
+                Write-AlmCiWarning "$message"
                 continue
             }
             $manifestCertificateType = [string]$manifestIdentity['certificateType']
@@ -1528,7 +1528,7 @@ function Assert-AlmManagedIdentityDeployment {
             if (-not $hasCertificateMaterial) {
                 $message = "$entryLabel has incomplete certificate metadata in the build manifest. Rebuild with certificatePath to report the federated identity credential values."
                 if ($entry.FederatedCredentialCheck -eq 'error') { throw $message }
-                Write-Host "##[warning]$message" -ForegroundColor Yellow
+                Write-AlmCiWarning "$message"
                 continue
             }
 
@@ -1539,7 +1539,7 @@ function Assert-AlmManagedIdentityDeployment {
             catch {
                 $message = "$entryLabel could not resolve the Power Platform environment ID: $($_.Exception.Message)"
                 if ($entry.FederatedCredentialCheck -eq 'error') { throw $message }
-                Write-Host "##[warning]$message Set ALM_DATAVERSE_ENVIRONMENT_ID or use federatedCredentialCheck = 'warn'." -ForegroundColor Yellow
+                Write-AlmCiWarning "$message Set ALM_DATAVERSE_ENVIRONMENT_ID or use federatedCredentialCheck = 'warn'."
                 continue
             }
 
@@ -1551,12 +1551,12 @@ function Assert-AlmManagedIdentityDeployment {
                 -SubjectHash ([string]$manifestIdentity['subjectHash']) `
                 -CertificateHash ([string]$manifestIdentity['certificateHash'])
 
-            Write-Host "##[group]$entryLabel federated identity credential"
+            Start-AlmCiGroup "$entryLabel federated identity credential"
             Write-Host "Issuer:   $($descriptor.Issuer)"
             Write-Host "Audience: $($descriptor.Audience)"
             Write-Host "Subject:  $($descriptor.Subject)"
             Write-Host "Certificate thumbprint: $($manifestIdentity['certificateThumbprint'])"
-            Write-Host "##[endgroup]"
+            Stop-AlmCiGroup
 
             if ($entry.FederatedCredentialCheck -in @('warn', 'error')) {
                 $componentType = if (-not [string]::IsNullOrWhiteSpace($entry.ComponentType)) {
@@ -1585,7 +1585,7 @@ function Assert-AlmManagedIdentityDeployment {
                     if ($entry.FederatedCredentialCheck -eq 'error') {
                         throw $message
                     }
-                    Write-Host "##[warning]$message" -ForegroundColor Yellow
+                    Write-AlmCiWarning "$message"
                 }
                 else {
                     $null = Invoke-AlmManagedIdentityFederatedCredentialCheck -ComponentType $componentType -ComponentId $componentId -EnvironmentUrl $env:DATAVERSE_URL -CheckMode $entry.FederatedCredentialCheck

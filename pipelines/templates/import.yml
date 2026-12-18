@@ -9,6 +9,10 @@ parameters:
 - name: requiresDataverse
   type: boolean
   default: true
+# Timeout for the IMPORT job in minutes.
+- name: timeoutInMinutes
+  type: number
+  default: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
 # Version of the shared templates this caller was generated for. The first step
 # rejects stale caller files and instructs setup regeneration.
 - name: sharedTemplateVersion
@@ -34,7 +38,10 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Import'
-        timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - name: ImportCompleted
+            value: 'false'
         steps:
         # Reject stale caller files before any checkout or connection work runs.
         - template: steps/validate-shared-template-version.yml
@@ -144,6 +151,7 @@ stages:
             & "$(Pipeline.Workspace)/alm/pipelines/scripts/import.ps1" `
               -SourceDirectory "$(Pipeline.Workspace)/self" `
               -ArtifactStagingDirectory "$(Build.ArtifactStagingDirectory)"
+            Write-Host "##vso[task.setvariable variable=ImportCompleted]true"
           displayName: 'Connect and Import Solutions'
           workingDirectory: '$(Pipeline.Workspace)/self'    
           env:
@@ -191,4 +199,26 @@ stages:
               }
             }
           displayName: 'Publish Playwright test results'
+          condition: always()
+
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $helper = '$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1'
+            if (-not (Test-Path -LiteralPath $helper)) { return }
+            . $helper
+            $status = if ('$(ImportCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $fields = [ordered]@{
+                'Environment' = "Dev-$(Build.SourceBranchName)"
+                'Branch'      = '$(Build.SourceBranch)'
+                'Source commit' = '$(Build.SourceVersion)'
+                'Result'      = if ($status -eq 'Succeeded') { 'Built and imported unmanaged solutions.' } else { 'Failed; inspect the first failed step.' }
+                'Reports'     = 'Playwright reports when UI tests ran; build artifacts staged under $(Build.ArtifactStagingDirectory)'
+                'Run'         = '[$(Build.BuildId)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+            }
+            $notes = @()
+            if ($status -eq 'Failed') {
+                $notes += 'An import or hook failure may leave processed solutions or data changed. Review the target environment before retrying.'
+            }
+            Write-AlmCiOperationSummary -Operation 'IMPORT' -Status $status -Fields $fields -Notes $notes
+          displayName: 'Publish IMPORT run summary'
           condition: always()

@@ -49,30 +49,40 @@ Describe 'ALM configuration loading' {
         $config.buildVersion.branches | Should -BeOfType [hashtable]
     }
 
-    It 'groups configuration diagnostics with provider-native collapsed log markers' {
-        $githubActions = [Environment]::GetEnvironmentVariable('GITHUB_ACTIONS')
+    It 'keeps configuration diagnostics off by default and uses provider-native debug groups when enabled' {
+        $savedEnvironment = @{
+            GITHUB_ACTIONS = [Environment]::GetEnvironmentVariable('GITHUB_ACTIONS')
+            TF_BUILD       = [Environment]::GetEnvironmentVariable('TF_BUILD')
+        }
         try {
             Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value "@{ custom = 'example' }"
             $script:configLogMessages = [System.Collections.Generic.List[string]]::new()
             Mock Write-Host { $script:configLogMessages.Add([string]$Object[0]) }
 
-            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', 'true')
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $null)
+            [Environment]::SetEnvironmentVariable('TF_BUILD', $null)
             Get-AlmConfig -BaseDirectory $TestDrive | Out-Null
-            $script:configLogMessages | Should -Contain '::group::Loaded merged alm-config.psd1'
-            @($script:configLogMessages | Where-Object { $_ -like 'Loaded configuration: *' }).Count | Should -Be 1
-            @($script:configLogMessages | Where-Object { $_ -eq '::endgroup::' }).Count | Should -Be 2
+            $script:configLogMessages.Count | Should -Be 0
+
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', 'true')
+            Get-AlmConfig -BaseDirectory $TestDrive -LogConfig $true | Out-Null
+            $script:configLogMessages[0] | Should -Match '^::group::Loaded merged .*alm-config\.psd1$'
+            @($script:configLogMessages | Where-Object { $_ -like '::debug::Loaded configuration: *' }).Count | Should -Be 1
+            @($script:configLogMessages | Where-Object { $_ -eq '::endgroup::' }).Count | Should -Be 1
 
             $script:configLogMessages.Clear()
             [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $null)
-            Get-AlmConfig -BaseDirectory $TestDrive | Out-Null
-            $script:configLogMessages | Should -Contain '##[group] Loaded merged alm-config.psd1'
+            [Environment]::SetEnvironmentVariable('TF_BUILD', 'True')
+            Get-AlmConfig -BaseDirectory $TestDrive -LogConfig $true | Out-Null
+            $script:configLogMessages[0] | Should -Match '^##\[group\] Loaded merged .*alm-config\.psd1$'
             @($script:configLogMessages | Where-Object {
                 $_.StartsWith('##[debug]Loaded configuration: ', [StringComparison]::Ordinal)
             }).Count | Should -Be 1
-            @($script:configLogMessages | Where-Object { $_ -eq '##[endgroup]' }).Count | Should -Be 2
+            @($script:configLogMessages | Where-Object { $_ -eq '##[endgroup]' }).Count | Should -Be 1
         }
         finally {
-            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $githubActions)
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $savedEnvironment.GITHUB_ACTIONS)
+            [Environment]::SetEnvironmentVariable('TF_BUILD', $savedEnvironment.TF_BUILD)
         }
     }
 

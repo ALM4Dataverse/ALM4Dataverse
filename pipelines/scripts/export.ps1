@@ -96,7 +96,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
 $exportClock = [System.Diagnostics.Stopwatch]::StartNew()
-Write-Host "##[section]Exporting Solutions from $EnvironmentName"
+Write-AlmCiSection "Exporting Solutions from $EnvironmentName"
 
 # Read solutions configuration
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
@@ -132,7 +132,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         SolutionHookResults = @{}
         ParallelExportSolutionHookResults = @{}
     })
-    Write-Host "##[section]Export completed successfully!"
+    Write-AlmCiSection "Export completed successfully!"
     $exportClock.Stop()
     if ($PassThru) {
         [pscustomobject]@{
@@ -171,7 +171,7 @@ $branchBaseVersion = Resolve-AlmBranchBaseVersion -Config $solutionsConfig -Bran
 if (-not $branchBaseVersion.HasBranchOverride) {
     $defaultBranch = Resolve-AlmDefaultBranchName -RepositoryPath $SourceDirectory -DefaultBranchName $DefaultBranchName
     if ($branchBaseVersion.BranchName -cne $defaultBranch) {
-        Write-Warning "EXPORT is using buildVersion.default '$($branchBaseVersion.MajorMinor)' on non-default branch '$($branchBaseVersion.BranchName)' (default branch '$defaultBranch'). Configure buildVersion.branches for this branch to select an explicit base version."
+        Write-AlmCiWarning "EXPORT is using buildVersion.default '$($branchBaseVersion.MajorMinor)' on non-default branch '$($branchBaseVersion.BranchName)' (default branch '$defaultBranch'). Configure buildVersion.branches for this branch to select an explicit base version."
     }
 }
 
@@ -369,9 +369,9 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
     $gitStatusArguments = @('-C', $SourceDirectory, 'status', '--porcelain', '--') + $gitStatusPathspecs.ToArray()
     $gitStatus = & git @gitStatusArguments
     if ([string]::IsNullOrEmpty($gitStatus)) {
-        Write-Host "##[debug][$solutionName][Compare] No changes"
+        Write-AlmCiDebug "[$solutionName][Compare] No changes"
     } else {
-        Format-AlmLogLine -SolutionName $solutionName -Phase Compare -Text "##[debug]Changes detected`n$gitStatus" | ForEach-Object { Write-Host $_ }
+        Write-AlmCiDebug "[$solutionName][Compare] Changes detected`n$gitStatus"
 
         if ((Test-Path "$TempDirectory/$solutionName-managed.old.zip")) {
             $mappingFile = $mappingFilesBySolution[$solutionName]
@@ -383,9 +383,9 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
 
             $changesareadditive = (Compare-DataverseSolutionComponents -FileToFile -SolutionFile "$TempDirectory/$solutionName-managed.new.zip" -TargetSolutionFile "$TempDirectory/$solutionName-managed.old.zip" -TestIfAdditive -Verbose)
             if ($changesareadditive) {
-                Write-Host "##[debug][$solutionName][Compare] Changes are additive only."
+                Write-AlmCiDebug "[$solutionName][Compare] Changes are additive only."
             } else {
-                Write-Host "##[debug][$solutionName][Compare] Changes include non-additive changes."
+                Write-AlmCiDebug "[$solutionName][Compare] Changes include non-additive changes."
             }
 
             Remove-Item -Path "$TempDirectory/$solutionName-managed.old.zip","$TempDirectory/$solutionName-managed.new.zip"
@@ -410,7 +410,7 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
             )
         }
         else {
-            Write-Host "##[debug][$solutionName][Version] Resetting solution version to branch base $($branchBaseVersion.Major).$($branchBaseVersion.Build)"
+            Write-AlmCiDebug "[$solutionName][Version] Resetting solution version to branch base $($branchBaseVersion.Major).$($branchBaseVersion.Build)"
             $versionBeforeIncrement = [version]::new(
                 $branchBaseVersion.Major,
                 0,
@@ -429,7 +429,7 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
         $solutionXml.ImportExportXml.SolutionManifest.Version = $newversion.ToString()
         $solutionXml.Save($solutionXmlPath)
 
-        Write-Host "##[debug][$solutionName][Version] Reserved and updated solution folder to $newversion"
+        Write-AlmCiDebug "[$solutionName][Version] Reserved and updated solution folder to $newversion"
 
         if ($null -ne $exportPipeline) {
             # Version writes compete with package exports for the same Dataverse
@@ -438,7 +438,7 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
             try { Set-DataverseSolution -UniqueName $solutionName -Version $newversion.ToString() }
             finally { $exportPipeline.OperationBudget.Release() | Out-Null }
         } else { Set-DataverseSolution -UniqueName $solutionName -Version $newversion.ToString() }
-        Write-Host "##[debug][$solutionName][Version] Updated environment to $newversion"
+        Write-AlmCiDebug "[$solutionName][Version] Updated environment to $newversion"
     }
 
     Write-Host "[$solutionName][Compare] Completed"
@@ -469,9 +469,9 @@ if ($null -ne $exportPipeline) {
 # can review the downloaded files.
 $classicPowerPagesSites = @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig -BaseDirectory $SourceDirectory -AllowMissingPath)
 foreach ($classicSite in $classicPowerPagesSites) {
-    Write-Host "##[group]Downloading classic Power Pages site '$($classicSite.Name)'"
+    Start-AlmCiGroup "Downloading classic Power Pages site '$($classicSite.Name)'"
     Export-ClassicPowerPagesSite -Site $classicSite -EnvironmentUrl $env:DATAVERSE_URL
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 # Declarative configuration data runs before postExport so hooks can review or
 # post-process the generated JSON folders in the same EXPORT run.
@@ -517,7 +517,7 @@ $exportStatus = 'Succeeded'
     Write-Host "[Export][Summary] Detailed logs: $exportLogDirectory"
 }
 
-Write-Host "##[section]Export completed successfully!"
+Write-AlmCiSection "Export completed successfully!"
 $exportClock.Stop()
 if ($PassThru) {
     $workerTimings = @()

@@ -168,7 +168,7 @@ function Invoke-AlmPlaywrightTestRun {
         $env:PLAYWRIGHT_HTML_OUTPUT_DIR = $reportDirectory
         $env:PLAYWRIGHT_JUNIT_OUTPUT_FILE = $junitPath
 
-        Write-Host "##[section]Playwright UI tests for '$EnvironmentName' ($Stage)"
+        Write-AlmCiSection "Playwright UI tests for '$EnvironmentName' ($Stage)"
         Write-Host "Project: $projectPath"
         Write-Host "Account slots: $(@($settings.Accounts) -join ', ')"
 
@@ -177,7 +177,7 @@ function Invoke-AlmPlaywrightTestRun {
             @('ci', '--no-audit', '--no-fund')
         }
         else {
-            Write-Warning "No package-lock.json was found at '$projectPath'; using npm install. Commit the generated lock file so test runs are repeatable."
+            Write-AlmCiWarning "No package-lock.json was found at '$projectPath'; using npm install. Commit the generated lock file so test runs are repeatable."
             @('install', '--no-audit', '--no-fund')
         }
         $installExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npm' -Arguments $installArguments -WorkingDirectory $projectPath
@@ -207,7 +207,7 @@ function Invoke-AlmPlaywrightTestRun {
             if ($settings.FailOperation) {
                 throw $message
             }
-            Write-Warning "$message The operation continues because playwright.failOperation is false."
+            Write-AlmCiWarning "$message The operation continues because playwright.failOperation is false."
         }
         return $result
     }

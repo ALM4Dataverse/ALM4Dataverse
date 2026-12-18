@@ -270,7 +270,7 @@ runner = @{
     azDO = @{
         default = @{
             pool = @{
-                vmImage = 'ubuntu-latest'
+                vmImage = 'windows-2022'
             }
         }
         jobs = @{
@@ -2584,7 +2584,7 @@ The CI job also has a timeout covering installation, all imports, and hooks. Shi
 
 | Platform | Job timeout configuration | Capacity considerations |
 | --- | --- | --- |
-| Azure DevOps | `timeoutInMinutes`; exposed as a parameter by the deployment-stage template | Free private Microsoft-hosted jobs allow 60 minutes; paid hosted jobs allow 360. Check your organization's entitlement for other grants. |
+| Azure DevOps | `timeoutInMinutes`; exposed as a parameter by each generated template (`build`, `export`, `import`, `deploy`, `compare` and `test`) | Free private Microsoft-hosted jobs allow 60 minutes; paid hosted jobs allow 360. Check your organization's entitlement for other grants. |
 | GitHub Actions | `jobs.<job-id>.timeout-minutes` in the workflow | GitHub-hosted jobs allow 6 hours. Self-hosted jobs also have platform limits; they are not unlimited. |
 
 For Azure DevOps, set these fields within the existing deployment-stage entry:
@@ -2596,7 +2596,7 @@ parameters:
     timeoutInMinutes: 120
 ```
 
-For GitHub, set `timeout-minutes` beside `runs-on` on the job, **not** under the composite action's `with`. See [GitHub limits](https://docs.github.com/en/actions/reference/limits) and [Microsoft-hosted agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations) before changing runner or timeout settings.
+For GitHub, set `timeout-minutes` beside `runs-on` on a manual workflow job, **not** under the composite action's `with`. Generated caller workflows are regenerated from setup and restore their generated timeouts; change the shared generator for a permanent change. See [GitHub limits](https://docs.github.com/en/actions/reference/limits) and [Microsoft-hosted agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations) before changing runner or timeout settings.
 
 #### What to do after a timeout
 

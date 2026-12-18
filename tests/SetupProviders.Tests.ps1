@@ -2173,7 +2173,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '11'"
+        $content | Should -Match "shared-template-version: '12'"
         $content | Should -Match 'ALM4Dataverse BUILD branch=\{0\} sha=\{1\}'
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
@@ -2259,7 +2259,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'main / TEST'
         $content | Should -Match 'main / PROD'
         $content | Should -Match 'release/1.0 / QA'
-        $content | Should -Match 'environment-analysis-3'
+        $content | Should -Match 'environment-analysis-release-1\.0-QA'
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'main / TEST'\)"
         $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / PROD'"
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
@@ -2391,7 +2391,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'ALM_TEST_MAKER_PASSWORD'
         $content | Should -Match 'ALM_TEST_APPROVER_TOTP_SECRET'
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "shared-template-version: '11'"
+        $content | Should -Match "shared-template-version: '12'"
 
         Update-TestWorkflowInRepoClone `
             -RepoRoot $workingRoot `
@@ -3326,7 +3326,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '11'"
+        $content | Should -Match "sharedTemplateVersion: '12'"
         $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree `
@@ -3345,7 +3345,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
         $deployContent | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
-        $deployContent | Should -Match "sharedTemplateVersion: '11'"
+        $deployContent | Should -Match "sharedTemplateVersion: '12'"
         $deployContent | Should -Match "environmentName: QA[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
@@ -3478,7 +3478,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match 'group: Environment-Dev-\$\{\{ parameters.branch \}\}'
         $content | Should -Match "testSecretVariables:[\s\S]*- ALM_TEST_MAKER_PASSWORD"
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "sharedTemplateVersion: '11'"
+        $content | Should -Match "sharedTemplateVersion: '12'"
 
         Update-AzDoTestPipelineInWorkingTree `
             -RepoRoot $workingRoot `
@@ -3551,7 +3551,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
         $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
-        $content | Should -Match "sharedTemplateVersion: '11'"
+        $content | Should -Match "sharedTemplateVersion: '12'"
         $content | Should -Match "environmentName: 'TEST'[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
@@ -3561,7 +3561,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '11'"
+            "        sharedTemplateVersion: '12'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
             $quotedBranchParameters,
@@ -3572,7 +3572,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '11'"
+            "        sharedTemplateVersion: '12'"
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(
             $testParameters,
@@ -3630,8 +3630,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        targetBranch: 'main'",
             "        targetBranch: 'Main'"
         ).Replace(
-            "        sharedTemplateVersion: '11'",
-            "        sharedTemplateVersion: '11'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+            "        sharedTemplateVersion: '12'",
+            "        sharedTemplateVersion: '12'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
         )
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
 

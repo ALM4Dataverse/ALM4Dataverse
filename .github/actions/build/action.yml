@@ -121,8 +121,7 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
-        path: |
-          ~/.local/share/powershell/Modules
+        path: ${{ steps.dependency-cache.outputs.module_cache_path || '~/.local/share/powershell/Modules' }}
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
@@ -268,12 +267,12 @@ runs:
             }
           }
 
-          Write-Host '##[group]Deploying build artifacts to the BUILD validation environment'
+          Write-Host '::group::Deploying build artifacts to the BUILD validation environment'
           & "$env:GITHUB_ACTION_PATH/../common/deploy-build-validation.ps1" `
             -ArtifactsPath $artifactsPath `
             -EnvironmentName $env:BUILD_ENVIRONMENT_NAME `
             -BranchName $env:BUILD_BRANCH
-          Write-Host '##[endgroup]'
+          Write-Host '::endgroup::'
         }
 
     # BUILD validation runs the same pre- and post-deploy gates from the staged
@@ -497,6 +496,7 @@ runs:
     # Payload SHA/tag/run refer to the build just published, not the receiving
     # workflow's default-branch SHA. Native gh failure must fail this handoff.
     - name: Trigger DEPLOY via repository_dispatch
+      id: trigger-deploy
       shell: pwsh
       env:
         GH_REPO: ${{ github.repository }}
@@ -545,4 +545,44 @@ runs:
           throw "Failed to send repository_dispatch event: $errorText"
         }
 
-        Write-Host 'repository_dispatch event sent successfully.'
+        Write-Host "Sent repository_dispatch event '$eventType' for branch '$($env:BUILD_BRANCH)' at commit '$($env:BUILD_SOURCE_SHA)'. Delivery is not confirmed; if no DEPLOY run appears, check that a matching DEPLOY workflow exists on the default branch and that the token has permission to dispatch workflows."
+
+    - name: Summarize build
+      if: always()
+      shell: pwsh
+      env:
+        BUILD_OUTCOME: ${{ steps.build-and-validation.outcome }}
+        TAG_OUTCOME: ${{ steps.tag-source.outcome }}
+        RELEASE_OUTCOME: ${{ steps.create-release.outcome }}
+        DISPATCH_OUTCOME: ${{ steps.trigger-deploy.outcome }}
+        BUILD_NAME: ${{ inputs.build-name }}
+        BUILD_BRANCH: ${{ inputs.source-branch != '' && inputs.source-branch || github.ref_name }}
+        BUILD_VERSION: ${{ steps.resolve-version.outputs.version }}
+        BUILD_TAG: ${{ steps.tag-source.outputs.tag_name }}
+        BUILD_SOURCE_SHA: ${{ steps.tag-source.outputs.source_sha }}
+        RELEASE_URL: ${{ steps.create-release.outputs.release_url }}
+        PUBLISH_PATH: ${{ steps.build-and-validation.outputs.publish_path }}
+        VALIDATION_ENVIRONMENT: ${{ inputs.environment-name }}
+        RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        $succeeded = @('BUILD_OUTCOME', 'TAG_OUTCOME', 'RELEASE_OUTCOME', 'DISPATCH_OUTCOME') | ForEach-Object { [Environment]::GetEnvironmentVariable($_) } | Where-Object { $_ -ne 'success' }
+        $status = if (@($succeeded).Count -eq 0) { 'Succeeded' } else { 'Failed' }
+        $fields = [ordered]@{
+            'Build name'      = $env:BUILD_NAME
+            'Branch'          = $env:BUILD_BRANCH
+            'Version'         = if ([string]::IsNullOrWhiteSpace($env:BUILD_VERSION)) { '-' } else { $env:BUILD_VERSION }
+            'Source tag'      = if ([string]::IsNullOrWhiteSpace($env:BUILD_TAG)) { '-' } else { $env:BUILD_TAG }
+            'Source commit'   = if ([string]::IsNullOrWhiteSpace($env:BUILD_SOURCE_SHA)) { '-' } else { $env:BUILD_SOURCE_SHA }
+            'Validation'      = if ([string]::IsNullOrWhiteSpace($env:VALIDATION_ENVIRONMENT)) { 'Not configured' } else { "$($env:VALIDATION_ENVIRONMENT) (baseline and candidate)" }
+            'Artifacts'       = 'artifacts (90-day retention); solution-check-report when checks run'
+            'Release'         = if ([string]::IsNullOrWhiteSpace($env:RELEASE_URL)) { '-' } else { "[$($env:BUILD_TAG)]($($env:RELEASE_URL))" }
+            'Workflow run'    = "[$env:GITHUB_RUN_ID]($env:RUN_URL)"
+        }
+        $notes = @()
+        if ($status -eq 'Failed') {
+            $notes += 'Inspect the first failed step. Partial build artifacts may still be available for diagnosis, but they are not a deployable release.'
+        }
+        else {
+            $notes += 'The prerelease asset `artifacts.zip` is ready for deployment. A branch-scoped deployment dispatch was requested; delivery is not confirmed.'
+        }
+        Write-AlmCiOperationSummary -Operation 'BUILD' -Status $status -Fields $fields -Notes $notes

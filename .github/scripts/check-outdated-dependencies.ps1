@@ -13,12 +13,14 @@
 
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot '../../pipelines/scripts/ci-output.ps1')
+
 Write-Host "Checking for outdated dependencies..."
 
 # Read the current dependencies from alm-config-defaults.psd1
 $configPath = "alm-config-defaults.psd1"
 if (-not (Test-Path $configPath)) {
-    Write-Host "##[error]Config file not found: $configPath"
+    Write-AlmCiError "Config file not found: $configPath"
     exit 1
 }
 
@@ -67,7 +69,7 @@ foreach ($moduleName in $scriptDependencies.Keys) {
         }
     }
     catch {
-        Write-Host "##[warning]Failed to check $moduleName : $_"
+        Write-AlmCiWarning "Failed to check $moduleName : $_"
     }
 }
 

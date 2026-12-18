@@ -46,6 +46,8 @@ stages:
         variables:
           # Convention-based variable group: Environment-{EnvironmentName}
           - group: 'Environment-${{ parameters.environmentName }}'
+          - name: DeployCompleted
+            value: 'false'
         
         strategy:
           runOnce:
@@ -297,5 +299,30 @@ stages:
                     }
 
                     Write-Host "Environment pointer tag '$environmentTag' now points to build '$versionTag' ($targetCommit)."
+                    Write-Host "##vso[task.setvariable variable=DeployCompleted]true"
                   displayName: 'Update Environment Deployment Tag'
                   workingDirectory: '$(Build.SourcesDirectory)'
+
+                - pwsh: |
+                    $ErrorActionPreference = 'Stop'
+                    $helper = '$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/ci-output.ps1'
+                    if (-not (Test-Path -LiteralPath $helper)) { return }
+                    . $helper
+                    $status = if ('$(DeployCompleted)' -eq 'true') { 'Succeeded' } else { 'Failed' }
+                    $fields = [ordered]@{
+                        'Environment'     = '${{ parameters.environmentName }}'
+                        'Build'           = "$(resources.pipeline.build.runName) (run $(resources.pipeline.build.runID))"
+                        'Source branch'   = '$(resources.pipeline.build.sourceBranch)'
+                        'Source commit'   = '$(resources.pipeline.build.sourceCommit)'
+                        'Artifact source' = 'BUILD pipeline artifact'
+                        'Deployment tags' = 'deployed/${{ parameters.environmentName }}'
+                        'Result'          = if ($status -eq 'Succeeded') { 'Deployment completed and the environment pointer was updated.' } else { 'Failed; inspect the first failed step.' }
+                        'Run'             = '[$(System.StageAttempt)]($(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId))'
+                    }
+                    $notes = @()
+                    if ($status -eq 'Failed') {
+                        $notes += 'Deployment is not transactional and does not roll back earlier changes. Check the target environment and hook side effects before retrying.'
+                    }
+                    Write-AlmCiOperationSummary -Operation 'DEPLOY' -Status $status -Fields $fields -Notes $notes
+                  displayName: 'Publish DEPLOY run summary'
+                  condition: always()
