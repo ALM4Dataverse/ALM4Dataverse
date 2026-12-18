@@ -108,7 +108,9 @@ function Get-AzDoEnvironmentConfiguration {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$EnvironmentName,
-        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter()][AllowEmptyString()][string]$EnvironmentUrl = '',
+        [Parameter()][AllowEmptyString()][string]$PowerPlatformEnvironmentId = '',
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][string]$FriendlyName,
         [Parameter()][array]$ExistingCredentials,
         [Parameter()][array]$ExistingServiceAccounts,
@@ -130,20 +132,25 @@ function Get-AzDoEnvironmentConfiguration {
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
         -ExistingCredential $ExistingCredential
 
-    $serviceAccountUPN = Get-DataverseServiceAccountUPN `
-        -ExistingServiceAccounts $ExistingServiceAccounts `
-        -EnvironmentName $EnvironmentName `
-        -ExistingValue $ExistingServiceAccountUPN `
-        -EnvironmentUrl $EnvironmentUrl `
-        -TenantId $TenantId
-    $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
-        -EnvironmentName $EnvironmentName `
-        -ExistingValue $ExistingServiceAccountBusinessUnit
+    $serviceAccountUPN = ''
+    $serviceAccountBusinessUnit = ''
+    if ($RequiresDataverse) {
+        $serviceAccountUPN = Get-DataverseServiceAccountUPN `
+            -ExistingServiceAccounts $ExistingServiceAccounts `
+            -EnvironmentName $EnvironmentName `
+            -ExistingValue $ExistingServiceAccountUPN `
+            -EnvironmentUrl $EnvironmentUrl `
+            -TenantId $TenantId
+        $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
+            -EnvironmentName $EnvironmentName `
+            -ExistingValue $ExistingServiceAccountBusinessUnit
+    }
 
     return [pscustomobject]@{
         ShortName                    = $EnvironmentName
         FriendlyName                 = $(if ([string]::IsNullOrWhiteSpace($FriendlyName)) { $EnvironmentName } else { $FriendlyName })
-        Url                          = (ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl)
+        Url                          = $(if ($RequiresDataverse) { ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl } else { '' })
+        PowerPlatformEnvironmentId   = $(if ($RequiresDataverse) { '' } else { ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId $PowerPlatformEnvironmentId })
         Credentials                  = $creds
         ServiceAccountUPN            = $serviceAccountUPN
         ServiceAccountBusinessUnit   = $serviceAccountBusinessUnit
@@ -163,20 +170,24 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         invalidates credentials and ownership selected for a different URL.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DataverseEnvironmentPrompt', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PowerPlatformEnvironmentPrompt', Justification = 'Captured by the nested Power Platform environment-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedUrl', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedPowerPlatformEnvironmentId', Justification = 'Captured by the nested Power Platform environment-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExistingCredentials', Justification = 'Captured by the nested credential callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExistingServiceAccounts', Justification = 'Captured by the nested service-account callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TenantId', Justification = 'Captured by nested configuration callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Captured by nested configuration callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseAlm4DataverseExtension', Justification = 'Captured by the nested credential callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceLines', Justification = 'Captured by the nested Dataverse-selection callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceDocRelativePath', Justification = 'Captured by the nested Dataverse-selection callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceRef', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceLines', Justification = 'Captured by the nested environment-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceDocRelativePath', Justification = 'Captured by the nested environment-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceRef', Justification = 'Captured by the nested environment-selection callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$Title,
         [Parameter(Mandatory)][string]$DataverseEnvironmentPrompt,
+        [Parameter()][AllowEmptyString()][string]$PowerPlatformEnvironmentPrompt = '',
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][object]$InitialConfiguration,
         [Parameter()][AllowEmptyString()][string]$InitialTargetName = '',
         [Parameter()][string]$TargetNameStepName = 'Environment name',
@@ -187,6 +198,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         [Parameter()][switch]$BaselineConfigured,
         [Parameter()][switch]$OptionalConfiguration,
         [Parameter()][AllowEmptyString()][string]$ExcludedUrl = '',
+        [Parameter()][AllowEmptyString()][string]$ExcludedPowerPlatformEnvironmentId = '',
         [Parameter()][array]$ExistingCredentials,
         [Parameter()][array]$ExistingServiceAccounts,
         [Parameter()][string]$TenantId,
@@ -206,7 +218,9 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
     # the function itself was reached through another closure, so bind the bodies
     # here and invoke those script blocks directly.
     $selectDataverseEnvironmentCommand = Get-SetupCommandBinding -Name Select-DataverseEnvironment
+    $selectPowerPlatformEnvironmentCommand = Get-SetupCommandBinding -Name Select-SetupPowerPlatformEnvironment
     $normalizeEnvironmentUrlCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedEnvironmentUrl
+    $normalizeEnvironmentIdCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedPowerPlatformEnvironmentId
     $selectCredentialsCommand = Get-SetupCommandBinding -Name Get-PowerPlatformSCCredential
     $selectServiceAccountCommand = Get-SetupCommandBinding -Name Get-DataverseServiceAccountUPN
     $selectServiceAccountBusinessUnitCommand = Get-SetupCommandBinding -Name Read-ServiceAccountBusinessUnit
@@ -229,6 +243,30 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
             Url = & $normalizeEnvironmentUrlCommand -Url ([string]$selectedEnvironment.Endpoints['WebApplication'])
         }
     }.GetNewClosure()
+    $selectPowerPlatformEnvironment = {
+        param($environmentState)
+        $resolvedPrompt = if ([string]::IsNullOrWhiteSpace($PowerPlatformEnvironmentPrompt)) {
+            'Select a Power Platform environment'
+        }
+        else {
+            $PowerPlatformEnvironmentPrompt
+        }
+        $selectedEnvironment = & $selectPowerPlatformEnvironmentCommand `
+            -Prompt $resolvedPrompt `
+            -ExcludeEnvironmentId $ExcludedPowerPlatformEnvironmentId `
+            -PreferredEnvironmentId $environmentState.PowerPlatformEnvironmentId `
+            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+        if (-not $selectedEnvironment) {
+            return $null
+        }
+
+        return [pscustomobject]@{
+            FriendlyName = [string]$selectedEnvironment.FriendlyName
+            PowerPlatformEnvironmentId = & $normalizeEnvironmentIdCommand -EnvironmentId ([string]$selectedEnvironment.PowerPlatformEnvironmentId)
+        }
+    }.GetNewClosure()
     $selectCredentials = {
         param($environmentState)
         & $selectCredentialsCommand `
@@ -237,6 +275,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
             -ProjectName $ProjectName `
             -EnvironmentName $environmentState.ShortName `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+            -RequiresDataverse $RequiresDataverse `
             -ExistingCredential $environmentState.Credentials
     }.GetNewClosure()
     $selectServiceAccount = {
@@ -259,23 +298,27 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
             -ExistingValue $existingBusinessUnit
     }.GetNewClosure()
 
-    $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `
-        -Title $Title `
-        -SelectDataverseEnvironmentAction $selectDataverseEnvironment `
-        -InitialConfiguration $InitialConfiguration `
-        -InitialTargetName $InitialTargetName `
-        -SelectTargetNameAction $SelectTargetNameAction `
-        -TargetNameStepName $TargetNameStepName `
-        -TargetNameIsFixed:$TargetNameIsFixed `
-        -SelectCredentialsAction $selectCredentials `
-        -SelectServiceAccountAction $selectServiceAccount `
-        -SelectServiceAccountBusinessUnitAction $selectServiceAccountBusinessUnit `
-        -SelectBaselineAction $SelectBaselineAction `
-        -InitialBaselineRelease $InitialBaselineRelease `
-        -BaselineConfigured:$BaselineConfigured `
-        -OptionalConfiguration:$OptionalConfiguration `
-        -HelpDocRelativePath $HelpDocRelativePath `
-        -HelpRef $HelpRef
+    $wizardParameters = @{
+        Title                             = $Title
+        SelectDataverseEnvironmentAction  = $selectDataverseEnvironment
+        SelectPowerPlatformEnvironmentAction = $selectPowerPlatformEnvironment
+        RequiresDataverse                 = $RequiresDataverse
+        InitialConfiguration              = $InitialConfiguration
+        InitialTargetName                 = $InitialTargetName
+        SelectTargetNameAction            = $SelectTargetNameAction
+        TargetNameStepName                = $TargetNameStepName
+        TargetNameIsFixed                 = $TargetNameIsFixed
+        SelectCredentialsAction           = $selectCredentials
+        SelectServiceAccountAction        = $(if ($RequiresDataverse) { $selectServiceAccount } else { $null })
+        SelectServiceAccountBusinessUnitAction = $(if ($RequiresDataverse) { $selectServiceAccountBusinessUnit } else { $null })
+        SelectBaselineAction              = $SelectBaselineAction
+        InitialBaselineRelease            = $InitialBaselineRelease
+        BaselineConfigured                = $BaselineConfigured
+        OptionalConfiguration             = $OptionalConfiguration
+        HelpDocRelativePath               = $HelpDocRelativePath
+        HelpRef                           = $HelpRef
+    }
+    $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard @wizardParameters
     if ($null -eq $environmentConfiguration) {
         return $null
     }
@@ -290,6 +333,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         ShortName = [string]$environmentConfiguration.ShortName
         FriendlyName = $resolvedFriendlyName
         Url = [string]$environmentConfiguration.Url
+        PowerPlatformEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')
         Credentials = $environmentConfiguration.Credentials
         ServiceAccountUPN = [string]$environmentConfiguration.ServiceAccountUPN
         ServiceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
@@ -320,7 +364,9 @@ function Get-DataverseEnvironmentsSelection {
     [CmdletBinding()]
     [OutputType([pscustomobject], [object[]])]
     param(
-        [Parameter(Mandatory = $false)][string]$ExcludedUrl,
+        [Parameter(Mandatory = $false)][AllowEmptyString()][string]$ExcludedUrl = '',
+        [Parameter()][AllowEmptyString()][string]$ExcludedPowerPlatformEnvironmentId = '',
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][string]$RepoRoot,
         [Parameter()][string]$Branch,
         [Parameter()][string]$ProjectName,
@@ -341,6 +387,7 @@ function Get-DataverseEnvironmentsSelection {
     $credentialsForReuse = @($ExistingCredentials | Where-Object { $null -ne $_ })
     $serviceAccountsForReuse = @($ExistingServiceAccounts)
     $normalizedExcludedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $ExcludedUrl
+    $normalizedExcludedEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId $ExcludedPowerPlatformEnvironmentId
 
     if (-not [string]::IsNullOrWhiteSpace($RepoRoot) -and -not [string]::IsNullOrWhiteSpace($Branch) -and $ProjectName) {
         $existingNames = @(Get-ExistingEnvironmentsFromWorkingTree -RepoRoot $RepoRoot -Branch $Branch)
@@ -359,8 +406,15 @@ function Get-DataverseEnvironmentsSelection {
                     $existingEnvironmentState = Get-AzDoExistingEnvironmentState -ProjectName $ProjectName -EnvironmentName $name -TenantId $TenantId
 
                     $existingEnvironmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $existingEnvironmentState.Url
-                    if (-not [string]::IsNullOrWhiteSpace($normalizedExcludedUrl) -and $existingEnvironmentUrl -eq $normalizedExcludedUrl) {
-                        Write-Warning "Skipping existing deployment stage '$name' because it points at the selected DEV environment URL."
+                    $existingEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $existingEnvironmentState -PropertyName 'PowerPlatformEnvironmentId'))
+                    if ($RequiresDataverse) {
+                        if (-not [string]::IsNullOrWhiteSpace($normalizedExcludedUrl) -and $existingEnvironmentUrl -eq $normalizedExcludedUrl) {
+                            Write-Warning "Skipping existing deployment stage '$name' because it points at the selected DEV environment URL."
+                            continue
+                        }
+                    }
+                    elseif (-not [string]::IsNullOrWhiteSpace($normalizedExcludedEnvironmentId) -and $existingEnvironmentId -eq $normalizedExcludedEnvironmentId) {
+                        Write-Warning "Skipping existing deployment stage '$name' because it points at the selected DEV Power Platform environment."
                         continue
                     }
 
@@ -368,11 +422,17 @@ function Get-DataverseEnvironmentsSelection {
                         ShortName                  = $name
                         FriendlyName               = $(if (-not [string]::IsNullOrWhiteSpace($existingEnvironmentState.FriendlyName)) { $existingEnvironmentState.FriendlyName } else { "$name (Existing)" })
                         Url                        = $existingEnvironmentUrl
+                        PowerPlatformEnvironmentId = $existingEnvironmentId
                         Credentials                = $existingEnvironmentState.Credentials
                         ServiceAccountUPN          = $existingEnvironmentState.ServiceAccountUPN
                         ServiceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $existingEnvironmentState -PropertyName 'ServiceAccountBusinessUnit')
                         IsDevelopmentEnvironment   = $false
-                        ConfigurationPending       = (($null -eq $existingEnvironmentState.Credentials) -or [string]::IsNullOrWhiteSpace($existingEnvironmentState.ServiceAccountUPN))
+                        ConfigurationPending       = $(if ($RequiresDataverse) {
+                                (($null -eq $existingEnvironmentState.Credentials) -or [string]::IsNullOrWhiteSpace($existingEnvironmentState.ServiceAccountUPN))
+                            }
+                            else {
+                                (($null -eq $existingEnvironmentState.Credentials) -or -not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $existingEnvironmentId))
+                            })
                     }
                 }
 
@@ -400,9 +460,10 @@ function Get-DataverseEnvironmentsSelection {
             param($currentSelections)
 
             # Inner closures can only capture this callback's locals, so resolve the
-            # commands here instead of relying on the enclosing function's variables.
+            # commands and copy values here instead of relying on the enclosing function's variables.
             $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
             $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+            $requiresDataverse = [bool]$RequiresDataverse
             $currentCredentials = @($ExistingCredentials)
             $currentCredentials += @($currentSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
             $currentServiceAccounts = @($ExistingServiceAccounts)
@@ -423,8 +484,16 @@ function Get-DataverseEnvironmentsSelection {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
-                if ($currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }) {
-                    Write-Host "An environment with Url '$($environmentState.Url)' is already selected." -ForegroundColor Red
+                $duplicate = if ($requiresDataverse) {
+                    $currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                }
+                else {
+                    $currentSelections | Where-Object {
+                        [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                    }
+                }
+                if ($duplicate) {
+                    Write-Host 'An environment with that target is already selected.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
                 if ($currentSelections | Where-Object { $_.ShortName -ieq $shortName }) {
@@ -437,7 +506,9 @@ function Get-DataverseEnvironmentsSelection {
 
             return Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title 'Configure a deployment environment' `
+                -RequiresDataverse $requiresDataverse `
                 -DataverseEnvironmentPrompt 'Select a deployment environment' `
+                -PowerPlatformEnvironmentPrompt 'Select a Power Platform environment for this deployment stage' `
                 -InitialTargetName '' `
                 -TargetNameStepName 'Short name' `
                 -SelectTargetNameAction $selectTargetName `
@@ -447,8 +518,9 @@ function Get-DataverseEnvironmentsSelection {
                 -ProjectName $ProjectName `
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -ExcludedUrl $ExcludedUrl `
+                -ExcludedPowerPlatformEnvironmentId $ExcludedPowerPlatformEnvironmentId `
                 -PromptGuidanceLines @(
-                    'Select the Dataverse environment that this deployment stage should target.',
+                    $(if ($requiresDataverse) { 'Select the Dataverse environment that this deployment stage should target.' } else { 'Select the Power Platform environment that this deployment stage should target.' }),
                     'The branch DEV environment cannot be selected as a deployment target.'
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -460,9 +532,10 @@ function Get-DataverseEnvironmentsSelection {
             param($currentSelections, $environmentToEdit, $environmentIndex)
 
             # Inner closures can only capture this callback's locals, so resolve the
-            # commands here instead of relying on the enclosing function's variables.
+            # commands and copy values here instead of relying on the enclosing function's variables.
             $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
             $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+            $requiresDataverse = [bool]$RequiresDataverse
             $otherSelections = @()
             for ($selectionIndex = 0; $selectionIndex -lt $currentSelections.Count; $selectionIndex++) {
                 if ($selectionIndex -ne $environmentIndex) {
@@ -490,8 +563,16 @@ function Get-DataverseEnvironmentsSelection {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
-                if ($otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }) {
-                    Write-Host "An environment with Url '$($environmentState.Url)' is already selected." -ForegroundColor Red
+                $duplicate = if ($requiresDataverse) {
+                    $otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                }
+                else {
+                    $otherSelections | Where-Object {
+                        [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                    }
+                }
+                if ($duplicate) {
+                    Write-Host 'An environment with that target is already selected.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
                 if ($otherSelections | Where-Object { $_.ShortName -ieq $shortName }) {
@@ -504,7 +585,9 @@ function Get-DataverseEnvironmentsSelection {
 
             return Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title "Configure deployment environment '$($environmentToEdit.ShortName)'" `
+                -RequiresDataverse $requiresDataverse `
                 -DataverseEnvironmentPrompt "Select the deployment environment for '$($environmentToEdit.ShortName)'" `
+                -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)'" `
                 -InitialConfiguration $environmentToEdit `
                 -TargetNameStepName 'Short name' `
                 -SelectTargetNameAction $selectTargetName `
@@ -514,8 +597,9 @@ function Get-DataverseEnvironmentsSelection {
                 -ProjectName $ProjectName `
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -ExcludedUrl $ExcludedUrl `
+                -ExcludedPowerPlatformEnvironmentId $ExcludedPowerPlatformEnvironmentId `
                 -PromptGuidanceLines @(
-                    'Choose the Dataverse target for this deployment stage.',
+                    $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
                     'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -532,13 +616,14 @@ function Get-DataverseEnvironmentsSelection {
         }
 
         $resolvedEnvironmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $selectedEnvironment.Url
+        $resolvedPowerPlatformEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'PowerPlatformEnvironmentId'))
         $resolvedFriendlyName = if ([string]::IsNullOrWhiteSpace($selectedEnvironment.FriendlyName)) { $selectedEnvironment.ShortName } else { $selectedEnvironment.FriendlyName }
 
         $needsConfiguration = (
             ($selectedEnvironment.PSObject.Properties.Name -contains 'ConfigurationPending' -and $selectedEnvironment.ConfigurationPending) -or
-            [string]::IsNullOrWhiteSpace($resolvedEnvironmentUrl) -or
+            $(if ($RequiresDataverse) { [string]::IsNullOrWhiteSpace($resolvedEnvironmentUrl) } else { -not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $resolvedPowerPlatformEnvironmentId) }) -or
             ($null -eq $selectedEnvironment.Credentials) -or
-            [string]::IsNullOrWhiteSpace($selectedEnvironment.ServiceAccountUPN)
+            ($RequiresDataverse -and [string]::IsNullOrWhiteSpace($selectedEnvironment.ServiceAccountUPN))
         )
 
         if ($needsConfiguration) {
@@ -564,8 +649,16 @@ function Get-DataverseEnvironmentsSelection {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
-                if ($otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }) {
-                    Write-Host "An environment with Url '$($environmentState.Url)' is already selected." -ForegroundColor Red
+                $duplicate = if ($requiresDataverse) {
+                    $otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                }
+                else {
+                    $otherSelections | Where-Object {
+                        [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                    }
+                }
+                if ($duplicate) {
+                    Write-Host 'An environment with that target is already selected.' -ForegroundColor Red
                     & $requestSetupWizardBackCommand
                 }
                 if ($otherSelections | Where-Object { $_.ShortName -ieq $shortName }) {
@@ -577,7 +670,9 @@ function Get-DataverseEnvironmentsSelection {
             }.GetNewClosure()
             $completedEnvironment = Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title "Configure deployment environment '$($selectedEnvironment.ShortName)'" `
+                -RequiresDataverse $RequiresDataverse `
                 -DataverseEnvironmentPrompt "Resolve the Dataverse environment for existing deployment stage '$($selectedEnvironment.ShortName)'" `
+                -PowerPlatformEnvironmentPrompt "Resolve the Power Platform environment for existing deployment stage '$($selectedEnvironment.ShortName)'" `
                 -InitialConfiguration $selectedEnvironment `
                 -TargetNameStepName 'Short name' `
                 -SelectTargetNameAction $selectTargetName `
@@ -587,9 +682,10 @@ function Get-DataverseEnvironmentsSelection {
                 -ProjectName $ProjectName `
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -ExcludedUrl $ExcludedUrl `
+                -ExcludedPowerPlatformEnvironmentId $ExcludedPowerPlatformEnvironmentId `
                 -PromptGuidanceLines @(
-                    'Resolve the Dataverse target for this existing deployment stage.',
-                    'Complete credentials and service-account ownership before continuing.'
+                    $(if ($RequiresDataverse) { 'Resolve the Dataverse target for this existing deployment stage.' } else { 'Resolve the Power Platform target for this existing deployment stage.' }),
+                    $(if ($RequiresDataverse) { 'Complete credentials and service-account ownership before continuing.' } else { 'Complete credentials before continuing.' })
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef `
@@ -604,6 +700,7 @@ function Get-DataverseEnvironmentsSelection {
                 ShortName                  = $selectedEnvironment.ShortName
                 FriendlyName               = $resolvedFriendlyName
                 Url                        = $resolvedEnvironmentUrl
+                PowerPlatformEnvironmentId = $resolvedPowerPlatformEnvironmentId
                 Credentials                = $selectedEnvironment.Credentials
                 ServiceAccountUPN          = $selectedEnvironment.ServiceAccountUPN
                 ServiceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'ServiceAccountBusinessUnit')
@@ -615,15 +712,28 @@ function Get-DataverseEnvironmentsSelection {
             -Environment $completedEnvironment `
             -ScheduledAnalysisEnabled ([bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'ScheduledAnalysisEnabled'))
         $resolvedEnvironmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $completedEnvironment.Url
-        if (-not [string]::IsNullOrWhiteSpace($normalizedExcludedUrl) -and $resolvedEnvironmentUrl -eq $normalizedExcludedUrl) {
-            Write-Warning "Skipping deployment environment '$($completedEnvironment.ShortName)' because it points at the selected DEV environment URL."
+        $completedEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $completedEnvironment -PropertyName 'PowerPlatformEnvironmentId'))
+        if ($RequiresDataverse) {
+            if (-not [string]::IsNullOrWhiteSpace($normalizedExcludedUrl) -and $resolvedEnvironmentUrl -eq $normalizedExcludedUrl) {
+                Write-Warning "Skipping deployment environment '$($completedEnvironment.ShortName)' because it points at the selected DEV environment URL."
+                continue
+            }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($normalizedExcludedEnvironmentId) -and $completedEnvironmentId -eq $normalizedExcludedEnvironmentId) {
+            Write-Warning "Skipping deployment environment '$($completedEnvironment.ShortName)' because it points at the selected DEV Power Platform environment."
             continue
         }
-        if ([string]::IsNullOrWhiteSpace($resolvedEnvironmentUrl) -or
-            $null -eq $completedEnvironment.Credentials -or
-            [string]::IsNullOrWhiteSpace($completedEnvironment.ServiceAccountUPN)) {
-            throw "Deployment environment '$($completedEnvironment.ShortName)' is missing a Dataverse URL, credential, or service account."
+        if (
+            ($RequiresDataverse -and ([string]::IsNullOrWhiteSpace($resolvedEnvironmentUrl) -or [string]::IsNullOrWhiteSpace($completedEnvironment.ServiceAccountUPN))) -or
+            (-not $RequiresDataverse -and -not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $completedEnvironmentId)) -or
+            $null -eq $completedEnvironment.Credentials
+        ) {
+            if ($RequiresDataverse) {
+                throw "Deployment environment '$($completedEnvironment.ShortName)' is missing a Dataverse URL, credential, or service account."
+            }
+            throw "Deployment environment '$($completedEnvironment.ShortName)' is missing a Power Platform environment ID or credential."
         }
+
 
         $completedEnvironments += $completedEnvironment
         if ($completedEnvironment.Credentials -and -not ($credentialsForReuse | Where-Object { $_.ApplicationId -eq $completedEnvironment.Credentials.ApplicationId -and $_.TenantId -eq $completedEnvironment.Credentials.TenantId })) {

@@ -3518,7 +3518,7 @@ Describe 'Setup menu branch items' {
         $legacyItems[1].Label | Should -Be 'DEV: Dev-main - Development (https://dev.example.com) - WIF - app - dev@example.com'
 
         Get-SetupEnvironmentConfigurationSummary -EnvironmentConfiguration $null -IncludeBaseline |
-            Should -Be 'Dataverse environment not configured - no credentials - no service account - baseline not configured'
+            Should -Be 'Environment not configured - no credentials - no service account - baseline not configured'
         Get-SetupEnvironmentConfigurationSummary `
             -EnvironmentConfiguration ([pscustomobject]@{
                 FriendlyName = 'Build'
@@ -11561,14 +11561,13 @@ Describe 'Setup CMR configuration' {
             )
         }
         $requirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $offlineConfiguration -RepositoryRoot $repoRoot)
-        $requirements.RuntimeName | Should -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        $requirements.RuntimeName | Should -Not -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
         $requirements.RuntimeName | Should -Contain 'CMR_READERS'
         $requirements.RuntimeName | Should -Contain 'CMR_ADMINS'
         $requirements.RuntimeName | Should -Contain 'CMR_CONNECTION_REF_contacts'
         @($requirements | Where-Object RuntimeName -eq 'CMR_READERS').Count | Should -Be 1
         @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').Count | Should -Be 1
         @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').DisplayName | Should -Be "CMR target connection IDs for app 'contacts' (JSON object keyed by connection reference name)"
-        @($requirements | Where-Object RuntimeName -eq 'POWER_PLATFORM_ENVIRONMENT_ID').DisplayName | Should -Be 'Power Platform environment ID'
 
         $combined = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData ([pscustomobject]@{
                     RuntimeValueRequirements = @([pscustomobject]@{ RuntimeName = 'CMR_READERS'; Kind = 'Environment variable'; DisplayName = 'Existing'; IsSensitive = $false })

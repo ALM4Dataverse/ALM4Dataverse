@@ -3448,7 +3448,7 @@ function Show-SetupWebEnvironmentConfigurationTable {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = 'Environment plan'
-                columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
+                columns = @('Short name', 'Friendly name', 'Environment', 'Credential', 'Service account', 'Service account BU')
                 rows    = @()
             })
         return
@@ -3461,10 +3461,14 @@ function Show-SetupWebEnvironmentConfigurationTable {
             if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
                 $serviceAccountBusinessUnit = 'Root (default)'
             }
+            $environmentTarget = [string]$environment.Url
+            if ([string]::IsNullOrWhiteSpace($environmentTarget)) {
+                $environmentTarget = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId')
+            }
             , @(
                 [string]$environment.ShortName
                 [string]$environment.FriendlyName
-                [string]$environment.Url
+                $environmentTarget
                 (Get-CredentialSummaryText -Credentials $environment.Credentials)
                 $serviceAccount
                 $serviceAccountBusinessUnit
@@ -3475,7 +3479,7 @@ function Show-SetupWebEnvironmentConfigurationTable {
     $block = [ordered]@{
         type    = 'table'
         heading = 'Environment plan'
-        columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
+        columns = @('Short name', 'Friendly name', 'Environment', 'Credential', 'Service account', 'Service account BU')
         rows    = $rows
     }
     $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)

@@ -309,7 +309,8 @@ function Invoke-GitHubBranchAwareSetup {
             -not $IsNewRepository -and
             (Test-BranchEnvironmentConfigurationComplete `
                 -BranchStates @($wizardState.BranchStates) `
-                -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion)
+                -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion `
+                -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse))
         )
 
         $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
@@ -419,8 +420,9 @@ function Invoke-GitHubBranchAwareSetup {
                                 $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
                                 $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
 
+                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                                 if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
-                                    Write-Host "Preparing GitHub environment 'Dev-$branchName' for the DEV Dataverse environment." -ForegroundColor Green
+                                    Write-Host "Preparing GitHub environment 'Dev-$branchName' for the DEV environment." -ForegroundColor Green
                                 }
                                 else {
                                     Write-Host "Preparing repo-level credentials for DEV environment 'Dev-$branchName'." -ForegroundColor Green
@@ -436,7 +438,9 @@ function Invoke-GitHubBranchAwareSetup {
 
                                 $updatedDevConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                                     -Title "Configure DEV environment for branch '$branchName'" `
+                                    -RequiresDataverse $requiresDataverse `
                                     -DataverseEnvironmentPrompt "Select the DEV Dataverse environment for branch '$branchName'" `
+                                    -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$branchName'" `
                                     -InitialConfiguration $initialConfiguration `
                                     -InitialTargetName "Dev-$branchName" `
                                     -TargetNameStepName 'Target name' `
@@ -453,8 +457,8 @@ function Invoke-GitHubBranchAwareSetup {
                                     -RepoId $repoId `
                                     -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
                                     -PromptGuidanceLines @(
-                                        'Choose the branch-specific Dataverse environment used for development and solution discovery.',
-                                        'Credentials and service-account ownership are configured in separate steps.'
+                                        $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
+                                        $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                     -PromptGuidanceRef $documentationRef `
@@ -483,15 +487,18 @@ function Invoke-GitHubBranchAwareSetup {
 
                                 $initialAddEnvironment = $deploymentMode -eq 'Add'
                                 $branchName = [string]$mappingToEdit.BranchName
-                                $excludedDevUrl = if ($mappingToEdit.DevEnvironmentConfiguration) {
-                                    $mappingToEdit.DevEnvironmentConfiguration.Url
+                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+                                $excludedDevEnvironment = if ($mappingToEdit.DevEnvironmentConfiguration) {
+                                    $mappingToEdit.DevEnvironmentConfiguration
                                 }
                                 elseif ($mappingToEdit.ExistingDevEnvironment) {
-                                    $mappingToEdit.ExistingDevEnvironment.Url
+                                    $mappingToEdit.ExistingDevEnvironment
                                 }
                                 else {
                                     $null
                                 }
+                                $excludedDevUrl = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'Url') } else { $null }
+                                $excludedDevEnvironmentId = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'PowerPlatformEnvironmentId') } else { '' }
                                 $selectedDeploymentEnvironments = @(Select-ConfiguredDeploymentEnvironment `
                                     -InitialEnvironments @($mappingToEdit.Environments) `
                                     -InitialEditEnvironmentName $environmentNameToEdit `
@@ -499,7 +506,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     -Heading "Target deployment environments for branch '$branchName'" `
                                     -Title "Manage deployment environments for branch '$branchName'" `
                                     -GuidanceLines @(
-                                        "Select the Dataverse targets branch '$branchName' should promote through.",
+                                        $(if ($requiresDataverse) { "Select the Dataverse targets branch '$branchName' should promote through." } else { "Select the Power Platform targets branch '$branchName' should promote through." }),
                                         'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
                                     ) `
                                     -DocRelativePath 'docs/setup/automated-setup.md' `
@@ -509,6 +516,7 @@ function Invoke-GitHubBranchAwareSetup {
 
                                         $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
                                         $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+                                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
 
                                         $currentCredentials = @($cachedCredentials)
                                         $currentCredentials += @($currentSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
@@ -516,8 +524,16 @@ function Invoke-GitHubBranchAwareSetup {
                                         $currentServiceAccounts += @($currentSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                                         $selectTargetName = {
                                             param($environmentState)
-                                            if ($currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }) {
-                                                Write-Host 'An environment with that URL is already selected for this branch.' -ForegroundColor Red
+                                            $duplicate = if ($requiresDataverse) {
+                                                $currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                                            }
+                                            else {
+                                                $currentSelections | Where-Object {
+                                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                                                }
+                                            }
+                                            if ($duplicate) {
+                                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
                                                 & $requestSetupWizardBackCommand
                                             }
                                             $shortName = & $readTextWithDefaultCommand `
@@ -542,11 +558,14 @@ function Invoke-GitHubBranchAwareSetup {
 
                                         $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                                             -Title "Configure deployment environment for branch '$branchName'" `
+                                            -RequiresDataverse $requiresDataverse `
                                             -DataverseEnvironmentPrompt "Select a Dataverse environment for branch '$branchName'" `
+                                            -PowerPlatformEnvironmentPrompt "Select a Power Platform environment for branch '$branchName'" `
                                             -InitialTargetName '' `
                                             -TargetNameStepName 'Short name' `
                                             -SelectTargetNameAction $selectTargetName `
                                             -ExcludedUrl $excludedDevUrl `
+                                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
                                             -ExistingCredentials $currentCredentials `
                                             -ExistingServiceAccounts $currentServiceAccounts `
                                             -TenantId $TenantId `
@@ -557,7 +576,7 @@ function Invoke-GitHubBranchAwareSetup {
                                             -RepoId $repoId `
                                             -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
                                             -PromptGuidanceLines @(
-                                                "Select the Dataverse target that branch '$branchName' should promote through.",
+                                                $(if ($requiresDataverse) { "Select the Dataverse target that branch '$branchName' should promote through." } else { "Select the Power Platform target that branch '$branchName' should promote through." }),
                                                 'The branch DEV environment cannot be selected as a deployment target.'
                                             ) `
                                             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -578,6 +597,7 @@ function Invoke-GitHubBranchAwareSetup {
 
                                         $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
                                         $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+                                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
 
                                         $otherSelections = @()
                                         for ($selectionIndex = 0; $selectionIndex -lt $currentSelections.Count; $selectionIndex++) {
@@ -592,8 +612,16 @@ function Invoke-GitHubBranchAwareSetup {
                                         $currentServiceAccounts += @($otherSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                                         $selectTargetName = {
                                             param($environmentState)
-                                            if ($otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }) {
-                                                Write-Host 'An environment with that URL is already selected for this branch.' -ForegroundColor Red
+                                            $duplicate = if ($requiresDataverse) {
+                                                $otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                                            }
+                                            else {
+                                                $otherSelections | Where-Object {
+                                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                                                }
+                                            }
+                                            if ($duplicate) {
+                                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
                                                 & $requestSetupWizardBackCommand
                                             }
                                             $shortName = & $readTextWithDefaultCommand `
@@ -617,11 +645,14 @@ function Invoke-GitHubBranchAwareSetup {
                                         }.GetNewClosure()
                                         $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                                             -Title "Configure deployment environment '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                                            -RequiresDataverse $requiresDataverse `
                                             -DataverseEnvironmentPrompt "Select the Dataverse environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                                            -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
                                             -InitialConfiguration $environmentToEdit `
                                             -TargetNameStepName 'Short name' `
                                             -SelectTargetNameAction $selectTargetName `
                                             -ExcludedUrl $excludedDevUrl `
+                                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
                                             -ExistingCredentials $currentCredentials `
                                             -ExistingServiceAccounts $currentServiceAccounts `
                                             -TenantId $TenantId `
@@ -632,7 +663,7 @@ function Invoke-GitHubBranchAwareSetup {
                                             -RepoId $repoId `
                                             -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
                                             -PromptGuidanceLines @(
-                                                'Choose the Dataverse target for this deployment stage.',
+                                                $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
                                                 'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                                             ) `
                                             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -740,9 +771,12 @@ function Invoke-GitHubBranchAwareSetup {
                                     }
                                     & $selectBuildValidationBaselineEnvironmentCommand @baselineParameters
                                 }.GetNewClosure()
+                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                                 $buildValidationConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                                     -Title "Configure BUILD validation for branch '$branchName'" `
+                                    -RequiresDataverse $requiresDataverse `
                                     -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
+                                    -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
                                     -InitialConfiguration $existingBuildValidationEnvironment `
                                     -InitialTargetName $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { "Build-$branchName" } else { $existingBuildValidationEnvironmentName }) `
                                     -TargetNameStepName 'GitHub environment name' `
@@ -760,7 +794,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     -RepoId $repoId `
                                     -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
                                     -PromptGuidanceLines @(
-                                        'Choose the Dataverse environment that BUILD should validate deployments against.',
+                                        $(if ($requiresDataverse) { 'Choose the Dataverse environment that BUILD should validate deployments against.' } else { 'Choose the Power Platform environment that BUILD should validate deployments against.' }),
                                         'A separate deployment environment can be selected as the baseline source.'
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
@@ -951,13 +985,18 @@ function Invoke-GitHubBranchAwareSetup {
                                 if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ShortName'))) {
                                     $missingParts += 'target name'
                                 }
-                                if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url'))) {
-                                    $missingParts += 'Dataverse environment'
+                                if ([bool]$wizardState.Cmr.RequiresDataverse) {
+                                    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url'))) {
+                                        $missingParts += 'Dataverse environment'
+                                    }
+                                }
+                                elseif (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')))) {
+                                    $missingParts += 'Power Platform environment'
                                 }
                                 if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Credentials')) {
                                     $missingParts += 'credentials'
                                 }
-                                if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountUPN'))) {
+                                if ([bool]$wizardState.Cmr.RequiresDataverse -and [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountUPN'))) {
                                     $missingParts += 'service account'
                                 }
                                 if (
@@ -1015,10 +1054,10 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Warning = {
                     $warnings = @()
-                    if ($null -eq $wizardState.SolutionResult -or @($wizardState.SolutionResult.Solutions).Count -eq 0) {
+                    if ([bool]$wizardState.Cmr.RequiresDataverse -and ($null -eq $wizardState.SolutionResult -or @($wizardState.SolutionResult.Solutions).Count -eq 0)) {
                         $warnings += 'Recommended: add at least one solution.'
                     }
-                    else {
+                    elseif ([bool]$wizardState.Cmr.RequiresDataverse) {
                         $environmentNames = @(
                             @(
                                 foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
@@ -1051,6 +1090,11 @@ function Invoke-GitHubBranchAwareSetup {
                     else { '' }
                     Write-Section `
                         -Message 'Configure solutions'
+
+                    if (-not [bool]$wizardState.Cmr.RequiresDataverse) {
+                        Write-Host 'Solutions are not available when requiresDataverse is $false. Configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
+                        return
+                    }
 
                     if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
                                 -SolutionData $wizardState.SolutionResult `
@@ -1908,6 +1952,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
                                 -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
+                                -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
                                 -PlaywrightConfiguration $wizardState.Playwright `
                                 -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                                 -IsNewRepository:$IsNewRepository `

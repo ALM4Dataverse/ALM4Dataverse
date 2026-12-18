@@ -783,9 +783,10 @@ function Get-SetupCmrRuntimeValueRequirement {
         Lists the per-environment provider values needed by configured CMR apps.
     .DESCRIPTION
         Returns requirement records compatible with the environment runtime-values
-        editor. Dataverse-independent repositories with CMR apps need
-        POWER_PLATFORM_ENVIRONMENT_ID in every environment. Role-assignment and
-        display-name placeholders are required, and each app whose exported source
+        editor. Dataverse-independent repositories select and store their
+        POWER_PLATFORM_ENVIRONMENT_ID in each environment configuration instead of
+        through this list. Role-assignment and display-name placeholders are
+        required, and each app whose exported source
         metadata uses shared connections needs one CMR_CONNECTION_REF_<app-key>
         variable containing a JSON object keyed by connection reference name.
     #>
@@ -815,9 +816,6 @@ function Get-SetupCmrRuntimeValueRequirement {
     $apps = @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')
     if ($apps.Count -eq 0) {
         return [object[]]@()
-    }
-    if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')) {
-        & $addRequirement 'POWER_PLATFORM_ENVIRONMENT_ID' 'Power Platform environment ID'
     }
 
     $addPlaceholderRequirement = {

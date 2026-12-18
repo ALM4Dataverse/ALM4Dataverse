@@ -758,7 +758,7 @@ function Show-EnvironmentConfigurationTable {
     }
 
     [Spectre.Console.AnsiConsole]::MarkupLine('[bold yellow]Environment plan[/]')
-    $table = New-SpectreTable -Columns @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account', 'Service account BU')
+    $table = New-SpectreTable -Columns @('Short name', 'Friendly name', 'Environment', 'Credential', 'Service account', 'Service account BU')
     foreach ($env in $items) {
         $serviceAccountUPN = ''
         if ($env.PSObject.Properties.Name -contains 'ServiceAccountUPN' -and -not [string]::IsNullOrWhiteSpace($env.ServiceAccountUPN)) {
@@ -768,11 +768,15 @@ function Show-EnvironmentConfigurationTable {
         if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
             $serviceAccountBusinessUnit = 'Root (default)'
         }
+        $environmentTarget = [string]$env.Url
+        if ([string]::IsNullOrWhiteSpace($environmentTarget)) {
+            $environmentTarget = [string](Get-OptionalObjectPropertyValue -InputObject $env -PropertyName 'PowerPlatformEnvironmentId')
+        }
 
         Add-SpectreTableRow -Table $table -Cells @(
             [string]$env.ShortName,
             [string]$env.FriendlyName,
-            [string]$env.Url,
+            $environmentTarget,
             (Get-CredentialSummaryText -Credentials $env.Credentials),
             $serviceAccountUPN,
             $serviceAccountBusinessUnit

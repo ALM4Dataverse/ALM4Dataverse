@@ -668,7 +668,8 @@ function Test-BranchEnvironmentConfigurationComplete {
         branch has neither a DEV nor a deployment environment, or an environment still
         needs input. Deployment targets may be assigned to only one branch. A declared
         DEV, deployment or enabled BUILD-validation environment is complete only with a
-        short name, Dataverse URL, credentials and service account, and without pending
+        short name, the target identity (Dataverse URL or Power Platform environment ID),
+        credentials, and a service account when Dataverse is required, without pending
         provider configuration.
     .PARAMETER BranchStates
         Saved branch records. Each may expose DevEnvironmentConfiguration,
@@ -677,12 +678,16 @@ function Test-BranchEnvironmentConfigurationComplete {
         ExistingDevEnvironment is used only when DevEnvironmentConfiguration is omitted.
     .PARAMETER LegacyConfigurationConversion
         Optional legacy conversion result. Only Status Failed makes the state incomplete.
+    .PARAMETER RequiresDataverse
+        When false, environments must have PowerPlatformEnvironmentId and a credential
+        instead of a Dataverse URL and service account.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param(
         [Parameter()][AllowNull()][object[]]$BranchStates,
-        [Parameter()][AllowNull()][object]$LegacyConfigurationConversion
+        [Parameter()][AllowNull()][object]$LegacyConfigurationConversion,
+        [Parameter()][bool]$RequiresDataverse = $true
     )
 
     $conversionStatus = [string](Get-OptionalObjectPropertyValue -InputObject $LegacyConfigurationConversion -PropertyName 'Status')
@@ -739,13 +744,18 @@ function Test-BranchEnvironmentConfigurationComplete {
             if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName'))) {
                 return $false
             }
-            if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url'))) {
+            if ($RequiresDataverse) {
+                if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url'))) {
+                    return $false
+                }
+            }
+            elseif (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId')))) {
                 return $false
             }
             if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials')) {
                 return $false
             }
-            if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN'))) {
+            if ($RequiresDataverse -and [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN'))) {
                 return $false
             }
             if ([bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ConfigurationPending')) {
@@ -848,6 +858,10 @@ function Get-SetupEnvironmentConfigurationSummary {
 
     $friendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'FriendlyName')
     $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'Url')
+    $powerPlatformEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')
+    if ([string]::IsNullOrWhiteSpace($environmentUrl) -and -not [string]::IsNullOrWhiteSpace($powerPlatformEnvironmentId)) {
+        $environmentUrl = $powerPlatformEnvironmentId
+    }
     $dataverseEnvironment = if (-not [string]::IsNullOrWhiteSpace($friendlyName) -and -not [string]::IsNullOrWhiteSpace($environmentUrl)) {
         "$friendlyName ($environmentUrl)"
     }
@@ -858,7 +872,7 @@ function Get-SetupEnvironmentConfigurationSummary {
         $environmentUrl
     }
     else {
-        'Dataverse environment not configured'
+        'Environment not configured'
     }
 
     $credentials = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'Credentials'
@@ -907,36 +921,39 @@ function Get-SetupEnvironmentConfigurationSummary {
 function Invoke-SetupEnvironmentConfigurationWizard {
     <#
     .SYNOPSIS
-        Edits the parts of one Dataverse environment configuration in order.
+        Edits the parts of one environment configuration in order.
     .DESCRIPTION
-        Uses a nested wizard so Dataverse selection, editable target names,
+        Uses a nested wizard so environment selection, editable target names,
         credentials, service-account ownership, an optional service-account business
         unit, and an optional BUILD baseline have independent completion summaries.
-        An empty business unit means the root business unit and is complete by default.
-        A generated target name is locked and pre-completed. Changing a configured
-        Dataverse URL clears credentials, service-account ownership, and its business
-        unit selected for a different environment. Done returns the updated state;
-        cancelling returns null to the calling editor. OptionalConfiguration adds a
-        leading enable decision with explicit enable and decline choices; the remaining
-        steps stay unavailable until DEV is enabled, and declining cancels this detail
-        wizard without configuring the branch.
+        Dataverse-required environments select a Dataverse URL and require a service
+        account. Dataverse-independent environments select a Power Platform environment
+        ID and omit service-account steps. An empty business unit means the root
+        business unit and is complete by default. A generated target name is locked
+        and pre-completed. Changing the configured environment clears credentials and
+        service-account ownership selected for a different environment. Done returns
+        the updated state; cancelling returns null to the calling editor.
+        OptionalConfiguration adds a leading enable decision with explicit enable and
+        decline choices; the remaining steps stay unavailable until DEV is enabled,
+        and declining cancels this detail wizard without configuring the branch.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectDataverseEnvironmentAction', Justification = 'Captured by the nested Dataverse-environment step.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectCredentialsAction', Justification = 'Captured by the nested credential step.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectServiceAccountAction', Justification = 'Captured by the nested service-account step.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$Title,
-        [Parameter(Mandatory)][scriptblock]$SelectDataverseEnvironmentAction,
+        [Parameter()][scriptblock]$SelectDataverseEnvironmentAction,
+        [Parameter()][scriptblock]$SelectPowerPlatformEnvironmentAction,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][object]$InitialConfiguration,
         [Parameter()][AllowEmptyString()][string]$InitialTargetName = '',
         [Parameter()][string]$DataverseEnvironmentStepName = 'Dataverse environment',
+        [Parameter()][string]$PowerPlatformEnvironmentStepName = 'Power Platform environment',
         [Parameter()][scriptblock]$SelectTargetNameAction,
         [Parameter()][string]$TargetNameStepName = 'Target name',
         [Parameter()][switch]$TargetNameIsFixed,
         [Parameter(Mandatory)][scriptblock]$SelectCredentialsAction,
-        [Parameter(Mandatory)][scriptblock]$SelectServiceAccountAction,
+        [Parameter()][scriptblock]$SelectServiceAccountAction,
         [Parameter()][scriptblock]$SelectServiceAccountBusinessUnitAction,
         [Parameter()][scriptblock]$SelectBaselineAction,
         [Parameter()][AllowEmptyString()][string]$InitialBaselineRelease = '',
@@ -945,6 +962,15 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
+    if ($RequiresDataverse -and -not $SelectDataverseEnvironmentAction) {
+        throw 'SelectDataverseEnvironmentAction is required when RequiresDataverse is true.'
+    }
+    if (-not $RequiresDataverse -and -not $SelectPowerPlatformEnvironmentAction) {
+        throw 'SelectPowerPlatformEnvironmentAction is required when RequiresDataverse is false.'
+    }
+    if ($RequiresDataverse -and -not $SelectServiceAccountAction) {
+        throw 'SelectServiceAccountAction is required when RequiresDataverse is true.'
+    }
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
     $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
@@ -953,6 +979,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
     $confirmIdentityReuseCommand = Get-SetupCommandBinding -Name Confirm-EnvironmentIdentityReuse
 
     $normalizeEnvironmentUrlScriptBlock = (Get-Command ConvertTo-NormalizedEnvironmentUrl -CommandType Function -ErrorAction Stop).ScriptBlock
+    $normalizeEnvironmentIdScriptBlock = (Get-Command ConvertTo-NormalizedPowerPlatformEnvironmentId -CommandType Function -ErrorAction Stop).ScriptBlock
     $credentialSummaryScriptBlock = (Get-Command Get-CredentialSummaryText -CommandType Function -ErrorAction Stop).ScriptBlock
     $targetName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ShortName')
     if ([string]::IsNullOrWhiteSpace($targetName)) {
@@ -963,6 +990,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         ShortName                    = $targetName
         FriendlyName                 = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'FriendlyName')
         Url                          = ConvertTo-NormalizedEnvironmentUrl -Url ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Url'))
+        PowerPlatformEnvironmentId   = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'PowerPlatformEnvironmentId'))
         Credentials                  = Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'Credentials'
         ServiceAccountUPN            = [string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ServiceAccountUPN')
         ServiceAccountBusinessUnit   = ([string](Get-OptionalObjectPropertyValue -InputObject $InitialConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
@@ -973,6 +1001,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
     $steps = [System.Collections.Generic.List[object]]::new()
     if ($OptionalConfiguration) {
         $optionalConfigurationState = [pscustomobject]@{ Enabled = $false }
+        $devEnvironmentDescription = if ($RequiresDataverse) { "the branch's Dataverse environment" } else { "the branch's Power Platform environment" }
         $steps.Add([pscustomobject]@{
             Name = 'Enable DEV environment'
             IsComplete = $false
@@ -986,7 +1015,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
                 $enableChoice = & $selectFromMenuCommand `
                     -Title $Title `
                     -Items @(
-                        'Enable DEV environment (recommended) - configure the branch''s Dataverse environment'
+                        "Enable DEV environment (recommended) - configure $devEnvironmentDescription"
                         'Do not enable DEV environment - this branch cannot export or provide solutions'
                     ) `
                     -PromptGuidanceLines @(
@@ -1007,38 +1036,71 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         })
     }
     $steps.Add([pscustomobject]@{
-        Name = $DataverseEnvironmentStepName
-        IsComplete = -not [string]::IsNullOrWhiteSpace($environmentState.Url)
+        Name = $(if ($RequiresDataverse) { $DataverseEnvironmentStepName } else { $PowerPlatformEnvironmentStepName })
+        IsComplete = if ($RequiresDataverse) { -not [string]::IsNullOrWhiteSpace($environmentState.Url) } else { -not [string]::IsNullOrWhiteSpace($environmentState.PowerPlatformEnvironmentId) }
         Summary = {
-            if ([string]::IsNullOrWhiteSpace($environmentState.Url)) {
+            if ($RequiresDataverse) {
+                if ([string]::IsNullOrWhiteSpace($environmentState.Url)) {
+                    return 'Not selected'
+                }
+                if ([string]::IsNullOrWhiteSpace($environmentState.FriendlyName)) {
+                    return $environmentState.Url
+                }
+                return "$($environmentState.FriendlyName) ($($environmentState.Url))"
+            }
+            if ([string]::IsNullOrWhiteSpace($environmentState.PowerPlatformEnvironmentId)) {
                 return 'Not selected'
             }
             if ([string]::IsNullOrWhiteSpace($environmentState.FriendlyName)) {
-                return $environmentState.Url
+                return $environmentState.PowerPlatformEnvironmentId
             }
-            return "$($environmentState.FriendlyName) ($($environmentState.Url))"
+            return "$($environmentState.FriendlyName) ($($environmentState.PowerPlatformEnvironmentId))"
         }.GetNewClosure()
         Action = {
-            $selectedEnvironment = & $SelectDataverseEnvironmentAction $environmentState
-            if ($null -eq $selectedEnvironment) {
-                & $requestSetupWizardBackCommand
-            }
+            if ($RequiresDataverse) {
+                $selectedEnvironment = & $SelectDataverseEnvironmentAction $environmentState
+                if ($null -eq $selectedEnvironment) {
+                    & $requestSetupWizardBackCommand
+                }
 
-            $selectedUrl = [string](& $normalizeEnvironmentUrlScriptBlock -Url ([string]$selectedEnvironment.Url))
-            if ([string]::IsNullOrWhiteSpace($selectedUrl)) {
-                & $requestSetupWizardBackCommand
-            }
+                $selectedUrl = [string](& $normalizeEnvironmentUrlScriptBlock -Url ([string]$selectedEnvironment.Url))
+                if ([string]::IsNullOrWhiteSpace($selectedUrl)) {
+                    & $requestSetupWizardBackCommand
+                }
 
-            if (
-                -not [string]::IsNullOrWhiteSpace($environmentState.Url) -and
-                $selectedUrl -ine $environmentState.Url
-            ) {
-                $environmentState.Credentials = $null
-                $environmentState.ServiceAccountUPN = ''
-                $environmentState.ServiceAccountBusinessUnit = ''
+                if (
+                    -not [string]::IsNullOrWhiteSpace($environmentState.Url) -and
+                    $selectedUrl -ine $environmentState.Url
+                ) {
+                    $environmentState.Credentials = $null
+                    $environmentState.ServiceAccountUPN = ''
+                    $environmentState.ServiceAccountBusinessUnit = ''
+                }
+                $environmentState.FriendlyName = [string]$selectedEnvironment.FriendlyName
+                $environmentState.Url = $selectedUrl
             }
-            $environmentState.FriendlyName = [string]$selectedEnvironment.FriendlyName
-            $environmentState.Url = $selectedUrl
+            else {
+                $selectedEnvironment = & $SelectPowerPlatformEnvironmentAction $environmentState
+                if ($null -eq $selectedEnvironment) {
+                    & $requestSetupWizardBackCommand
+                }
+
+                $selectedEnvironmentId = [string](& $normalizeEnvironmentIdScriptBlock -EnvironmentId ([string]$selectedEnvironment.PowerPlatformEnvironmentId))
+                if ([string]::IsNullOrWhiteSpace($selectedEnvironmentId)) {
+                    & $requestSetupWizardBackCommand
+                }
+
+                if (
+                    -not [string]::IsNullOrWhiteSpace($environmentState.PowerPlatformEnvironmentId) -and
+                    $selectedEnvironmentId -ine $environmentState.PowerPlatformEnvironmentId
+                ) {
+                    $environmentState.Credentials = $null
+                    $environmentState.ServiceAccountUPN = ''
+                    $environmentState.ServiceAccountBusinessUnit = ''
+                }
+                $environmentState.FriendlyName = [string]$selectedEnvironment.FriendlyName
+                $environmentState.PowerPlatformEnvironmentId = $selectedEnvironmentId
+            }
         }.GetNewClosure()
     })
 
@@ -1097,42 +1159,44 @@ function Invoke-SetupEnvironmentConfigurationWizard {
             }
         }.GetNewClosure()
     })
-    $steps.Add([pscustomobject]@{
-        Name = 'Service account'
-        IsComplete = -not [string]::IsNullOrWhiteSpace($environmentState.ServiceAccountUPN)
-        Summary = {
-            if ([string]::IsNullOrWhiteSpace($environmentState.ServiceAccountUPN)) {
-                return 'Not configured'
-            }
-            return $environmentState.ServiceAccountUPN
-        }.GetNewClosure()
-        Action = {
-            while ($true) {
-                $selectedServiceAccount = [string](& $SelectServiceAccountAction $environmentState)
-                if ([string]::IsNullOrWhiteSpace($selectedServiceAccount)) {
-                    & $requestSetupWizardBackCommand
-                }
-                $environmentState.ServiceAccountUPN = $selectedServiceAccount.Trim()
-                # Warn at once when another environment already uses this service account.
-                if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
-            }
-        }.GetNewClosure()
-    })
-    if ($SelectServiceAccountBusinessUnitAction) {
+    if ($RequiresDataverse) {
         $steps.Add([pscustomobject]@{
-            Name = 'Service account business unit'
-            IsComplete = $true
+            Name = 'Service account'
+            IsComplete = -not [string]::IsNullOrWhiteSpace($environmentState.ServiceAccountUPN)
             Summary = {
-                if ([string]::IsNullOrWhiteSpace($environmentState.ServiceAccountBusinessUnit)) {
-                    return 'Root business unit (default)'
+                if ([string]::IsNullOrWhiteSpace($environmentState.ServiceAccountUPN)) {
+                    return 'Not configured'
                 }
-                return $environmentState.ServiceAccountBusinessUnit
+                return $environmentState.ServiceAccountUPN
             }.GetNewClosure()
             Action = {
-                $selectedBusinessUnit = & $SelectServiceAccountBusinessUnitAction $environmentState
-                $environmentState.ServiceAccountBusinessUnit = ([string]$selectedBusinessUnit).Trim()
+                while ($true) {
+                    $selectedServiceAccount = [string](& $SelectServiceAccountAction $environmentState)
+                    if ([string]::IsNullOrWhiteSpace($selectedServiceAccount)) {
+                        & $requestSetupWizardBackCommand
+                    }
+                    $environmentState.ServiceAccountUPN = $selectedServiceAccount.Trim()
+                    # Warn at once when another environment already uses this service account.
+                    if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
+                }
             }.GetNewClosure()
         })
+        if ($SelectServiceAccountBusinessUnitAction) {
+            $steps.Add([pscustomobject]@{
+                Name = 'Service account business unit'
+                IsComplete = $true
+                Summary = {
+                    if ([string]::IsNullOrWhiteSpace($environmentState.ServiceAccountBusinessUnit)) {
+                        return 'Root business unit (default)'
+                    }
+                    return $environmentState.ServiceAccountBusinessUnit
+                }.GetNewClosure()
+                Action = {
+                    $selectedBusinessUnit = & $SelectServiceAccountBusinessUnitAction $environmentState
+                    $environmentState.ServiceAccountBusinessUnit = ([string]$selectedBusinessUnit).Trim()
+                }.GetNewClosure()
+            })
+        }
     }
 
     if ($SelectBaselineAction) {

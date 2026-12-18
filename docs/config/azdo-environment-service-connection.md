@@ -8,6 +8,13 @@ When `useAlm4DataverseExtension: true`, pipelines use Power Platform service con
 
 When `useAlm4DataverseExtension: false`, pipelines still use Power Platform service connections, but use Power Platform Build Tools **Set Connection Variables** task (`PowerPlatformSetConnectionVariables@2`). In this mode, only service-principal-with-secret authentication is available.
 
+Repositories with `requiresDataverse = $false` do not use a Power Platform service
+connection. Their generated pipelines set `requiresDataverse: false`, skip the
+connection-variable task, and authenticate from `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+the secret `AZURE_CLIENT_SECRET` stored in each `Environment-<name>` variable group.
+Guided setup configures client-secret authentication for these environments because
+WIF depends on the service connection.
+
 | Connection-variable task | Client secret | Workload identity federation (WIF) |
 | --- | --- | --- |
 | ALM4Dataverse extension (`useAlm4DataverseExtension: true`, the default) | Supported | Supported |

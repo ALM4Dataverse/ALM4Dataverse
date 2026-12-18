@@ -737,6 +737,7 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
                 'Get-AzDoDataverseVariableGroupSeedVariables'
                 'Get-AzDoVariableGroupVariable'
                 'Set-AzDoEnvironmentConfiguration'
+                'Initialize-AzDoPipelinePermission'
                 'Initialize-AzDoVariableGroup'
                 'Update-AzDoVariableGroup'
                 'Initialize-DataverseApplicationUser'
@@ -874,6 +875,39 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
             -Confirm:$false
 
         Should -Invoke Update-AzDoVariableGroup -Times 0 -Exactly
+    }
+
+    It 'authorizes both EXPORT and IMPORT for the development variable group' {
+        $environment = [pscustomobject]@{
+            ShortName                   = 'Dev-main'
+            IsDevelopmentEnvironment    = $true
+            PowerPlatformEnvironmentId  = '22222222-2222-2222-2222-222222222222'
+            Credentials                 = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType                    = 'Secret'
+                ApplicationId               = 'example-application-id'
+                TenantId                    = 'example-tenant-id'
+            }
+        }
+        $script:authorizedPipelines = [System.Collections.Generic.List[string]]::new()
+        Mock Initialize-AzDoPipelinePermission {
+            $script:authorizedPipelines.Add("$ResourceType/$PipelineId")
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -ExportPipeline ([pscustomobject]@{ id = 7 }) `
+            -ImportPipeline ([pscustomobject]@{ id = 8 }) `
+            -AnalysisPipeline ([pscustomobject]@{ id = 9 }) `
+            -RequiresDataverse $false `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        $script:authorizedPipelines | Should -Contain 'variablegroup/7'
+        $script:authorizedPipelines | Should -Contain 'variablegroup/8'
+        $script:authorizedPipelines | Should -Contain 'variablegroup/9'
     }
 }
 
@@ -3317,6 +3351,74 @@ Describe 'Generated Azure DevOps pipeline files' {
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
     }
 
+    It 'generates Dataverse-independent Azure DevOps callers with requiresDataverse false and the client-secret mapping' {
+        $secretNames = @('AZURE_CLIENT_SECRET', 'CMR_CONNECTION_REF_contacts')
+        Update-AzDoBuildPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -BuildEnvironmentName 'Build' `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false `
+            -DataverseRuntimeSecretNames $secretNames
+        Update-AzDoExportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false `
+            -DataverseRuntimeSecretNames $secretNames
+        Update-AzDoImportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false `
+            -DataverseRuntimeSecretNames $secretNames
+        Update-DeployPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -Branch main `
+            -SharedRepositoryName shared `
+            -Environments @([pscustomobject]@{ ShortName = 'PROD' }) `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false `
+            -SecretVariablesByEnvironment @{ PROD = $secretNames } | Out-Null
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions @([pscustomobject]@{
+                    BranchName             = 'main'
+                    DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'PROD' })
+                }) `
+            -DefaultBranch main `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false `
+            -SecretVariablesByTarget @{ 'main|PROD' = $secretNames } | Out-Null
+
+        foreach ($pipelineName in @('BUILD', 'EXPORT', 'IMPORT', 'DEPLOY-main', 'COMPARE')) {
+            $path = Join-Path $workingRoot "pipelines/$pipelineName.yml"
+            $content = Get-Content -LiteralPath $path -Raw
+            $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+            Assert-GeneratedAzurePipelineSchema -Path $path
+            $content | Should -Match 'requiresDataverse: false'
+            $content | Should -Match 'useAlm4DataverseExtension: true'
+            $content | Should -Match "secretVariables:`r?`n\s+- 'AZURE_CLIENT_SECRET'"
+            $content | Should -Match "- 'CMR_CONNECTION_REF_contacts'"
+        }
+        Update-AzDoBuildPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -BuildEnvironmentName 'Build' `
+            -UseAlm4DataverseExtension $true `
+            -RequiresDataverse $false |
+            Out-Null
+        (Get-Content -LiteralPath (Join-Path $workingRoot 'pipelines/BUILD.yml') -Raw) |
+            Should -Match 'requiresDataverse: false'
+        (Get-Content -LiteralPath (Join-Path $workingRoot 'pipelines/EXPORT.yml') -Raw) |
+            Should -Match 'requiresDataverse: false'
+        (Get-Content -LiteralPath (Join-Path $workingRoot 'pipelines/IMPORT.yml') -Raw) |
+            Should -Match 'requiresDataverse: false'
+    }
+
     It 'forwards sensitive runtime values to the generated Azure DevOps EXPORT and IMPORT callers' {
         Update-AzDoExportPipelineInWorkingTree `
             -RepoRoot $workingRoot `
@@ -3458,6 +3560,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        environmentName: 'UAT'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
+            '        requiresDataverse: true'
             "        sharedTemplateVersion: '11'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
@@ -3468,6 +3571,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        environmentName: 'TEST'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
+            '        requiresDataverse: true'
             "        sharedTemplateVersion: '11'"
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(

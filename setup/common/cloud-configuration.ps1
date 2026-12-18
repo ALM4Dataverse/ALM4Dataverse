@@ -469,6 +469,7 @@ function Invoke-SetupCloudConfigurationEditor {
         # not cloud, so results from the previous cloud must not stay selectable.
         foreach ($cacheName in @(
                 'dataverseEnvironmentCatalog'
+                'powerPlatformEnvironmentCatalog'
                 'entraApplicationCache'
                 'entraIdApplicationManagementStateCache'
                 'entraIdApplicationManagementCache'

@@ -752,8 +752,10 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         invalidates credentials and ownership selected for a different URL.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DataverseEnvironmentPrompt', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PowerPlatformEnvironmentPrompt', Justification = 'Captured by the nested Power Platform environment-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedUrl', Justification = 'Captured by the nested Dataverse-selection callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PreferredSelectionSummary', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedPowerPlatformEnvironmentId', Justification = 'Captured by the nested Power Platform environment-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PreferredSelectionSummary', Justification = 'Captured by the nested environment-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExistingCredentials', Justification = 'Captured by the nested credential callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExistingServiceAccounts', Justification = 'Captured by the nested service-account callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TenantId', Justification = 'Captured by nested configuration callbacks.')]
@@ -763,14 +765,16 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoOwnerId', Justification = 'Captured by the nested credential callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoId', Justification = 'Captured by the nested credential callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseImmutableWifSubject', Justification = 'Captured by the nested credential callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceLines', Justification = 'Captured by the nested Dataverse-selection callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceDocRelativePath', Justification = 'Captured by the nested Dataverse-selection callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceRef', Justification = 'Captured by the nested Dataverse-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceLines', Justification = 'Captured by the nested environment-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceDocRelativePath', Justification = 'Captured by the nested environment-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromptGuidanceRef', Justification = 'Captured by the nested environment-selection callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$Title,
         [Parameter(Mandatory)][string]$DataverseEnvironmentPrompt,
+        [Parameter()][AllowEmptyString()][string]$PowerPlatformEnvironmentPrompt = '',
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][AllowNull()][object]$InitialConfiguration,
         [Parameter()][AllowEmptyString()][string]$InitialTargetName = '',
         [Parameter()][string]$TargetNameStepName = 'Environment name',
@@ -781,6 +785,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         [Parameter()][switch]$BaselineConfigured,
         [Parameter()][switch]$OptionalConfiguration,
         [Parameter()][AllowEmptyString()][string]$ExcludedUrl = '',
+        [Parameter()][AllowEmptyString()][string]$ExcludedPowerPlatformEnvironmentId = '',
         [Parameter()][AllowEmptyString()][string]$PreferredSelectionSummary = '',
         [Parameter()][array]$ExistingCredentials,
         [Parameter()][array]$ExistingServiceAccounts,
@@ -803,7 +808,9 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
     # the function itself was reached through another closure, so bind the bodies
     # here and invoke those script blocks directly.
     $selectDataverseEnvironmentCommand = Get-SetupCommandBinding -Name Select-DataverseEnvironment
+    $selectPowerPlatformEnvironmentCommand = Get-SetupCommandBinding -Name Select-SetupPowerPlatformEnvironment
     $normalizeEnvironmentUrlCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedEnvironmentUrl
+    $normalizeEnvironmentIdCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedPowerPlatformEnvironmentId
     $selectCredentialsCommand = Get-SetupCommandBinding -Name Get-GitHubCredentialsForEnvironment
     $selectServiceAccountCommand = Get-SetupCommandBinding -Name Get-DataverseServiceAccountUPN
     $selectServiceAccountBusinessUnitCommand = Get-SetupCommandBinding -Name Read-ServiceAccountBusinessUnit
@@ -825,6 +832,31 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         return [pscustomobject]@{
             FriendlyName = [string]$selectedEnvironment.FriendlyName
             Url = & $normalizeEnvironmentUrlCommand -Url ([string]$selectedEnvironment.Endpoints['WebApplication'])
+        }
+    }.GetNewClosure()
+    $selectPowerPlatformEnvironment = {
+        param($environmentState)
+        $resolvedPrompt = if ([string]::IsNullOrWhiteSpace($PowerPlatformEnvironmentPrompt)) {
+            'Select a Power Platform environment'
+        }
+        else {
+            $PowerPlatformEnvironmentPrompt
+        }
+        $selectedEnvironment = & $selectPowerPlatformEnvironmentCommand `
+            -Prompt $resolvedPrompt `
+            -ExcludeEnvironmentId $ExcludedPowerPlatformEnvironmentId `
+            -PreferredEnvironmentId $environmentState.PowerPlatformEnvironmentId `
+            -PreferredSelectionSummary $PreferredSelectionSummary `
+            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+        if (-not $selectedEnvironment) {
+            return $null
+        }
+
+        return [pscustomobject]@{
+            FriendlyName = [string]$selectedEnvironment.FriendlyName
+            PowerPlatformEnvironmentId = & $normalizeEnvironmentIdCommand -EnvironmentId ([string]$selectedEnvironment.PowerPlatformEnvironmentId)
         }
     }.GetNewClosure()
     $selectCredentials = {
@@ -861,23 +893,27 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
             -ExistingValue $existingBusinessUnit
     }.GetNewClosure()
 
-    $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `
-        -Title $Title `
-        -SelectDataverseEnvironmentAction $selectDataverseEnvironment `
-        -InitialConfiguration $InitialConfiguration `
-        -InitialTargetName $InitialTargetName `
-        -SelectTargetNameAction $SelectTargetNameAction `
-        -TargetNameStepName $TargetNameStepName `
-        -TargetNameIsFixed:$TargetNameIsFixed `
-        -SelectCredentialsAction $selectCredentials `
-        -SelectServiceAccountAction $selectServiceAccount `
-        -SelectServiceAccountBusinessUnitAction $selectServiceAccountBusinessUnit `
-        -SelectBaselineAction $SelectBaselineAction `
-        -InitialBaselineRelease $InitialBaselineRelease `
-        -BaselineConfigured:$BaselineConfigured `
-        -OptionalConfiguration:$OptionalConfiguration `
-        -HelpDocRelativePath $HelpDocRelativePath `
-        -HelpRef $HelpRef
+    $wizardParameters = @{
+        Title                             = $Title
+        SelectDataverseEnvironmentAction  = $selectDataverseEnvironment
+        SelectPowerPlatformEnvironmentAction = $selectPowerPlatformEnvironment
+        RequiresDataverse                 = $RequiresDataverse
+        InitialConfiguration              = $InitialConfiguration
+        InitialTargetName                 = $InitialTargetName
+        SelectTargetNameAction            = $SelectTargetNameAction
+        TargetNameStepName                = $TargetNameStepName
+        TargetNameIsFixed                 = $TargetNameIsFixed
+        SelectCredentialsAction           = $selectCredentials
+        SelectServiceAccountAction        = $selectServiceAccount
+        SelectServiceAccountBusinessUnitAction = $selectServiceAccountBusinessUnit
+        SelectBaselineAction              = $SelectBaselineAction
+        InitialBaselineRelease            = $InitialBaselineRelease
+        BaselineConfigured                = $BaselineConfigured
+        OptionalConfiguration             = $OptionalConfiguration
+        HelpDocRelativePath               = $HelpDocRelativePath
+        HelpRef                           = $HelpRef
+    }
+    $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard @wizardParameters
     if ($null -eq $environmentConfiguration) {
         return $null
     }
@@ -892,6 +928,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         ShortName = [string]$environmentConfiguration.ShortName
         FriendlyName = $resolvedFriendlyName
         Url = [string]$environmentConfiguration.Url
+        PowerPlatformEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')
         Credentials = $environmentConfiguration.Credentials
         ServiceAccountUPN = [string]$environmentConfiguration.ServiceAccountUPN
         ServiceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
@@ -911,7 +948,10 @@ function Set-GitHubEnvironmentConfiguration {
     .DESCRIPTION
         After ShouldProcess, configures WIF when an application-object ID is available,
         writes either environment variables or repository variables, then ensures
-        both Dataverse identities. UseImmutableWifSubject must match GitHub's effective
+        both Dataverse identities when RequiresDataverse is true. When it is false,
+        writes POWER_PLATFORM_ENVIRONMENT_ID instead of DATAVERSE_URL, skips service
+        account variables and skips Dataverse user/role provisioning.
+        UseImmutableWifSubject must match GitHub's effective
         setting. Missing active secret values preserve existing secrets; deselected
         runtime secrets are removed. A rotation requested during environment
         configuration is generated here, during Apply, before the secret is stored.
@@ -928,6 +968,7 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter(Mandatory)][long]$RepoOwnerId,
         [Parameter(Mandatory)][long]$RepoId,
         [Parameter(Mandatory)][bool]$UseImmutableWifSubject,
+        [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][bool]$UseGitHubEnvironments = $true,
         [Parameter()][bool]$UseRepositoryVariablePrefix = $true,
         [Parameter()][bool]$EnableApprovals = $false,
@@ -943,8 +984,12 @@ function Set-GitHubEnvironmentConfiguration {
     if (-not $PSCmdlet.ShouldProcess("$RepoOwner/$RepoName", 'Configure GitHub deployment environment')) { return }
 
     $creds = $EnvironmentConfiguration.Credentials
-    $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountUPN')
     $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
+    $powerPlatformEnvironmentId = ConvertTo-NormalizedPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'PowerPlatformEnvironmentId'))
+    if (-not $RequiresDataverse -and -not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId $powerPlatformEnvironmentId)) {
+        throw "Environment '$($EnvironmentConfiguration.ShortName)' has no valid Power Platform environment ID. Select or enter one before applying."
+    }
     $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
     if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
@@ -1053,13 +1098,19 @@ function Set-GitHubEnvironmentConfiguration {
                 -SecretName 'AZURE_CLIENT_SECRET' -SecretValue $clientSecret
         }
 
-        Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
-            -VariableName 'DATAVERSE_URL' -VariableValue $EnvironmentConfiguration.Url
+        if ($RequiresDataverse) {
+            Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -VariableName 'DATAVERSE_URL' -VariableValue $EnvironmentConfiguration.Url
 
-        Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
-            -VariableName 'DATAVERSESERVICEACCOUNTUPN' -VariableValue $serviceAccountUPN
-        Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
-            -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -VariableValue $serviceAccountBusinessUnit
+            Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -VariableName 'DATAVERSESERVICEACCOUNTUPN' -VariableValue $serviceAccountUPN
+            Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -VariableValue $serviceAccountBusinessUnit
+        }
+        else {
+            Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -VariableName 'POWER_PLATFORM_ENVIRONMENT_ID' -VariableValue $powerPlatformEnvironmentId
+        }
     }
     else {
         Set-GitHubPrefixedEnvironmentCredential `
@@ -1067,7 +1118,9 @@ function Set-GitHubEnvironmentConfiguration {
             -Repo $RepoName `
             -EnvironmentName $EnvironmentConfiguration.ShortName `
             -Credentials $creds `
-            -DataverseUrl $EnvironmentConfiguration.Url `
+            -DataverseUrl $(if ($RequiresDataverse) { $EnvironmentConfiguration.Url } else { '' }) `
+            -PowerPlatformEnvironmentId $(if ($RequiresDataverse) { '' } else { $powerPlatformEnvironmentId }) `
+            -RequiresDataverse $RequiresDataverse `
             -ServiceAccountUPN $serviceAccountUPN `
             -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
@@ -1148,8 +1201,10 @@ function Set-GitHubEnvironmentConfiguration {
             -SecretValue ([string]$runtimeValueWriteSet.SecretVariables[$runtimeName])
     }
 
-    Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $TenantId
-    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $TenantId -BusinessUnitName $serviceAccountBusinessUnit
+    if ($RequiresDataverse) {
+        Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $TenantId
+        Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $TenantId -BusinessUnitName $serviceAccountBusinessUnit
+    }
 }
 
 function Get-SecretJsonInputBlock {

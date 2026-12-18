@@ -236,8 +236,9 @@ function Get-EnvironmentIdentityReuseWarning {
     foreach ($environment in @($EnvironmentConfigurations)) {
         if ($null -eq $environment) { continue }
         $url = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
+        $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId')
         $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
-        $key = if (-not [string]::IsNullOrWhiteSpace($url)) { $url.Trim().TrimEnd('/').ToLowerInvariant() } else { $shortName.ToLowerInvariant() }
+        $key = if (-not [string]::IsNullOrWhiteSpace($url)) { $url.Trim().TrimEnd('/').ToLowerInvariant() } elseif (-not [string]::IsNullOrWhiteSpace($environmentId)) { $environmentId.Trim().ToLowerInvariant() } else { $shortName.ToLowerInvariant() }
         if ([string]::IsNullOrWhiteSpace($key)) { continue }
         $label = if (-not [string]::IsNullOrWhiteSpace($shortName)) { $shortName } else { $url }
 
@@ -334,9 +335,19 @@ function Confirm-EnvironmentIdentityReuse {
     if ($null -eq $provider) { return $true }
 
     $ownUrl = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentState -PropertyName 'Url')).Trim().TrimEnd('/')
+    $ownEnvironmentId = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentState -PropertyName 'PowerPlatformEnvironmentId')).Trim()
     $peers = @(& $provider | Where-Object {
             $peerUrl = ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Url')).Trim().TrimEnd('/')
-            [string]::IsNullOrWhiteSpace($ownUrl) -or $peerUrl -ine $ownUrl
+            $peerEnvironmentId = ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PowerPlatformEnvironmentId')).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($ownUrl)) {
+                $peerUrl -ine $ownUrl
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($ownEnvironmentId)) {
+                $peerEnvironmentId -ine $ownEnvironmentId
+            }
+            else {
+                $true
+            }
         })
 
     # Only findings that involve this environment are relevant here.

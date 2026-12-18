@@ -1449,6 +1449,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             @(
                 [pscustomobject]@{ name = 'repo-BUILD'; path = '\repo'; id = 1 }
                 [pscustomobject]@{ name = 'repo-EXPORT'; path = '\repo'; id = 2 }
+                [pscustomobject]@{ name = 'repo-IMPORT'; path = '\repo'; id = 5 }
                 [pscustomobject]@{ name = 'repo-DEPLOY-main'; path = '\repo'; id = 3 }
                 [pscustomobject]@{ name = 'repo-COMPARE'; path = '\repo'; id = 4 }
             )
@@ -1481,6 +1482,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly -ParameterFilter {
             $AnalysisPipeline.id -eq 4
+        }
+        Should -Invoke Set-AzDoEnvironmentConfiguration -Times 1 -Exactly -ParameterFilter {
+            $ImportPipeline.id -eq 5
         }
     }
 
@@ -2797,5 +2801,170 @@ Describe 'Provider setup artifact preview scopes' {
                 -SharedRepositoryName ALM4Dataverse `
                 -SharedRepositoryState $sharedRepositoryState)
         $unchangedChanges | Should -BeNullOrEmpty
+    }
+
+    It 'plans GitHub Dataverse-independent environments using environment IDs without Dataverse identities' {
+        $script:githubEnvironmentState = $null
+        $script:githubVariableValues = @{}
+        Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
+        Mock Get-GitHubActionsVariableValue { return $script:githubVariableValues[$VariableName] }
+        Mock Test-GitHubActionSecretExistence { return $false }
+        Mock Get-SetupDataversePrincipalChanges { throw 'Dataverse identities must not be planned.' }
+        $secretCredentials = [pscustomobject]@{
+            AuthType = 'Secret'
+            ApplicationId = 'example-client'
+            ApplicationObjectId = 'example-object'
+            TenantId = 'example.invalid'
+            ClientSecret = 'github-non-dataverse-secret'
+        }
+        $branchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName                  = 'Dev-main'
+                    FriendlyName               = 'Contoso Portal'
+                    Url                        = ''
+                    PowerPlatformEnvironmentId = '22222222-2222-2222-2222-222222222222'
+                    Credentials                = $secretCredentials
+                }
+                BuildValidationEnabled = $false
+                DeploymentEnvironments = @([pscustomobject]@{
+                        ShortName                  = 'PROD'
+                        FriendlyName               = 'Contoso Portal PROD'
+                        Url                        = ''
+                        PowerPlatformEnvironmentId = '33333333-3333-3333-3333-333333333333'
+                        Credentials                = $secretCredentials
+                    })
+            })
+
+        $changes = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $false }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $false `
+                -UseGitHubEnvironments $true `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false `
+                -RequiresDataverse $false)
+
+        $devVariable = $changes | Where-Object {
+            $_.Target -eq 'owner/repo/Dev-main' -and
+            $_.Resource -eq 'GitHub environment variable' -and
+            $_.Details -like 'Set variable ''POWER_PLATFORM_ENVIRONMENT_ID''*'
+        }
+        $devVariable.Details | Should -Be 'Set variable ''POWER_PLATFORM_ENVIRONMENT_ID'' to "22222222-2222-2222-2222-222222222222".'
+        ($changes | Where-Object { $_.Resource -eq 'GitHub environment variable' -and $_.Details -like 'Set variable ''DATAVERSE_URL''*' }) |
+            Should -BeNullOrEmpty
+        ($changes | Where-Object { $_.Resource -eq 'Entra federated identity credential' }) |
+            Should -BeNullOrEmpty
+        ($changes | Where-Object { $_.Resource -like 'Dataverse *' }) |
+            Should -BeNullOrEmpty
+        ($changes | Where-Object { $_.Resource -eq 'GitHub environment secret' -and $_.Target -eq 'owner/repo/Dev-main' -and $_.Details -like '*AZURE_CLIENT_SECRET*' }) |
+            Should -Not -BeNullOrEmpty
+        ($changes | ConvertTo-Json -Depth 5 -Compress) | Should -Not -Match 'github-non-dataverse-secret'
+
+        $repositoryChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $false }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $false `
+                -UseGitHubEnvironments $false `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false `
+                -RequiresDataverse $false)
+        $repositoryChanges | Where-Object {
+            $_.Resource -eq 'GitHub repository variable' -and
+            $_.Details -like '*DEV_MAIN_POWER_PLATFORM_ENVIRONMENT_ID*'
+        } | Should -Not -BeNullOrEmpty
+        ($repositoryChanges | Where-Object { $_.Resource -eq 'GitHub repository variable' -and $_.Details -like '*DEV_MAIN_DATAVERSE_URL*' }) |
+            Should -BeNullOrEmpty
+    }
+
+    It 'plans Azure DevOps Dataverse-independent environments with variable-group credentials and no service connections' {
+        $script:azdoVariableGroup = $null
+        $script:azdoVariableGroupChecks = @()
+        $script:azdoPipelineEnvironments = @()
+        $script:azdoServiceEndpoints = @()
+        Mock Get-VSTeamServiceEndpoint { return @($script:azdoServiceEndpoints) }
+        Mock Get-AzDoVariableGroupByName { return $script:azdoVariableGroup }
+        Mock Get-AzDoVariableGroupChecks { return @($script:azdoVariableGroupChecks) }
+        Mock Get-AzDoEnvironmentByName {
+            return @($script:azdoPipelineEnvironments | Where-Object { $_.name -eq $EnvironmentName })
+        }
+        Mock Get-AzDoBuildServiceIdentity { 'build-descriptor' }
+        Mock Get-AzDoSecurityNamespaceByName { [pscustomobject]@{ Id = 'git-repositories' } }
+        Mock Get-AzDoSecurityNamespaceActionBit { 1 }
+        Mock Get-AzDoAccessControlEntry { $null }
+        Mock Test-AzDoPipelinePermissionAuthorized { $true }
+        Mock Get-AzDoSetupPipelineDefinitionPlan {
+            $definitions = @(foreach ($yamlFile in $YamlFiles) {
+                    [pscustomobject]@{
+                        Name = Get-AzDoPipelineDefinitionName -RepositoryName $Repository.Name -PipelineName ([System.IO.Path]::GetFileNameWithoutExtension($yamlFile))
+                        Id          = 10
+                        YamlPath    = $yamlFile
+                    }
+                })
+            [pscustomobject]@{ Definitions = $definitions; Changes = @() }
+        }
+        Mock Get-SetupDataversePrincipalChanges { throw 'Dataverse identities must not be planned.' }
+        Mock Get-AzDoSetupServiceEndpointPlan { throw 'Service connections must not be planned.' }
+
+        $secretCredentials = [pscustomobject]@{
+            AuthType                    = 'Secret'
+            ApplicationId               = 'example-client'
+            ApplicationObjectId         = 'example-object'
+            TenantId                    = 'example.invalid'
+            ClientSecret                = 'azure-non-dataverse-secret'
+            IsExistingServiceConnection = $false
+        }
+        $selectedProject = [pscustomobject]@{ Name = 'example-project'; Id = '1' }
+        $mainRepository = [pscustomobject]@{ Name = 'sample-app'; Id = '10'; defaultBranch = 'refs/heads/main' }
+        $branchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName                  = 'Dev-main'
+                    FriendlyName               = 'Contoso Portal'
+                    Url                        = ''
+                    PowerPlatformEnvironmentId = '22222222-2222-2222-2222-222222222222'
+                    Credentials                = $secretCredentials
+                }
+                BuildValidationEnabled = $false
+                DeploymentEnvironments = @([pscustomobject]@{
+                        ShortName                  = 'PROD'
+                        FriendlyName               = 'Contoso Portal PROD'
+                        Url                        = ''
+                        PowerPlatformEnvironmentId = '33333333-3333-3333-3333-333333333333'
+                        Credentials                = $secretCredentials
+                    })
+            })
+
+        $changes = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name       = 'ALM4Dataverse'
+                    Id         = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                }) `
+                -RequiresDataverse $false)
+
+        ($changes | Where-Object { $_.Resource -eq 'Azure DevOps service connection' }) |
+            Should -BeNullOrEmpty
+        ($changes | Where-Object { $_.Resource -eq 'Entra federated identity credential' }) |
+            Should -BeNullOrEmpty
+        ($changes | Where-Object { $_.Resource -like 'Dataverse *' }) |
+            Should -BeNullOrEmpty
+        $variableGroupChange = $changes | Where-Object {
+            $_.Resource -eq 'Azure DevOps variable group' -and $_.Target -eq 'example-project/Environment-PROD'
+        } | Select-Object -First 1
+        $variableGroupChange.Details | Should -Match 'POWER_PLATFORM_ENVIRONMENT_ID.*33333333-3333-3333-3333-333333333333'
+        $variableGroupChange.Details | Should -Match 'AZURE_CLIENT_ID.*example-client'
+        $variableGroupChange.Details | Should -Match 'AZURE_TENANT_ID.*example\.invalid'
+        $variableGroupChange.Details | Should -Not -Match 'DataverseServiceAccount'
+        ($changes | Where-Object { $_.Resource -eq 'Azure DevOps variable group secret' -and $_.Target -eq 'example-project/Environment-PROD' }) |
+            Should -Not -BeNullOrEmpty
+        ($changes | ConvertTo-Json -Depth 5 -Compress) | Should -Not -Match 'azure-non-dataverse-secret'
     }
 }

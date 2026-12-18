@@ -225,19 +225,25 @@ without Dataverse:
   installed and loaded. `Az.Accounts` stays enabled because Dataverse-independent
   workload identity token acquisition and hooks can use it. PAC CLI, infrastructure
   tools and Power Apps code app Node.js installation remain Dataverse-only.
-- The default Dataverse connection is skipped. Target environment ID resolution uses
-  `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub repository variable or environment variable,
-  GitHub environment variable, or Azure DevOps variable group variable) instead of
-  `DATAVERSE_URL`/WhoAmI.
+- The default Dataverse connection and `DATAVERSE_URL` are skipped. Target environment
+  ID resolution uses `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub environment variable or
+  repository variable, or Azure DevOps variable group variable) instead of WhoAmI.
 - Repositories with `requiresDataverse = $false` support Dataverse-independent
   features such as `cmrApps` for EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
   without Dataverse. Environment Analysis compares build artifacts and reports
   Dataverse-backed surfaces that it cannot compare without a Dataverse environment.
+  Azure DevOps pipelines for these repositories skip the Power Platform service
+  connection and PAC installation; they authenticate from client-secret
+  `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` values stored in the
+  environment variable group.
 - Guided setup manages `requiresDataverse`, `cmrApps` (including deployment mode,
   target name and role assignment rules) and the CMR CLI/Node.js versions in its CMR
-  settings step. Guided setup still discovers and configures Dataverse environment
-  metadata for provider resources, so `POWER_PLATFORM_ENVIRONMENT_ID` and any role
-  assignment placeholder variables remain provider environment variables or secrets.
+  settings step. When `requiresDataverse = $false`, each environment editor lists Power
+  Platform environments from the Power Platform admin API, including environments
+  without Dataverse, and also accepts a manually entered environment ID. Setup stores
+  the selected or entered ID as `POWER_PLATFORM_ENVIRONMENT_ID` directly in the
+  provider environment configuration, skips service-account and Dataverse role steps,
+  and keeps CMR role-assignment placeholder variables in provider variables or secrets.
 
 ### Job runners
 

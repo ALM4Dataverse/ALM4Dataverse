@@ -2106,14 +2106,13 @@ function Copy-CmrSourceCode {
     $copiedFileCount = 0
 
     foreach ($item in (Get-ChildItem -LiteralPath $projectRoot -Recurse -Force)) {
-        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw "CMR app '$($Definition.RelativePath)' source contains a linked or reparse path '$($item.FullName)'."
-        }
-
         $relativePath = [System.IO.Path]::GetRelativePath($projectRoot, $item.FullName)
         $segments = $relativePath -split '[/\\]'
         if ($segments -contains '.git' -or $segments -contains 'node_modules') {
             continue
+        }
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "CMR app '$($Definition.RelativePath)' source contains a linked or reparse path '$($item.FullName)'."
         }
         if ($item.PSIsContainer) {
             continue

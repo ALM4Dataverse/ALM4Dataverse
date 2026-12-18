@@ -34,6 +34,14 @@ The editor shows a **Feature settings** form and a **Configured CMR apps** table
   hooks. Shared-default lists control which settings and PowerShell modules are
   rejected or skipped. Hooks can be marked `skipWhenDataverseDisabled = $true` so they
   skip when Dataverse is off. Dataverse-dependent settings fail with a clear error.
+  When you configure a branch environment, guided setup lists Power Platform
+  environments from the Power Platform admin API (including environments without
+  Dataverse), lets you select one, or accepts a manually entered environment ID. The
+  environment ID is stored as `POWER_PLATFORM_ENVIRONMENT_ID`. Service-account steps are
+  skipped, and Azure DevOps environments use client-secret authentication in their
+  variable group instead of a Power Platform service connection.
+
+![Selecting a Power Platform environment, including one without Dataverse](./screenshots/power-platform-environment-selection.png)
 - **CMR CLI version** sets `cmrCliVersion`. Enter an exact npm version such as `1.2.0`,
   `latest` or `prerelease`, or an empty value for the latest stable release. Enter
   `--reset--` to remove the application override and inherit the shared default. CMR
@@ -161,8 +169,6 @@ setup-map warnings report how many required values are missing and name them.
 
 Setup checks provider storage where it can and warns when a prerequisite is missing:
 
-- When `requiresDataverse = $false`, `POWER_PLATFORM_ENVIRONMENT_ID` is required in
-  each configured environment.
 - Each `$(ENV_VAR)` placeholder used in `roleAssignments`, `displayName`,
   `connectionReferenceOverrides`, `appSettings` or a declared `configurationFiles`
   source file is required per environment. Setup detects both ordinary provider
@@ -200,11 +206,15 @@ Preview and apply validate the same rules before writing `alm-config.psd1`, incl
   duplicates.
 
 Setup still discovers and configures provider environment resources for each branch.
-`POWER_PLATFORM_ENVIRONMENT_ID`, `CMR_CONNECTION_REF_<app-key>` and placeholder values
-used by display names, role assignments, connection reference overrides, app settings
-or configuration files remain ordinary provider environment variables or secrets and
-are checked and listed under each environment's **Environment values** item. Setup
-warns while a declared configuration file is absent from the repository, because it
-cannot check that file's placeholders until it is present. See
+When `requiresDataverse = $false`, each environment's selected or manually entered
+Power Platform environment ID is stored as `POWER_PLATFORM_ENVIRONMENT_ID` in the
+GitHub environment/repository variables or Azure DevOps variable group. Dataverse
+service-account steps, user provisioning and Azure DevOps service connections are
+skipped. `CMR_CONNECTION_REF_<app-key>` and placeholder values used by display names,
+role assignments, connection reference overrides, app settings or configuration files
+remain ordinary provider environment variables or secrets and are checked and listed
+under each environment's **Environment values** item. Setup warns while a declared
+configuration file is absent from the repository, because it cannot check that file's
+placeholders until it is present. See
 [GitHub variables and secrets](../config/github-secrets.md) and
 [Azure DevOps variable groups](../config/azdo-environment-variable-group.md).

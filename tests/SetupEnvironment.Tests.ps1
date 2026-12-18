@@ -749,6 +749,125 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         }
     }
 
+    It 'applies Dataverse-independent environment configuration without a service connection or Dataverse users' {
+        $script:environmentCredential.AuthType = 'Secret'
+        $script:environmentCredential.HasExistingSecret = $false
+        $script:environmentCredential.ClientSecret = 'fake-client-secret-value'
+        $environment = [pscustomobject]@{
+            ShortName                  = 'TEST'
+            FriendlyName               = 'Contoso Portal'
+            Url                        = ''
+            PowerPlatformEnvironmentId = '22222222-2222-2222-2222-222222222222'
+            Credentials                = $script:environmentCredential
+            ServiceAccountUPN          = ''
+            ServiceAccountBusinessUnit = ''
+            IsDevelopmentEnvironment   = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Resolve-EntraIdApplicationByAppId { $null }
+
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Remove-GitHubActionsVariable {}
+            Mock Remove-GitHubActionsSecret {}
+            Set-GitHubEnvironmentConfiguration `
+                -EnvironmentConfiguration $environment `
+                -TenantId example.com `
+                -RepoOwner owner `
+                -RepoName repo `
+                -RepoFullName owner/repo `
+                -RepoOwnerId 1 `
+                -RepoId 2 `
+                -UseImmutableWifSubject $false `
+                -UseGitHubEnvironments $true `
+                -RequiresDataverse $false
+
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter {
+                $VariableName -eq 'POWER_PLATFORM_ENVIRONMENT_ID' -and $VariableValue -eq '22222222-2222-2222-2222-222222222222'
+            }
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 0 -Exactly -ParameterFilter {
+                $VariableName -like '*DATAVERSE*'
+            }
+            Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter {
+                $SecretName -eq 'AZURE_CLIENT_SECRET' -and $SecretValue -eq 'fake-client-secret-value'
+            }
+            Should -Invoke Initialize-GitHubEnvironment -Times 1 -Exactly
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint {}
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+
+            Set-AzDoEnvironmentConfiguration `
+                -EnvironmentConfiguration $environment `
+                -OrganizationName org `
+                -ProjectName project `
+                -DeployPipeline ([pscustomobject]@{ id = 2 }) `
+                -AnalysisPipeline ([pscustomobject]@{ id = 3 }) `
+                -RequiresDataverse $false
+
+            Should -Invoke Initialize-AzDoServiceEndpoint -Times 0 -Exactly
+            Should -Invoke Initialize-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter {
+                $Variables['POWER_PLATFORM_ENVIRONMENT_ID'] -eq '22222222-2222-2222-2222-222222222222' -and
+                $Variables['AZURE_CLIENT_ID'] -eq '00000000-0000-0000-0000-000000000001' -and
+                $Variables['AZURE_TENANT_ID'] -eq 'example.com'
+            }
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter {
+                $Variables['POWER_PLATFORM_ENVIRONMENT_ID'] -eq '22222222-2222-2222-2222-222222222222' -and
+                $Variables['AZURE_CLIENT_ID'] -eq '00000000-0000-0000-0000-000000000001' -and
+                $Variables['AZURE_TENANT_ID'] -eq 'example.com' -and
+                $SecretVariables['AZURE_CLIENT_SECRET'] -eq 'fake-client-secret-value'
+            }
+        }
+        Should -Invoke Initialize-DataverseApplicationUser -Times 0 -Exactly
+        Should -Invoke Initialize-DataverseServiceAccountUser -Times 0 -Exactly
+    }
+
+    It 'rejects WIF credentials for Dataverse-independent Azure DevOps environments' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:environmentCredential.AuthType = 'WIF'
+        $environment = [pscustomobject]@{
+            ShortName                    = 'TEST'
+            Url                          = ''
+            PowerPlatformEnvironmentId   = '22222222-2222-2222-2222-222222222222'
+            Credentials                  = $script:environmentCredential
+            IsDevelopmentEnvironment     = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Initialize-AzDoServiceEndpoint {}
+        Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+
+        {
+            Set-AzDoEnvironmentConfiguration `
+                -EnvironmentConfiguration $environment `
+                -OrganizationName org `
+                -ProjectName project `
+                -DeployPipeline ([pscustomobject]@{ id = 2 }) `
+                -RequiresDataverse $false
+        } | Should -Throw '*requires client-secret authentication*'
+        Should -Invoke Initialize-AzDoServiceEndpoint -Times 0 -Exactly
+        Should -Invoke Initialize-AzDoVariableGroup -Times 0 -Exactly
+    }
+
+    It 'creates secret credentials without inspecting a service connection for Dataverse-independent Azure DevOps environments' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:credentialAnswers.Enqueue(0)
+
+        $result = Get-PowerPlatformSCCredential `
+            -TenantId example.com `
+            -ProjectName project `
+            -EnvironmentName TEST `
+            -RequiresDataverse $false
+
+        $result.AuthType | Should -Be 'Secret'
+        Should -Invoke Get-VSTeamServiceEndpoint -Times 0 -Exactly
+        Should -Invoke New-EntraIdApplication -Times 1 -Exactly -ParameterFilter { $AuthType -eq 'Secret' }
+    }
+
     Context 'Dataverse users and role assignments' {
         BeforeEach {
             $script:missingTable = ''
@@ -1708,6 +1827,71 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $script:writtenGitHubVariableNames | Should -Contain DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT
         $script:writtenGitHubVariables['DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'] | Should -Be 'Contoso'
         $script:writtenGitHubVariableNames | Should -Not -Contain TEST_MAIN_AZURE_CLIENT_ID
+    }
+
+    It 'writes only the Power Platform environment ID for Dataverse-independent prefixed repository storage' -Skip:($Provider -ne 'GitHub') {
+        $script:writtenGitHubVariableNames = @()
+        $script:writtenGitHubVariables = @{}
+        Mock Set-GitHubRepoVariable {
+            $script:writtenGitHubVariableNames += $VariableName
+            $script:writtenGitHubVariables[$VariableName] = $VariableValue
+        }
+        $credentials = [pscustomobject]@{ ApplicationId = 'app-id'; TenantId = 'example.com'; AuthType = 'WIF'; ClientSecret = $null }
+
+        Set-GitHubPrefixedEnvironmentCredential `
+            -Owner owner `
+            -Repo repo `
+            -EnvironmentName 'TEST-main' `
+            -Credentials $credentials `
+            -PowerPlatformEnvironmentId '22222222-2222-2222-2222-222222222222' `
+            -RequiresDataverse $false `
+            -UseEnvironmentPrefix $true
+
+        $script:writtenGitHubVariableNames | Should -Be @('TEST_MAIN_AZURE_CLIENT_ID', 'TEST_MAIN_AZURE_TENANT_ID', 'TEST_MAIN_POWER_PLATFORM_ENVIRONMENT_ID')
+        $script:writtenGitHubVariables['TEST_MAIN_POWER_PLATFORM_ENVIRONMENT_ID'] | Should -Be '22222222-2222-2222-2222-222222222222'
+    }
+
+    It 'discovers Dataverse-independent environment identity from provider variables' {
+        Mock Resolve-EntraIdApplicationByAppId { $script:identityApp }
+        if ($Provider -eq 'GitHub') {
+            $script:identitySecret = $true
+            Mock Invoke-GhApi {
+                if ($Endpoint -like '*secrets/*') { [pscustomobject]@{ name = 'AZURE_CLIENT_SECRET' } }
+                else {
+                    $value = switch -Wildcard ($Endpoint) {
+                        '*POWER_PLATFORM_ENVIRONMENT_ID' { '22222222-2222-2222-2222-222222222222' }
+                        '*AZURE_CLIENT_ID' { 'app-id' }
+                        '*AZURE_TENANT_ID' { 'example.com' }
+                        default { $null }
+                    }
+                    [pscustomobject]@{ value = $value }
+                }
+            }
+            $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName TEST -TenantId example.com
+            $result.StorageScope | Should -Be Environment
+        }
+        else {
+            Mock Get-AzDoExistingEnvironmentServiceAccountUPN { $null }
+            Mock Get-AzDoExistingEnvironmentServiceAccountBusinessUnit { $null }
+            Mock Get-AzDoExistingEnvironmentPowerPlatformEnvironmentId { '22222222-2222-2222-2222-222222222222' }
+            Mock Get-AzDoVariableGroupByName {
+                [pscustomobject]@{
+                    variables = [pscustomobject]@{
+                        AZURE_CLIENT_ID     = [pscustomobject]@{ value = 'app-id' }
+                        AZURE_TENANT_ID     = [pscustomobject]@{ value = 'example.com' }
+                        AZURE_CLIENT_SECRET = [pscustomobject]@{ value = $null; isSecret = $true }
+                    }
+                }
+            }
+            Mock Get-VSTeamServiceEndpoint { @() }
+            $result = Get-AzDoExistingEnvironmentState -ProjectName project -EnvironmentName TEST -TenantId example.com
+        }
+        $result.PowerPlatformEnvironmentId | Should -Be '22222222-2222-2222-2222-222222222222'
+        $result.Url | Should -BeNullOrEmpty
+        $result.Credentials.ApplicationId | Should -Be app-id
+        $result.Credentials.AuthType | Should -Be 'Secret'
+        $result.Credentials.HasExistingSecret | Should -BeTrue
+        $result.ServiceAccountUPN | Should -BeNullOrEmpty
     }
 
     It 'discovers existing environment identity and authentication mode' -ForEach @(
