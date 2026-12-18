@@ -2112,8 +2112,9 @@ Each workspace entry supports:
 - `parameterFile`: optional path, relative to the workspace folder, to a
   `parameter.yml` file. Relative paths must remain inside the workspace folder.
 - `unpublish`: optional Boolean, default `$false`. When `$true`, orphaned workspace
-  items are removed during deployment. Keep it `$false` unless the workspace is
-  dedicated to this repository and the item-type scope is explicit.
+  items of the configured `itemTypes` only are removed during deployment. Keep it
+  `$false` unless the workspace is dedicated to this repository and the item-type
+  scope is explicit.
 
 BUILD validates every configured workspace folder, requires at least one item folder
 matching the configured types, validates any configured parameter file, and packages

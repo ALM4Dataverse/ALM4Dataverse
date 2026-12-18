@@ -628,6 +628,9 @@ function Get-AlmFabricDeploymentConfig {
         param([string]$Value)
         "'" + $Value.Replace("'", "''") + "'"
     }
+    if ($Workspace.Unpublish -and @($Workspace.ItemTypes).Count -eq 0) {
+        throw "Fabric workspace '$($Workspace.Name)' must specify itemTypes when unpublish is `$true so deployment cannot remove unrelated workspace items."
+    }
     $quotedEnvironment = & $quote $EnvironmentName
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('core:')
@@ -645,6 +648,10 @@ function Get-AlmFabricDeploymentConfig {
     $lines.Add('publish:')
     $lines.Add('  skip:')
     $lines.Add("    ${quotedEnvironment}: false")
+    # fabric-cicd bounds unpublish_all_orphan_items by core.item_types_in_scope.
+    # Do not emit unpublish.items_to_include from repository folders: orphaned
+    # deployed items are absent from the repository, so that allowlist would
+    # disable the configured item-type-scoped orphan cleanup.
     $lines.Add('unpublish:')
     $lines.Add('  skip:')
     $lines.Add("    ${quotedEnvironment}: $(if ($Workspace.Unpublish) { 'false' } else { 'true' })")

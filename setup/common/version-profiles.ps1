@@ -35,7 +35,7 @@ function Get-AlmVersionProfileCatalog {
             Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
         }
         'current' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '9'; Floating = $true
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '10'; Floating = $true
             Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }

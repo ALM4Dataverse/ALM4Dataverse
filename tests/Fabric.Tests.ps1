@@ -422,6 +422,15 @@ semantic_model_binding:
         $yaml | Should -Match 'enable_environment_variable_replacement'
     }
 
+    It 'refuses to generate an unpublish configuration without item types' {
+        $workspace = [pscustomobject]@{
+            Name = 'sales'; Path = 'fabric/sales'; FullPath = $TestDrive
+            WorkspaceId = '11111111-1111-1111-1111-111111111111'
+            ItemTypes = @(); ParameterFilePath = ''; Unpublish = $true
+        }
+        { Get-AlmFabricDeploymentConfig -Workspace $workspace -EnvironmentName 'TEST' } | Should -Throw '*must specify itemTypes when unpublish*'
+    }
+
     It 'reports a missing Fabric CLI with a rebuild instruction' {
         $oldPath = $env:PATH
         $empty = Join-Path $TestDrive ("empty-path-" + [guid]::NewGuid().ToString('N'))

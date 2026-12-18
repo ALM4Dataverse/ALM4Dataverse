@@ -251,6 +251,8 @@ Describe 'Workflow and pipeline YAML validation' {
 
         $azdoVersion | Should -Be $setupVersion
         $githubVersion | Should -Be $setupVersion
+        . (Join-Path $repoRoot 'setup/common/version-profiles.ps1')
+        (Get-AlmVersionProfileCatalog)['current'].TemplateVersion | Should -Be $setupVersion
     }
 
     It 'guards every shared template and action entry point against stale caller versions' {
