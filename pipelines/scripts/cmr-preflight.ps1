@@ -27,7 +27,7 @@ function New-CmrPreflightFinding {
 function Get-CmrPreflightGovernanceSetting {
     <#
     .SYNOPSIS
-        Reads one CMR governance setting where the preview API allows it.
+        Reads one Copilot governance setting from the tenant Power Platform API.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -37,71 +37,68 @@ function Get-CmrPreflightGovernanceSetting {
     )
 
     try {
-        $response = Invoke-CmrApi -EnvironmentId $EnvironmentId -Method GET -Path "/copilotgovernance/environments/$EnvironmentId/settings?api-version=2024-10-01" -Operation "governance setting '$SettingName'"
+        $encodedName = [uri]::EscapeDataString($SettingName)
+        $response = Invoke-CmrApi -EnvironmentId $EnvironmentId -Method GET -Path "/copilotgovernance/environments/$EnvironmentId/settings/${encodedName}?api-version=2024-10-01" -Operation "governance setting '$SettingName'" -PowerPlatformApiHost
     }
     catch {
         return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = (ConvertTo-CmrSafeMessage -Message ([string]$_.Exception.Message)) }
     }
     if ($response -isnot [System.Collections.IDictionary]) {
-        return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = 'The governance settings response was not a JSON object.' }
+        return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = 'The governance setting response was not a JSON object.' }
     }
-    $settings = if ($response.Contains('settings') -and $response['settings'] -is [System.Collections.IDictionary]) { $response['settings'] } else { $response }
-    foreach ($key in @($settings.Keys)) {
-        if ([string]$key -ieq $SettingName) {
-            $entry = $settings[$key]
-            $value = if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('value')) { $entry['value'] } else { $entry }
-            if ($value -is [bool]) {
-                return [pscustomobject]@{ Status = 'Known'; Value = $value; Reason = '' }
-            }
-            return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = "Setting '$SettingName' did not return a Boolean value." }
+    $entry = $response
+    if ($response.Contains('results')) {
+        $results = @($response['results'] | Where-Object { $_ -is [System.Collections.IDictionary] })
+        $settingMatches = @($results | Where-Object { [string]$_['settingName'] -ieq $SettingName })
+        if ($settingMatches.Count -eq 0) {
+            return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = "Setting '$SettingName' was not returned by the governance API." }
         }
+        if ($settingMatches.Count -gt 1) {
+            return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = "The governance API returned '$SettingName' more than once." }
+        }
+        $entry = $settingMatches[0]
     }
-    return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = "Setting '$SettingName' was not returned by the governance API." }
+    $value = if ($entry.Contains('value')) { $entry['value'] } else { $null }
+    if ($value -is [bool]) {
+        return [pscustomobject]@{ Status = 'Known'; Value = $value; Reason = '' }
+    }
+    if ($value -is [System.Collections.IDictionary] -and $value.Contains('value') -and $value['value'] -is [bool]) {
+        return [pscustomobject]@{ Status = 'Known'; Value = [bool]$value['value']; Reason = '' }
+    }
+    return [pscustomobject]@{ Status = 'Unassessable'; Value = $null; Reason = "Setting '$SettingName' did not return a Boolean value." }
 }
 
 function Get-CmrPreflightRoleDefinition {
     <#
     .SYNOPSIS
-        Reads available CMR role definitions for an app or repository scope.
+        Returns the CMR platform role names accepted for an app or repository scope.
+    .DESCRIPTION
+        CMR does not publish a role-definition route on the environment or tenant
+        Power Platform API. The preview CLI uses a fixed set of platform app and
+        repository role names, so preflight validates configured roles against that
+        set without pretending a missing preview endpoint returned an assessment.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'EnvironmentId', Justification = 'Retained to match caller environment context; known platform roles are scope-specific and require no API lookup.')]
     param(
         [Parameter(Mandatory)][string]$EnvironmentId,
         [Parameter(Mandatory)][ValidateSet('app', 'repository')][string]$Scope
     )
 
-    try {
-        $response = Invoke-CmrApi -EnvironmentId $EnvironmentId -Method GET -Path "/appframework/roleDefinitions?api-version=1&scope=$Scope" -Operation "role definitions"
+    $names = if ($Scope -eq 'app') {
+        @('MicrosoftAppReader', 'MicrosoftAppContributor', 'MicrosoftAppTestOperator')
     }
-    catch {
-        return [pscustomobject]@{ Status = 'Unassessable'; Names = @(); Reason = (ConvertTo-CmrSafeMessage -Message ([string]$_.Exception.Message)) }
+    else {
+        @('RepositoryContributor', 'RepositoryOwner')
     }
-    $items = if ($response -is [System.Collections.IDictionary] -and $response.Contains('value')) { @($response['value']) } elseif ($response -is [System.Collections.IEnumerable] -and $response -isnot [System.Collections.IDictionary] -and $response -isnot [string]) { @($response) } else { @() }
-    $names = [System.Collections.Generic.List[string]]::new()
-    foreach ($item in $items) {
-        if ($item -is [string]) {
-            $names.Add($item)
-        }
-        elseif ($item -is [System.Collections.IDictionary]) {
-            foreach ($key in @('roleName', 'name', 'displayName', 'id')) {
-                if ($item.Contains($key) -and -not [string]::IsNullOrWhiteSpace([string]$item[$key])) {
-                    $names.Add([string]$item[$key])
-                    break
-                }
-            }
-        }
-    }
-    if ($names.Count -eq 0) {
-        return [pscustomobject]@{ Status = 'Unassessable'; Names = @(); Reason = 'The role definition response contained no role names.' }
-    }
-    return [pscustomobject]@{ Status = 'Known'; Names = @($names.ToArray()); Reason = '' }
+    return [pscustomobject]@{ Status = 'Known'; Names = @($names); Reason = '' }
 }
 
 function Get-CmrPreflightTargetConnection {
     <#
     .SYNOPSIS
-        Reads target shared-connection readiness where the preview API allows it.
+        Reads target shared-connection readiness from the tenant Power Platform API.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -111,29 +108,96 @@ function Get-CmrPreflightTargetConnection {
     )
 
     try {
-        $connectionPath = '/connections/' + $ConnectionId + '?api-version=1'
-        $response = Invoke-CmrApi -EnvironmentId $EnvironmentId -Method GET -Path $connectionPath -Operation 'connection readiness'
+        $encodedEnvironmentId = [uri]::EscapeDataString($EnvironmentId)
+        $response = Invoke-CmrApi -EnvironmentId $EnvironmentId -Method GET -Path "/connectivity/environments/$encodedEnvironmentId/connections?api-version=2024-10-01" -Operation 'connection list readiness' -PowerPlatformApiHost
     }
     catch {
         return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = (ConvertTo-CmrSafeMessage -Message ([string]$_.Exception.Message)) }
     }
-    if ($response -isnot [System.Collections.IDictionary]) {
-        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response was not a JSON object.' }
+    if ($response -isnot [System.Collections.IDictionary] -or -not $response.Contains('value')) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection list response did not contain a connection array.' }
     }
-    if ($response.Count -eq 0) {
-        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response contained no readiness metadata.' }
-    }
-    $hasReadinessData = $false
-    foreach ($propertyName in @('connectorId', 'connectorName', 'connector', 'status', 'ready')) {
-        if ($response.Contains($propertyName) -and $null -ne $response[$propertyName] -and -not [string]::IsNullOrWhiteSpace([string]$response[$propertyName])) {
-            $hasReadinessData = $true
-            break
+    $normalizedConnectionId = $ConnectionId.Trim()
+    $matchingConnections = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in @($response['value'])) {
+        if ($item -isnot [System.Collections.IDictionary]) { continue }
+        $candidates = [System.Collections.Generic.List[string]]::new()
+        foreach ($source in @($item, $(if ($item['properties'] -is [System.Collections.IDictionary]) { $item['properties'] } else { $null }))) {
+            if ($source -isnot [System.Collections.IDictionary]) { continue }
+            foreach ($key in @('id', 'name', 'connectionId', 'connectionName')) {
+                if ($source.Contains($key) -and $source[$key] -is [string] -and -not [string]::IsNullOrWhiteSpace($source[$key])) {
+                    $candidates.Add(([string]$source[$key]).Trim())
+                }
+            }
+        }
+        foreach ($candidate in $candidates) {
+            if ($candidate -ieq $normalizedConnectionId -or $candidate.EndsWith("/$normalizedConnectionId", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $matchingConnections.Add($item)
+                break
+            }
         }
     }
-    if (-not $hasReadinessData) {
-        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection response contained no connector or readiness status.' }
+    if ($matchingConnections.Count -eq 0) {
+        return [pscustomobject]@{ Status = 'Missing'; Connection = $null; Reason = 'The target environment connection list did not contain a matching connection.' }
     }
-    return [pscustomobject]@{ Status = 'Known'; Connection = $response; Reason = '' }
+    if ($matchingConnections.Count -gt 1) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'Multiple target connections matched the configured connection ID.' }
+    }
+
+    $item = $matchingConnections[0]
+    $properties = if ($item['properties'] -is [System.Collections.IDictionary]) { $item['properties'] } else { @{} }
+    $readString = {
+        param($source, [string[]]$keys)
+        if ($source -isnot [System.Collections.IDictionary]) { return '' }
+        foreach ($key in $keys) {
+            if ($source.Contains($key) -and $source[$key] -is [string] -and -not [string]::IsNullOrWhiteSpace($source[$key])) {
+                return [string]$source[$key]
+            }
+        }
+        return ''
+    }
+    $connectorId = & $readString $properties @('connectorId', 'connectorName', 'connector', 'apiId', 'apiName')
+    if ([string]::IsNullOrWhiteSpace($connectorId)) {
+        $connectorId = & $readString $item @('connectorId', 'connectorName', 'connector', 'apiId', 'apiName')
+    }
+    if ($connectorId -match '/apis/([^/?#]+)') {
+        $connectorId = $Matches[1]
+    }
+
+    $statusValues = [System.Collections.Generic.List[string]]::new()
+    $ready = $null
+    foreach ($source in @($properties, $item)) {
+        if ($source -isnot [System.Collections.IDictionary]) { continue }
+        if ($source.Contains('ready') -and $source['ready'] -is [bool]) {
+            $ready = [bool]$source['ready']
+        }
+        if (-not $source.Contains('status')) { continue }
+        $rawStatus = $source['status']
+        foreach ($entry in @($rawStatus)) {
+            if ($entry -is [string] -and -not [string]::IsNullOrWhiteSpace($entry)) {
+                $statusValues.Add($entry.Trim())
+            }
+            elseif ($entry -is [System.Collections.IDictionary] -and $entry.Contains('status') -and $entry['status'] -is [string] -and -not [string]::IsNullOrWhiteSpace($entry['status'])) {
+                $statusValues.Add(([string]$entry['status']).Trim())
+            }
+        }
+    }
+    $statusText = (@($statusValues | Select-Object -Unique) -join '; ')
+    if ([string]::IsNullOrWhiteSpace($connectorId)) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection list entry contained no connector metadata.' }
+    }
+    if ([string]::IsNullOrWhiteSpace($statusText) -and $null -eq $ready) {
+        return [pscustomobject]@{ Status = 'Unassessable'; Connection = $null; Reason = 'The connection list entry contained no readiness status.' }
+    }
+    return [pscustomobject]@{
+        Status     = 'Known'
+        Connection = @{
+            connectorId = $connectorId
+            status      = $statusText
+            ready       = $ready
+        }
+        Reason     = ''
+    }
 }
 
 function Invoke-CmrDeploymentPreflight {
@@ -305,28 +369,23 @@ function Invoke-CmrDeploymentPreflight {
             if ($manifestEntry.Count -eq 0 -or -not [bool]$manifestEntry[0]['usedSharedConnection']) { continue }
             $connectionId = [string]$plan.ConnectionMap[$referenceName]
             $lookup = Get-CmrPreflightTargetConnection -EnvironmentId $environmentId -ConnectionId $connectionId
+            if ($lookup.Status -eq 'Missing') {
+                & $add $key "connection.$referenceName" 'Connections' 'Blocked' "Target connection for reference '$referenceName' was not found in the target environment." 'Create or select an existing shared connection in the target environment and update the reference mapping.'
+                continue
+            }
             if ($lookup.Status -eq 'Unassessable') {
                 & $add $key "connection.$referenceName" 'Connections' 'Unassessable' "Connection readiness for reference '$referenceName' could not be assessed: $($lookup.Reason)" 'Confirm the target shared connection exists, uses the expected connector and is connected.'
                 continue
             }
-            $actualConnector = ''
-            foreach ($propertyName in @('connectorId', 'connectorName', 'connector')) {
-                if ($lookup.Connection.Contains($propertyName) -and -not [string]::IsNullOrWhiteSpace([string]$lookup.Connection[$propertyName])) {
-                    $actualConnector = [string]$lookup.Connection[$propertyName]
-                    if ($actualConnector -match '/apis/([^/]+)$') { $actualConnector = $Matches[1] }
-                    break
-                }
-            }
+            $actualConnector = [string]$lookup.Connection['connectorId']
             $expectedConnector = [string]$manifestEntry[0]['connectorId']
             if (-not [string]::IsNullOrWhiteSpace($actualConnector) -and $actualConnector -ine $expectedConnector) {
                 & $add $key "connection.$referenceName" 'Connections' 'Blocked' "Target connection for reference '$referenceName' uses a different connector than the app expects." 'Select a target connection for the connector expected by the connection reference.'
                 continue
             }
-            $statusText = ''
-            if ($lookup.Connection.Contains('status') -and -not [string]::IsNullOrWhiteSpace([string]$lookup.Connection['status'])) {
-                $statusText = [string]$lookup.Connection['status']
-            }
-            if ($statusText -match 'error|failed|disconnected|needs.?consent|not.?connected' -or ($lookup.Connection.Contains('ready') -and $lookup.Connection['ready'] -eq $false)) {
+            $statusText = [string]$lookup.Connection['status']
+            $isReady = $lookup.Connection['ready']
+            if ($statusText -match 'error|failed|disconnected|needs.?consent|not.?connected' -or ($isReady -is [bool] -and -not $isReady)) {
                 & $add $key "connection.$referenceName" 'Connections' 'Blocked' "Target connection for reference '$referenceName' is not ready." 'Reconnect or repair the target shared connection and retry.'
                 continue
             }
@@ -338,12 +397,12 @@ function Invoke-CmrDeploymentPreflight {
             if ($roleNames.Count -eq 0) { continue }
             $definitions = Get-CmrPreflightRoleDefinition -EnvironmentId $environmentId -Scope ([string]$scopePlan.Scope)
             if ($definitions.Status -eq 'Unassessable') {
-                & $add $key "roles.$($scopePlan.Scope)" 'Roles and principals' 'Unassessable' "Configured $($scopePlan.Scope) roles could not be validated against platform role definitions: $($definitions.Reason)" 'Confirm the configured role names are valid platform roles for this scope.'
+                & $add $key "roles.$($scopePlan.Scope)" 'Roles and principals' 'Unassessable' "Configured $($scopePlan.Scope) roles could not be validated against the known CMR platform roles: $($definitions.Reason)" 'Confirm the configured role names are valid platform roles for this scope.'
                 continue
             }
             foreach ($roleName in $roleNames) {
                 if ($definitions.Names -notcontains $roleName) {
-                    & $add $key "role.$roleName" 'Roles and principals' 'Blocked' "Configured $($scopePlan.Scope) role '$roleName' is not a valid platform role definition." 'Use an actual platform role name such as MicrosoftAppReader, MicrosoftAppContributor or RepositoryContributor.'
+                    & $add $key "role.$roleName" 'Roles and principals' 'Blocked' "Configured $($scopePlan.Scope) role '$roleName' is not a supported CMR platform role." 'Use MicrosoftAppReader, MicrosoftAppContributor, MicrosoftAppTestOperator, RepositoryContributor or RepositoryOwner as appropriate for the scope.'
                 }
                 else {
                     & $add $key "role.$roleName" 'Roles and principals' 'Passed' "Configured $($scopePlan.Scope) role '$roleName' exists."

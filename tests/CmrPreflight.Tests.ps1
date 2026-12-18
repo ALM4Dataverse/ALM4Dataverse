@@ -74,46 +74,104 @@ Describe 'CMR shared configuration rules' {
 }
 
 Describe 'CMR readiness lookup helpers' {
-    It 'reads governance settings, role definitions and connection readiness with safe errors' {
+    It 'reads tenant governance and connection APIs, known roles and normalized connection metadata' {
         Mock Invoke-CmrApi {
-            if ($Path -like '*/copilotgovernance/*') {
-                return @{ settings = @{ ManagedApps_AllowExternalArtifactDeploy = @{ value = $true }; Missing = 'x' } }
+            if ($Path -eq '/copilotgovernance/environments/12345678-1234-1234-1234-1234567890ab/settings/ManagedApps_AllowExternalArtifactDeploy?api-version=2024-10-01') {
+                if (-not $PowerPlatformApiHost) { throw 'governance request must use the tenant Power Platform API host' }
+                return @{ settingName = 'ManagedApps_AllowExternalArtifactDeploy'; value = $true; valueType = 'BooleanValue' }
             }
-            if ($Path -like '*/roleDefinitions?*') {
-                return @{ value = @(@{ roleName = 'MicrosoftAppReader' }, @{ name = 'MicrosoftAppContributor' }, 'RepositoryContributor', @{ other = 'x' }) }
+            if ($Path -eq '/connectivity/environments/12345678-1234-1234-1234-1234567890ab/connections?api-version=2024-10-01') {
+                if (-not $PowerPlatformApiHost) { throw 'connection request must use the tenant Power Platform API host' }
+                return @{
+                    value = @(
+                        @{
+                            id         = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps/connections/conn-id'
+                            name       = 'conn-id'
+                            properties = @{
+                                apiId  = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                                status = @(@{ status = 'Connected' })
+                            }
+                        }
+                    )
+                }
             }
-            if ($Path -like '/connections/*') { return @{ connectorId = 'shared_commondataserviceforapps'; status = 'Connected' } }
             throw 'unexpected'
         }
         $envId = '12345678-1234-1234-1234-1234567890ab'
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Status | Should -Be 'Known'
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Value | Should -BeTrue
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'Unknown').Status | Should -Be 'Unassessable'
+        $setting = Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy'
+        $setting.Status | Should -Be 'Known'
+        $setting.Value | Should -BeTrue
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'Other').Status | Should -Be 'Unassessable'
+
         $roles = Get-CmrPreflightRoleDefinition -EnvironmentId $envId -Scope 'app'
         $roles.Status | Should -Be 'Known'
         $roles.Names | Should -Contain 'MicrosoftAppReader'
-        $roles.Names | Should -Contain 'RepositoryContributor'
-        (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Status | Should -Be 'Known'
+        $roles.Names | Should -Contain 'MicrosoftAppContributor'
+        $roles.Names | Should -Contain 'MicrosoftAppTestOperator'
+        $roles.Names | Should -Not -Contain 'RepositoryContributor'
+        $repositoryRoles = Get-CmrPreflightRoleDefinition -EnvironmentId $envId -Scope 'repository'
+        $repositoryRoles.Names | Should -Contain 'RepositoryContributor'
+        $repositoryRoles.Names | Should -Contain 'RepositoryOwner'
+
+        $connection = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
+        $connection.Status | Should -Be 'Known'
+        $connection.Connection['connectorId'] | Should -Be 'shared_commondataserviceforapps'
+        $connection.Connection['status'] | Should -Be 'Connected'
+        (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'missing-id').Status | Should -Be 'Missing'
+    }
+
+    It 'reports unassessable or missing results for incomplete lookup responses and redacts errors' {
+        $envId = '12345678-1234-1234-1234-1234567890ab'
 
         Mock Invoke-CmrApi { return 'not-a-map' }
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'X').Status | Should -Be 'Unassessable'
-        (Get-CmrPreflightRoleDefinition -EnvironmentId $envId -Scope 'app').Status | Should -Be 'Unassessable'
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Status | Should -Be 'Unassessable'
         (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Status | Should -Be 'Unassessable'
 
-        Mock Invoke-CmrApi { return @{ settings = @{ Bool = 'yes' } } }
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'Bool').Status | Should -Be 'Unassessable'
-        Mock Invoke-CmrApi { return @{} }
-        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'Bool').Status | Should -Be 'Unassessable'
+        Mock Invoke-CmrApi { return @{ settingName = 'ManagedApps_AllowExternalArtifactDeploy'; value = 'yes' } }
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Status | Should -Be 'Unassessable'
+
+        Mock Invoke-CmrApi { return @{ results = @(@{ settingName = 'ManagedApps_AllowExternalArtifactDeploy'; value = $false }) } }
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Value | Should -BeFalse
+
+        Mock Invoke-CmrApi { return @{ results = @() } }
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Status | Should -Be 'Unassessable'
+
         Mock Invoke-CmrApi { return @{ value = @() } }
-        (Get-CmrPreflightRoleDefinition -EnvironmentId $envId -Scope 'app').Status | Should -Be 'Unassessable'
+        (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Status | Should -Be 'Missing'
+
         Mock Invoke-CmrApi { return @{} }
         $emptyConnection = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
         $emptyConnection.Status | Should -Be 'Unassessable'
-        $emptyConnection.Reason | Should -Match 'readiness'
+        $emptyConnection.Reason | Should -Match 'connection array'
+
         Mock Invoke-CmrApi { return @{ unrelated = 'x' } }
         (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Status | Should -Be 'Unassessable'
+
+        Mock Invoke-CmrApi {
+            return @{
+                value = @(
+                    @{ id = 'conn-id'; name = 'conn-id'; properties = @{ apiId = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; status = 'Connected' } }
+                    @{ id = 'conn-id'; name = 'conn-id'; properties = @{ apiId = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; status = @(@{ status = 'Connected' }) } }
+                )
+            }
+        }
+        $ambiguous = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
+        $ambiguous.Status | Should -Be 'Unassessable'
+        $ambiguous.Reason | Should -Match 'Multiple'
+
+        Mock Invoke-CmrApi { return @{ value = @(@{ id = 'conn-id'; properties = @{ status = 'Connected' } }) } }
+        $missingConnector = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
+        $missingConnector.Status | Should -Be 'Unassessable'
+        $missingConnector.Reason | Should -Match 'connector'
+
+        Mock Invoke-CmrApi { return @{ value = @(@{ id = 'conn-id'; properties = @{ apiId = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps' } }) } }
+        $missingStatus = Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id'
+        $missingStatus.Status | Should -Be 'Unassessable'
+        $missingStatus.Reason | Should -Match 'readiness'
+
         Mock Invoke-CmrApi { throw 'Forbidden 12345678-1234-1234-1234-1234567890ab user@example.com' }
         (Get-CmrPreflightTargetConnection -EnvironmentId $envId -ConnectionId 'conn-id').Reason | Should -Not -Match '12345678|user@example.com'
+        (Get-CmrPreflightGovernanceSetting -EnvironmentId $envId -SettingName 'ManagedApps_AllowExternalArtifactDeploy').Reason | Should -Not -Match '12345678|user@example.com'
     }
 }
 
@@ -218,6 +276,34 @@ Describe 'CMR deployment preflight' {
             @($unassessable.Findings | Where-Object Status -eq 'Blocked').Count | Should -Be 0
         }
         finally { [Environment]::SetEnvironmentVariable('CMR_CONNECTION_REF_app', $saved) }
+    }
+
+    It 'blocks missing target connections and unknown platform role names' {
+        $artifacts = Join-Path $TestDrive 'preflight-missing-connection-and-role'
+        New-CmrPreflightArtifact -ArtifactsPath $artifacts -Key 'app'
+        $saved = [Environment]::GetEnvironmentVariable('CMR_CONNECTION_REF_app')
+        try {
+            [Environment]::SetEnvironmentVariable('CMR_CONNECTION_REF_app', '{"11111111-2222-3333-4444-555555555555":"missing-connection"}')
+            $environmentId = '12345678-1234-1234-1234-1234567890ab'
+            Mock Get-CmrApiAppList { return @(@{ id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; displayName = 'Contacts (ALM4Dataverse)' }) }
+            Mock Get-CmrTargetApp { return [pscustomobject]@{ AppId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' } }
+            Mock Get-CmrPreflightGovernanceSetting { return [pscustomobject]@{ Status = 'Known'; Value = $true; Reason = '' } }
+            Mock Get-CmrPreflightTargetConnection { return [pscustomobject]@{ Status = 'Missing'; Reason = 'not found'; Connection = $null } }
+            $config = @{
+                requiresDataverse = $false
+                cmrApps = @(@{
+                        key = 'app'
+                        deploymentMode = 'artifact'
+                        roleAssignments = @(@{ role = 'MicrosoftAppUnknown'; principals = 'reader@example.com' })
+                    })
+            }
+            $result = Invoke-CmrDeploymentPreflight -Config $config -ArtifactsPath $artifacts -EnvironmentContext @{ EnvironmentId = $environmentId }
+            ($result.Findings | Where-Object Id -eq 'cmr.connection.11111111-2222-3333-4444-555555555555.app').Status | Should -Be 'Blocked'
+            ($result.Findings | Where-Object Id -eq 'cmr.role.MicrosoftAppUnknown.app').Status | Should -Be 'Blocked'
+        }
+        finally {
+            if ($null -eq $saved) { Remove-Item -LiteralPath 'Env:\CMR_CONNECTION_REF_app' -ErrorAction SilentlyContinue } else { $env:CMR_CONNECTION_REF_app = $saved }
+        }
     }
 
     It 'blocks cloud and deployment mode mismatches before API calls' {

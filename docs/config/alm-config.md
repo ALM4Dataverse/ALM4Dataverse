@@ -1304,12 +1304,11 @@ cmrApps = @(
 ```
 
 - Each rule has `role`, an actual platform role name, and `principals`, a string or
-  array of strings. App roles start with `MicrosoftApp` (for example
-  `MicrosoftAppReader` and `MicrosoftAppContributor`) and apply to the target app.
-  Repository roles start with `Repository` (for example `RepositoryContributor`) and
-  apply to the app's platform-managed Git repository. A principal is an email address
-  or Microsoft Entra object ID. Use an object ID for groups, teams, and service
-  principals.
+  array of strings. App roles apply to the target app: `MicrosoftAppReader`,
+  `MicrosoftAppContributor` and `MicrosoftAppTestOperator`. Repository roles apply
+  to the app's platform-managed Git repository: `RepositoryContributor` and
+  `RepositoryOwner`. A principal is an email address or Microsoft Entra object ID.
+  Use an object ID for groups, teams, and service principals.
 - `$(ENV_VAR)` placeholders use the same configuration placeholder rules as other
   settings. DEPLOY fails with an error when a referenced provider variable or secret is
   missing. An existing empty variable is valid and contributes no principals. A

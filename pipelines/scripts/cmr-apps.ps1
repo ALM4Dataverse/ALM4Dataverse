@@ -1176,11 +1176,12 @@ function Get-CmrEnvironmentApiBaseUrl {
 function Invoke-CmrApi {
     <#
     .SYNOPSIS
-        Calls the environment-scoped CMR app API with the pipeline identity.
+        Calls a CMR app or tenant Power Platform API endpoint with the pipeline identity.
     .DESCRIPTION
         Uses the Power Platform API token for the configured cloud and a workload or
         default credential chain. Relative paths are resolved against the environment
-        host; absolute links are accepted only when they stay on that host. Error
+        host unless PowerPlatformApiHost selects the tenant Power Platform API host.
+        Absolute links are accepted only when they stay on the selected host. Error
         messages have GUIDs, bearer values and URLs redacted.
     .PARAMETER EnvironmentId
         Power Platform environment ID that selects the environment API host.
@@ -1197,6 +1198,10 @@ function Invoke-CmrApi {
         Existing file uploaded as the request body.
     .PARAMETER Operation
         User-facing operation name used in failure messages.
+    .PARAMETER PowerPlatformApiHost
+        Sends the request to the tenant Power Platform API host instead of the
+        environment API host. Use for tenant-scoped preview APIs such as Copilot
+        governance settings and environment connection lists.
     #>
     [OutputType([System.Collections.IDictionary])]
     param(
@@ -1221,13 +1226,22 @@ function Invoke-CmrApi {
         [string]$InFile,
 
         [Parameter(Mandatory)]
-        [string]$Operation
+        [string]$Operation,
+
+        [Parameter()]
+        [switch]$PowerPlatformApiHost
     )
 
-    $baseUrl = Get-CmrEnvironmentApiBaseUrl -EnvironmentId $EnvironmentId
+    $baseUrl = if ($PowerPlatformApiHost) {
+        $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+        $cloud.PowerPlatformApiUrl.TrimEnd('/')
+    }
+    else {
+        Get-CmrEnvironmentApiBaseUrl -EnvironmentId $EnvironmentId
+    }
     if ($Path -match '^https?://') {
         if (-not $Path.StartsWith("$baseUrl/", [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "CMR API operation '$Operation' returned a pagination or operation link outside the environment API."
+            throw "CMR API operation '$Operation' returned a pagination or operation link outside the selected Power Platform API host."
         }
         $uri = $Path
     }
