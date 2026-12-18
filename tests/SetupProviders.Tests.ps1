@@ -737,6 +737,7 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
                 'Get-AzDoDataverseVariableGroupSeedVariables'
                 'Get-AzDoVariableGroupVariable'
                 'Set-AzDoEnvironmentConfiguration'
+                'Initialize-AzDoPipelinePermission'
                 'Initialize-AzDoVariableGroup'
                 'Update-AzDoVariableGroup'
                 'Initialize-DataverseApplicationUser'
@@ -874,6 +875,39 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
             -Confirm:$false
 
         Should -Invoke Update-AzDoVariableGroup -Times 0 -Exactly
+    }
+
+    It 'authorizes both EXPORT and IMPORT for the development variable group' {
+        $environment = [pscustomobject]@{
+            ShortName                   = 'Dev-main'
+            IsDevelopmentEnvironment    = $true
+            PowerPlatformEnvironmentId  = '75cf66cb-280d-ed0e-8e1c-6399c90e4ca2'
+            Credentials                 = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType                    = 'Secret'
+                ApplicationId               = 'example-application-id'
+                TenantId                    = 'example-tenant-id'
+            }
+        }
+        $script:authorizedPipelines = [System.Collections.Generic.List[string]]::new()
+        Mock Initialize-AzDoPipelinePermission {
+            $script:authorizedPipelines.Add("$ResourceType/$PipelineId")
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -ExportPipeline ([pscustomobject]@{ id = 7 }) `
+            -ImportPipeline ([pscustomobject]@{ id = 8 }) `
+            -AnalysisPipeline ([pscustomobject]@{ id = 9 }) `
+            -RequiresDataverse $false `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        $script:authorizedPipelines | Should -Contain 'variablegroup/7'
+        $script:authorizedPipelines | Should -Contain 'variablegroup/8'
+        $script:authorizedPipelines | Should -Contain 'variablegroup/9'
     }
 }
 

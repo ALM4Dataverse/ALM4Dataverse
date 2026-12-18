@@ -1446,6 +1446,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             @(
                 [pscustomobject]@{ name = 'repo-BUILD'; path = '\repo'; id = 1 }
                 [pscustomobject]@{ name = 'repo-EXPORT'; path = '\repo'; id = 2 }
+                [pscustomobject]@{ name = 'repo-IMPORT'; path = '\repo'; id = 5 }
                 [pscustomobject]@{ name = 'repo-DEPLOY-main'; path = '\repo'; id = 3 }
                 [pscustomobject]@{ name = 'repo-COMPARE'; path = '\repo'; id = 4 }
             )
@@ -1478,6 +1479,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly -ParameterFilter {
             $AnalysisPipeline.id -eq 4
+        }
+        Should -Invoke Set-AzDoEnvironmentConfiguration -Times 1 -Exactly -ParameterFilter {
+            $ImportPipeline.id -eq 5
         }
     }
 

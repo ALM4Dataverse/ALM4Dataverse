@@ -6,8 +6,8 @@ function Set-AzDoEnvironmentConfiguration {
     Runtime values no longer required by the selected solutions are removed when
     RuntimeValueRequirements is supplied.
     .NOTES
-    DEV authorizes EXPORT; other roles use DeployPipeline (BUILD is passed there for
-    validation) and AnalysisPipeline for read-only comparisons. Existing-connection
+    DEV authorizes EXPORT and IMPORT; other roles use DeployPipeline (BUILD is passed
+    there for validation) and AnalysisPipeline for read-only comparisons. Existing-connection
     markers skip endpoint recreation and federation.
     WIF issuer/subject must come from Azure DevOps before adding the Entra credential;
     missing federation metadata warns for manual completion.
@@ -22,6 +22,7 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter(Mandatory)][string]$OrganizationName,
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter()][object]$ExportPipeline,
+        [Parameter()][object]$ImportPipeline,
         [Parameter()][object]$DeployPipeline,
         [Parameter()][object]$AnalysisPipeline,
         [Parameter()][bool]$RequiresDataverse = $true,
@@ -55,9 +56,13 @@ function Set-AzDoEnvironmentConfiguration {
     }
 
     $pipelineForPermissions = if ($isDevelopmentEnvironment) { $ExportPipeline } else { $DeployPipeline }
+    $permissionPipelines = @($pipelineForPermissions, $AnalysisPipeline)
+    if ($isDevelopmentEnvironment) {
+        $permissionPipelines += $ImportPipeline
+    }
     $authorizedPipelines = [System.Collections.Generic.List[object]]::new()
     $authorizedPipelineIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($pipeline in @($pipelineForPermissions, $AnalysisPipeline)) {
+    foreach ($pipeline in $permissionPipelines) {
         $pipelineId = [string](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'id')
         if ($null -ne $pipeline -and -not [string]::IsNullOrWhiteSpace($pipelineId) -and $authorizedPipelineIds.Add($pipelineId)) {
             $authorizedPipelines.Add($pipeline)
@@ -1269,6 +1274,9 @@ function Get-AzDoSetupResourceChange {
         }
 
         $permissionPipelineNames = @($environmentTarget.PipelineName)
+        if ($environmentTarget.IsDevelopmentEnvironment -and $pipelineNames -contains 'IMPORT') {
+            $permissionPipelineNames += Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'IMPORT'
+        }
         if ($pipelineNames -contains 'COMPARE') {
             $permissionPipelineNames += Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'COMPARE'
         }
@@ -1649,9 +1657,11 @@ function Invoke-AzDoSetupPostApply {
     $allPipelines = Get-VSTeamBuildDefinition -ProjectName $SelectedProject.Name
     $buildPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
     $exportPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'EXPORT'
+    $importPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'IMPORT'
     $analysisPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'COMPARE'
     $buildPipeline = $allPipelines | Where-Object { $_.name -eq $buildPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
     $exportPipeline = $allPipelines | Where-Object { $_.name -eq $exportPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
+    $importPipeline = $allPipelines | Where-Object { $_.name -eq $importPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
     $analysisPipeline = $allPipelines | Where-Object { $_.name -eq $analysisPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
     $deployPipelinesByBranch = @{}
     foreach ($branchState in $branchStates) {
@@ -1666,6 +1676,7 @@ function Invoke-AzDoSetupPostApply {
     }
 
     if (-not $exportPipeline) { Write-Warning 'EXPORT pipeline not found. Skipping some DEV authorizations.' }
+    if (-not $importPipeline) { Write-Warning 'IMPORT pipeline not found. Skipping some DEV authorizations.' }
     if ($buildValidationEnabled -and -not $buildPipeline) { Write-Warning 'BUILD pipeline not found. Skipping some BUILD validation authorizations.' }
     if ($analysisConfigured -and -not $analysisPipeline) { Write-Warning 'COMPARE pipeline not found. Skipping some analysis authorizations.' }
 
@@ -1688,6 +1699,7 @@ function Invoke-AzDoSetupPostApply {
                         -OrganizationName $OrganizationName `
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $exportPipeline `
+                        -ImportPipeline $importPipeline `
                         -DeployPipeline $deployPipeline `
                         -AnalysisPipeline $analysisPipeline `
                         -RequiresDataverse $requiresDataverse `

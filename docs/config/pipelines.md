@@ -310,7 +310,9 @@ Non-secret group variables need no entry. Re-running setup keeps existing
 `secretVariables` lists in BUILD, EXPORT and IMPORT, and keeps `secretVariables` and
 other extra stage parameters for DEPLOY environments that are still selected. It
 also preserves per-branch/environment `secretVariables` lists in
-`COMPARE.yml`.
+`COMPARE.yml`. With `requiresDataverse: true`, the connection task supplies
+`AZURE_CLIENT_SECRET`, so templates ignore an `AZURE_CLIENT_SECRET` entry in
+`secretVariables` instead of mapping the environment variable twice.
 
 With `useAlm4DataverseExtension: false`, the Microsoft Power Platform Build Tools task is used and **client-secret authentication is required**. WIF requires the ALM4Dataverse extension. Tool installation keeps `AddToolsToPath: false` so the configured PAC version is used. With `requiresDataverse: false`, the service-connection task and PAC installation are skipped, Azure DevOps uses client-secret credentials from the attached variable group, and `AZURE_CLIENT_SECRET` is supplied through `secretVariables`. See [Azure DevOps environment variable groups](azdo-environment-variable-group.md#dataverse-independent-environments).
 
