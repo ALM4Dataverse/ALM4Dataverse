@@ -1583,9 +1583,9 @@ function Invoke-AzDoBranchAwareSetup {
                         -Settings $wizardState.ConfigurationSettings `
                         -D365Apps @($wizardState.D365Apps) `
                         -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }) `
+                        -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                        -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                        -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1829,9 +1829,9 @@ function Invoke-AzDoBranchAwareSetup {
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
                 -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }) `
+                -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult
@@ -1876,9 +1876,9 @@ function Invoke-AzDoBranchAwareSetup {
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
                 -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }) `
+                -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult

@@ -854,12 +854,14 @@ function Copy-AlmBuildTree {
     if ($item.PSIsContainer) {
         if (Test-Path -LiteralPath $destination -PathType Leaf) { throw "Cannot merge directory '$source' into file '$destination'." }
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        $excludedNameList = @($ExcludedNames)
+        $excludedRelativePathList = @($ExcludedRelativePaths)
         foreach ($child in @(Get-ChildItem -LiteralPath $source -Force)) {
-            if ($ExcludedNames.Count -gt 0 -and $child.Name -in $ExcludedNames) { continue }
-            if ($ExcludedRelativePaths.Count -gt 0) {
+            if ($excludedNameList.Count -gt 0 -and $child.Name -in $excludedNameList) { continue }
+            if ($excludedRelativePathList.Count -gt 0) {
                 $childFullPath = [System.IO.Path]::GetFullPath($child.FullName)
                 $skipChild = $false
-                foreach ($excludedRelativePath in $ExcludedRelativePaths) {
+                foreach ($excludedRelativePath in $excludedRelativePathList) {
                     $excludedFullPath = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot $excludedRelativePath))
                     if ($childFullPath.Equals($excludedFullPath, $comparison)) {
                         $skipChild = $true
@@ -869,7 +871,7 @@ function Copy-AlmBuildTree {
                 if ($skipChild) { continue }
             }
             $childRelative = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceRoot), $child.FullName)
-            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths $TerraformModulePaths -ExcludedNames $ExcludedNames -ExcludedRelativePaths $ExcludedRelativePaths
+            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths @($TerraformModulePaths) -ExcludedNames $excludedNameList -ExcludedRelativePaths $excludedRelativePathList
         }
     }
     else {

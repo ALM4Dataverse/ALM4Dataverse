@@ -1877,8 +1877,8 @@ function Invoke-GitHubBranchAwareSetup {
                             -D365Apps @($wizardState.D365Apps) `
                             -PersistD365Apps:$wizardState.D365AppsChanged `
                             -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
                         -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) + @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $wizardState.Playwright) | Select-Object -Unique) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
@@ -2136,9 +2136,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })
+                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -2181,9 +2181,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })
+                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
