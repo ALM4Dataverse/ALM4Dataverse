@@ -881,7 +881,7 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
         $environment = [pscustomobject]@{
             ShortName                   = 'Dev-main'
             IsDevelopmentEnvironment    = $true
-            PowerPlatformEnvironmentId  = '75cf66cb-280d-ed0e-8e1c-6399c90e4ca2'
+            PowerPlatformEnvironmentId  = '22222222-2222-2222-2222-222222222222'
             Credentials                 = [pscustomobject]@{
                 IsExistingServiceConnection = $true
                 AuthType                    = 'Secret'
