@@ -278,7 +278,10 @@ function ConvertTo-Alm4dJsonCompatible {
         return $map
     }
     if ($Value -is [System.Collections.IEnumerable]) {
-        return @($Value | ForEach-Object { ConvertTo-Alm4dJsonCompatible -Value $_ -Depth ($Depth + 1) })
+        # Preserve an empty array as an array instead of collapsing to null when
+        # the property is assigned or serialized to JSON.
+        $items = @($Value | ForEach-Object { ConvertTo-Alm4dJsonCompatible -Value $_ -Depth ($Depth + 1) })
+        return , $items
     }
     return [string]$Value
 }

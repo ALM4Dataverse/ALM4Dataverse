@@ -355,6 +355,11 @@ Describe 'Deployment options' {
     postDeployPowerPlatformSettings = @{
         PowerApps_AllowCodeApps = $false
     }
+    hooks = @{
+        preDeploy = @('scripts/preDeploy.ps1')
+        dataMigrations = @('scripts/dataMigrations.ps1')
+        postDeploy = @('scripts/postDeploy.ps1')
+    }
 }
 '@
         Mock Set-DataverseOrganizationSettings {

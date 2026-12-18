@@ -397,11 +397,13 @@ Describe 'Deployment preflight and verification' {
         $context.Verification.Status | Should -Be 'Skipped'
 
         $hook = Join-Path $TestDrive 'safe-hook.ps1'
-        Set-Content -LiteralPath $hook -Value 'param($Context); if ($Context.ContainsKey("Config")) { throw "Config must not be passed" }; $Context.Operation | Set-Content -LiteralPath (Join-Path $env:TEMP "alm-hook-operation.txt")'
+        $hookContextPath = (Join-Path $TestDrive 'alm-hook-operation.txt').Replace("'", "''")
+        Set-Content -LiteralPath $hook -Value "param(`$Context); if (`$Context.ContainsKey('Config')) { throw 'Config must not be passed' }; `$Context.Operation | Set-Content -LiteralPath '$hookContextPath'"
         $config = @{ hooks = @{ postDeployVerification = @($hook) } }
         $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'IMPORT' -EnvironmentName 'DEV'
         $results = @(Invoke-AlmDeploymentVerificationHook -Context $context -Config $config)
         $results[0].Status | Should -Be 'Passed'
+        Get-Content -LiteralPath (Join-Path $TestDrive 'alm-hook-operation.txt') | Should -Be 'IMPORT'
 
         $skippedHook = Join-Path $TestDrive 'skipped-hook.ps1'
         Set-Content -LiteralPath $skippedHook -Value 'param($Context); throw "should not run"'
