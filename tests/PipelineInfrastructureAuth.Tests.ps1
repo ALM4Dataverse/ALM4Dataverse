@@ -343,6 +343,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         $tail | Should -Match 'AZURE_TENANT_ID: \$\(PowerPlatformSetConnectionVariables\.BuildTools\.TenantId\)'
         $tail | Should -Match 'AZURE_CLIENT_SECRET: \$\(PowerPlatformSetConnectionVariables\.BuildTools\.ClientSecret\)'
         $tail | Should -Match '\$\{\{ each secretVariable in parameters\.secretVariables \}\}'
+        $tail | Should -Match "if or\(ne\(parameters\.requiresDataverse, true\), ne\(secretVariable, 'AZURE_CLIENT_SECRET'\)\)"
     }
 
     It 'keeps Azure sign-in in the conditional validation deployment, not pack-only BUILD' {

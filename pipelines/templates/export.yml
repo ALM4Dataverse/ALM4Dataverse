@@ -169,7 +169,8 @@ stages:
               AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
               AZURE_TENANT_ID: $(AZURE_TENANT_ID)
             ${{ each secretVariable in parameters.secretVariables }}:
-              ${{ secretVariable }}: $(${{ secretVariable }})
+              ${{ if or(ne(parameters.requiresDataverse, true), ne(secretVariable, 'AZURE_CLIENT_SECRET')) }}:
+                ${{ secretVariable }}: $(${{ secretVariable }})
 
         # Push to the explicit source ref because pipeline checkout may be detached.
         # The existing exit-code policy treats commit exit 1 as no changes.
