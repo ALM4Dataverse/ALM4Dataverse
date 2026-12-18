@@ -2240,7 +2240,7 @@ function Build-CmrApp {
         }
     }
     foreach ($definition in $definitions) {
-        Write-Host "##[group]Building CMR app: $($definition.RelativePath)"
+        Start-AlmCiGroup "Building CMR app: $($definition.RelativePath)"
         Invoke-CmrNpmCommand `
             -WorkingDirectory $definition.AppPath `
             -NodeVersion ([string]$Config.cmrNodeVersion) `
@@ -2251,7 +2251,7 @@ function Build-CmrApp {
             -CliVersion ([string]$Config.cmrCliVersion) `
             -NodeVersion ([string]$Config.cmrNodeVersion)
         Copy-CmrBuildOutput -Definition $definition -ArtifactStagingDirectory $ArtifactStagingDirectory
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
 }
 

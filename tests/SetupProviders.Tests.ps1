@@ -2259,7 +2259,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'main / TEST'
         $content | Should -Match 'main / PROD'
         $content | Should -Match 'release/1.0 / QA'
-        $content | Should -Match 'environment-analysis-3'
+        $content | Should -Match 'environment-analysis-release-1\.0-QA'
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'main / TEST'\)"
         $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / PROD'"
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
@@ -2277,6 +2277,37 @@ Describe 'Generated GitHub workflow files' {
             -SharedWorkflowRepository owner/shared `
             -SharedWorkflowRef stable
         Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'bounds long environment analysis artifact names with deterministic hashes' {
+        $longBranch = 'feature/' + ('a' * 170)
+        $longEnvironment = 'TEST_' + ('b' * 110)
+        $definitions = @(
+            [pscustomobject]@{
+                BranchName = $longBranch
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = $longEnvironment; ScheduledAnalysisEnabled = $false })
+            }
+            [pscustomobject]@{
+                BranchName = $longBranch + '-2'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = $longEnvironment; ScheduledAnalysisEnabled = $false })
+            }
+        )
+        Update-EnvironmentAnalysisWorkflowInRepoClone -RepoRoot $workingRoot -BranchDefinitions $definitions -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
+        $path = Join-Path $workingRoot '.github/workflows/COMPARE.yml'
+        $firstContent = Get-Content -LiteralPath $path -Raw
+        $workflow = ConvertFrom-Yaml -Yaml $firstContent -ErrorAction Stop
+        $names = foreach ($jobId in @('analyze_1', 'analyze_2')) {
+            $step = @($workflow.jobs[$jobId].steps | Where-Object { $_['name'] -eq 'Upload environment analysis report' } | Select-Object -First 1)
+            [string]$step[0].with.name
+        }
+        @($names).Count | Should -Be 2
+        foreach ($name in $names) {
+            $name.Length | Should -BeLessOrEqual 256
+            $name | Should -Match '^environment-analysis-.*-[0-9a-f]{8}$'
+        }
+        $names[0] | Should -Not -Be $names[1]
+        Update-EnvironmentAnalysisWorkflowInRepoClone -RepoRoot $workingRoot -BranchDefinitions $definitions -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
+        Get-Content -LiteralPath $path -Raw | Should -Be $firstContent
     }
 
     It 'keeps manual comparisons available without scheduling opted-out targets' {
@@ -3609,6 +3640,40 @@ Describe 'Generated Azure DevOps pipeline files' {
             -BuildPipelineName 'Example - BUILD' `
             -UseAlm4DataverseExtension $true | Should -BeTrue
         Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'bounds long environment analysis stage identifiers within the Azure limit' {
+        $longBranch = 'feature/' + ('a' * 90)
+        $longEnvironment = 'TEST_' + ('b' * 60)
+        $definitions = @(
+            [pscustomobject]@{
+                BranchName = $longBranch
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = $longEnvironment; ScheduledAnalysisEnabled = $false })
+            }
+            [pscustomobject]@{
+                BranchName = $longBranch + '-2'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = $longEnvironment; ScheduledAnalysisEnabled = $false })
+            }
+        )
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $targetIds = @([regex]::Matches($content, "(?m)^\s+targetId: '([^']+)'\s*$") | ForEach-Object { $_.Groups[1].Value })
+        $targetIds.Count | Should -Be 2
+        foreach ($targetId in $targetIds) {
+            ('Analyze_' + $targetId).Length | Should -BeLessOrEqual 64
+            $targetId | Should -Match '_[0-9a-f]{8}$'
+        }
+        $targetIds[0] | Should -Not -Be $targetIds[1]
     }
 
     It 'does not carry Azure COMPARE secrets to a branch with different casing' {

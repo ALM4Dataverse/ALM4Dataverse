@@ -50,7 +50,7 @@ function Format-AlmLogLine {
 
     foreach ($line in ($Text -split '\r?\n')) {
         $prefix = "[$SolutionName][$Phase]"
-        if ($line -match '^(##vso\[[^\]]+\]|##\[(?:debug|warning|error|section)\]|::(?:warning|error|notice)(?: [^:]*)?::)(.*)$') {
+        if ($line -match '^(##vso\[[^\]]+\]|##\[(?:debug|warning|error|section|group|endgroup)\]|::(?:warning|error|notice|debug|group|endgroup)(?: [^:]*)?::)(.*)$') {
             "$($Matches[1])$prefix $($Matches[2])"
         } else { "$prefix $line" }
     }
@@ -287,13 +287,9 @@ function Receive-AlmExportJob {
         Set-Content -LiteralPath (Join-Path $LogDirectory "$solutionName-$($phase.Replace(':','-')).log") -Value (@("[$solutionName][$phase] Worker state=$($Job.State)") + $details) -Encoding utf8
     }
     if ($details.Count) {
-        if ($env:TF_BUILD) { Write-Host "##[group][$solutionName][$phase] Details" }
-        elseif ($env:GITHUB_ACTIONS) { Write-Host "::group::[$solutionName][$phase] Details" }
+        Start-AlmCiGroup -Title "[$solutionName][$phase] Details"
         try { $details | ForEach-Object { Write-Host $_ } }
-        finally {
-            if ($env:TF_BUILD) { Write-Host '##[endgroup]' }
-            elseif ($env:GITHUB_ACTIONS) { Write-Host '::endgroup::' }
-        }
+        finally { Stop-AlmCiGroup }
     }
     if ($Job.State -ne 'Completed' -or $result.Count -ne 1 -or @($records | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count) {
         throw "[$solutionName][$phase] Worker failed: $($Job.JobStateInfo.Reason)"

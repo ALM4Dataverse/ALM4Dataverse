@@ -170,7 +170,7 @@ elseif ($selector -match '^@(?<environment>[A-Za-z0-9._/-]+)$' -and $Matches.env
         if ($pointerLookupExitCode -eq 2) {
             # ls-remote --exit-code uses 2 for no matching ref. Only this case is
             # an expected first deployment; transport/authentication errors must fail.
-            Write-Warning "No successful deployment pointer exists for '$environmentName'; skipping the baseline and validating the candidate only."
+            Write-AlmCiWarning "No successful deployment pointer exists for '$environmentName'; skipping the baseline and validating the candidate only."
             Write-Host '##vso[task.setvariable variable=BuildValidationBaselineBuildId]'
             $global:LASTEXITCODE = 0
             return

@@ -9,6 +9,8 @@
     are never logged.
 #>
 
+. (Join-Path $PSScriptRoot 'ci-output.ps1')
+
 function Get-AlmEnvironmentVariablePrefix {
     <#
     .SYNOPSIS
@@ -759,15 +761,9 @@ function Set-AlmEnvironmentValue {
         if ($Value -match '[\r\n]') {
             throw "Secret values loaded from environment value sources must be single-line; the value for '$Name' contains a line break."
         }
-        if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
-            # Host output is not swallowed when the composite wrapper sends the
-            # resolver's return object to Out-Null; run commands must reach the runner.
-            # Escape '%' so GitHub does not decode the payload as a command escape.
-            Write-Host "::add-mask::$($Value.Replace('%', '%25'))"
-        }
-        else {
-            Write-Host "##vso[task.setsecret]$Value"
-        }
+        # Host output is not swallowed when the composite wrapper sends the
+        # resolver's return object to Out-Null; masking commands must reach the runner.
+        Set-AlmCiSecret -Value $Value
     }
     [System.Environment]::SetEnvironmentVariable($Name, $Value)
     if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
@@ -865,7 +861,7 @@ function Resolve-AlmEnvironmentValues {
     if (-not $SkipVariables -and $source.Variables.Mode -eq 'repository') {
         $file = $source.Variables.File
         if ([string]::IsNullOrWhiteSpace($file.Branch)) {
-            Write-Warning "Environment variables file '$($file.Path)' for '$EnvironmentName' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
+            Write-AlmCiWarning "Environment variables file '$($file.Path)' for '$EnvironmentName' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
         }
         $effectiveBranch = if ([string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($BranchName)) { $BranchName } else { $file.Branch }
         $content = Get-AlmEnvironmentVariablesFileContent `

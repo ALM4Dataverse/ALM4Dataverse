@@ -20,6 +20,10 @@ parameters:
 - name: buildValidationEnvironments
   type: object
   default: {}
+# Timeout for the BUILD job in minutes.
+- name: timeoutInMinutes
+  type: number
+  default: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
 # Version of the shared templates this caller was generated for. The first step
 # rejects stale caller files and instructs setup regeneration.
 - name: sharedTemplateVersion
@@ -46,9 +50,11 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Build'
-        timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
         variables:
           - name: BuildSnapshotStarted
+            value: 'false'
+          - name: BuildCompleted
             value: 'false'
           # The branch map is authoritative when present. The fallback variable and
           # group are emitted only for an empty map, so a branch entry can never
@@ -482,9 +488,18 @@ stages:
 
         # BUILD validation deploys the candidate through the same pre- and
         # post-deploy gates. Keep the interactive report and publish test results.
+        - pwsh: |
+            $artifactRoot = '$(Build.ArtifactStagingDirectory)'
+            $hasReport = (Test-Path -LiteralPath "$artifactRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            $hasResults = (Test-Path -LiteralPath "$artifactRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+          displayName: 'Detect Playwright artifacts'
+          condition: always()
+
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright report'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-report'
@@ -492,7 +507,7 @@ stages:
 
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright results'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-results'
@@ -569,5 +584,58 @@ stages:
               git push origin "$tagName"
               if ($LASTEXITCODE -ne 0) { throw "git push failed with exit code $LASTEXITCODE" }
             }
+            Write-Host "##vso[task.setvariable variable=BuildCompleted]true"
+            Write-Host "Source repository tag '$tagName' is ready for build version $(BuildSemVer)."
           displayName: 'Tag Source with Build Version'
           workingDirectory: '$(Pipeline.Workspace)/self'
+
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
+            if (-not (Test-Path -LiteralPath $helper)) { return }
+            . $helper
+            $status = if ($env:ALM_BUILD_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $version = $env:ALM_BUILD_SEMVER
+            if ($version -match '^\$\(.+\)$') { $version = '' }
+            $tagName = $env:ALM_BUILD_TAG
+            if ($tagName -match '^\$\(.+\)$') { $tagName = '' }
+            $validationEnvironment = $env:ALM_BUILD_VALIDATION_ENVIRONMENT
+            if ($validationEnvironment -match '^\$\(.+\)$') { $validationEnvironment = '' }
+            $solutionCheck = 'not run or unavailable'
+            $solutionCheckSummary = $env:ALM_BUILD_SOLUTION_CHECK_SUMMARY
+            if ($solutionCheckSummary -notmatch '^\$\(.+\)$' -and (Test-Path -LiteralPath $solutionCheckSummary -PathType Leaf)) {
+                $solutionCheck = 'report published as solution-check-report'
+            }
+            $fields = [ordered]@{
+                'Build name'  = $env:ALM_BUILD_REPOSITORY_NAME
+                'Branch'      = $env:ALM_BUILD_SOURCE_BRANCH
+                'Version'     = if ($version) { $version } else { '-' }
+                'Source tag'  = if ($tagName) { $tagName } else { '-' }
+                'Source commit' = $env:ALM_BUILD_SOURCE_VERSION
+                'Validation'  = if ($validationEnvironment) { "$validationEnvironment (baseline and candidate)" } else { 'Not configured' }
+                'Artifacts'   = 'artifacts pipeline artifact; solution-check-report when checks run'
+                'Solution check' = $solutionCheck
+                'Run'         = "[$($env:ALM_BUILD_ID)]($($env:ALM_BUILD_RUN_URL))"
+            }
+            $notes = @()
+            if ($status -eq 'Failed') {
+                $notes += 'Inspect the first failed step. Partial build artifacts may still be available for diagnosis, but they are not a deployable release.'
+            }
+            else {
+                $notes += 'The build artifacts and source version tag are ready. Trigger DEPLOY or wait for validation dispatch to deploy this build.'
+            }
+            Write-AlmCiOperationSummary -Operation 'BUILD' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_BUILD_COMPLETED: $(BuildCompleted)
+            ALM_BUILD_SEMVER: $(BuildSemVer)
+            ALM_BUILD_TAG: $(BuildSemVerTag)
+            ALM_BUILD_VALIDATION_ENVIRONMENT: $(BuildValidationEnvironmentName)
+            ALM_BUILD_REPOSITORY_NAME: $(Build.Repository.Name)
+            ALM_BUILD_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_BUILD_SOURCE_VERSION: $(Build.SourceVersion)
+            ALM_BUILD_ID: $(Build.BuildId)
+            ALM_BUILD_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+            ALM_BUILD_SOLUTION_CHECK_SUMMARY: $(snapshot.PublishPath)/solution-check/summary.md
+          displayName: 'Publish BUILD run summary'
+          condition: always()

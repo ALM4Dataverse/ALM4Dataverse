@@ -738,7 +738,17 @@ Describe 'Read-only Dataverse environment analysis' {
         }
         Mock Write-Warning {}
 
-        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+        $oldGithubActions = $env:GITHUB_ACTIONS
+        $oldTfBuild = $env:TF_BUILD
+        try {
+            $env:GITHUB_ACTIONS = $null
+            $env:TF_BUILD = $null
+            & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+        }
+        finally {
+            $env:GITHUB_ACTIONS = $oldGithubActions
+            $env:TF_BUILD = $oldTfBuild
+        }
 
         $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
         $report.ComponentTypeCoverage.CountSummaryRows | Should -Be 0

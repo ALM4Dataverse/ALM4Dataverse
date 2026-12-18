@@ -12,6 +12,10 @@ parameters:
 - name: requiresDataverse
   type: boolean
   default: true
+# Timeout for the EXPORT job in minutes.
+- name: timeoutInMinutes
+  type: number
+  default: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
 # Version of the shared templates this caller was generated for. The first step
 # rejects stale caller files and instructs setup regeneration.
 - name: sharedTemplateVersion
@@ -37,7 +41,12 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Export'
-        timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - name: ExportCompleted
+            value: 'false'
+          - name: ExportNewCommit
+            value: ''
         steps:
         # Reject stale caller files before any checkout or connection work runs.
         - template: steps/validate-shared-template-version.yml
@@ -174,9 +183,18 @@ stages:
 
         # Keep the interactive report and JUnit results even when the pre-export
         # gate stops the export. Stage folders separate preExport from deploy runs.
+        - pwsh: |
+            $playwrightRoot = '$(Pipeline.Workspace)/self'
+            $hasReport = (Test-Path -LiteralPath "$playwrightRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            $hasResults = (Test-Path -LiteralPath "$playwrightRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+          displayName: 'Detect Playwright artifacts'
+          condition: always()
+
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright report'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Pipeline.Workspace)/self/playwright-report'
@@ -184,7 +202,7 @@ stages:
 
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright results'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Pipeline.Workspace)/self/playwright-results'
@@ -209,9 +227,10 @@ stages:
             # UI test reports are run evidence, not source changes.
             git add -- . ':(exclude)playwright-report' ':(exclude)playwright-results'
             if ($LASTEXITCODE -ne 0) { throw "git add failed with exit code $LASTEXITCODE" }
+            $exportNewCommit = ''
             git commit -m "${{ parameters.commitMessage }}"
             if ($LASTEXITCODE -eq 0) {
-                # Committed successfully
+                $exportNewCommit = (git rev-parse HEAD).Trim()
             } elseif ($LASTEXITCODE -eq 1) {
                 Write-Host "No changes to commit"
             } else {
@@ -219,5 +238,55 @@ stages:
             }
             git push origin HEAD:$(Build.SourceBranch)
             if ($LASTEXITCODE -ne 0) { throw "git push failed with exit code $LASTEXITCODE" }
+            if (-not [string]::IsNullOrWhiteSpace($exportNewCommit)) {
+              Write-Host "##vso[task.setvariable variable=ExportNewCommit]$exportNewCommit"
+              Write-Host "Committed and pushed export changes as $exportNewCommit."
+            }
+            Write-Host "##vso[task.setvariable variable=ExportCompleted]true"
           displayName: 'Commit Changes'
           workingDirectory: '$(Pipeline.Workspace)/self'
+
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
+            if (-not (Test-Path -LiteralPath $helper)) { return }
+            . $helper
+            $status = if ($env:ALM_EXPORT_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $newCommit = $env:ALM_EXPORT_NEW_COMMIT
+            if ($newCommit -match '^\$\(.+\)$') { $newCommit = '' }
+            $sourceBranch = $env:ALM_EXPORT_SOURCE_BRANCH
+            $sourceBranchName = $env:ALM_EXPORT_SOURCE_BRANCH_NAME
+            $resultText = if ($status -eq 'Failed') {
+                'Failed; inspect the first failed step.'
+            }
+            elseif ($newCommit) {
+                "Committed and pushed $newCommit to $sourceBranch."
+            }
+            else {
+                'No source changes were exported.'
+            }
+            $fields = [ordered]@{
+                'Environment' = "Dev-$sourceBranchName"
+                'Branch'      = $sourceBranch
+                'Result'      = $resultText
+                'Diagnostics' = 'export-logs artifact when present; playwright-report and playwright-results when UI tests ran'
+                'Run'         = "[$($env:ALM_EXPORT_BUILD_ID)]($($env:ALM_EXPORT_RUN_URL))"
+            }
+            $notes = @()
+            if ($status -eq 'Failed') {
+                $notes += 'The development environment may already contain versions reserved before the failure. Review the logs and environment state before rerunning.'
+            }
+            elseif ($newCommit) {
+                $notes += 'The push to the source branch triggers the BUILD pipeline configured for that branch.'
+            }
+            Write-AlmCiOperationSummary -Operation 'EXPORT' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_EXPORT_COMPLETED: $(ExportCompleted)
+            ALM_EXPORT_NEW_COMMIT: $(ExportNewCommit)
+            ALM_EXPORT_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_EXPORT_SOURCE_BRANCH_NAME: $(Build.SourceBranchName)
+            ALM_EXPORT_BUILD_ID: $(Build.BuildId)
+            ALM_EXPORT_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+          displayName: 'Publish EXPORT run summary'
+          condition: always()

@@ -11,6 +11,8 @@
 #>
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+
 function Get-GitHubApiHeader {
     return @{
         Authorization = "Bearer $($env:GITHUB_TOKEN)"
@@ -490,7 +492,7 @@ if (-not (Test-IsBuildWorkflowRun $buildRun)) { throw "Resolved run '$($buildRun
 if ([string]$buildRun.conclusion -ne 'success') { throw "BUILD run '$($buildRun.id)' is not successful." }
 
 if ($requestedReleaseTag -match '[\r\n]') {
-    Write-Warning "The selected BUILD provided a malformed multi-line Release tag; resolving it from BUILD run '$($buildRun.id)' instead."
+    Write-AlmCiWarning "The selected BUILD provided a malformed multi-line Release tag; resolving it from BUILD run '$($buildRun.id)' instead."
     $requestedReleaseTag = ''
     $release = $null
 }

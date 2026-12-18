@@ -95,8 +95,7 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
-        path: |
-          ~/.local/share/powershell/Modules
+        path: ${{ steps.dependency-cache.outputs.module_cache_path || '~/.local/share/powershell/Modules' }}
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
@@ -163,6 +162,7 @@ runs:
     # default connection within one process. Import builds (including enabled
     # checker policy) before forcing unmanaged deployment to the connected environment.
     - name: Install dependencies, connect, and import
+      id: import-run
       shell: pwsh
       working-directory: ${{ github.workspace }}/self
       run: |
@@ -203,3 +203,30 @@ runs:
       shell: pwsh
       run: |
         & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory "${{ runner.temp }}/import-staging/playwright-report"
+
+    - name: Summarize import
+      if: always()
+      shell: pwsh
+      env:
+        IMPORT_OUTCOME: ${{ steps.import-run.outcome }}
+        ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+        SOURCE_COMMIT: ${{ inputs['source-commit'] }}
+        BRANCH: ${{ github.ref_name }}
+        RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
+        $status = if ($env:IMPORT_OUTCOME -eq 'success') { 'Succeeded' } else { 'Failed' }
+        $sourceLabel = if ([string]::IsNullOrWhiteSpace($env:SOURCE_COMMIT)) { "Latest commit on '$($env:BRANCH)'" } else { $env:SOURCE_COMMIT }
+        $fields = [ordered]@{
+            'Environment'  = $env:ENVIRONMENT_NAME
+            'Branch'       = $env:BRANCH
+            'Source'       = $sourceLabel
+            'Result'       = if ($status -eq 'Succeeded') { 'Built and imported unmanaged solutions.' } else { 'Failed; inspect the first failed step.' }
+            'Reports'      = 'Playwright summary and artifacts when UI tests ran'
+            'Workflow run' = "[$env:GITHUB_RUN_ID]($env:RUN_URL)"
+        }
+        $notes = @()
+        if ($status -eq 'Failed') {
+            $notes += 'An import or hook failure may leave processed solutions or data changed. Review the target environment before retrying.'
+        }
+        Write-AlmCiOperationSummary -Operation 'IMPORT' -Status $status -Fields $fields -Notes $notes

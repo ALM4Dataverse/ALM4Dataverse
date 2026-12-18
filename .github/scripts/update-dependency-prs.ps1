@@ -74,7 +74,7 @@ foreach ($dep in $outdatedDeps) {
             Invoke-CheckedNativeCommand -Command git -Arguments @('rebase', "origin/$baseBranch")
         }
         catch {
-            Write-Host "##[warning]Could not checkout/rebase existing branch, creating new one"
+            Write-AlmCiWarning "Could not checkout/rebase existing branch, creating new one"
             Invoke-CheckedNativeCommand -Command git -Arguments @('rebase', '--abort') -AllowFailure | Out-Null
             Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', '-b', $branchName, "origin/$baseBranch")
         }
@@ -101,7 +101,7 @@ foreach ($dep in $outdatedDeps) {
     $newContent = $configContent -replace $pattern, $replacement
 
     if ($configContent -eq $newContent) {
-        Write-Host "##[warning]No changes made to config file for $moduleName"
+        Write-AlmCiWarning "No changes made to config file for $moduleName"
         # Return to base branch and continue
         Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', $baseBranch)
         continue
@@ -112,7 +112,7 @@ foreach ($dep in $outdatedDeps) {
     # Check if there are actual changes
     $gitStatus = Invoke-CheckedNativeCommand -Command git -Arguments @('status', '--porcelain')
     if (-not $gitStatus) {
-        Write-Host "##[warning]No git changes detected for $moduleName"
+        Write-AlmCiWarning "No git changes detected for $moduleName"
         Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', $baseBranch)
         continue
     }
@@ -122,7 +122,7 @@ foreach ($dep in $outdatedDeps) {
     Invoke-CheckedNativeCommand -Command git -Arguments @('commit', '-m', "chore(deps): update $moduleName to $latestVersion")
     git push --force-with-lease origin HEAD
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "##[error]Failed to push branch for $moduleName"
+        Write-AlmCiError "Failed to push branch for $moduleName"
         $hasErrors = $true
         Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', $baseBranch)
         continue
@@ -152,7 +152,7 @@ This PR updates the ``$moduleName`` PowerShell module dependency.
             Write-Host "✓ Updated PR #$($existingPR.number)"
         }
         catch {
-            Write-Host "##[error]Failed to update PR: $_"
+            Write-AlmCiError "Failed to update PR: $_"
             $hasErrors = $true
             Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', $baseBranch)
             continue
@@ -164,7 +164,7 @@ This PR updates the ``$moduleName`` PowerShell module dependency.
             Write-Host "✓ Created new PR: $newPR"
         }
         catch {
-            Write-Host "##[error]Failed to create PR: $_"
+            Write-AlmCiError "Failed to create PR: $_"
             $hasErrors = $true
             Invoke-CheckedNativeCommand -Command git -Arguments @('checkout', $baseBranch)
             continue
@@ -176,7 +176,7 @@ This PR updates the ``$moduleName`` PowerShell module dependency.
 }
 
 if ($hasErrors) {
-    Write-Host "##[error]One or more dependencies could not be processed. See errors above."
+    Write-AlmCiError "One or more dependencies could not be processed. See errors above."
     exit 1
 }
 

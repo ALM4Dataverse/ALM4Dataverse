@@ -418,6 +418,7 @@ function Update-BuildWorkflowInRepoClone {
         $buildJobs = @"
 jobs:
     build-validation:
+        name: Build with validation
         if: $branchValidationCondition
         $buildRunsOn
         $buildContainer
@@ -427,7 +428,7 @@ jobs:
             deployment: false
         permissions:
             contents: write
-            actions: write
+            actions: read
             id-token: write
         steps:
             - name: Build Dataverse solutions
@@ -442,13 +443,14 @@ jobs:
 $branchSecretsInput
 
     build:
+        name: Build
         if: $branchNoValidationCondition
         $buildRunsOn
         $buildContainer
         timeout-minutes: 360
         permissions:
             contents: write
-            actions: write
+            actions: read
             id-token: write
         steps:
             - name: Build Dataverse solutions
@@ -466,12 +468,13 @@ $branchSecretsInput
         $buildJobs = @"
 jobs:
     build:
+        name: Build
         $buildRunsOn
         $buildContainer
         timeout-minutes: 360
 $environmentBlock        permissions:
             contents: write
-            actions: write
+            actions: read
             id-token: write
         steps:
             - name: Build Dataverse solutions
@@ -595,10 +598,11 @@ on:
 permissions:
   contents: write
   id-token: write
-  actions: write
+  actions: read
 
 jobs:
   export:
+    name: Export
     $exportRunsOn
     $exportContainer
     timeout-minutes: 360
@@ -613,7 +617,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
-      actions: write
+      actions: read
     steps:
       - name: Export
         uses: $SharedWorkflowRepository/.github/actions/export@$SharedWorkflowRef
@@ -700,6 +704,7 @@ on:
 
 jobs:
   import:
+    name: Import
     $importRunsOn
     $importContainer
     timeout-minutes: 360
@@ -861,8 +866,8 @@ function Update-DeployWorkflowInRepoClone {
     $lines.Add('')
     $lines.Add('jobs:')
 
-    # Generated jobs limit concurrency per environment, cancelling superseded runs,
-    # and request WIF, artifact-read and deployment-tag-write permissions. Names may normalize alike,
+    # Generated jobs limit concurrency per environment without cancelling an
+    # in-progress deployment, and request WIF, artifact-read and deployment-tag-write permissions. Names may normalize alike,
     # so job IDs must be unique independently of the displayed environment names.
     $previousJobId = $null
     $previousEnvName = ''
@@ -887,6 +892,7 @@ function Update-DeployWorkflowInRepoClone {
         [void]$jobIdSet.Add($jobId)
 
         $lines.Add("  ${jobId}:")
+        $lines.Add("    name: 'Deploy to $envNameEscaped'")
         # Targeted manual runs may skip preceding jobs. Automatic continuation must
         # instead require the previous job's success and the dispatch's matching branch.
         if ($i -eq 0) {
@@ -951,7 +957,7 @@ function Update-DeployWorkflowInRepoClone {
         $lines.Add("    environment: '$envNameEscaped'")
         $lines.Add('    concurrency:')
         $lines.Add("      group: alm4dataverse-environment-$envNameEscaped")
-        $lines.Add('      cancel-in-progress: true')
+        $lines.Add('      cancel-in-progress: false')
         $lines.Add('    permissions:')
         $lines.Add('      actions: read')
         $lines.Add('      contents: write')
@@ -1023,6 +1029,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
 
     $workflowPath = Join-Path $RepoRoot '.github/workflows/COMPARE.yml'
     $targets = [System.Collections.Generic.List[object]]::new()
+    $artifactNameSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($definition in @($BranchDefinitions)) {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
         if ([string]::IsNullOrWhiteSpace($branchName)) { continue }
@@ -1036,11 +1043,21 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
                         [string]$_.BranchName -ieq $branchName -and
                         [string]$_.EnvironmentName -ieq $environmentName
                     }).Count -gt 0) { continue }
+            $artifactBase = (("$branchName-$environmentName" -replace '[^A-Za-z0-9._-]+', '-').Trim('-'))
+            if ([string]::IsNullOrWhiteSpace($artifactBase)) { $artifactBase = "environment-analysis-$($targets.Count + 1)" }
+            else { $artifactBase = "environment-analysis-$artifactBase" }
+            $hashSource = "$branchName|$environmentName"
+            $artifactName = Get-BoundedSetupIdentifier -Value $artifactBase -MaxLength 256 -HashSource $hashSource -Separator '-'
+            $suffix = 2
+            while (-not $artifactNameSet.Add($artifactName)) {
+                $artifactName = Get-BoundedSetupIdentifier -Value $artifactBase -MaxLength 256 -HashSource $hashSource -Disambiguator "-$suffix" -Separator '-'
+                $suffix++
+            }
             $targets.Add([pscustomobject]@{
                     BranchName     = $branchName
                     EnvironmentName = $environmentName
                     TargetLabel    = "$branchName / $environmentName"
-                    ArtifactName   = "environment-analysis-$($targets.Count + 1)"
+                    ArtifactName   = $artifactName
                     ScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ScheduledAnalysisEnabled')
                 })
         }
@@ -1248,6 +1265,7 @@ permissions:
 
 jobs:
   test:
+    name: Playwright UI tests
     $runsOn
     $container
     timeout-minutes: 120
@@ -1256,13 +1274,13 @@ jobs:
       deployment: false
     steps:
       - name: Checkout application branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: `${{ inputs.branch }}
           path: self
 
       - name: Checkout ALM4Dataverse
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: $SharedWorkflowRepository
           ref: $SharedWorkflowRef

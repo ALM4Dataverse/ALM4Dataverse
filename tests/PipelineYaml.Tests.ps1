@@ -34,6 +34,38 @@ Describe 'Workflow and pipeline YAML validation' {
         $github | Should -Match 'catch \{\s*\$buildError = \$_'
     }
 
+    It 'publishes operation summaries and keeps generated deployment concurrency non-cancelling' {
+        foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $action | Should -Match 'Write-AlmCiOperationSummary'
+            $action | Should -Match '\. "\$env:GITHUB_ACTION_PATH/\.\./\.\./\.\./pipelines/scripts/ci-output\.ps1"'
+        }
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+            $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw
+            $template | Should -Match 'Write-AlmCiOperationSummary'
+        }
+        $generator = Get-Content -LiteralPath (Join-Path $repoRoot 'setup/github/workflow-template-updates.ps1') -Raw
+        $generator | Should -Match "cancel-in-progress: false"
+        $generator | Should -Not -Match "cancel-in-progress: true"
+        $generator | Should -Not -Match 'actions: write'
+        $generator | Should -Match 'actions: read'
+    }
+
+    It 'guards Playwright artifact uploads on both providers when no reports exist' {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'test.yml')) {
+            $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw
+            $template | Should -Match "displayName: 'Detect Playwright artifacts'"
+            $template | Should -Match "condition: and\(always\(\), eq\(variables\['HasPlaywrightReport'\], 'true'\)\)"
+            $template | Should -Match "condition: and\(always\(\), eq\(variables\['HasPlaywrightResults'\], 'true'\)\)"
+            $template | Should -Not -Match "displayName: 'Publish Playwright report'\s+condition: always\(\)"
+            $template | Should -Not -Match "displayName: 'Publish Playwright results'\s+condition: always\(\)"
+        }
+        foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $action | Should -Match 'if-no-files-found:\s*ignore'
+        }
+    }
+
     It 'publishes the Markdown environment analysis in both provider job summaries' {
         $githubAction = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/analyze-environment/action.yml') -Raw
         $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw

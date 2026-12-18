@@ -862,3 +862,48 @@ function Get-SetupSingleBranchPublishPlan {
         -DocRelativePath $DocRelativePath `
         -Ref $Ref
 }
+
+function Get-BoundedSetupIdentifier {
+    <#
+    .SYNOPSIS
+        Returns a deterministic identifier within a maximum length.
+    .DESCRIPTION
+        Adds Disambiguator to Value when the result fits. Longer values keep a prefix
+        and append Separator plus the first eight hex characters of SHA256(HashSource
+        plus Disambiguator), preserving uniqueness while staying within MaxLength.
+        Callers supply sanitized values using only characters valid for Separator.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Value,
+        [Parameter(Mandatory)][ValidateRange(10, 512)][int]$MaxLength,
+        [Parameter()][AllowEmptyString()][string]$HashSource = '',
+        [Parameter()][AllowEmptyString()][string]$Disambiguator = '',
+        [Parameter()][ValidateSet('_', '-')][string]$Separator = '_'
+    )
+
+    $candidate = "$Value$Disambiguator"
+    if ($candidate.Length -le $MaxLength) {
+        return $candidate
+    }
+
+    $hashText = if ([string]::IsNullOrEmpty($HashSource)) { $Value } else { $HashSource }
+    $hashInput = "$hashText$Disambiguator"
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($hashInput))
+    }
+    finally {
+        $sha.Dispose()
+    }
+    $hash = ([System.BitConverter]::ToString($bytes) -replace '-', '').Substring(0, 8).ToLowerInvariant()
+    $suffix = "$Separator$hash"
+    $prefixLength = $MaxLength - $suffix.Length
+    $prefix = if ($Value.Length -gt $prefixLength) { $Value.Substring(0, $prefixLength) } else { $Value }
+    $prefix = $prefix.TrimEnd('_', '-', '.')
+    if ([string]::IsNullOrEmpty($prefix)) {
+        $prefix = 'x'
+    }
+    return "$prefix$suffix"
+}

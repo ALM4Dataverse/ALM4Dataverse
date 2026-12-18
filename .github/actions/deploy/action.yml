@@ -72,6 +72,7 @@ runs:
     # Manual promotion checks existence of the predecessor's per-build success tag.
     # Approval mode emits no required gate and relies on the caller's job environment.
     - name: Check deployment gate tag
+      id: gate-check
       if: steps.resolve.outputs.required_gate_tag != ''
       shell: pwsh
       env:
@@ -82,11 +83,11 @@ runs:
         $repo = $env:GITHUB_REPOSITORY
         $out = gh api "/repos/$repo/git/refs/tags/$gateTag" 2>&1
         if ($LASTEXITCODE -ne 0) {
-          Write-Error "Deployment gate check failed: the tag '$gateTag' does not exist."
+          Write-Host "::error::Deployment gate check failed: the tag '$gateTag' does not exist."
           exit 1
         }
 
-        Write-Host "Gate tag '$gateTag' found."
+        Write-Host "Deployment gate tag '$gateTag' found."
 
     # Prefer retained Release assets; continue-on-error is limited to download/
     # extraction so an available numeric BUILD run can supply the fallback package.
@@ -126,12 +127,17 @@ runs:
         steps.download-release-artifacts.outcome != 'success' &&
         steps.resolve.outputs.build_run_id != ''
       shell: pwsh
+      env:
+        RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+        BUILD_RUN_ID: ${{ steps.resolve.outputs.build_run_id }}
       run: |
         if (Test-Path -LiteralPath 'artifacts') {
           Remove-Item -LiteralPath 'artifacts' -Recurse -Force
         }
+        Write-Host "::warning::Could not download Release asset 'artifacts.zip' for tag '$($env:RELEASE_TAG)'. Falling back to the retained Actions artifact from BUILD run $($env:BUILD_RUN_ID)."
 
     - name: Download build artifacts
+      id: download-build-artifacts
       if: >-
         steps.resolve.outputs.artifact_source != 'release' ||
         (
@@ -173,8 +179,7 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
-        path: |
-          ~/.local/share/powershell/Modules
+        path: ${{ steps.dependency-cache.outputs.module_cache_path || '~/.local/share/powershell/Modules' }}
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
@@ -242,6 +247,7 @@ runs:
     # Package-bundled scripts and the default Dataverse connection share one process.
     # Expand connection-reference JSON into the variable names deploy.ps1 consumes.
     - name: Install dependencies, connect, and deploy
+      id: deploy-run
       shell: pwsh
       working-directory: artifacts
       run: |
@@ -332,10 +338,12 @@ runs:
     # carrying BUILD identity, then a delete/create ref replacement, not an atomic move.
     # Pointer metadata disambiguates later baseline selection for repeated source SHAs.
     - name: Push deployment tags
+      id: push-tags
       if: steps.resolve.outputs.success_gate_tag != '' || steps.resolve.outputs.environment_pointer_tag != ''
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
+        INPUT_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
       run: |
         $ErrorActionPreference = 'Stop'
         $successTag = '${{ steps.resolve.outputs.success_gate_tag }}'
@@ -400,3 +408,57 @@ runs:
             throw "Failed to create environment pointer tag '$environmentPointerTag': $createOut"
           }
         }
+        Write-Host "Deployment tags updated for '$env:INPUT_ENVIRONMENT_NAME'."
+
+    - name: Summarize deployment
+      if: always()
+      shell: pwsh
+      env:
+        RESOLVE_OUTCOME: ${{ steps.resolve.outcome }}
+        DEPLOY_OUTCOME: ${{ steps.deploy-run.outcome }}
+        TAGS_OUTCOME: ${{ steps.push-tags.outcome }}
+        RELEASE_DOWNLOAD_OUTCOME: ${{ steps.download-release-artifacts.outcome }}
+        INPUT_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        INPUT_PROMOTION_MODE: ${{ inputs.promotion-mode }}
+        BUILD_RUN_ID: ${{ steps.resolve.outputs.build_run_id }}
+        BUILD_RUN_NAME: ${{ steps.resolve.outputs.build_run_name }}
+        SOURCE_BRANCH: ${{ steps.resolve.outputs.build_source_branch }}
+        SOURCE_SHA: ${{ steps.resolve.outputs.build_source_sha }}
+        RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+        ARTIFACT_SOURCE: ${{ steps.resolve.outputs.artifact_source }}
+        SUCCESS_GATE_TAG: ${{ steps.resolve.outputs.success_gate_tag }}
+        ENVIRONMENT_POINTER_TAG: ${{ steps.resolve.outputs.environment_pointer_tag }}
+        RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
+        $status = if ($env:RESOLVE_OUTCOME -ne 'success' -or $env:DEPLOY_OUTCOME -ne 'success' -or $env:TAGS_OUTCOME -ne 'success') { 'Failed' } else { 'Succeeded' }
+        $artifactDescription = if ($env:ARTIFACT_SOURCE -eq 'release') {
+            if ($env:RELEASE_DOWNLOAD_OUTCOME -eq 'success') { "Release '$($env:RELEASE_TAG)' asset 'artifacts.zip'" } else { "BUILD run $($env:BUILD_RUN_ID) Actions artifact (Release download fallback)" }
+        }
+        else {
+            "BUILD run $($env:BUILD_RUN_ID) Actions artifact"
+        }
+        $tagList = @($env:SUCCESS_GATE_TAG, $env:ENVIRONMENT_POINTER_TAG) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+        if ($tagList.Count -eq 0) { $tagList = @('None') }
+        $fields = [ordered]@{
+            'Environment'     = $env:INPUT_ENVIRONMENT_NAME
+            'Promotion mode'  = $env:INPUT_PROMOTION_MODE
+            'Build'           = if ([string]::IsNullOrWhiteSpace($env:BUILD_RUN_NAME)) { '-' } else { "$($env:BUILD_RUN_NAME) (run $($env:BUILD_RUN_ID))" }
+            'Source branch'   = $env:SOURCE_BRANCH
+            'Source commit'   = $env:SOURCE_SHA
+            'Artifact source' = $artifactDescription
+            'Deployment tags' = ($tagList -join ', ')
+            'Result'          = if ($status -eq 'Succeeded') { 'Deployment completed and deployment tags were updated.' } else { 'Failed; inspect the first failed step.' }
+            'Workflow run'    = "[$env:GITHUB_RUN_ID]($env:RUN_URL)"
+        }
+        $notes = @()
+        if ($env:ARTIFACT_SOURCE -eq 'release' -and $env:RELEASE_DOWNLOAD_OUTCOME -eq 'success' -and $env:DEPLOY_OUTCOME -eq 'success') {
+            $notes += 'Deployed from the retained Release asset.'
+        }
+        elseif ($env:ARTIFACT_SOURCE -eq 'release' -and $env:RELEASE_DOWNLOAD_OUTCOME -ne 'success' -and -not [string]::IsNullOrWhiteSpace($env:BUILD_RUN_ID)) {
+            $notes += "The Release download failed, so the retained Actions artifact from BUILD run $($env:BUILD_RUN_ID) was used instead."
+        }
+        if ($status -eq 'Failed') {
+            $notes += 'Deployment is not transactional and does not roll back earlier changes. Check the target environment and any hook side effects before retrying.'
+        }
+        Write-AlmCiOperationSummary -Operation 'DEPLOY' -Status $status -Fields $fields -Notes $notes

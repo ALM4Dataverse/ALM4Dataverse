@@ -55,9 +55,13 @@ Initialize-PacAuthentication -Url $url
 
 $env:DATAVERSE_URL = $url
 
-Write-Host "##[group] Connecting to Dataverse environment with URL: $url"
-Get-DataverseConnection -setasdefault -DefaultAzureCredential -Url $url | out-null
-Write-Host "Validating connection using WhoAmI..."
-$whoAmI = Get-DataverseWhoAmI
-Write-Host "Connected to Dataverse environment. UserId: $($whoAmI.UserId), BusinessUnitId: $($whoAmI.BusinessUnitId), OrganizationId: $($whoAmI.OrganizationId)"
-Write-Host "##[endgroup]"
+Start-AlmCiGroup "Connecting to Dataverse environment $url"
+try {
+    Get-DataverseConnection -setasdefault -DefaultAzureCredential -Url $url | out-null
+    Write-AlmCiInfo "Validating connection using WhoAmI..."
+    $whoAmI = Get-DataverseWhoAmI
+    Write-AlmCiInfo "Connected to Dataverse environment. UserId: $($whoAmI.UserId), BusinessUnitId: $($whoAmI.BusinessUnitId), OrganizationId: $($whoAmI.OrganizationId)"
+}
+finally {
+    Stop-AlmCiGroup
+}

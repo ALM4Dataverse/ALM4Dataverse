@@ -482,8 +482,18 @@ Describe 'Export and version changes' {
     }
 
     It 'warns when a non-default branch uses the default version rule' {
-        $null = & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName 'feature/new' -DefaultBranchName main 3>&1 |
-            ForEach-Object { if ($_ -is [System.Management.Automation.WarningRecord]) { $script:capturedWarnings += $_.Message } }
+        $oldGithubActions = $env:GITHUB_ACTIONS
+        $oldTfBuild = $env:TF_BUILD
+        try {
+            $env:GITHUB_ACTIONS = $null
+            $env:TF_BUILD = $null
+            $null = & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName 'feature/new' -DefaultBranchName main 3>&1 |
+                ForEach-Object { if ($_ -is [System.Management.Automation.WarningRecord]) { $script:capturedWarnings += $_.Message } }
+        }
+        finally {
+            $env:GITHUB_ACTIONS = $oldGithubActions
+            $env:TF_BUILD = $oldTfBuild
+        }
         ($script:capturedWarnings -join "`n") | Should -Match "non-default branch 'feature/new'.*Configure buildVersion.branches"
     }
 

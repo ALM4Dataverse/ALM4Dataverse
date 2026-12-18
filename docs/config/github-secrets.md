@@ -179,7 +179,7 @@ Preview runs never push, so they need neither the setting nor a token.
 
 ## Release and cleanup permissions
 
-The supplied BUILD and EXPORT workflows declare `contents: write`, `actions: write`,
+The supplied BUILD and EXPORT workflows declare `contents: write`, `actions: read`,
 and `id-token: write`. DEPLOY declares `actions: read`, `contents: write`, and
 `id-token: write`; IMPORT declares `contents: read` and `id-token: write`.
 `CLEANUP-RELEASES` declares `contents: write`. See the

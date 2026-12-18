@@ -46,6 +46,8 @@ stages:
         variables:
           # Convention-based variable group: Environment-{EnvironmentName}
           - group: 'Environment-${{ parameters.environmentName }}'
+          - name: DeployCompleted
+            value: 'false'
         
         strategy:
           runOnce:
@@ -196,9 +198,18 @@ stages:
 
                 # Keep the interactive Playwright report and JUnit results even when
                 # a pre- or post-deploy gate fails. One folder per stage is inside.
+                - pwsh: |
+                    $artifactRoot = '$(Pipeline.Workspace)/build/artifacts'
+                    $hasReport = (Test-Path -LiteralPath "$artifactRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+                    $hasResults = (Test-Path -LiteralPath "$artifactRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+                    Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+                    Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+                  displayName: 'Detect Playwright artifacts'
+                  condition: always()
+
                 - task: PublishPipelineArtifact@1
                   displayName: 'Publish Playwright report'
-                  condition: always()
+                  condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
                   continueOnError: true
                   inputs:
                     targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-report'
@@ -206,7 +217,7 @@ stages:
 
                 - task: PublishPipelineArtifact@1
                   displayName: 'Publish Playwright results'
-                  condition: always()
+                  condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
                   continueOnError: true
                   inputs:
                     targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-results'
@@ -333,5 +344,41 @@ stages:
                     }
 
                     Write-Host "Environment pointer tag '$environmentTag' now points to build '$versionTag' ($targetCommit)."
+                    Write-Host "##vso[task.setvariable variable=DeployCompleted]true"
                   displayName: 'Update Environment Deployment Tag'
                   workingDirectory: '$(Build.SourcesDirectory)'
+
+                - pwsh: |
+                    $ErrorActionPreference = 'Stop'
+                    $helper = $env:ALM_CI_OUTPUT_HELPER
+                    if (-not (Test-Path -LiteralPath $helper)) { return }
+                    . $helper
+                    $status = if ($env:ALM_DEPLOY_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+                    $environmentName = $env:ALM_DEPLOY_ENVIRONMENT_NAME
+                    $fields = [ordered]@{
+                        'Environment'     = $environmentName
+                        'Build'           = "$($env:ALM_DEPLOY_BUILD_NAME) (run $($env:ALM_DEPLOY_BUILD_ID))"
+                        'Source branch'   = $env:ALM_DEPLOY_SOURCE_BRANCH
+                        'Source commit'   = $env:ALM_DEPLOY_SOURCE_COMMIT
+                        'Artifact source' = 'BUILD pipeline artifact'
+                        'Deployment tags' = "deployed/$environmentName"
+                        'Result'          = if ($status -eq 'Succeeded') { 'Deployment completed and the environment pointer was updated.' } else { 'Failed; inspect the first failed step.' }
+                        'Run'             = "[$($env:ALM_DEPLOY_STAGE_ATTEMPT)]($($env:ALM_DEPLOY_RUN_URL))"
+                    }
+                    $notes = @()
+                    if ($status -eq 'Failed') {
+                        $notes += 'Deployment is not transactional and does not roll back earlier changes. Check the target environment and hook side effects before retrying.'
+                    }
+                    Write-AlmCiOperationSummary -Operation 'DEPLOY' -Status $status -Fields $fields -Notes $notes
+                  env:
+                    ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/ci-output.ps1
+                    ALM_DEPLOY_COMPLETED: $(DeployCompleted)
+                    ALM_DEPLOY_ENVIRONMENT_NAME: ${{ parameters.environmentName }}
+                    ALM_DEPLOY_BUILD_NAME: $(resources.pipeline.build.runName)
+                    ALM_DEPLOY_BUILD_ID: $(resources.pipeline.build.runID)
+                    ALM_DEPLOY_SOURCE_BRANCH: $(resources.pipeline.build.sourceBranch)
+                    ALM_DEPLOY_SOURCE_COMMIT: $(resources.pipeline.build.sourceCommit)
+                    ALM_DEPLOY_STAGE_ATTEMPT: $(System.StageAttempt)
+                    ALM_DEPLOY_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+                  displayName: 'Publish DEPLOY run summary'
+                  condition: always()

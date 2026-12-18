@@ -69,7 +69,7 @@ function Get-AnalysisConfiguredSiteImpact {
         }
         catch {
             [void]$failedSiteLookups.Add('CodeSite')
-            Write-Warning "Unable to read target Power Pages code sites ($($_.Exception.GetType().Name)); recording them as unassessed."
+            Write-AlmCiWarning "Unable to read target Power Pages code sites ($($_.Exception.GetType().Name)); recording them as unassessed."
         }
     }
     foreach ($modelVersion in @($classicSites.ToArray() | ForEach-Object { [int]$_.ModelVersion } | Sort-Object -Unique)) {
@@ -94,12 +94,12 @@ function Get-AnalysisConfiguredSiteImpact {
             }
             else {
                 [void]$failedSiteLookups.Add($lookupKey)
-                Write-Warning "Classic Power Pages model version '$modelVersion' is not supported; recording its sites as unassessed."
+                Write-AlmCiWarning "Classic Power Pages model version '$modelVersion' is not supported; recording its sites as unassessed."
             }
         }
         catch {
             [void]$failedSiteLookups.Add($lookupKey)
-            Write-Warning "Unable to read target classic Power Pages sites for model version '$modelVersion' ($($_.Exception.GetType().Name)); recording them as unassessed."
+            Write-AlmCiWarning "Unable to read target classic Power Pages sites for model version '$modelVersion' ($($_.Exception.GetType().Name)); recording them as unassessed."
         }
     }
 
@@ -163,7 +163,7 @@ function Get-AnalysisConfiguredSiteImpact {
             catch {
                 $exceptionType = $_.Exception.GetType().Name
                 $reason = 'The target-specific deployment profile could not be resolved, so its deployment-time effects were not assessed.'
-                Write-Warning "Unable to resolve the deployment profile for classic Power Pages site '$($site.SiteName)' ($exceptionType); recording it as unassessed."
+                Write-AlmCiWarning "Unable to resolve the deployment profile for classic Power Pages site '$($site.SiteName)' ($exceptionType); recording it as unassessed."
                 $operations.Add([pscustomobject]@{
                         Type = $type
                         Name = [string]$site.SiteName
@@ -250,7 +250,7 @@ function Get-AnalysisConfiguredSiteImpact {
         catch {
             $exceptionType = $_.Exception.GetType().Name
             $reason = 'The site could not be downloaded or compared. Check the pipeline logs for details.'
-            Write-Warning "Unable to compare $type '$($site.SiteName)' ($exceptionType); recording it as unassessed."
+            Write-AlmCiWarning "Unable to compare $type '$($site.SiteName)' ($exceptionType); recording it as unassessed."
             $global:LASTEXITCODE = 0
             $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
             $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })

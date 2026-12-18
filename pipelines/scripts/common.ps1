@@ -6,6 +6,7 @@
     such as build.ps1, deploy.ps1, and export.ps1.
 #>
 
+. (Join-Path $PSScriptRoot 'ci-output.ps1')
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
 . (Join-Path $PSScriptRoot 'managed-identity.ps1')
 
@@ -437,9 +438,9 @@ function Get-AlmConfig {
     .PARAMETER BaseDirectory
         Directory containing alm-config.psd1; absence of that file is an error.
     .PARAMETER LogConfig
-        Writes the complete merged configuration to host diagnostics in a
-        provider-native collapsible group when true. Disable when configuration or
-        hook context may contain sensitive values.
+        Writes the complete merged configuration to provider-native debug diagnostics
+        in a collapsible group when true. Disabled by default to keep run logs concise
+        and avoid serializing configuration values; enable only for trusted diagnostics.
     .PARAMETER DefaultsPath
         Optional shared defaults file to merge under the repository configuration.
         Defaults to alm-config-defaults.psd1 beside the shared scripts.
@@ -449,7 +450,7 @@ function Get-AlmConfig {
     #>
     param(
         [string]$BaseDirectory = ".",
-        [bool]$LogConfig = $true,
+        [bool]$LogConfig = $false,
         [string]$DefaultsPath = ''
     )
 
@@ -462,22 +463,12 @@ function Get-AlmConfig {
 
     $config = @{}
 
-    $isGitHubActions = [string]$env:GITHUB_ACTIONS -eq 'true'
-    $defaultConfigGroupStart = if ($isGitHubActions) {
-        "::group::Loading default configuration from $defaultConfigPath"
-    }
-    else {
-        "##[group] Loading default configuration from $defaultConfigPath"
-    }
-    $defaultConfigGroupEnd = if ($isGitHubActions) { '::endgroup::' } else { '##[endgroup]' }
-    Write-Host $defaultConfigGroupStart
     $defaultConfig = Import-PowerShellDataFile -Path $defaultConfigPath
-    Write-Host $defaultConfigGroupEnd
 
     # Load main config and merge
     $configPath = Join-Path $BaseDirectory "alm-config.psd1"
     if (-not [System.IO.File]::Exists($configPath)) {
-        Write-Host "##[error]Configuration file not found: $configPath"
+        Write-AlmCiError "Configuration file not found: $configPath"
         throw "alm-config.psd1 not found at $configPath"
     }
 
@@ -507,23 +498,12 @@ function Get-AlmConfig {
     if ($LogConfig) {
         $sanitizedConfig = ConvertTo-AlmConfigLogValue -Value $config
         $configJson = $sanitizedConfig | ConvertTo-Json -Depth 20 -Compress
-        $configGroupStart = if ($isGitHubActions) {
-            '::group::Loaded merged alm-config.psd1'
-        }
-        else {
-            '##[group] Loaded merged alm-config.psd1'
-        }
-        Write-Host $configGroupStart
+        Start-AlmCiGroup -Title "Loaded merged $configPath"
         try {
-            if ($isGitHubActions) {
-                Write-Host "Loaded configuration: $configJson"
-            }
-            else {
-                Write-Host "##[debug]Loaded configuration: $configJson"
-            }
+            Write-AlmCiDebug "Loaded configuration: $configJson"
         }
         finally {
-            Write-Host $defaultConfigGroupEnd
+            Stop-AlmCiGroup
         }
     }
 
@@ -4720,7 +4700,7 @@ function Write-AlmBuildVersionInfo {
             $createArgs += @('--environment', $Url)
         }
 
-        Write-Host "##[group]Authenticating Power Apps CLI using $authenticationDescription"
+        Start-AlmCiGroup "Authenticating Power Apps CLI using $authenticationDescription"
         $createOutput = @(& $pacPath @createArgs 2>&1)
         $createExitCode = $LASTEXITCODE
 
@@ -4762,7 +4742,7 @@ function Write-AlmBuildVersionInfo {
             }
         }
 
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
 
 function ConvertTo-AlmDataTableName {
@@ -5585,11 +5565,11 @@ function Invoke-AlmDataJobPhase {
                     throw "Configuration data $Phase jobs have no runnable job; check dependsOn for a cycle."
                 }
                 $task = $readyTasks[0]
-                Write-Host "##[group][Data:$Phase] $($task.Label)"
+                Start-AlmCiGroup "[Data:$Phase] $($task.Label)"
                 & $task.Action $task $Connection
                 $pending.Remove($task) | Out-Null
                 $null = $completedNames.Add($task.Name)
-                Write-Host '##[endgroup]'
+                Stop-AlmCiGroup
                 continue
             }
 
@@ -5715,7 +5695,7 @@ function Invoke-AlmDataExport {
             Set-DataverseRecordsFolder -OutputPath $Task.OutputPath -Connection $Client -withdeletions:$Task.WithDeletions -idproperties $Task.IdProperties
     }
 
-    Write-Host '##[section]Exporting configuration data'
+    Write-AlmCiSection 'Exporting configuration data'
     $jobs = @(foreach ($entry in $entries) {
         $entryLabel = "'$($entry.Name)' ($($entry.Path))"
         $parameters = Resolve-AlmDataParameterMap -Parameters $entry.ExportParameters -Context $context -EntryLabel $entryLabel -MapName 'exportParameters'
@@ -5849,7 +5829,7 @@ function Invoke-AlmDataDeploy {
         }
     }
 
-    Write-Host '##[section]Deploying configuration data'
+    Write-AlmCiSection 'Deploying configuration data'
     $upsertJobs = @(foreach ($entry in $entries) {
         $entryLabel = "'$($entry.Name)' ($($entry.Path))"
         $inputPath = Join-Path $BaseDirectory $entry.Path
@@ -6042,7 +6022,7 @@ function Invoke-Hook {
                 Write-Host "Skipping $HookType hook '$hook' because requiresDataverse is `$false and the hook is marked skipWhenDataverseDisabled."
                 continue
             }
-            Write-Host "##[group] Executing $HookType hook: $hook"
+            Start-AlmCiGroup " Executing $HookType hook: $hook"
 
             # Hooks receive the same configuration object, not an isolated copy.
             $context = @{
@@ -6062,20 +6042,20 @@ function Invoke-Hook {
 
                 if ($LogContext) {
                     $sanitizedLogContext = ConvertTo-AlmConfigLogValue -Value $context
-                    write-host "##[debug] Executing hook script at path: $hookPath with context: $($sanitizedLogContext | ConvertTo-Json -Depth 10)"
+                    Write-AlmCiDebug "Executing hook script at path: $hookPath with context: $($sanitizedLogContext | ConvertTo-Json -Depth 10)"
                 }
 
                 try {
                     & $hookPath -Context $context
                     if (-not $? ) { throw "Hook $hook failed" }
                 } finally {
-                    Write-Host "##[endgroup]"
+                    Stop-AlmCiGroup
                 }
 
             }
             else {
-                Write-Host "##[error]Hook script not found: $hookPath"
-                Write-Host "##[endgroup]"
+                Write-AlmCiError "Hook script not found: $hookPath"
+                Stop-AlmCiGroup
                 throw "Hook script not found: $hookPath"
             }
         }

@@ -327,7 +327,7 @@ function Invoke-SetupRunnerConfigurationEditor {
         if ($poolType -eq 0) {
             $vmImage = Read-TextWithDefault `
                 -Prompt 'Microsoft-hosted image' `
-                -DefaultValue $(if ($existingPool.Contains('vmImage')) { [string]$existingPool.vmImage } else { 'ubuntu-latest' }) `
+                -DefaultValue $(if ($existingPool.Contains('vmImage')) { [string]$existingPool.vmImage } else { 'windows-2022' }) `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
             $runner['pool'] = [ordered]@{ vmImage = $vmImage }

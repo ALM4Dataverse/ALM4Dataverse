@@ -30,6 +30,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'ci-output.ps1')
+
 function Invoke-AzDoGet {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Uri)
@@ -288,6 +290,13 @@ if (-not [string]::IsNullOrWhiteSpace($baselineBuildId)) {
 }
 
 $baselinePath = if ($baselineState -eq 'Available') { $baselineDirectory } else { '' }
+Write-AlmCiInfo "Resolved candidate BUILD run $($candidateBuild[0].id) for branch '$BranchName'."
+if ($baselineState -eq 'Available') {
+    Write-AlmCiInfo "Resolved deployed baseline BUILD run '$baselineBuildId' for environment '$EnvironmentName'."
+}
+else {
+    Write-AlmCiInfo "No deployed baseline is recorded for environment '$EnvironmentName'; analysis will compare the proposed build only."
+}
 Write-Output "##vso[task.setvariable variable=AnalysisCandidatePath]$candidateDirectory"
 Write-Output "##vso[task.setvariable variable=AnalysisCandidateBuildId]$($candidateBuild[0].id)"
 Write-Output "##vso[task.setvariable variable=AnalysisBaselinePath]$baselinePath"

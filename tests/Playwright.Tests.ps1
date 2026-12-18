@@ -342,13 +342,20 @@ Describe 'Playwright report summary' {
         $content | Should -Match 'preDeploy/index\.html'
     }
 
-    It 'writes nothing outside GitHub Actions' {
-        $env:GITHUB_STEP_SUMMARY = ''
-        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'missing-standalone-report/standalone') -Force | Out-Null
+    It 'writes nothing outside GitHub Actions without an Azure summary channel' {
+        $savedTfBuild = $env:TF_BUILD
+        try {
+            $env:GITHUB_STEP_SUMMARY = ''
+            $env:TF_BUILD = $null
+            New-Item -ItemType Directory -Path (Join-Path $TestDrive 'missing-standalone-report/standalone') -Force | Out-Null
 
-        & $script:summaryScript -ReportDirectory 'missing-standalone-report'
+            & $script:summaryScript -ReportDirectory 'missing-standalone-report'
 
-        Test-Path -LiteralPath $script:summaryPath | Should -BeFalse
+            Test-Path -LiteralPath $script:summaryPath | Should -BeFalse
+        }
+        finally {
+            $env:TF_BUILD = $savedTfBuild
+        }
     }
 }
 

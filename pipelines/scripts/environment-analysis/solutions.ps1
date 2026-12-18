@@ -794,7 +794,7 @@ function Get-AnalysisOptionalMsdynComponentRow {
         return @(Get-AnalysisMsdynComponentRow -Connection $Connection -TableName $TableName -SolutionId $SolutionId)
     }
     catch {
-        Write-Warning "Optional component summary table '$TableName' could not be read ($($_.Exception.Message)); continuing without summary enrichment."
+        Write-AlmCiWarning "Optional component summary table '$TableName' could not be read ($($_.Exception.Message)); continuing without summary enrichment."
         return @()
     }
 }

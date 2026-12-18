@@ -13,6 +13,10 @@ parameters:
     default:
       pool:
         vmImage: windows-2022
+  # Timeout for the Playwright UI test job in minutes.
+  - name: timeoutInMinutes
+    type: number
+    default: 120
   # Version of the shared templates this caller was generated for. The first step
   # rejects stale caller files and instructs setup regeneration.
   - name: sharedTemplateVersion
@@ -32,7 +36,7 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Playwright UI tests'
-        timeoutInMinutes: 120
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
         variables:
           - group: 'Environment-Dev-${{ parameters.branch }}'
         steps:
@@ -92,9 +96,18 @@ stages:
             displayName: 'Publish Playwright test results'
             condition: always()
 
+          - pwsh: |
+              $playwrightRoot = '$(Pipeline.Workspace)/self'
+              $hasReport = (Test-Path -LiteralPath "$playwrightRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+              $hasResults = (Test-Path -LiteralPath "$playwrightRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$playwrightRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+              Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+              Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+            displayName: 'Detect Playwright artifacts'
+            condition: always()
+
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Playwright report'
-            condition: always()
+            condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
             continueOnError: true
             inputs:
               targetPath: '$(Pipeline.Workspace)/self/playwright-report'
@@ -102,7 +115,7 @@ stages:
 
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Playwright results'
-            condition: always()
+            condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
             continueOnError: true
             inputs:
               targetPath: '$(Pipeline.Workspace)/self/playwright-results'

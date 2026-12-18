@@ -232,10 +232,10 @@ BUILD publishes tags and Releases; DEPLOY writes success and pointer tags; clean
 managed Releases. Branch and tag rules must permit these intended operations.
 
 Workflow jobs run on `ubuntu-latest` and request `timeout-minutes: 360` at job level. Do not
-pass a timeout as a composite-action input. DEPLOY's example concurrency groups use
-`cancel-in-progress: true`; EXPORT and IMPORT use a shared development-environment group
-with cancellation disabled. Review the consequences of cancellation for server-side
-imports. See [timeouts](../config/alm-config.md#import-timeout).
+pass a timeout as a composite-action input. Generated DEPLOY groups and the shared
+development-environment group used by EXPORT and IMPORT do not cancel in-progress work,
+because server-side imports can continue after cancellation. Cancel a deployment manually
+only after understanding its recovery steps. See [timeouts](../config/alm-config.md#import-timeout).
 
 > [!NOTE]
 > EXPORT normally uses the workflow's built-in `GITHUB_TOKEN` to start BUILD. Dataverse

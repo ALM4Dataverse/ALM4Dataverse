@@ -105,7 +105,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
-Write-Host "##[section]Deploying "
+$deploymentTargetLabel = if (-not [string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) { [string]$env:ALM_ENVIRONMENT_NAME } elseif (-not [string]::IsNullOrWhiteSpace([string]$env:DATAVERSE_URL)) { [string]$env:DATAVERSE_URL } else { 'the connected environment' }
+Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
@@ -212,7 +213,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     }
     $assuranceContext.Outcome = 'succeeded'
     $null = Write-AlmDeploymentReceipt -Context $assuranceContext
-    Write-Host "##[section]Deployment  completed successfully!"
+    Write-AlmCiSection "Deployment completed successfully."
     return
 }
 # Validate declarative data and security assignments before staging or importing
@@ -238,7 +239,7 @@ if ($fabricWorkspaces.Count -gt 0) {
 # configuration with unresolved module declarations and environment-variable names,
 # so resolved values (which may include secrets) never enter Context.Config or logs.
 $resolvedModules = @(Get-AlmModuleConfiguration -Config $solutionsConfig)
-Write-Host "##[debug]Loaded configuration"
+Write-AlmCiDebug "Loaded configuration"
 
 # Resolve Power Pages content and its deployment profile before any environment change
 # (settings, hooks, infrastructure, imports) so a missing profile or site fails the
@@ -252,7 +253,7 @@ $deployEnvironmentName = [string]$env:ALM_ENVIRONMENT_NAME
 $classicSitePlans = @()
 foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig -BaseDirectory $ArtifactsPath)) {
     if ($classicSite.DeploymentProfiles.Count -gt 0 -and [string]::IsNullOrWhiteSpace($deployEnvironmentName)) {
-        Write-Warning "ALM_ENVIRONMENT_NAME is not set, so only the '*' deployment profile entry applies to Power Pages site '$($classicSite.Name)'."
+        Write-AlmCiWarning "ALM_ENVIRONMENT_NAME is not set, so only the '*' deployment profile entry applies to Power Pages site '$($classicSite.Name)'."
     }
     $classicSitePlans += [pscustomobject]@{
         Site        = $classicSite
@@ -375,11 +376,11 @@ $null = Invoke-AlmPlaywrightTestRun `
 
 if (@($resolvedModules).Count -gt 0) {
     & $startTargetMutation
-    Write-Host "##[section]Deploying infrastructure modules"
+    Write-AlmCiSection "Deploying infrastructure modules"
     Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
 }
 
-Write-Host "##[section]Preparing Code App solution packages"
+Write-AlmCiSection "Preparing Code App solution packages"
 foreach ($solution in $solutions) {
     if ($solution.CodeAppPublishMethod -ne 'solution') {
         continue
@@ -401,17 +402,17 @@ $environmentVariables = $preflightResult.EnvironmentVariables
 
 # Holding solutions keep old components available until every dependent package
 # is staged and dataMigrations has run; removal upgrades then run most-dependent first.
-Write-Host "##[section]Staging solutions"
+Write-AlmCiSection "Staging solutions"
 $importTimeoutSeconds = if ($null -ne $solutionsConfig.importTimeoutSeconds) { $solutionsConfig.importTimeoutSeconds } else { 10800 }
 $connectionReferences.GetEnumerator() | ForEach-Object {
-    Write-Host "##[debug]Connection Reference: $($_.Key) = $($_.Value)"
+    Write-AlmCiDebug "Using connection reference override '$($_.Key)'."
 }
 $environmentVariables.GetEnumerator() | ForEach-Object {
-    Write-Host "##[debug]Environment Variable: $($_.Key) = $($_.Value)"
+    Write-AlmCiDebug "Using environment variable override '$($_.Key)'."
 }
 if (@($solutions).Count -gt 0) { & $startTargetMutation }
 foreach ($solution in $solutions) {
-    Write-Host "##[group]Staging solution: $($solution.Name) from file: $($solution.File)"
+    Start-AlmCiGroup "Staging solution: $($solution.Name) from file: $($solution.File)"
 
     $mode = if ($solution.DeployUnmanaged) {
         "NoUpgrade"
@@ -434,7 +435,7 @@ foreach ($solution in $solutions) {
         -OverwriteUnmanagedCustomizations:(-not $solution.DeployUnmanaged) `
         -SkipIfSameVersion `
         -UseUpdateIfVersionMajorMinorMatches:(-not $solution.DeployUnmanaged)
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 
@@ -448,43 +449,43 @@ if ($dataMigrationHookEntries.Count -gt 0) {
 }
 
 # Apply upgrades in reverse order (most dependent first)
-Write-Host "##[section]Applying solution upgrades"
+Write-AlmCiSection "Applying solution upgrades"
 [array]::Reverse($solutions)
 foreach ($solution in $solutions) {
     if ($solution.DeployUnmanaged) {
         continue
     }
-    Write-Host "##[group]Apply solution upgrade (if required): $($solution.Name)"
+    Start-AlmCiGroup "Apply solution upgrade (if required): $($solution.Name)"
     Invoke-DataverseSolutionUpgrade -Verbose -SolutionName $solution.Name -IfExists
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 # Activate workflows/flows
 [array]::Reverse($solutions)
-Write-Host "##[section]Activating Processes"
+Write-AlmCiSection "Activating Processes"
 
 foreach ($solution in $solutions) {
-    Write-Host "##[group]Activating processes for solution: $($solution.Name)"
+    Start-AlmCiGroup "Activating processes for solution: $($solution.Name)"
 
     $serviceAccountUpnKey = $solution.ServiceAccountUpnConfigKey.ToUpperInvariant()
     $serviceAccountUser = if ($preflightResult.ServiceAccountUsers.ContainsKey([string]$solution.Name)) { $preflightResult.ServiceAccountUsers[[string]$solution.Name] } else { $null }
     if ($null -eq $serviceAccountUser) {
         [string] $serviceAccountUpn = [System.Environment]::GetEnvironmentVariable($serviceAccountUpnKey)
         if ([string]::IsNullOrEmpty($serviceAccountUpn)) {
-            Write-Host "##[error]Service account UPN not specified in environment variable '$serviceAccountUpnKey'."
+            Write-AlmCiError "Service account UPN not specified in environment variable '$serviceAccountUpnKey'."
             throw "Service account UPN not specified."
         } else {
-            Write-Host "##[debug]Using service account UPN from environment variable '$serviceAccountUpnKey': $serviceAccountUpn"
+            Write-AlmCiDebug "Using service account UPN from environment variable '$serviceAccountUpnKey'."
         }
 
         $serviceAccountUser = Get-DataverseRecord -tablename systemuser -filtervalues @{domainname = $serviceAccountUpn}
         if ($null -eq $serviceAccountUser) {
-            Write-Host "##[error]Service account user with UPN '$serviceAccountUpn' not found in Dataverse."
+            Write-AlmCiError "Service account user with UPN '$serviceAccountUpn' not found in Dataverse."
             throw "Service account user not found."
         }
     }
     $preflightResult.ServiceAccountUsers[[string]$solution.Name] = $serviceAccountUser
-    Write-Host "##[debug]Found service account user: $($serviceAccountUser.fullname) (ID: $($serviceAccountUser.Id))"
+    Write-AlmCiDebug "Found service account user '$($serviceAccountUser.fullname)'."
 
     $processes = @(Get-DataverseRecord -TableName workflow `
         -FilterValues @{"and" = @(
@@ -523,30 +524,29 @@ foreach ($solution in $solutions) {
         }
     }
     else {
-        Write-Host "##[debug]No draft processes found to activate for solution: $($solution.Name)"
+        Write-AlmCiDebug "No draft processes found to activate for solution: $($solution.Name)"
     }
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
-Write-Host "##[endgroup]"
 
 # Publish all customizations
-Write-Host "##[section]Publishing Customizations"
+Write-AlmCiSection "Publishing Customizations"
 Publish-DataverseCustomizations
 
 # Power Pages content is uploaded after the solutions it depends on are imported and
 # published, and before data and postDeploy hooks run.
 if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0) { & $startTargetMutation }
 foreach ($codeSitePath in $codeSitePaths) {
-    Write-Host "##[group]Uploading Power Pages code site from '$codeSitePath'"
+    Start-AlmCiGroup "Uploading Power Pages code site from '$codeSitePath'"
     Publish-CodeSite -CodeSitePath $codeSitePath
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 foreach ($plan in $classicSitePlans) {
-    Write-Host "##[group]Uploading classic Power Pages site '$($plan.Site.Name)'"
+    Start-AlmCiGroup "Uploading classic Power Pages site '$($plan.Site.Name)'"
     $profileText = if ($plan.ProfileName) { "deployment profile '$($plan.ProfileName)'" } else { 'the PAC default deployment profile' }
     Write-Host "Using $profileText. Records listed in .portalconfig/manifest.yml are deleted from this environment."
     Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 foreach ($solution in $solutions) {
@@ -563,7 +563,7 @@ foreach ($solution in $solutions) {
             throw 'Power Apps CLI (pac) was not found on PATH.'
         }
 
-        Write-Host "##[group]Pushing code app for solution '$($solution.Name)' from '$codeAppPath'"
+        Start-AlmCiGroup "Pushing code app for solution '$($solution.Name)' from '$codeAppPath'"
         & $startTargetMutation
         $pacArgs = @('code', 'push', '--environment', $env:DATAVERSE_URL, '--solutionName', $solution.Name)
         Push-Location -LiteralPath $codeAppPath
@@ -586,7 +586,7 @@ foreach ($solution in $solutions) {
         }
         finally {
             Pop-Location
-            Write-Host "##[endgroup]"
+            Stop-AlmCiGroup
         }
     }
 }
@@ -685,7 +685,7 @@ catch {
         }
         $assuranceContext.Outcome = 'verification_failed'
         $assuranceContext.ErrorMessage = "Changes were applied but post-deployment verification failed: $identityMessage"
-        try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-Warning "Could not write deployment receipt: $($_.Exception.Message)" }
+        try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-AlmCiWarning "Could not write deployment receipt: $($_.Exception.Message)" }
     }
     throw
 }
@@ -711,7 +711,7 @@ if (@($verificationFindings | Where-Object Status -eq 'Blocked').Count -gt 0) {
 $assuranceContext.Outcome = 'succeeded'
 $null = Write-AlmDeploymentReceipt -Context $assuranceContext
 
-Write-Host "##[section]Deployment  completed successfully!"
+Write-AlmCiSection "Deployment completed successfully."
 }
 catch {
     $assuranceContext.ErrorMessage = ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message)
@@ -721,7 +721,7 @@ catch {
         if ($mutationStage.Count -gt 0 -and $mutationStage[0].Status -eq 'Running') {
             Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Failed' -Message 'Deployment failed; previous side effects may remain.'
         }
-        try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-Warning "Could not write deployment receipt: $($_.Exception.Message)" }
+        try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-AlmCiWarning "Could not write deployment receipt: $($_.Exception.Message)" }
     }
     throw
 }

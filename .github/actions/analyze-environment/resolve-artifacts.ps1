@@ -16,6 +16,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+
 function Invoke-GitHubGet {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path, [switch]$AllowNotFound)
@@ -154,7 +156,7 @@ function Expand-BuildArtifact {
         }
     }
     catch {
-        Write-Warning "BUILD run '$RunId' artifact download failed; checking its retained Release asset."
+        Write-AlmCiWarning "BUILD run '$RunId' artifact download failed; checking its retained Release asset."
     }
 
     if (-not [string]::IsNullOrWhiteSpace($ReleaseTag)) {
@@ -257,12 +259,19 @@ if ($null -ne $pointer) {
         throw "Deployment pointer '$pointerTag' references BUILD run '$baselineRunId', which no longer exists, and has no retained Release tag."
     }
     if ($null -eq $baselineRun) {
-        Write-Warning "BUILD run '$baselineRunId' no longer exists; trying its retained Release asset."
+        Write-AlmCiWarning "BUILD run '$baselineRunId' no longer exists; trying its retained Release asset."
     }
     $baselineSource = Expand-BuildArtifact -RunId $baselineRunId -Destination $baselineDirectory -ReleaseTag $releaseTag
     $baselineState = 'Available'
 }
 
+Write-AlmCiInfo "Resolved candidate BUILD run $($candidateRun.id) from $candidateSource for branch '$BranchName'."
+if ($baselineState -eq 'Available') {
+    Write-AlmCiInfo "Resolved deployed baseline BUILD run '$baselineRunId' from $baselineSource for environment '$EnvironmentName'."
+}
+else {
+    Write-AlmCiInfo "No deployed baseline is recorded for environment '$EnvironmentName'; analysis will compare the proposed build only."
+}
 "candidate_path=$candidateDirectory" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "baseline_path=$(if ($baselineState -eq 'Available') { $baselineDirectory } else { '' })" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "candidate_run_id=$($candidateRun.id)" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8

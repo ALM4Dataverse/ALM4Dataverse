@@ -12272,3 +12272,29 @@ Describe 'Playwright UI test setup values' {
         $writeSet.SecretVariables.Keys | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
     }
 }
+
+Describe 'Bounded setup identifiers' {
+    It 'returns short values with their disambiguator unchanged' {
+        Get-BoundedSetupIdentifier -Value 'main_TEST' -MaxLength 56 | Should -Be 'main_TEST'
+        Get-BoundedSetupIdentifier -Value 'main_TEST' -MaxLength 56 -Disambiguator '_2' | Should -Be 'main_TEST_2'
+    }
+
+    It 'truncates long values with a deterministic hash suffix within the limit' {
+        $value = 'a' * 80
+        $first = Get-BoundedSetupIdentifier -Value $value -MaxLength 56 -HashSource 'branch|env' -Separator '_'
+        $second = Get-BoundedSetupIdentifier -Value $value -MaxLength 56 -HashSource 'branch|env' -Separator '_'
+        $first | Should -Be $second
+        $first.Length | Should -Be 56
+        $first | Should -Match '^a+_[0-9a-f]{8}$'
+
+        $different = Get-BoundedSetupIdentifier -Value $value -MaxLength 56 -HashSource 'branch|other' -Disambiguator '_2' -Separator '_'
+        $different | Should -Not -Be $first
+        $different.Length | Should -Be 56
+    }
+
+    It 'uses the requested separator for artifact-style identifiers' {
+        $name = Get-BoundedSetupIdentifier -Value ('environment-analysis-' + ('a' * 300)) -MaxLength 256 -HashSource 'long|env' -Separator '-'
+        $name.Length | Should -Be 256
+        $name | Should -Match '-[0-9a-f]{8}$'
+    }
+}

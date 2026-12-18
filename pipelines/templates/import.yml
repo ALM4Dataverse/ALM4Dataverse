@@ -9,6 +9,10 @@ parameters:
 - name: requiresDataverse
   type: boolean
   default: true
+# Timeout for the IMPORT job in minutes.
+- name: timeoutInMinutes
+  type: number
+  default: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
 # Version of the shared templates this caller was generated for. The first step
 # rejects stale caller files and instructs setup regeneration.
 - name: sharedTemplateVersion
@@ -34,7 +38,10 @@ stages:
         ${{ if ne(parameters.runner.container.image, '') }}:
           container: ${{ parameters.runner.container.image }}
         displayName: 'Import'
-        timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - name: ImportCompleted
+            value: 'false'
         steps:
         # Reject stale caller files before any checkout or connection work runs.
         - template: steps/validate-shared-template-version.yml
@@ -144,6 +151,7 @@ stages:
             & "$(Pipeline.Workspace)/alm/pipelines/scripts/import.ps1" `
               -SourceDirectory "$(Pipeline.Workspace)/self" `
               -ArtifactStagingDirectory "$(Build.ArtifactStagingDirectory)"
+            Write-Host "##vso[task.setvariable variable=ImportCompleted]true"
           displayName: 'Connect and Import Solutions'
           workingDirectory: '$(Pipeline.Workspace)/self'    
           env:
@@ -167,9 +175,18 @@ stages:
 
         # Unmanaged imports run the same pre- and post-deploy gates. Keep the
         # interactive report and publish both stage result files to the Tests tab.
+        - pwsh: |
+            $artifactRoot = '$(Build.ArtifactStagingDirectory)'
+            $hasReport = (Test-Path -LiteralPath "$artifactRoot/playwright-report" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-report" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            $hasResults = (Test-Path -LiteralPath "$artifactRoot/playwright-results" -PathType Container) -and (@(Get-ChildItem -LiteralPath "$artifactRoot/playwright-results" -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightReport]$($hasReport.ToString().ToLowerInvariant())"
+            Write-Host "##vso[task.setvariable variable=HasPlaywrightResults]$($hasResults.ToString().ToLowerInvariant())"
+          displayName: 'Detect Playwright artifacts'
+          condition: always()
+
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright report'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightReport'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-report'
@@ -177,7 +194,7 @@ stages:
 
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Playwright results'
-          condition: always()
+          condition: and(always(), eq(variables['HasPlaywrightResults'], 'true'))
           continueOnError: true
           inputs:
             targetPath: '$(Build.ArtifactStagingDirectory)/playwright-results'
@@ -191,4 +208,35 @@ stages:
               }
             }
           displayName: 'Publish Playwright test results'
+          condition: always()
+
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $helper = $env:ALM_CI_OUTPUT_HELPER
+            if (-not (Test-Path -LiteralPath $helper)) { return }
+            . $helper
+            $status = if ($env:ALM_IMPORT_COMPLETED -eq 'true') { 'Succeeded' } else { 'Failed' }
+            $fields = [ordered]@{
+                'Environment' = "Dev-$($env:ALM_IMPORT_SOURCE_BRANCH_NAME)"
+                'Branch'      = $env:ALM_IMPORT_SOURCE_BRANCH
+                'Source commit' = $env:ALM_IMPORT_SOURCE_VERSION
+                'Result'      = if ($status -eq 'Succeeded') { 'Built and imported unmanaged solutions.' } else { 'Failed; inspect the first failed step.' }
+                'Reports'     = "Playwright reports when UI tests ran; build artifacts staged under $($env:ALM_IMPORT_ARTIFACT_DIRECTORY)"
+                'Run'         = "[$($env:ALM_IMPORT_BUILD_ID)]($($env:ALM_IMPORT_RUN_URL))"
+            }
+            $notes = @()
+            if ($status -eq 'Failed') {
+                $notes += 'An import or hook failure may leave processed solutions or data changed. Review the target environment before retrying.'
+            }
+            Write-AlmCiOperationSummary -Operation 'IMPORT' -Status $status -Fields $fields -Notes $notes
+          env:
+            ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_IMPORT_COMPLETED: $(ImportCompleted)
+            ALM_IMPORT_SOURCE_BRANCH: $(Build.SourceBranch)
+            ALM_IMPORT_SOURCE_BRANCH_NAME: $(Build.SourceBranchName)
+            ALM_IMPORT_SOURCE_VERSION: $(Build.SourceVersion)
+            ALM_IMPORT_ARTIFACT_DIRECTORY: $(Build.ArtifactStagingDirectory)
+            ALM_IMPORT_BUILD_ID: $(Build.BuildId)
+            ALM_IMPORT_RUN_URL: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+          displayName: 'Publish IMPORT run summary'
           condition: always()

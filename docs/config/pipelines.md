@@ -141,7 +141,7 @@ with the build recorded by the `deployed/<environment>` pointer (the last deploy
 build). If no deployment pointer exists, it can still report possible changes in
 the proposed build, but cannot check environment drift. The action downloads
 retained Actions artifacts, falling back to the BUILD Release asset when needed.
-Each run publishes `environment-analysis-report.json` as a workflow artifact.
+Each run publishes `environment-analysis-report.json` as a workflow artifact whose name includes the branch and environment.
 The report is published before a confirmed-drift failure so the findings remain
 available for review. If no deployed build is recorded, drift cannot be checked;
 that unassessed state does not count as a confirmed difference.
@@ -237,8 +237,10 @@ application at `self` and ALM4Dataverse at `alm`.
 
 No action outputs. The action fails the workflow when tests ran and failed, even when
 `playwright.failOperation` is `false`, because a manual test run is itself the operation.
-The generated workflow also attaches the interactive `playwright-report` artifact and
-JUnit `playwright-results` artifact regardless of the test outcome.
+The generated workflow attaches the interactive `playwright-report` artifact and
+JUnit `playwright-results` artifact when the test run produced report or result files,
+regardless of the test outcome. Uploads are skipped when no files exist, so a successful
+run is not marked partially successful only because Playwright tests are disabled.
 
 ### Workflow Settings And Permissions
 
@@ -247,10 +249,17 @@ Each generated workflow starts with a notice that it comes from
 commit it, and apply it again (the APPLY-CONFIG workflow or `-ApplyConfig`) to
 regenerate the workflow.
 
+Both providers write a Markdown run summary for BUILD, EXPORT, IMPORT and DEPLOY
+with the result, target, build identity, artifacts or tags, and next action. COMPARE
+writes its environment comparison report as the summary. Warnings and errors use each
+provider's native annotations, and configuration dumps and debug details stay hidden
+unless debug logging is enabled (`ALM_CI_DEBUG=true` for local runs, or the provider's
+own debug option).
+
 | Workflow | Trigger | Declared token permissions |
 | --- | --- | --- |
-| `BUILD` | Branch pushes, manual dispatch, export dispatch | `contents: write`, `actions: write`, `id-token: write` |
-| `EXPORT` | Manual dispatch with commit message | `contents: write`, `actions: write`, `id-token: write` |
+| `BUILD` | Branch pushes, manual dispatch, export dispatch | `contents: write`, `actions: read`, `id-token: write` |
+| `EXPORT` | Manual dispatch with commit message | `contents: write`, `actions: read`, `id-token: write` |
 | `IMPORT` | Manual dispatch | `contents: read`, `id-token: write` |
 | `DEPLOY-<branch>` | Manual dispatch and, in approval mode, branch-scoped build dispatch | `contents: write`, `actions: read`, `id-token: write` |
 | `COMPARE` | Daily at 03:17 UTC and manual target selection | `actions: read`, `contents: read`, `id-token: write` |
@@ -260,11 +269,13 @@ regenerate the workflow.
 
 Shipped GitHub workflows run on `ubuntu-latest` with `timeout-minutes: 360`.
 
-> [!CAUTION]
+> [!IMPORTANT]
 > The deployment workflow uses a concurrency group per environment with
-> `cancel-in-progress: true`: a newer run can cancel an earlier job without necessarily
-> stopping its Dataverse import. Review this policy for long-running production
-> deployments; approval and concurrency are separate controls.
+> `cancel-in-progress: false`. A newer run waits instead of cancelling an in-progress
+> deployment, because a cancelled job does not stop a Dataverse import that is already
+> running server-side. Cancel a deployment manually only after confirming the target
+> operation has finished or accepting the recovery steps. Approval and concurrency are
+> separate controls.
 
 The cleanup workflow invokes a **reusable workflow**, unlike the five composite actions. Its `max-releases-per-branch` number input defaults to `10`. Use a positive retention count; the workflow treats zero as the default. Active deployment-pointer Releases may be retained beyond the cap. See [cleanup behavior](../usage/building-releases.md#github-release-cleanup).
 
@@ -284,15 +295,18 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names; a matching branch compiles its service connection as a literal and selects its `Environment-<name>` variable group. A non-empty map is authoritative: branches without an entry do not validate. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
 | build | `useAlm4DataverseExtension` | Boolean | `true` | Use the ALM4Dataverse connection-variable task. |
 | build | `requiresDataverse` | Boolean | `true` | When `false`, BUILD resolves the validation target from `POWER_PLATFORM_ENVIRONMENT_ID` and `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET` in the variable group instead of a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
+| build | `timeoutInMinutes` | Number | `360` | BUILD job timeout in minutes. |
 | build | `sharedTemplateVersion` | String | `''` | Shared template version this workflow was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | build | `secretVariables` | List of names | `[]` | Secret variables from the selected validation group to expose to connected build and validation-deployment steps. Ignored when validation is disabled globally and for every branch. |
 | [export](../../pipelines/templates/export.yml) | `commitMessage` | String | Required | Commit message for exported changes. |
 | export | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
 | export | `requiresDataverse` | Boolean | `true` | When `false`, EXPORT resolves the development target from `POWER_PLATFORM_ENVIRONMENT_ID` and variable-group credentials without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
+| export | `timeoutInMinutes` | Number | `360` | EXPORT job timeout in minutes. |
 | export | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | export | `secretVariables` | List of names | `[]` | Secret variables from the development group to expose to export scripts and hooks. |
 | [import](../../pipelines/templates/import.yml) | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
 | import | `requiresDataverse` | Boolean | `true` | When `false`, IMPORT resolves the development target from `POWER_PLATFORM_ENVIRONMENT_ID` and variable-group credentials without a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
+| import | `timeoutInMinutes` | Number | `360` | IMPORT job timeout in minutes. |
 | import | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | import | `secretVariables` | List of names | `[]` | Secret variables from the development group to expose to build/deployment scripts and hooks. |
 | [deploy stage](../../pipelines/templates/stages/deploy-environment.yml) | `environmentName` | String | Required | Service connection, Azure DevOps environment, and `Environment-<name>` variable group. |
@@ -311,6 +325,7 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | [test](../../pipelines/templates/test.yml) | `branch` | String | `main` | Application branch whose `Environment-Dev-<branch>` variable group supplies the target URL, usernames and test-account secrets. |
 | test | `testFilter` | String | `''` | Optional Playwright `--grep` expression. |
 | test | `runner` | Object | Windows hosted agent | Job runner configuration. |
+| test | `timeoutInMinutes` | Number | `120` | Playwright UI test job timeout in minutes. |
 | test | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
 | test | `testSecretVariables` | List of names | `[]` | Playwright credential secret names to map from the development variable group. The generated `TEST.yml` lists only the configured slots and selected authentication method. |
 | [apply config](../../pipelines/templates/apply-config.yml) | `organizationUri` | String | `''` | Azure DevOps collection URI; the template derives the organization from it. The static APPLY-CONFIG pipeline passes `$(System.CollectionUri)`. |
@@ -349,14 +364,18 @@ filter, attaches `Environment-Dev-<branch>`, and maps only the configured test-a
 secrets. It does not export, build or change Dataverse solutions. Setup creates its
 pipeline definition with the other generated definitions. EXPORT, IMPORT, BUILD
 validation and DEPLOY publish the interactive `playwright-report` artifact and
-`playwright-results`, and publish stage JUnit results to the pipeline **Tests** tab.
+`playwright-results` when the run produced report or result files, and publish stage
+JUnit results to the pipeline **Tests** tab. Missing report folders skip the upload
+instead of turning a successful run into partially successful; BUILD validation and
+analysis only accept successful BUILD results.
 
 `pipelines/COMPARE.yml` runs daily at 03:17 UTC on the repository's default
 branch and analyzes every configured branch/environment pair. A manual run offers a
 single branch/environment selector. It resolves the latest successful BUILD through
 the Azure DevOps read API, reads the annotated deployment pointer, downloads the
-corresponding artifacts, and publishes `environment-analysis-report.json` as the
-`environment-analysis-report` pipeline artifact. The pipeline identity needs read
+corresponding artifacts, and publishes `environment-analysis-report.json` as an
+analysis pipeline artifact named with the target identifier (for example
+`environment-analysis-report-main_TEST`). The pipeline identity needs read
 access to BUILD runs/artifacts and repository tags, plus the selected Power Platform
 service connection. Analysis is advisory and never blocks deployment. Non-secret
 values from the selected target variable group are available to the analysis step.

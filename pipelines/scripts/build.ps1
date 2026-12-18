@@ -61,7 +61,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 
-Write-Host "##[section]Building Artifacts"
+Write-AlmCiSection "Building Artifacts"
 
 function Get-PacCliInstalledPackageVersion {
     # dotnet's package listing, not pac's display banner, supplies the lock-file version.
@@ -380,7 +380,7 @@ function Resolve-SolutionCheckExcludedFile {
         }
 
         if ($matchedFiles.Count -eq 0) {
-            Write-Host "##[warning]No files matched excludedFiles pattern '$patternText' for solution '$SolutionName'."
+            Write-AlmCiWarning "No files matched excludedFiles pattern '$patternText' for solution '$SolutionName'."
             continue
         }
 
@@ -466,8 +466,8 @@ function Write-SolutionCheckSummary {
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add('# Solution Check Summary')
     $lines.Add('')
-    $lines.Add('| Solution | Status | Threshold | Highest | Critical | High | Medium | Low | Informational |')
-    $lines.Add('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+    $lines.Add('| Solution | Status | Threshold | Highest | Critical | High | Medium | Low | Informational | Details |')
+    $lines.Add('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|')
 
     foreach ($result in $Results) {
         $status = if ($result.Error) {
@@ -479,11 +479,23 @@ function Write-SolutionCheckSummary {
         else {
             'Passed'
         }
+        $details = if ($result.Error) {
+            if ($result.PSObject.Properties['ErrorMessage']) { [string]$result.ErrorMessage } else { '' }
+        }
+        elseif ($result.ThresholdBreached) {
+            "Highest severity '$($result.HighestSeverity)' met threshold '$($result.FailThreshold)'."
+        }
+        else {
+            ''
+        }
+        $details = ($details -replace '\r?\n', ' ').Replace('|', '\|')
+        $solutionLabel = ([string]$result.SolutionName).Replace('|', '\|')
 
-        $lines.Add("| $($result.SolutionName) | $status | $($result.FailThreshold) | $($result.HighestSeverity) | $($result.SeverityCounts.Critical) | $($result.SeverityCounts.High) | $($result.SeverityCounts.Medium) | $($result.SeverityCounts.Low) | $($result.SeverityCounts.Informational) |")
+        $lines.Add("| $solutionLabel | $status | $($result.FailThreshold) | $($result.HighestSeverity) | $($result.SeverityCounts.Critical) | $($result.SeverityCounts.High) | $($result.SeverityCounts.Medium) | $($result.SeverityCounts.Low) | $($result.SeverityCounts.Informational) | $details |")
     }
 
     $lines.Add('')
+    $lines.Add('Per-solution PAC logs are under each solution folder inside `solution-check/`.')
     $summaryText = $lines -join "`r`n"
     $summaryText | Out-File -FilePath $SummaryPath -Encoding UTF8
 
@@ -493,13 +505,7 @@ function Write-SolutionCheckSummary {
     }
     $jsonSummary | ConvertTo-Json -Depth 30 | Out-File -FilePath $SummaryJsonPath -Encoding UTF8
 
-    if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
-        $summaryText | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($env:TF_BUILD)) {
-        Write-Host "##vso[task.addattachment type=Distributedtask.Core.Summary;name=Solution Check Summary;]$SummaryPath"
-    }
+    Write-AlmCiSummaryFile -Path $SummaryPath
 }
 
 function Invoke-SolutionCheck {
@@ -540,7 +546,7 @@ function Invoke-SolutionCheck {
     }
 
     if (-not $solutionCheckEnabled) {
-        Write-Host "##[section]Solution check skipped (solutionCheck.enabled is false for all solutions)."
+        Write-AlmCiSection "Solution check skipped (solutionCheck.enabled is false for all solutions)."
         return
     }
 
@@ -625,7 +631,7 @@ function Invoke-SolutionCheck {
     }
 
     if ($plans.Count -eq 0) {
-        Write-Host "##[section]Solution check skipped (no enabled solutions)."
+        Write-AlmCiSection "Solution check skipped (no enabled solutions)."
         return
     }
 
@@ -634,7 +640,7 @@ function Invoke-SolutionCheck {
     # used by connect.ps1 before the parallel checks start.
     Initialize-PacAuthentication -Quiet
 
-    Write-Host "##[section]Running PAC solution checks for $($plans.Count) solution(s) with max parallelism $maxParallel"
+    Write-AlmCiSection "Running PAC solution checks for $($plans.Count) solution(s) with max parallelism $maxParallel"
 
     # Parallel runspaces do not inherit these helper definitions. Keep the local
     # count/parser/highest helpers self-contained and equivalent to the outer helpers.
@@ -760,22 +766,16 @@ function Invoke-SolutionCheck {
 
     foreach ($result in $results) {
         if ($result.Error) {
-            Write-Host "##[error]Solution check failed for '$($result.SolutionName)': $($result.ErrorMessage)"
-            if (-not [string]::IsNullOrWhiteSpace($env:TF_BUILD)) {
-                Write-Host "##vso[task.logissue type=error]Solution check failed for '$($result.SolutionName)': $($result.ErrorMessage)"
-            }
+            Write-AlmCiError "Solution check failed for '$($result.SolutionName)': $($result.ErrorMessage)"
             continue
         }
 
         if ($result.ThresholdBreached) {
             $message = "Solution '$($result.SolutionName)' exceeded threshold '$($result.FailThreshold)' with highest severity '$($result.HighestSeverity)'."
-            Write-Host "##[error]$message"
-            if (-not [string]::IsNullOrWhiteSpace($env:TF_BUILD)) {
-                Write-Host "##vso[task.logissue type=error]$message"
-            }
+            Write-AlmCiError $message
         }
         else {
-            Write-Host "##[section]Solution '$($result.SolutionName)' passed solution check (highest severity: $($result.HighestSeverity), threshold: $($result.FailThreshold))."
+            Write-AlmCiSection "Solution '$($result.SolutionName)' passed solution check (highest severity: $($result.HighestSeverity), threshold: $($result.FailThreshold))."
         }
     }
 
@@ -1053,25 +1053,25 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
     }
     Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
     if (Test-AlmBuildAssetCopyRequired -Config $config) {
-        Write-Host "##[group]Copying extra asset files"
+        Start-AlmCiGroup "Copying extra asset files"
         Copy-AlmBuildAsset -Config $config -Modules @() -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
     if ($sharePointPnpSets.Count -gt 0) {
-        Write-Host "##[group]Copying SharePoint PnP template sets"
+        Start-AlmCiGroup "Copying SharePoint PnP template sets"
         foreach ($set in $sharePointPnpSets) {
             Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $set.Path
         }
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
     if ($fabricWorkspaces.Count -gt 0) {
-        Write-Host "##[group]Copying Fabric workspace item files"
+        Start-AlmCiGroup "Copying Fabric workspace item files"
         foreach ($workspace in $fabricWorkspaces) {
             Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $workspace.Path
         }
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
-    Write-Host "##[group]Copying deployment scripts"
+    Start-AlmCiGroup "Copying deployment scripts"
     Copy-Item (Join-Path $PSScriptRoot '../..') -Destination (Join-Path $ArtifactStagingDirectory 'alm') -Recurse -Force -Verbose
     Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
     $lockConfig = @{
@@ -1094,8 +1094,8 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
         $lockConfig.fabricCliVersion = $resolvedFabricVersion
     }
     $lockConfig | ConvertTo-Json | Out-File (Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json') -Encoding UTF8
-    Write-Host "##[endgroup]"
-    Write-Host "##[section]Build completed successfully!"
+    Stop-AlmCiGroup
+    Write-AlmCiSection "Build completed successfully!"
     Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
         SourceDirectory = $SourceDirectory
         ArtifactStagingDirectory = $ArtifactStagingDirectory
@@ -1138,7 +1138,7 @@ foreach ($solution in $config.solutions) {
         throw "Duplicate solution in build configuration: $($solution.name)"
     }
 }
-Write-Host "##[debug]Loaded configuration from alm-config.psd1"
+Write-AlmCiDebug "Loaded configuration from alm-config.psd1"
 
 Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
     SourceDirectory = $SourceDirectory
@@ -1150,7 +1150,7 @@ Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config
 $packCommand = Get-Command -Name 'Compress-DataverseSolutionFile' -ErrorAction Stop
 $packModule = Get-Module -Name 'Rnwood.Dataverse.Data.PowerShell' | Select-Object -First 1
 if ($null -eq $packModule) {
-    Write-Host "##[error]Module Rnwood.Dataverse.Data.PowerShell not found in loaded modules."
+    Write-AlmCiError "Module Rnwood.Dataverse.Data.PowerShell not found in loaded modules."
     throw "Module Rnwood.Dataverse.Data.PowerShell not found in loaded modules."
 }
 $mappingPlans = @(
@@ -1207,7 +1207,7 @@ foreach ($solution in $config.solutions) {
             throw "npm is required to build code app '$codeAppPath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
         }
 
-        Write-Host "##[group]Building code app: $codeAppPath"
+        Start-AlmCiGroup "Building code app: $codeAppPath"
         Push-Location -LiteralPath $codeAppPath
         try {
             Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('ci')
@@ -1216,7 +1216,7 @@ foreach ($solution in $config.solutions) {
         }
         finally {
             Pop-Location
-            Write-Host "##[endgroup]"
+            Stop-AlmCiGroup
 
         }
     }
@@ -1244,7 +1244,7 @@ foreach ($solution in $config.solutions) {
             throw "npm is required to build code site '$codeSitePath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
         }
 
-        Write-Host "##[group]Building Power Pages code site: $codeSitePath"
+        Start-AlmCiGroup "Building Power Pages code site: $codeSitePath"
         Push-Location -LiteralPath $codeSitePath
         try {
             Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('ci')
@@ -1253,7 +1253,7 @@ foreach ($solution in $config.solutions) {
         }
         finally {
             Pop-Location
-            Write-Host "##[endgroup]"
+            Stop-AlmCiGroup
         }
     }
 }
@@ -1269,7 +1269,7 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDir
 }
 
 if (@($resolvedModules).Count -gt 0) {
-    Write-Host "##[section]Validating infrastructure modules"
+    Write-AlmCiSection "Validating infrastructure modules"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
     Invoke-AlmInfrastructureValidation -Modules @($resolvedModules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
 }
@@ -1293,7 +1293,7 @@ if ($buildCommandPlans.Count -gt 0) {
         }
 
         if ($parallelPlans.Count -gt 0) {
-            Write-Host "##[section]Running $($parallelPlans.Count) parallel build command(s) with max parallelism $($buildSettings.maxParallel)"
+            Write-AlmCiSection "Running $($parallelPlans.Count) parallel build command(s) with max parallelism $($buildSettings.maxParallel)"
             if ($parallelPlans.Count -eq 1) {
                 $groupResults += Invoke-SolutionBuildCommand -Plan $parallelPlans[0]
             }
@@ -1340,16 +1340,16 @@ if ($buildCommandPlans.Count -gt 0) {
         }
 
         foreach ($result in $groupResults) {
-            Write-Host "##[group]Build command: $($result.SolutionName) / $($result.CommandName)"
+            Start-AlmCiGroup "Build command: $($result.SolutionName) / $($result.CommandName)"
             foreach ($line in $result.Output) {
                 Write-Host "[$($result.SolutionName)][Build:$($result.CommandName)] $line"
             }
             if (-not [string]::IsNullOrWhiteSpace($result.ErrorMessage)) {
-                Write-Host "##[error][$($result.SolutionName)][Build:$($result.CommandName)] $($result.ErrorMessage)"
-                Write-Host "##[endgroup]"
+                Write-AlmCiError "[$($result.SolutionName)][Build:$($result.CommandName)] $($result.ErrorMessage)"
+                Stop-AlmCiGroup
                 throw "Build command '$($result.CommandName)' failed for solution '$($result.SolutionName)': $($result.ErrorMessage)"
             }
-            Write-Host "##[endgroup]"
+            Stop-AlmCiGroup
         }
     }
 }
@@ -1389,7 +1389,7 @@ if ($buildSettings.parallel) {
     foreach ($plan in $packPlans) {
         $plan | Add-Member -NotePropertyName ModulePath -NotePropertyValue $buildModulePath
     }
-    Write-Host "##[section]Packing $($packPlans.Count) solution(s) with max parallelism $($buildSettings.maxParallel)"
+    Write-AlmCiSection "Packing $($packPlans.Count) solution(s) with max parallelism $($buildSettings.maxParallel)"
     # Capture each worker's streams as data, then replay in configuration order;
     # parallel completion order must not interleave solution log groups.
     $packResults = @($packPlans | ForEach-Object -ThrottleLimit $buildSettings.maxParallel -Parallel {
@@ -1434,22 +1434,22 @@ if ($buildSettings.parallel) {
     } | Sort-Object Index)
 
     foreach ($result in $packResults) {
-        Write-Host "##[group]Building solution: $($result.SolutionName)"
+        Start-AlmCiGroup "Building solution: $($result.SolutionName)"
         foreach ($line in $result.Output) {
             Write-Host "[$($result.SolutionName)][Pack] $line"
         }
         if (-not [string]::IsNullOrWhiteSpace($result.ErrorMessage)) {
-            Write-Host "##[error][$($result.SolutionName)][Pack] $($result.ErrorMessage)"
-            Write-Host "##[endgroup]"
+            Write-AlmCiError "[$($result.SolutionName)][Pack] $($result.ErrorMessage)"
+            Stop-AlmCiGroup
             throw "Failed to pack solution '$($result.SolutionName)': $($result.ErrorMessage)"
         }
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
 }
 else {
-    Write-Host "##[section]Packing $($packPlans.Count) solution(s) sequentially"
+    Write-AlmCiSection "Packing $($packPlans.Count) solution(s) sequentially"
     foreach ($plan in $packPlans) {
-        Write-Host "##[group]Building solution: $($plan.SolutionName)"
+        Start-AlmCiGroup "Building solution: $($plan.SolutionName)"
         Write-Host "Packing solution: $($plan.SolutionName) (Managed)"
         if ([string]::IsNullOrWhiteSpace($plan.MappingFile)) {
             Compress-DataverseSolutionFile -Verbose `
@@ -1464,7 +1464,7 @@ else {
                 -PackageType Both `
                 -MappingFile $plan.MappingFile
         }
-        Write-Host "##[endgroup]"
+        Stop-AlmCiGroup
     }
 }
 }
@@ -1542,17 +1542,17 @@ if ($buildSettings.versionCollisionGuard -and -not $SkipVersionCollisionGuard) {
     }
 }
 elseif (-not $SkipVersionCollisionGuard) {
-    Write-Warning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
+    Write-AlmCiWarning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
 }
 
 if (Test-AlmBuildAssetCopyRequired -Config $config) {
-    Write-Host "##[group]Copying extra asset files"
+    Start-AlmCiGroup "Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 if ($sharePointPnpSets.Count -gt 0) {
-    Write-Host "##[group]Copying SharePoint PnP template sets"
+    Start-AlmCiGroup "Copying SharePoint PnP template sets"
     $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
     foreach ($set in $sharePointPnpSets) {
         Copy-AlmBuildTree `
@@ -1562,11 +1562,11 @@ if ($sharePointPnpSets.Count -gt 0) {
             -ExcludeTerraformState:($terraformPaths.Count -gt 0) `
             -TerraformModulePaths $terraformPaths
     }
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 if ($fabricWorkspaces.Count -gt 0) {
-    Write-Host "##[group]Copying Fabric workspace item files"
+    Start-AlmCiGroup "Copying Fabric workspace item files"
     $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
     foreach ($workspace in $fabricWorkspaces) {
         Copy-AlmBuildTree `
@@ -1576,11 +1576,11 @@ if ($fabricWorkspaces.Count -gt 0) {
             -ExcludeTerraformState:($terraformPaths.Count -gt 0) `
             -TerraformModulePaths $terraformPaths
     }
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
 if ($dataEntries.Count -gt 0) {
-    Write-Host "##[group]Copying configuration data"
+    Start-AlmCiGroup "Copying configuration data"
     # Skip a data folder already covered by an asset, and merge folder contents
     # so an asset nested inside a data folder is not replaced. Terraform builds
     # also exclude state when an asset covers configuration data.
@@ -1593,13 +1593,13 @@ if ($dataEntries.Count -gt 0) {
             $_ -eq $entry.Path -or $entry.Path.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase)
         })
         if ($coveringAsset.Count -gt 0) {
-            Write-Host "##[debug]Configuration data '$($entry.Path)' is already packaged by asset '$($coveringAsset[0])'."
+            Write-AlmCiDebug "Configuration data '$($entry.Path)' is already packaged by asset '$($coveringAsset[0])'."
             continue
         }
 
         $sourcePath = Join-Path $SourceDirectory $entry.Path
         if (-not (Test-Path -LiteralPath $sourcePath)) {
-            Write-Host "##[debug]Configuration data folder not found and not packaged: $sourcePath"
+            Write-AlmCiDebug "Configuration data folder not found and not packaged: $sourcePath"
             continue
         }
         if (-not (Test-Path -LiteralPath $sourcePath -PathType Container)) {
@@ -1618,10 +1618,10 @@ if ($dataEntries.Count -gt 0) {
             }
         }
     }
-    Write-Host "##[endgroup]"
+    Stop-AlmCiGroup
 }
 
-Write-Host "##[group]Copying code apps"
+Start-AlmCiGroup "Copying code apps"
 foreach ($solution in $config.solutions) {
     foreach ($codeAppPath in (Get-SolutionCodeAppPath -Solution $solution -BaseDirectory $SourceDirectory)) {
         $relativePath = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceDirectory), $codeAppPath)
@@ -1643,9 +1643,9 @@ foreach ($solution in $config.solutions) {
         }
     }
 }
-Write-Host "##[endgroup]"
+Stop-AlmCiGroup
 
-Write-Host "##[group]Copying Power Pages code sites"
+Start-AlmCiGroup "Copying Power Pages code sites"
 foreach ($solution in $config.solutions) {
     foreach ($codeSitePath in (Get-SolutionCodeSitePath -Solution $solution -BaseDirectory $SourceDirectory)) {
         $relativePath = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceDirectory), $codeSitePath)
@@ -1664,16 +1664,16 @@ foreach ($solution in $config.solutions) {
         }
     }
 }
-Write-Host "##[endgroup]"
+Stop-AlmCiGroup
 
-Write-Host "##[group]Copying classic Power Pages sites"
+Start-AlmCiGroup "Copying classic Power Pages sites"
 foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDirectory $SourceDirectory)) {
     Write-Host "Copying classic Power Pages site '$($classicSite.Name)': $($classicSite.RelativePath)"
     Copy-ClassicPowerPagesSiteContent -SourcePath $classicSite.Path -DestinationPath (Join-Path $ArtifactStagingDirectory $classicSite.RelativePath)
 }
-Write-Host "##[endgroup]"
+Stop-AlmCiGroup
 
-Write-Host "##[group]Copying deployment scripts"
+Start-AlmCiGroup "Copying deployment scripts"
 Copy-Item $PSScriptRoot/../.. -Destination "$ArtifactStagingDirectory/alm" -Recurse -Force -Verbose
 Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
 
@@ -1714,7 +1714,7 @@ foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
         }
         $lockConfig.scriptDependencies[$moduleName] = $version
     } else {
-        write-Host "##[error]Module $moduleName not found in loaded modules."
+        Write-AlmCiError "Module $moduleName not found in loaded modules."
         throw "Module $moduleName not found in loaded modules."
     }
 }
@@ -1749,9 +1749,9 @@ foreach ($tool in @(
 $lockPath = Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json'
 $lockConfig | ConvertTo-Json | Out-File $lockPath -Encoding UTF8
 
-Write-Host "##[endgroup]"
+Stop-AlmCiGroup
 
-Write-Host "##[section]Build completed successfully!"
+Write-AlmCiSection "Build completed successfully!"
 
 Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
     SourceDirectory = $SourceDirectory

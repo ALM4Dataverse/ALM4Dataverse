@@ -14,6 +14,7 @@
     Output variables are written to GITHUB_OUTPUT:
     - module_cache_enabled (true/false)
     - module_cache_key
+    - module_cache_path (current-user module directory for this runner OS)
     - pac_cache_enabled (true/false)
     - pac_cache_key
 .PARAMETER BaseDirectory
@@ -179,7 +180,14 @@ else {
     Write-Host "PAC CLI cache disabled."
 }
 
+$moduleCachePath = if ($IsWindows) {
+    Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell/Modules'
+}
+else {
+    Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'powershell/Modules'
+}
 Write-StepOutput -Name 'module_cache_enabled' -Value ($moduleCacheEnabled.ToString().ToLowerInvariant())
 Write-StepOutput -Name 'module_cache_key' -Value $moduleCacheKey
+Write-StepOutput -Name 'module_cache_path' -Value $moduleCachePath
 Write-StepOutput -Name 'pac_cache_enabled' -Value ($pacCacheEnabled.ToString().ToLowerInvariant())
 Write-StepOutput -Name 'pac_cache_key' -Value $pacCacheKey
