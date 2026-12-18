@@ -184,6 +184,20 @@ Describe 'alm4d configuration helpers' {
             @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.28.0')) | Where-Object { $_.Key -eq 'solutions.managedIdentities' } | Should -Not -BeNullOrEmpty
             @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')).Count | Should -Be 0
             (Get-AlmVersionProfileFeatureLabel -Capability 'managed-identities') | Should -Be 'managed identities'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'deployment-assurance') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'deployment-assurance') | Should -BeFalse
+            (Get-AlmCommandCapability -CommandName 'assurance show') | Should -Be 'deployment-assurance'
+            (Get-AlmConfigKeyCapability -Key 'deploymentAssurance') | Should -Be 'deployment-assurance'
+            (Get-AlmVersionProfileFeatureLabel -Capability 'deployment-assurance') | Should -Be 'deployment assurance'
+            (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance') | Should -Match 'deployment assurance.*not supported'
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ deploymentAssurance = @{ preflight = $false; verification = $false; backup = @{ environments = @() } } }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ deploymentAssurance = @{ preflight = $true } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ hooks = @{ postDeployVerification = @('verify.ps1') } }) | Should -BeTrue
+            $oldAssuranceConfig = @{ deploymentAssurance = @{ preflight = $true }; hooks = @{ postDeployVerification = @('verify.ps1') } }
+            $oldAssuranceUnsupported = @(Get-AlmUnsupportedConfigKey -Config $oldAssuranceConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1'))
+            @($oldAssuranceUnsupported | ForEach-Object { $_.Key }) | Should -Contain 'deploymentAssurance'
+            @($oldAssuranceUnsupported | ForEach-Object { $_.Key }) | Should -Contain 'hooks.postDeployVerification'
+            @(Get-AlmUnsupportedConfigKey -Config $oldAssuranceConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
             $oldState.UnsupportedFeatures | Should -Contain 'managed identities'
             (Resolve-AlmSetupVersionState -Ref 'v1.37.1').UnsupportedFeatures | Should -Not -Contain 'managed identities'
             $oldState28 = Resolve-AlmSetupVersionState -Ref 'v1.28.0'

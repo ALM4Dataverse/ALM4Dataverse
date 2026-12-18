@@ -5,25 +5,32 @@ function Get-SetupDeploymentHookStageName {
     .DESCRIPTION
         Matches the hook names documented in docs/config/alm-config.md. Stages outside
         this list are preserved by setup but reported as unknown because the runtime
-        never invokes them.
+        never invokes them. postDeployVerification requires the deployment-assurance
+        capability of the selected version profile.
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param()
 
-    return [string[]]@(
-        'preBuild'
-        'postBuild'
-        'preExport'
-        'preExportSolution'
-        'parallelExportSolution'
-        'postExportSolution'
-        'postExport'
-        'preDeploy'
-        'dataMigrations'
-        'postDeploy'
-        'postDeployVerification'
-    )
+    $stages = [System.Collections.Generic.List[string]]::new()
+    foreach ($stage in @(
+            'preBuild'
+            'postBuild'
+            'preExport'
+            'preExportSolution'
+            'parallelExportSolution'
+            'postExportSolution'
+            'postExport'
+            'preDeploy'
+            'dataMigrations'
+            'postDeploy'
+        )) {
+        $stages.Add($stage)
+    }
+    if (Test-SetupVersionCapabilitySupported -Capability 'deployment-assurance') {
+        $stages.Add('postDeployVerification')
+    }
+    return [string[]]$stages.ToArray()
 }
 
 function ConvertTo-SetupDeploymentHookEntryDetail {

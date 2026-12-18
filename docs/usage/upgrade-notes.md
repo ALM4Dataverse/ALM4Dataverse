@@ -7,6 +7,18 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration For Deployment Assurance
+
+**You'll see:** a shared template version error naming setup and the selected ref when an
+application repository still uses template version `11` after upgrading. Generated
+callers now pass deployment operation context and publish deployment assurance receipts.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
 ## v1.43.0
 
 ### Generated Workflows And Pipelines Need Regeneration For Fabric Workspaces

@@ -2364,8 +2364,8 @@ before target changes.
 
 Every deployment attempt writes a JSON receipt and Markdown summary under
 `deployment-receipts/` in the artifact root. They record the outcome,
-`changesApplied`, preflight and verification findings, backup reference and stage
-outcomes without secret values, connection IDs or principal identifiers. DEPLOY
+`changesApplied`, preflight and verification findings, backup reference/resource URL and
+stage outcomes without secret values, connection IDs or principal identifiers. DEPLOY
 publishes the summary and receipt artifact even when deployment or verification
 fails. Guided setup edits this block in the **Configure deployment assurance** step;
 `alm4d assurance show` and `alm4d assurance set` provide the matching CLI commands.

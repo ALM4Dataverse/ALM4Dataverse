@@ -151,11 +151,28 @@ stages:
                     & $connectAzScript
                     & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
                     
+                    function Test-ArtifactDeployScriptSupportsOperation {
+                      param([string]$ScriptPath)
+                      if (-not [System.IO.File]::Exists($ScriptPath)) { return $true }
+                      $tokens = $null
+                      $parseErrors = $null
+                      $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+                      return @($parseErrors).Count -eq 0 -and $null -ne $ast.ParamBlock -and
+                        @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -ieq 'Operation' }).Count -gt 0
+                    }
+
                     # Run the deployment script FROM THE ARTIFACTS
                     # This ensures the script version matches the solution version being deployed
-                    & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/deploy.ps1" `
-                      -ArtifactsPath "$(Pipeline.Workspace)/build/artifacts" `
-                      -Operation DEPLOY
+                    if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/deploy.ps1") {
+                      & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/deploy.ps1" `
+                        -ArtifactsPath "$(Pipeline.Workspace)/build/artifacts" `
+                        -Operation DEPLOY
+                    }
+                    else {
+                      Write-Warning "The selected build artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the artifact using the current ALM4Dataverse version to enable deployment assurance."
+                      & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/deploy.ps1" `
+                        -ArtifactsPath "$(Pipeline.Workspace)/build/artifacts"
+                    }
                   displayName: 'Connect and Run Deployment Script from Artifacts'
                   workingDirectory: '$(Pipeline.Workspace)/build/artifacts'
                   env:

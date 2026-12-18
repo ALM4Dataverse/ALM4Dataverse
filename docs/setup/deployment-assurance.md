@@ -4,8 +4,9 @@ This preview capability is part of the COMPARE/drift experience. The optional
 **Configure deployment assurance** step in guided setup controls preflight checks,
 post-deployment verification and opt-in backup checkpoints. All three are off by
 default and must be enabled explicitly. The step is available in both GitHub Actions
-and Azure DevOps setup flows. Nothing is written until you preview and apply the
-repository change.
+and Azure DevOps setup flows, and requires a supported version profile with the
+deployment assurance capability; older pinned versions show the step as unavailable.
+Nothing is written until you preview and apply the repository change.
 
 ## Options
 
@@ -38,8 +39,8 @@ starting point:
 
 Each deployment writes a JSON receipt and readable summary under
 `deployment-receipts/` in the artifact root. They record the outcome, whether
-changes were applied, preflight and verification findings, backup reference and
-stage outcomes without secret values, connection IDs or principal identifiers.
+changes were applied, preflight and verification findings, backup reference/resource
+URL and stage outcomes without secret values, connection IDs or principal identifiers.
 DEPLOY publishes the summary and receipt artifact even when the deployment or
 verification fails.
 

@@ -254,7 +254,23 @@ runs:
 
         & "./alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
         & "./alm/pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
-        & "./alm/pipelines/scripts/deploy.ps1" -ArtifactsPath "." -Operation DEPLOY
+        function Test-ArtifactDeployScriptSupportsOperation {
+          param([string]$ScriptPath)
+          if (-not [System.IO.File]::Exists($ScriptPath)) { return $true }
+          $tokens = $null
+          $parseErrors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+          return @($parseErrors).Count -eq 0 -and $null -ne $ast.ParamBlock -and
+            @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -ieq 'Operation' }).Count -gt 0
+        }
+        $deployScript = './alm/pipelines/scripts/deploy.ps1'
+        if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath $deployScript) {
+          & $deployScript -ArtifactsPath '.' -Operation DEPLOY
+        }
+        else {
+          Write-Warning 'The selected build artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the artifact using the current ALM4Dataverse version to enable deployment assurance.'
+          & $deployScript -ArtifactsPath '.'
+        }
 
     - name: Publish deployment receipt
       if: always()

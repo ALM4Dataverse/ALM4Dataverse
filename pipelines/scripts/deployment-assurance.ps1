@@ -323,7 +323,7 @@ function New-AlmDeploymentAssuranceContext {
         ReceiptPath      = Join-Path $receiptDirectory "$deploymentId.json"
         Settings         = $settings
         Preflight        = [ordered]@{ Status = 'NotRun'; Findings = @() }
-        Backup           = [ordered]@{ Status = 'NotConfigured'; Reference = ''; CreatedAt = ''; RestoreUrl = '' }
+        Backup           = [ordered]@{ Status = 'NotConfigured'; Reference = ''; CreatedAt = ''; BackupUrl = '' }
         Verification     = [ordered]@{ Status = 'NotRun'; Findings = @(); Hooks = @() }
         Stages           = [System.Collections.Generic.List[object]]::new()
         ErrorMessage     = ''
@@ -404,7 +404,9 @@ function Write-AlmDeploymentReceipt {
     [System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::Move($tempPath, $Context.ReceiptPath, $true)
     $markdownPath = [System.IO.Path]::ChangeExtension($Context.ReceiptPath, '.md')
-    [System.IO.File]::WriteAllText($markdownPath, (Get-AlmDeploymentMarkdownSummary -Receipt $receipt), [System.Text.UTF8Encoding]::new($false))
+    $summaryLines = @(Get-AlmDeploymentMarkdownSummary -Receipt $receipt | ForEach-Object { [string]$_ })
+    $summaryText = ($summaryLines -join [Environment]::NewLine) + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($markdownPath, $summaryText, [System.Text.UTF8Encoding]::new($false))
     return $Context.ReceiptPath
 }
 
@@ -443,8 +445,8 @@ function Get-AlmDeploymentMarkdownSummary {
             $lines.Add("Status: $($value['Status'])")
             if ($section -eq 'backup' -and -not [string]::IsNullOrWhiteSpace([string]$value['Reference'])) {
                 $lines.Add("- Backup reference: $($value['Reference'])")
-                if (-not [string]::IsNullOrWhiteSpace([string]$value['RestoreUrl'])) {
-                    $lines.Add("- Restore: $($value['RestoreUrl'])")
+                if (-not [string]::IsNullOrWhiteSpace([string]$value['BackupUrl'])) {
+                    $lines.Add("- Backup resource: $($value['BackupUrl'])")
                 }
             }
             foreach ($finding in @($value['Findings'])) {
@@ -463,7 +465,7 @@ function Invoke-AlmDeploymentBackup {
         Creates an optional environment backup checkpoint before deployment mutation.
     .DESCRIPTION
         Returns a backup result containing Status (Skipped, Succeeded or Blocked),
-        Reference, CreatedAt, RestoreUrl and a finding. It calls the Power Platform
+        Reference, CreatedAt, BackupUrl and a finding. It calls the Power Platform
         admin backup endpoint using the deployment identity. Callers must stop before
         target changes when the returned status is Blocked.
     #>
@@ -483,7 +485,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Skipped'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.notApplicable' -Category 'Backup' -Status 'Skipped' -Message "Backup checkpoints are not taken for $($Context.Operation)."
         }
     }
@@ -492,7 +494,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Skipped'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.notConfigured' -Category 'Backup' -Status 'Skipped' -Message "No backup checkpoint is configured for environment '$environmentName'."
         }
     }
@@ -501,7 +503,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Blocked'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.environmentName' -Category 'Backup' -Status 'Blocked' -Message 'A backup checkpoint requires ALM_ENVIRONMENT_NAME so the configured environment can be matched.' -Remediation 'Set ALM_ENVIRONMENT_NAME to the deployment environment name.'
         }
     }
@@ -510,7 +512,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Skipped'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.notConfigured' -Category 'Backup' -Status 'Skipped' -Message "No backup checkpoint is configured for environment '$environmentName'."
         }
     }
@@ -519,7 +521,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Succeeded'
             Reference  = "backup-$($Context.DeploymentId)"
             CreatedAt  = [DateTime]::UtcNow.ToString('o')
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.created' -Category 'Backup' -Status 'Passed' -Message "Backup checkpoint created for '$environmentName'."
         }
     }
@@ -532,7 +534,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Blocked'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.environmentId' -Category 'Backup' -Status 'Blocked' -Message 'A backup checkpoint requires the target Power Platform environment id.' -Remediation 'Ensure the deployment identity can resolve the target environment.'
         }
     }
@@ -541,7 +543,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Succeeded'
             Reference  = "backup-$($Context.DeploymentId)"
             CreatedAt  = [DateTime]::UtcNow.ToString('o')
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.created' -Category 'Backup' -Status 'Passed' -Message "Backup checkpoint created for '$environmentName'."
         }
     }
@@ -557,7 +559,7 @@ function Invoke-AlmDeploymentBackup {
             Status     = 'Blocked'
             Reference  = ''
             CreatedAt  = ''
-            RestoreUrl = ''
+            BackupUrl = ''
             Finding    = New-AlmDeploymentFinding -Id 'backup.create' -Category 'Backup' -Status 'Blocked' -Message "Could not create the backup checkpoint for '$environmentName': $safeError" -Remediation 'Grant the deployment identity the Power Platform environment backup permission and retry.'
         }
     }
@@ -579,12 +581,12 @@ function Invoke-AlmDeploymentBackup {
     if ([string]::IsNullOrWhiteSpace($reference)) {
         $reference = "backup-$($Context.DeploymentId)"
     }
-    $restoreUrl = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId/backups/$reference"
+    $backupUrl = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId/backups/$reference"
     return [pscustomobject]@{
         Status     = 'Succeeded'
         Reference  = $reference
         CreatedAt  = [DateTime]::UtcNow.ToString('o')
-        RestoreUrl = $restoreUrl
+        BackupUrl  = $backupUrl
         Finding    = New-AlmDeploymentFinding -Id 'backup.created' -Category 'Backup' -Status 'Passed' -Message "Backup checkpoint created for '$environmentName'."
     }
 }

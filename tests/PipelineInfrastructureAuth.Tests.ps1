@@ -60,8 +60,8 @@ BeforeAll {
         $null = $ArtifactStagingDirectory
     }
     function Invoke-TestDeploy {
-        param($ArtifactsPath)
-        $null = $ArtifactsPath
+        param($ArtifactsPath, $Operation)
+        $null = @($ArtifactsPath, $Operation)
     }
 }
 
@@ -139,6 +139,7 @@ Describe 'Azure DevOps infrastructure authentication' {
             'install', 'azure:example-client/example-tenant/example-secret', 'dataverse',
             'deploy:/workspace/build-validation-baseline', 'deploy:/candidate'
         )
+        Should -Invoke Invoke-TestDeploy -Times 2 -Exactly -ParameterFilter { $Operation -eq 'BUILD_VALIDATION' }
     }
 
     It 'deploys the candidate without a baseline after Azure sign-in' {

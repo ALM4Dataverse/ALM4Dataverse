@@ -93,5 +93,20 @@ Describe 'Guided setup deployment assurance configuration' {
         ($ownership | Where-Object Path -eq 'deploymentAssurance.backup.custom').Status | Should -Be 'Preserved'
         @(Get-SetupDeploymentHookStageName) | Should -Contain 'postDeployVerification'
         @(Get-AlmHookEntries -Config @{ hooks = @{ postDeployVerification = @(@{ path = 'verify.ps1'; skipWhenDataverseDisabled = $true }) } } -HookType 'postDeployVerification')[0].Path | Should -Be 'verify.ps1'
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            @(Get-SetupDeploymentHookStageName) | Should -Not -Contain 'postDeployVerification'
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'current'
+            @(Get-SetupDeploymentHookStageName) | Should -Contain 'postDeployVerification'
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 }

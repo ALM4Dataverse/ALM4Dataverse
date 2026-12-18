@@ -899,3 +899,60 @@ Describe 'Declarative configuration data deployment' {
         Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'contoso_pending' }
     }
 }
+
+Describe 'Deployment assurance verification context' {
+    BeforeEach {
+        $script:savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'solutions'), (Join-Path $TestDrive 'hooks') -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($packageName in @('Example_managed.zip', 'Example.zip')) {
+            $packagePath = Join-Path $TestDrive "solutions/$packageName"
+            $zip = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                $entry = $zip.CreateEntry('solution.xml')
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write('<ImportExportXml><SolutionManifest><Version>1.0.0.0</Version></SolutionManifest></ImportExportXml>') }
+                finally { $writer.Dispose() }
+            }
+            finally { $zip.Dispose() }
+        }
+        $hookPath = (Join-Path $TestDrive 'hooks/verify.ps1')
+        Set-Content -LiteralPath $hookPath -Value 'param($Context); Set-Content -LiteralPath (Join-Path $Context.ArtifactsPath "hook-context.txt") -Value "$($Context.Operation)|$($Context.UseUnmanagedSolutions)"'
+        $hookConfigPath = $hookPath.Replace('\', '/').Replace("'", "''")
+        $script:verificationHookPath = $hookConfigPath
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    deploymentAssurance = @{ preflight = `$false; verification = `$true }
+    hooks = @{ postDeployVerification = @('$hookConfigPath') }
+}
+"@
+        Mock Import-DataverseSolution {}
+        Mock Invoke-DataverseSolutionUpgrade {}
+        Mock Publish-DataverseCustomizations {}
+        Mock Update-SolutionCodeAppPackage {}
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'systemuser') { return @(@{ fullname = 'Service Account'; Id = 'user-id' }) }
+            if ($TableName -eq 'solution') { return @(@{ uniquename = 'Example'; version = '1.0.0.0' }) }
+            if ($TableName -eq 'workflow' -and @($Columns) -contains 'ownerid') {
+                return @(@{ name = 'Flow'; workflowid = 'flow-1'; statecode = 1; ownerid = [pscustomobject]@{ Id = 'user-id' } })
+            }
+            return @()
+        }
+    }
+
+    AfterEach {
+        $env:DATAVERSESERVICEACCOUNTUPN = $script:savedUpn
+    }
+
+    It 'resolves the service account for verification without preflight and passes IMPORT context to verification hooks' {
+        & $script:deployScript -ArtifactsPath $TestDrive -UseUnmanagedSolutions -Operation IMPORT
+
+        Get-Content -LiteralPath (Join-Path $TestDrive 'hook-context.txt') | Should -Be 'IMPORT|True'
+        $receiptFile = Get-ChildItem -LiteralPath (Join-Path $TestDrive 'deployment-receipts') -Filter '*.json' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+        $receipt = Get-Content -LiteralPath $receiptFile.FullName -Raw | ConvertFrom-Json
+        ($receipt.verification.findings | Where-Object id -eq 'verification.processes.Example').status | Should -Be 'Passed'
+        ($receipt.verification.findings | Where-Object id -eq "verification.hook.$($script:verificationHookPath)").status | Should -Be 'Passed'
+    }
+}

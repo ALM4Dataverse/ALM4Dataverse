@@ -17,7 +17,9 @@ Show or set deployment preflight, post-deployment verification and opt-in backup
 | `alm4d assurance show` | none | none |
 
 This opt-in capability is presented as part of the preview COMPARE/drift feature
-and is off by default. Backup checkpoints are opt-in and run only for named `DEPLOY` environments. COMPARE
+and is off by default. It requires a supported ALM4Dataverse version profile with the
+deployment assurance capability; older pinned versions report the feature as unsupported.
+Backup checkpoints are opt-in and run only for named `DEPLOY` environments. COMPARE
 displays read-only preflight findings only when preflight is enabled and never creates a deployment attempt, receipt or
 backup checkpoint. See the [setup guide](../setup/deployment-assurance.md) and the
 [configuration reference](../config/alm-config.md#deployment-assurance).

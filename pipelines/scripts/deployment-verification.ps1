@@ -1,3 +1,31 @@
+function Get-AlmDeploymentLookupId {
+    <#
+    .SYNOPSIS
+        Normalizes Dataverse lookup values to the target record ID.
+    .DESCRIPTION
+        Get-DataverseRecord can return lookup columns as identifiers or as objects
+        with an Id property. Verification comparisons use the underlying ID without
+        exposing the lookup wrapper in the receipt.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowNull()][object]$Value
+    )
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in @('Id', 'id')) {
+            if ($Value.Contains($key) -and $null -ne $Value[$key]) { return $Value[$key] }
+        }
+        return $Value
+    }
+    if ($Value -is [string] -or $Value -is [guid] -or $Value -is [ValueType]) { return $Value }
+    $idProperty = $Value.PSObject.Properties['Id']
+    if ($null -ne $idProperty) { return $idProperty.Value }
+    return $Value
+}
+
 function Get-AlmDeploymentVerificationSolutionCheck {
     <#
     .SYNOPSIS
@@ -72,8 +100,8 @@ function Get-AlmDeploymentVerificationRuntimeValueCheck {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' is not defined exactly once in the target." -Remediation 'Create or correct the environment-variable definition and redeploy.'))
                     continue
                 }
-                $definitionId = [string]$definition[0].environmentvariabledefinitionid
-                $currentValue = @($values | Where-Object { [string]$_.environmentvariabledefinitionid -ieq $definitionId })
+                $definitionId = [string](Get-AlmDeploymentLookupId -Value $definition[0].environmentvariabledefinitionid)
+                $currentValue = @($values | Where-Object { [string](Get-AlmDeploymentLookupId -Value $_.environmentvariabledefinitionid) -ieq $definitionId })
                 $actual = if ($currentValue.Count -eq 1 -and $null -ne $currentValue[0].value) { [string]$currentValue[0].value } elseif ($currentValue.Count -eq 0) { [string]$definition[0].defaultvalue } else { $null }
                 if ($null -eq $actual) {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Unassessable' -Message "Environment variable '$name' has multiple current values and cannot be verified." -Remediation 'Review the current value in the target environment.'))
@@ -99,7 +127,7 @@ function Get-AlmDeploymentVerificationRuntimeValueCheck {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.connectionReference.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Connection reference '$name' was not found exactly once after deployment." -Remediation 'Check the connection reference definition in the target.'))
                     continue
                 }
-                if ([string]$foundReferences[0].connectionid -cne [string]$ConnectionReferences[$name]) {
+                if ([string](Get-AlmDeploymentLookupId -Value $foundReferences[0].connectionid) -cne [string](Get-AlmDeploymentLookupId -Value $ConnectionReferences[$name])) {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.connectionReference.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Connection reference '$name' does not point at the configured target connection." -Remediation 'Check the connection-reference input and redeploy.'))
                 }
                 else {
@@ -139,7 +167,7 @@ function Get-AlmDeploymentVerificationProcessCheck {
             $processes = @(Get-DataverseRecord -TableName workflow -FilterValues @{'solution.uniquename' = $name} -Links @{'workflow.solutionid' = 'solution.solutionid'} -Columns @('name', 'workflowid', 'statecode', 'ownerid'))
             $failed = 0
             foreach ($process in $processes) {
-                $ownerMatches = [string]$process.ownerid -eq [string]$user.Id
+                $ownerMatches = [string](Get-AlmDeploymentLookupId -Value $process.ownerid) -eq [string](Get-AlmDeploymentLookupId -Value $user.Id)
                 $active = $process.statecode -eq 1 -or [string]$process.statecode -eq 'Active'
                 if (-not $ownerMatches -or -not $active) {
                     $failed++
@@ -189,10 +217,29 @@ function Get-AlmDeploymentVerificationDataCheck {
             $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data folder for '$label' has no JSON records to verify." -Remediation 'Confirm the data folder content and verify records in the target.'))
             continue
         }
-        $keyNames = @()
-        if ($null -ne $entry.MatchOn -and @($entry.MatchOn).Count -gt 0) { $keyNames = @($entry.MatchOn | ForEach-Object { [string]$_ }) }
-        elseif ($null -ne $entry.IdProperties -and @($entry.IdProperties).Count -gt 0) { $keyNames = @($entry.IdProperties | ForEach-Object { [string]$_ }) }
-        else { $keyNames = @('Id') }
+        $keySets = [System.Collections.Generic.List[string[]]]::new()
+        if ($null -ne $entry.MatchOn -and @($entry.MatchOn).Count -gt 0) {
+            $outer = @($entry.MatchOn)
+            if ($outer[0] -is [string]) {
+                $keySets.Add([string[]]@($outer | ForEach-Object { [string]$_ }))
+            }
+            else {
+                foreach ($set in $outer) {
+                    $normalizedSet = [System.Collections.Generic.List[string]]::new()
+                    if ($set -is [string]) {
+                        $normalizedSet.Add([string]$set)
+                    }
+                    else {
+                        foreach ($column in @($set)) { $normalizedSet.Add([string]$column) }
+                    }
+                    if ($normalizedSet.Count -gt 0) { $keySets.Add([string[]]$normalizedSet.ToArray()) }
+                }
+            }
+        }
+        elseif ($null -ne $entry.IdProperties -and @($entry.IdProperties).Count -gt 0) {
+            $keySets.Add([string[]]@($entry.IdProperties | ForEach-Object { [string]$_ }))
+        }
+        else { $keySets.Add([string[]]@('Id')) }
         $missing = 0
         $checked = 0
         $unassessable = $false
@@ -205,22 +252,34 @@ function Get-AlmDeploymentVerificationDataCheck {
                 break
             }
             if ($record -isnot [System.Collections.IDictionary]) { $unassessable = $true; break }
-            $filter = @{}
-            foreach ($keyName in $keyNames) {
-                $actualKey = @($record.Keys | Where-Object { [string]$_ -ieq $keyName } | Select-Object -First 1)
-                if ($actualKey.Count -eq 0) { $filter = @{}; break }
-                $filter[$keyName] = $record[$actualKey[0]]
+            $candidateFilters = [System.Collections.Generic.List[hashtable]]::new()
+            foreach ($keySet in $keySets) {
+                $filter = @{}
+                foreach ($keyName in $keySet) {
+                    $actualKey = @($record.Keys | Where-Object { [string]$_ -ieq $keyName } | Select-Object -First 1)
+                    if ($actualKey.Count -eq 0) { $filter = @{}; break }
+                    $filter[$keyName] = $record[$actualKey[0]]
+                }
+                if ($filter.Count -gt 0) { $candidateFilters.Add($filter) }
             }
-            if ($filter.Count -eq 0) { $unassessable = $true; break }
-            try {
-                $found = @(Get-DataverseRecord -TableName ([string]$entry.TableName) -FilterValues $filter)
-                $checked++
-                if ($found.Count -eq 0) { $missing++ }
+            if ($candidateFilters.Count -eq 0) { $unassessable = $true; break }
+            $foundRecord = $false
+            foreach ($filter in $candidateFilters) {
+                try {
+                    $found = @(Get-DataverseRecord -TableName ([string]$entry.TableName) -FilterValues $filter)
+                }
+                catch {
+                    $unassessable = $true
+                    break
+                }
+                if ($found.Count -gt 0) {
+                    $foundRecord = $true
+                    break
+                }
             }
-            catch {
-                $unassessable = $true
-                break
-            }
+            if ($unassessable) { break }
+            $checked++
+            if (-not $foundRecord) { $missing++ }
         }
         if ($unassessable) {
             $findings.Add((New-AlmDeploymentFinding -Id "verification.data.$label" -Category 'Data' -Status 'Unassessable' -Message "Data entry '$label' could not be fully verified from its configured files." -Remediation 'Verify the records in the target environment.'))

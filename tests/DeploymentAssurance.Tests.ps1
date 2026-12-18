@@ -99,7 +99,7 @@ Describe 'Deployment assurance configuration and receipts' {
         Set-AlmDeploymentStage -Context $context -Name 'Mutate target' -Status 'Succeeded'
         $context.Preflight = [ordered]@{ Status = 'Passed'; Findings = @((New-AlmDeploymentFinding -Id 'p' -Category 'Preflight' -Status 'Passed' -Message 'ok')) }
         $context.Verification = [ordered]@{ Status = 'Failed'; Findings = @((New-AlmDeploymentFinding -Id 'v' -Category 'Verification' -Status 'Blocked' -Message 'bad' -Remediation 'fix')); Hooks = @() }
-        $context.Backup = [ordered]@{ Status = 'Succeeded'; Reference = 'backup-1'; CreatedAt = 'now'; RestoreUrl = 'https://example.invalid/restore'; Findings = @() }
+        $context.Backup = [ordered]@{ Status = 'Succeeded'; Reference = 'backup-1'; CreatedAt = 'now'; BackupUrl = 'https://example.invalid/restore'; Findings = @() }
         $context.Outcome = 'verification_failed'
         $context.ChangesApplied = $true
         $context.ErrorMessage = 'Changes were applied but verification failed for user@example.com'
@@ -112,7 +112,9 @@ Describe 'Deployment assurance configuration and receipts' {
         $receipt.stages.Count | Should -Be 1
         $receipt.errorMessage | Should -Not -Match 'user@example.com'
         $markdown = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($path, '.md')) -Raw
-        $markdown | Should -Match '# Deployment verification_failed - TEST'
+        $markdownLines = @($markdown -split '\r?\n')
+        $markdownLines | Should -Contain '# Deployment verification_failed - TEST'
+        $markdownLines | Should -Contain '## preflight'
         $markdown | Should -Match '\[Blocked\] v: bad'
         $markdown | Should -Match 'backup-1'
 
@@ -182,6 +184,7 @@ Describe 'Deployment backup checkpoints' {
         $created = Invoke-AlmDeploymentBackup -Context $context -Config $config
         $created.Status | Should -Be 'Succeeded'
         $created.Reference | Should -Be 'checkpoint-1'
+        $created.BackupUrl | Should -Be 'https://api.powerplatform.com/environmentmanagement/environments/env-guid/backups/checkpoint-1'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'https://api.powerplatform.com/environmentmanagement/environments/env-guid/backups?api-version=2024-10-01' -and $Headers.Authorization -eq 'Bearer pp-token' }
 
         Mock Invoke-RestMethod { throw 'Forbidden: insufficient permission' }
@@ -390,6 +393,53 @@ Describe 'Deployment preflight and verification' {
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
     }
 
+    It 'normalizes lookup wrappers and evaluates multi-column and fallback match sets in verification' {
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'environmentvariabledefinition') { return @([pscustomobject]@{ environmentvariabledefinitionid = [pscustomobject]@{ Id = 'd1' }; schemaname = 'Var'; defaultvalue = 'old' }) }
+            if ($TableName -eq 'environmentvariablevalue') { return @([pscustomobject]@{ environmentvariabledefinitionid = [pscustomobject]@{ Id = 'd1' }; schemaname = 'Var'; value = 'new' }) }
+            if ($TableName -eq 'connectionreference') { return @([pscustomobject]@{ connectionreferencelogicalname = 'ref'; connectionid = [pscustomobject]@{ Id = 'conn-1' } }) }
+            if ($TableName -eq 'workflow') { return @([pscustomobject]@{ name = 'Flow'; workflowid = 'w1'; statecode = 1; ownerid = [pscustomobject]@{ Id = 'user-1' } }) }
+            return @()
+        }
+        $runtimeFindings = @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{ ref = 'conn-1' } -EnvironmentVariables @{ Var = 'new' })
+        @($runtimeFindings | Where-Object Status -eq 'Passed').Count | Should -Be 2
+        $processFindings = @(Get-AlmDeploymentVerificationProcessCheck -Solutions @(@{ Name = 'Example' }) -ServiceAccountUsers @{ Example = [pscustomobject]@{ Id = 'user-1' } })
+        $processFindings[0].Status | Should -Be 'Passed'
+
+        $dataRoot = Join-Path $TestDrive 'data/fallback'
+        New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $dataRoot 'one.json') -Value '{"firstname":"Ada","lastname":"Lovelace","emailaddress1":"ada@example.test"}'
+        $script:fallbackFilters = [System.Collections.Generic.List[object]]::new()
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'contact') {
+                $script:fallbackFilters.Add($FilterValues)
+                if ($FilterValues.ContainsKey('emailaddress1')) { return @(@{ emailaddress1 = 'ada@example.test' }) }
+                return @()
+            }
+            return @()
+        }
+        $fallbackConfig = @{ data = @(@{ tableName = 'contact'; path = 'data/fallback'; matchOn = @(@('firstname', 'lastname'), @('emailaddress1')) }) }
+        $fallbackFindings = @(Get-AlmDeploymentVerificationDataCheck -Config $fallbackConfig -ArtifactsPath $TestDrive)
+        $fallbackFindings[0].Status | Should -Be 'Passed'
+        $script:fallbackFilters.Count | Should -Be 2
+        @($script:fallbackFilters[0].Keys | Sort-Object) | Should -Be @('firstname', 'lastname')
+        @($script:fallbackFilters[1].Keys) | Should -Be @('emailaddress1')
+
+        $multiRoot = Join-Path $TestDrive 'data/multi'
+        New-Item -ItemType Directory -Path $multiRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $multiRoot 'one.json') -Value '{"firstname":"Ada","lastname":"Lovelace"}'
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'contact') {
+                if ($FilterValues.Count -eq 2 -and $FilterValues.ContainsKey('firstname') -and $FilterValues.ContainsKey('lastname')) { return @(@{ firstname = 'Ada'; lastname = 'Lovelace' }) }
+                return @()
+            }
+            return @()
+        }
+        $multiConfig = @{ data = @(@{ tableName = 'contact'; path = 'data/multi'; matchOn = @('firstname', 'lastname') }) }
+        $multiFindings = @(Get-AlmDeploymentVerificationDataCheck -Config $multiConfig -ArtifactsPath $TestDrive)
+        $multiFindings[0].Status | Should -Be 'Passed'
+    }
+
     It 'supports disabled verification and verification hooks' {
         $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ verification = $false } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
         $findings = @(Invoke-AlmDeploymentVerification -Context $context -Config @{ deploymentAssurance = @{ verification = $false } } -ArtifactsPath $TestDrive)
@@ -398,12 +448,15 @@ Describe 'Deployment preflight and verification' {
 
         $hook = Join-Path $TestDrive 'safe-hook.ps1'
         $hookContextPath = (Join-Path $TestDrive 'alm-hook-operation.txt').Replace("'", "''")
-        Set-Content -LiteralPath $hook -Value "param(`$Context); if (`$Context.ContainsKey('Config')) { throw 'Config must not be passed' }; `$Context.Operation | Set-Content -LiteralPath '$hookContextPath'"
+        $hookUnmanagedPath = (Join-Path $TestDrive 'alm-hook-unmanaged.txt').Replace("'", "''")
+        Set-Content -LiteralPath $hook -Value "param(`$Context); if (`$Context.ContainsKey('Config')) { throw 'Config must not be passed' }; `$Context.Operation | Set-Content -LiteralPath '$hookContextPath'; `$Context.UseUnmanagedSolutions | Set-Content -LiteralPath '$hookUnmanagedPath'"
         $config = @{ hooks = @{ postDeployVerification = @($hook) } }
         $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'IMPORT' -EnvironmentName 'DEV'
+        $context['UseUnmanagedSolutions'] = $true
         $results = @(Invoke-AlmDeploymentVerificationHook -Context $context -Config $config)
         $results[0].Status | Should -Be 'Passed'
         Get-Content -LiteralPath (Join-Path $TestDrive 'alm-hook-operation.txt') | Should -Be 'IMPORT'
+        Get-Content -LiteralPath (Join-Path $TestDrive 'alm-hook-unmanaged.txt') | Should -Be 'True'
 
         $skippedHook = Join-Path $TestDrive 'skipped-hook.ps1'
         Set-Content -LiteralPath $skippedHook -Value 'param($Context); throw "should not run"'

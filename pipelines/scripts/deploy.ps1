@@ -111,6 +111,7 @@ Write-Host "##[section]Deploying "
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
+$assuranceContext['UseUnmanagedSolutions'] = [bool]$UseUnmanagedSolutions
 $startTargetMutation = {
     # Mark conservatively once mutation work begins: hooks and service calls can
     # partially change the target before they throw. Pre-mutation validation runs
@@ -150,14 +151,14 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     }
     $independentBackup = Invoke-AlmDeploymentBackup -Context $assuranceContext -Config $solutionsConfig
     if ($independentBackup.Status -eq 'Blocked') {
-        $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; RestoreUrl = ''; Findings = @($independentBackup.Finding) }
+        $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; BackupUrl = ''; Findings = @($independentBackup.Finding) }
         $assuranceContext.Outcome = 'failed_preflight'
         $assuranceContext.ErrorMessage = 'Backup checkpoint failed before changes were applied.'
         $null = Write-AlmDeploymentReceipt -Context $assuranceContext
         Assert-AlmDeploymentFinding -Findings @($independentBackup.Finding) -Phase 'Backup' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
     }
     if ($independentBackup.Status -eq 'Succeeded') {
-        $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $independentBackup.Reference; CreatedAt = $independentBackup.CreatedAt; RestoreUrl = $independentBackup.RestoreUrl; Findings = @($independentBackup.Finding) }
+        $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $independentBackup.Reference; CreatedAt = $independentBackup.CreatedAt; BackupUrl = $independentBackup.BackupUrl; Findings = @($independentBackup.Finding) }
     }
     $preDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy')
     if ($preDeployHookEntries.Count -gt 0) {
@@ -308,14 +309,14 @@ if (@($preflightResult.Findings | Where-Object Status -eq 'Blocked').Count -gt 0
 
 $backupResult = Invoke-AlmDeploymentBackup -Context $assuranceContext -Config $solutionsConfig
 if ($backupResult.Status -eq 'Blocked') {
-    $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; RestoreUrl = ''; Findings = @($backupResult.Finding) }
+    $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; BackupUrl = ''; Findings = @($backupResult.Finding) }
     $assuranceContext.Outcome = 'failed_preflight'
     $assuranceContext.ErrorMessage = 'Backup checkpoint failed before changes were applied.'
     $null = Write-AlmDeploymentReceipt -Context $assuranceContext
     Assert-AlmDeploymentFinding -Findings @($backupResult.Finding) -Phase 'Backup' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
 }
 if ($backupResult.Status -eq 'Succeeded') {
-    $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $backupResult.Reference; CreatedAt = $backupResult.CreatedAt; RestoreUrl = $backupResult.RestoreUrl; Findings = @($backupResult.Finding) }
+    $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $backupResult.Reference; CreatedAt = $backupResult.CreatedAt; BackupUrl = $backupResult.BackupUrl; Findings = @($backupResult.Finding) }
 }
 
 # App installs are irreversible, so resolve every requirement and upgrade the
@@ -482,6 +483,7 @@ foreach ($solution in $solutions) {
             throw "Service account user not found."
         }
     }
+    $preflightResult.ServiceAccountUsers[[string]$solution.Name] = $serviceAccountUser
     Write-Host "##[debug]Found service account user: $($serviceAccountUser.fullname) (ID: $($serviceAccountUser.Id))"
 
     $processes = @(Get-DataverseRecord -TableName workflow `

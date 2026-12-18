@@ -107,6 +107,7 @@ function Invoke-GitHubBranchAwareSetup {
     $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
     $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
     $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
+    $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
 
     $cachedCredentials = @()
     $cachedServiceAccounts = @()
@@ -1618,6 +1619,8 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
                 HelpDocRelativePath = 'docs/setup/deployment-assurance.md'
                 IsOptional = $true
+                UnavailableReason = $deploymentAssuranceGate.Reason
+                UnavailableWarning = $deploymentAssuranceGate.Warning
                 InputSignature = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
                 Summary = { Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance }
                 Warning = {

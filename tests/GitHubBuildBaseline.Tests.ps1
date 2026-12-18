@@ -66,6 +66,26 @@ Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-order.log') -Value 
         Should -Invoke gh -Times 1 -Exactly
     }
 
+    It 'passes BUILD_VALIDATION operation context when the artifact deploy script supports it' {
+        $baselineSource = Join-Path $env:RUNNER_TEMP 'baseline-source'
+        foreach ($packagePath in @($script:candidatePath, $baselineSource)) {
+            $deployPath = Join-Path $packagePath 'alm/pipelines/scripts/deploy.ps1'
+            Set-Content -LiteralPath $deployPath -Value @'
+param([string]$ArtifactsPath, [string]$Operation)
+Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-order.log') -Value "$ArtifactsPath|$Operation"
+'@
+        }
+        Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'baseline.zip') -Force
+        Compress-Archive -Path (Join-Path $baselineSource '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'baseline.zip')
+
+        & $script:githubBaselineScript -ArtifactsPath $script:candidatePath -EnvironmentName TEST -BranchName main
+
+        $order = @(Get-Content (Join-Path $env:RUNNER_TEMP 'deploy-order.log'))
+        $order.Count | Should -Be 2
+        $order[0] | Should -Match '^.*alm4dataverse-baseline-.*\|BUILD_VALIDATION$'
+        $order[1] | Should -Be "$($script:candidatePath)|BUILD_VALIDATION"
+    }
+
     It 'switches Fabric CLI locks for baseline and candidate artifacts' {
         $fakeInstall = Join-Path $env:RUNNER_TEMP 'fake-install-dependencies.ps1'
         Set-Content -LiteralPath $fakeInstall -Value @'
