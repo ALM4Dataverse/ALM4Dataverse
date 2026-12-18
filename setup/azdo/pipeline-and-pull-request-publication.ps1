@@ -612,6 +612,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
@@ -698,6 +699,13 @@ function Invoke-AzDoSetupArtifactGeneration {
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
+    Update-AzDoTestPipelineInWorkingTree `
+        -RepoRoot $RepoRoot `
+        -SharedRepositoryName $SharedRepositoryName `
+        -SharedRepositoryRef $SharedRepositoryRef `
+        -Playwright $Playwright `
+        -DefaultBranch $DefaultBranch | Out-Null
+
     foreach ($deployDefinition in $deployBranchDefinitions) {
         Update-DeployPipelineInWorkingTree `
             -Environments @($deployDefinition.DeploymentEnvironments) `
@@ -776,6 +784,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
@@ -919,6 +928,7 @@ function Publish-AzDoBranchSetupChange {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -Playwright $Playwright `
             -BranchStates $BranchStates `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 

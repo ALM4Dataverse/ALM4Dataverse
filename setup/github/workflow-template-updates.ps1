@@ -1167,3 +1167,149 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     Write-Host "Updated COMPARE workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
     return $true
 }
+
+function Update-TestWorkflowInRepoClone {
+    <#
+    .SYNOPSIS
+        Regenerates the manual DEV Playwright test workflow.
+    .DESCRIPTION
+        Writes TEST.yml only when UI tests are enabled, the DEV workflow is selected
+        and at least one account slot exists. The workflow checks out the chosen
+        application branch, attaches its Dev-<branch> GitHub environment and maps
+        only the configured test-account secrets. Disabling the feature removes a
+        file only when it carries the generated notice, so a hand-authored workflow
+        with the same name is preserved.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$SharedWorkflowRepository,
+        [Parameter(Mandatory)][string]$SharedWorkflowRef,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = ''
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub TEST workflow')) { return $false }
+
+    $workflowPath = Join-Path $RepoRoot '.github/workflows/TEST.yml'
+    $enabled = $null -ne $Playwright -and [bool](Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'enabled') -and
+        [bool](Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'devWorkflow') -and
+        @(Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'accounts').Count -gt 0
+    if (-not $enabled) {
+        if (Test-Path -LiteralPath $workflowPath -PathType Leaf) {
+            $existingContent = [System.IO.File]::ReadAllText($workflowPath)
+            if ($existingContent -match 'Setup generates this file from alm-config\.psd1') {
+                Remove-Item -LiteralPath $workflowPath -Force
+                Write-Host "Removed generated TEST workflow '$workflowPath' because Playwright UI tests are not enabled." -ForegroundColor Yellow
+            }
+        }
+        return $true
+    }
+
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $runsOn = Get-SetupGitHubRunsOnValue -Scope export -Configuration $runnerConfiguration
+    $container = Get-SetupGitHubContainerYaml -Scope export -Configuration $runnerConfiguration
+    $templateVersion = Get-AlmSharedTemplateVersion
+    $defaultBranchValue = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch }
+    $secretExpressions = [ordered]@{}
+    foreach ($secretName in @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $Playwright)) {
+        $secretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
+    }
+    $secretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $secretExpressions -Indent 12
+
+    $existingContent = if (Test-Path -LiteralPath $workflowPath) { [System.IO.File]::ReadAllText($workflowPath) } else { '' }
+    $newContent = @"
+# Setup generates this file from alm-config.psd1: direct edits are not supported.
+# Change the playwright settings, commit them, and apply again to regenerate this workflow.
+
+name: TEST
+
+# Manually triggered Playwright UI tests against the selected branch's development
+# environment. It does not export or change Dataverse solutions.
+
+run-name: Test `${{ inputs.branch }} by @`${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Application branch whose Dev-<branch> environment should be tested'
+        required: true
+        type: string
+        default: '$defaultBranchValue'
+      test-filter:
+        description: 'Optional Playwright --grep expression'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    $runsOn
+    $container
+    timeout-minutes: 120
+    environment:
+      name: `${{ format('Dev-{0}', inputs.branch) }}
+      deployment: false
+    steps:
+      - name: Checkout application branch
+        uses: actions/checkout@v4
+        with:
+          ref: `${{ inputs.branch }}
+          path: self
+
+      - name: Checkout ALM4Dataverse
+        uses: actions/checkout@v4
+        with:
+          repository: $SharedWorkflowRepository
+          ref: $SharedWorkflowRef
+          path: alm
+
+      - name: Run Playwright UI tests
+        uses: $SharedWorkflowRepository/.github/actions/run-tests@$SharedWorkflowRef
+        with:
+          environment-name: `${{ format('Dev-{0}', inputs.branch) }}
+          shared-template-version: '$templateVersion'
+          test-filter: `${{ inputs.test-filter }}
+          vars-json: `${{ toJSON(vars) }}
+          # Add any custom secrets explicitly to this JSON object.
+          secrets-json: >-
+$secretsJsonBody
+
+      - name: Summarize Playwright report
+        if: always()
+        shell: pwsh
+        run: |
+          & "`$env:GITHUB_WORKSPACE/alm/.github/actions/common/write-playwright-summary.ps1" -ReportDirectory 'self/playwright-report'
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: self/playwright-report
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload Playwright results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-results
+          path: self/playwright-results
+          if-no-files-found: ignore
+          retention-days: 30
+"@
+
+    $newContent = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $newContent
+    $workflowDirectory = Split-Path -Parent $workflowPath
+    if (-not (Test-Path -LiteralPath $workflowDirectory)) {
+        New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
+    }
+    Set-Content -LiteralPath $workflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    Write-Host "Updated TEST workflow '$workflowPath'." -ForegroundColor Green
+    return $true
+}

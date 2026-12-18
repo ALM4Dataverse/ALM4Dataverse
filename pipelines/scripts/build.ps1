@@ -793,6 +793,9 @@ function Copy-AlmBuildTree {
         copies. Terraform builds omit state and .terraform from copied assets.
         Infrastructure validation also omits common credential and runtime files;
         assets overlapping Terraform module paths cannot restore those files there.
+        ExcludedNames omits directories or files by name at every copied level.
+        ExcludedRelativePaths omits exact repository-relative paths so overlapping
+        asset copies can leave a subtree to a more specific guarded copier.
         Filename filtering does not replace careful curation of asset contents.
     #>
     param(
@@ -801,7 +804,9 @@ function Copy-AlmBuildTree {
         [Parameter(Mandatory)][string]$RelativePath,
         [switch]$ExcludeTerraformState,
         [switch]$ExcludeInfrastructureSecrets,
-        [string[]]$TerraformModulePaths = @()
+        [string[]]$TerraformModulePaths = @(),
+        [string[]]$ExcludedNames = @(),
+        [string[]]$ExcludedRelativePaths = @()
     )
 
     if ([System.IO.Path]::IsPathRooted($RelativePath)) { throw "Path '$RelativePath' must be relative to the repository." }
@@ -849,9 +854,24 @@ function Copy-AlmBuildTree {
     if ($item.PSIsContainer) {
         if (Test-Path -LiteralPath $destination -PathType Leaf) { throw "Cannot merge directory '$source' into file '$destination'." }
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        $excludedNameList = @($ExcludedNames)
+        $excludedRelativePathList = @($ExcludedRelativePaths)
         foreach ($child in @(Get-ChildItem -LiteralPath $source -Force)) {
+            if ($excludedNameList.Count -gt 0 -and $child.Name -in $excludedNameList) { continue }
+            if ($excludedRelativePathList.Count -gt 0) {
+                $childFullPath = [System.IO.Path]::GetFullPath($child.FullName)
+                $skipChild = $false
+                foreach ($excludedRelativePath in $excludedRelativePathList) {
+                    $excludedFullPath = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot $excludedRelativePath))
+                    if ($childFullPath.Equals($excludedFullPath, $comparison)) {
+                        $skipChild = $true
+                        break
+                    }
+                }
+                if ($skipChild) { continue }
+            }
             $childRelative = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceRoot), $child.FullName)
-            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths $TerraformModulePaths
+            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths @($TerraformModulePaths) -ExcludedNames $excludedNameList -ExcludedRelativePaths $excludedRelativePathList
         }
     }
     else {
@@ -859,6 +879,28 @@ function Copy-AlmBuildTree {
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         Copy-Item -LiteralPath $source -Destination $destination -Force
     }
+}
+
+function Copy-AlmPlaywrightTestProject {
+    # Playwright dependencies, auth state and reports are runner-local. The guarded
+    # build copier rejects linked paths and omits credential-like files so a BUILD
+    # artifact contains only reproducible test sources and configuration.
+    param([string]$SourceRoot, [string]$DestinationRoot, [string]$RelativePath)
+    $excluded = @('node_modules', '.auth', 'playwright-report', 'playwright-results', 'test-results', '.git')
+    Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $RelativePath -ExcludeInfrastructureSecrets -ExcludedNames $excluded
+}
+
+function Test-AlmBuildAssetCopyRequired {
+    # Assets need staging when an explicit asset path exists or when the Playwright
+    # project is enabled, because its files are copied even with assets = @().
+    param([hashtable]$Config)
+    if ($Config.ContainsKey('assets') -and $null -ne $Config.assets -and @($Config.assets).Count -gt 0) {
+        return $true
+    }
+    if ($Config.ContainsKey('playwright') -and $null -ne $Config.playwright) {
+        return [bool](Get-AlmPlaywrightTestConfiguration -Config $Config).Enabled
+    }
+    return $false
 }
 
 function Copy-AlmBuildAsset {
@@ -871,7 +913,25 @@ function Copy-AlmBuildAsset {
             $Config.modules
         }
     )
+    $assetPaths = @()
     if ($Config.ContainsKey('assets') -and $Config.assets) {
+        $assetPaths = @($Config.assets)
+    }
+    # Pre-deploy UI tests run from the artifact, so the Playwright project and its
+    # lock file must match the BUILD being promoted even when the team did not also
+    # list the folder in assets.
+    $playwrightSettings = $null
+    $playwrightPath = ''
+    if ($Config.ContainsKey('playwright')) {
+        $playwrightSettings = Get-AlmPlaywrightTestConfiguration -Config $Config
+        if ($playwrightSettings.Enabled) {
+            $playwrightPath = ([string]$playwrightSettings.Path).Replace('\', '/').TrimEnd('/')
+            if (-not ($assetPaths | Where-Object { ([string]$_).Replace('\', '/').TrimEnd('/') -ieq $playwrightPath })) {
+                $assetPaths += $playwrightSettings.Path
+            }
+        }
+    }
+    if ($assetPaths.Count -gt 0) {
         $hasModules = $assetModules.Count -gt 0
         $terraformPaths = [System.Collections.Generic.List[string]]::new()
         if ($hasModules) {
@@ -879,10 +939,36 @@ function Copy-AlmBuildAsset {
                 $terraformPaths.Add([string]$module.Source)
             }
         }
-        foreach ($asset in $Config.assets) {
+        $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+        $pathSeparator = [System.IO.Path]::DirectorySeparatorChar
+        $playwrightFullPath = if ([string]::IsNullOrEmpty($playwrightPath)) { '' } else { [System.IO.Path]::GetFullPath((Join-Path $SourceRoot $playwrightPath)).TrimEnd($pathSeparator) }
+        foreach ($asset in $assetPaths) {
             if ($AllowMissing -and -not (Test-Path -LiteralPath (Join-Path $SourceRoot $asset))) { continue }
+            $isPlaywrightPath = [string]::IsNullOrEmpty($playwrightPath) -eq $false -and (([string]$asset).Replace('\', '/').TrimEnd('/') -ieq $playwrightPath)
+            $overlapsPlaywrightParent = $false
+            if (-not [string]::IsNullOrEmpty($playwrightFullPath)) {
+                $assetFullPath = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot ([string]$asset))).TrimEnd($pathSeparator)
+                if ($assetFullPath.Equals($playwrightFullPath, $pathComparison)) {
+                    $isPlaywrightPath = $true
+                }
+                elseif ($assetFullPath.StartsWith($playwrightFullPath + $pathSeparator, $pathComparison)) {
+                    # The guarded Playwright copier already covers this subtree.
+                    continue
+                }
+                elseif ($playwrightFullPath.StartsWith($assetFullPath + $pathSeparator, $pathComparison)) {
+                    # Copy the parent but leave the Playwright subtree to the guarded copier.
+                    $overlapsPlaywrightParent = $true
+                }
+            }
+            if ($isPlaywrightPath) {
+                Copy-AlmPlaywrightTestProject -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $asset
+                continue
+            }
             if ($hasModules) {
-                Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath ([string]$asset) -ExcludeTerraformState:($terraformPaths.Count -gt 0) -TerraformModulePaths $terraformPaths
+                Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath ([string]$asset) -ExcludeTerraformState:($terraformPaths.Count -gt 0) -TerraformModulePaths $terraformPaths -ExcludedRelativePaths $(if ($overlapsPlaywrightParent) { @($playwrightPath) } else { @() })
+            }
+            elseif ($overlapsPlaywrightParent) {
+                Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath ([string]$asset) -ExcludedRelativePaths @($playwrightPath)
             }
             else {
                 $sourcePath = Join-Path $SourceRoot $asset
@@ -966,7 +1052,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
         ArtifactStagingDirectory = $ArtifactStagingDirectory
     }
     Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
-    if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+    if (Test-AlmBuildAssetCopyRequired -Config $config) {
         Write-Host "##[group]Copying extra asset files"
         Copy-AlmBuildAsset -Config $config -Modules @() -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
         Write-Host "##[endgroup]"
@@ -1459,7 +1545,7 @@ elseif (-not $SkipVersionCollisionGuard) {
     Write-Warning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
 }
 
-if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+if (Test-AlmBuildAssetCopyRequired -Config $config) {
     Write-Host "##[group]Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
     Write-Host "##[endgroup]"

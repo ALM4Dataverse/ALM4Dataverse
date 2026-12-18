@@ -323,6 +323,7 @@ the relevant guide:
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
 | SharePoint PnP templates | [SharePoint PnP templates](sharepoint-pnp.md) |
 | Power BI and Fabric workspaces | [Power BI and Fabric workspaces](fabric.md) |
+| Playwright UI tests and per-environment test accounts | [Playwright UI tests](playwright-tests.md) |
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
 | Runtime and dependency versions | [Runtime and dependency versions](runtime-dependencies.md) |
 | Build, export and deployment tuning | [Build, export and deployment tuning](build-export-tuning.md) |

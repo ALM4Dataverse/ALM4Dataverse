@@ -95,7 +95,12 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmVersionProfileCapability -ProfileId 'v1.26.1' -Capability 'd365-apps') | Should -BeFalse
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'd365-apps') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'missing' -Capability 'core') | Should -BeFalse
-            (Get-AlmCommandCapability -CommandName 'd365-app add') | Should -Be 'd365-apps'
+            (Get-AlmCommandCapability -CommandName 'fabric show') | Should -Be 'fabric'
+        (Get-AlmCommandCapability -CommandName 'playwright show') | Should -Be 'playwright'
+        (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'playwright') | Should -BeTrue
+        (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'playwright') | Should -BeFalse
+        (Get-AlmConfigKeyCapability -Key 'playwright') | Should -Be 'playwright'
+        (Get-AlmCommandCapability -CommandName 'd365-app add') | Should -Be 'd365-apps'
             (Get-AlmCommandCapability -CommandName 'solution mapping list') | Should -Be 'solution-mappings'
             (Get-AlmCommandCapability -CommandName 'infrastructure-module add') | Should -Be 'infrastructure-modules'
             (Get-AlmCommandCapability -CommandName 'classic-pages list') | Should -Be 'classic-pages'
@@ -163,6 +168,8 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmSetupFeatureConfigured -Capability 'runtime-dependencies' -Configuration @{ scriptDependencies = @{} }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'environment-value-sources' -Configuration @{ environmentValueSources = @{ variables = @{ mode = 'repository' } } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'environment-value-sources' -Configuration @{ environmentValueSources = @{} }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'playwright' -Configuration @{ playwright = @{ enabled = $true; accounts = @('maker') } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'playwright' -Configuration @{ playwright = @{ enabled = $false; accounts = @() } }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ buildVersion = @{ default = '1.0'; branches = @{} }; export = @{ parallel = $true; maxParallel = 2 }; build = @{ parallel = $true; maxParallel = 2; versionCollisionGuard = $true } }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ buildVersion = @{ default = '2.0' } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ build = @{ versionCollisionGuard = $false } }) | Should -BeTrue

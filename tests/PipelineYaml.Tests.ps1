@@ -27,7 +27,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $azdo.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $azdo.IndexOf('variable=Ready;isOutput=true')
         $azdo | Should -Match 'targetPath: ''\$\(snapshot\.BaselinePath\)'''
         $azdo | Should -Match 'targetPath: ''\$\(snapshot\.PublishPath\)'''
-        $azdo | Should -Not -Match 'targetPath: ''\$\(Build\.ArtifactStagingDirectory\)'
+        $azdo | Should -Not -Match "(?m)^\s*targetPath: '\`$\(Build\.ArtifactStagingDirectory\)'\s*$"
         $github.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $github.IndexOf('deploy-build-validation.ps1" `')
         ([regex]::Matches($github, "if: always\(\) && steps\.build-and-validation\.outputs\.publish_path != ''")).Count | Should -Be 2
         $github | Should -Not -Match 'path: \$\{\{ github\.workspace \}\}/artifacts/'
@@ -137,6 +137,22 @@ Describe 'Workflow and pipeline YAML validation' {
         # not under the source repository's Build.SourcesDirectory.
         $applyConfigTemplate | Should -Match '\$\(Agent\.BuildDirectory\)/alm/setup-azdo\.ps1'
         $applyConfigTemplate | Should -Not -Match 'Build\.SourcesDirectory\)/alm'
+    }
+
+    It 'checks out the manual Playwright test template under fixed paths' {
+        $testTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/test.yml') -Raw
+        $testTemplate | Should -Match '(?ms)- checkout: self\s+persistCredentials: false\s+fetchDepth: 1\s+displayName: ''Checkout application''\s+path: self'
+        $testTemplate | Should -Match '(?ms)- checkout: ALM4Dataverse\s+fetchDepth: 1\s+displayName: ''Checkout ALM4Dataverse''\s+path: alm'
+        $testTemplate | Should -Not -Match 'Build\.SourcesDirectory'
+    }
+
+    It 'publishes Playwright reports from every GitHub pipeline action' {
+        foreach ($actionName in @('build', 'deploy', 'export', 'import')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $action | Should -Match 'name: playwright-report'
+            $action | Should -Match 'name: playwright-results'
+            $action | Should -Match 'write-playwright-summary\.ps1'
+        }
     }
 
     It 'handles legacy Azure DevOps collection URIs and scopes GitHub action credentials' {

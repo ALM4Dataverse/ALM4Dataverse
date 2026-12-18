@@ -935,6 +935,8 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources,
         [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password',
         [Parameter()][switch]$PreserveProviderValues
     )
 
@@ -946,6 +948,10 @@ function Set-GitHubEnvironmentConfiguration {
     $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
     if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+    }
+    if (@($PlaywrightAccounts).Count -gt 0) {
+        $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+        $runtimeValueWriteSetParameters.PlaywrightAuthentication = $PlaywrightAuthentication
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
     $valueSource = $null
@@ -963,20 +969,25 @@ function Set-GitHubEnvironmentConfiguration {
     }
     $keyVaultDefinition = if ($null -ne $valueSource -and $valueSource.Secrets.Mode -eq 'keyVault') { $valueSource.Secrets.KeyVault } else { $null }
     if ($variablesFileActive -and -not $PreserveProviderValues) {
-        $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys)
+        $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
         foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
         $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
     }
-    if ($null -ne $keyVaultDefinition -and $runtimeValueWriteSet.SecretVariables.Count -gt 0 -and -not $variablesFileBranchMismatch) {
+    $vaultSecretCandidates = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { [string]$_ -notlike 'ALM_TEST_*' })
+    if ($null -ne $keyVaultDefinition -and $vaultSecretCandidates.Count -gt 0 -and -not $variablesFileBranchMismatch) {
         $disabledVaultSecretNames = @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault $keyVaultDefinition)
+        $vaultSecretValues = @{}
+        foreach ($vaultSecretCandidate in $vaultSecretCandidates) {
+            $vaultSecretValues[[string]$vaultSecretCandidate] = $runtimeValueWriteSet.SecretVariables[$vaultSecretCandidate]
+        }
         Set-SetupEnvironmentKeyVaultSecrets `
             -KeyVault $keyVaultDefinition `
-            -Secrets $runtimeValueWriteSet.SecretVariables `
+            -Secrets $vaultSecretValues `
             -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
             -TenantId $TenantId `
             -Confirm:$false
         if (-not $PreserveProviderValues) {
-            $vaultSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
+            $vaultSecretNames = @($vaultSecretCandidates | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
             foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
             $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
         }

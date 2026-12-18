@@ -92,6 +92,13 @@ function Get-AnalysisUnsupportedConfiguredComponent {
     if ($dataPaths.Count -gt 0) {
         & $addItem 'DataBaseline' 'data' 'Changes since last deployment' 'Configured data is compared with the current environment, not with the last deployed build, so data drift since that deployment is not checked.'
     }
+    if ($Config.Contains('playwright') -and $Config['playwright'] -is [System.Collections.IDictionary]) {
+        $playwright = $Config['playwright']
+        if ($playwright.Contains('enabled') -and [bool]$playwright.enabled) {
+            $accounts = if ($playwright.Contains('accounts')) { @($playwright.accounts) } else { @() }
+            & $addItem 'PlaywrightUITests' 'playwright' ([string]$playwright.path) "UI tests run Playwright against the deployed application with $(@($accounts).Count) account slot(s). The report compares the settings but does not run tests or compare provider secret values."
+        }
+    }
     foreach ($unsupported in @($DataUnsupportedItems)) {
         & $addItem $unsupported.Type $unsupported.ConfigPath $unsupported.Name $unsupported.Reason
     }

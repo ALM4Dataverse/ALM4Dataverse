@@ -815,3 +815,95 @@ Describe 'alm4d fabric configuration' {
         $invalidUnpublish.Envelope.errors[0].message | Should -Match 'must specify item types when unpublish'
     }
 }
+
+Describe 'alm4d Playwright configuration' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'shows, sets and lists Playwright UI test settings and account slots' {
+        $show = Invoke-CliTest -Arguments @('playwright', 'show') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 0
+        $show.Data.enabled | Should -BeFalse
+        $show.Data.path | Should -Be 'tests/playwright'
+        $show.Data.accountAuthentication | Should -Be 'Password'
+
+        $set = Invoke-CliTest -Arguments @('playwright', 'set', '--enabled', 'on', '--path', 'tests/ui', '--run-on', 'preExport', '--run-on', 'postDeploy', '--fail-operation', 'off', '--timeout-minutes', '45', '--account-authentication', 'Certificate', '--environment-mode', 'All', '--excluded-environments', 'PROD', '--dev-workflow', 'off', '--yes') -TargetPath $script:Repo
+        $set.ExitCode | Should -Be 0
+        $updated = Invoke-CliTest -Arguments @('playwright', 'show') -TargetPath $script:Repo
+        $updated.ExitCode | Should -Be 0
+        $updated.Data.enabled | Should -BeTrue
+        $updated.Data.path | Should -Be 'tests/ui'
+        $updated.Data.runOn | Should -Be @('preExport', 'postDeploy')
+        $updated.Data.failOperation | Should -BeFalse
+        $updated.Data.timeoutMinutes | Should -Be 45
+        $updated.Data.accountAuthentication | Should -Be 'Certificate'
+        $updated.Data.environmentMode | Should -Be 'All'
+        $updated.Data.excludedEnvironments | Should -Be @('PROD')
+        $updated.Data.devWorkflow | Should -BeFalse
+
+        $addMaker = Invoke-CliTest -Arguments @('playwright', 'account', 'add', 'maker', '--yes') -TargetPath $script:Repo
+        $addMaker.ExitCode | Should -Be 0
+        $addApprover = Invoke-CliTest -Arguments @('playwright', 'account', 'add', 'approver', '--yes') -TargetPath $script:Repo
+        $addApprover.ExitCode | Should -Be 0
+        $list = Invoke-CliTest -Arguments @('playwright', 'account', 'list') -TargetPath $script:Repo
+        $list.ExitCode | Should -Be 0
+        $list.Data.accountAuthentication | Should -Be 'Certificate'
+        $list.Data.accounts.Count | Should -Be 2
+        $list.Data.accounts[0].slot | Should -Be 'maker'
+        $list.Data.accounts[0].usernameVariable | Should -Be 'ALM_TEST_MAKER_USERNAME'
+        $list.Data.accounts[0].certificateVariable | Should -Be 'ALM_TEST_MAKER_CERTIFICATE'
+        $list.Data.accounts[0].certificatePasswordVariable | Should -Be 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+
+        $remove = Invoke-CliTest -Arguments @('playwright', 'account', 'remove', 'maker', '--yes') -TargetPath $script:Repo
+        $remove.ExitCode | Should -Be 0
+        $listAfter = Invoke-CliTest -Arguments @('playwright', 'account', 'list') -TargetPath $script:Repo
+        $listAfter.Data.accounts.Count | Should -Be 1
+        $listAfter.Data.accounts[0].slot | Should -Be 'approver'
+
+        $duplicate = Invoke-CliTest -Arguments @('playwright', 'account', 'add', 'approver', '--yes') -TargetPath $script:Repo
+        $duplicate.ExitCode | Should -Be 4
+        $duplicate.Envelope.errors[0].code | Should -Be 'playwright_account_exists'
+        $missing = Invoke-CliTest -Arguments @('playwright', 'account', 'remove', 'missing', '--yes') -TargetPath $script:Repo
+        $missing.ExitCode | Should -Be 4
+        $missing.Envelope.errors[0].code | Should -Be 'playwright_account_not_found'
+    }
+
+    It 'rejects invalid Playwright options and account slot names' {
+        $stage = Invoke-CliTest -Arguments @('playwright', 'set', '--run-on', 'midnight', '--yes') -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 2
+        $stage.Envelope.errors[0].code | Should -Be 'invalid_value'
+
+        $authentication = Invoke-CliTest -Arguments @('playwright', 'set', '--account-authentication', 'Sso', '--yes') -TargetPath $script:Repo
+        $authentication.ExitCode | Should -Be 2
+        $authentication.Envelope.errors[0].code | Should -Be 'invalid_value'
+
+        $timeout = Invoke-CliTest -Arguments @('playwright', 'set', '--timeout-minutes', '0', '--yes') -TargetPath $script:Repo
+        $timeout.ExitCode | Should -Be 2
+        $timeout.Envelope.errors[0].code | Should -Be 'invalid_value'
+
+        $slot = Invoke-CliTest -Arguments @('playwright', 'account', 'add', 'Bad-Slot', '--yes') -TargetPath $script:Repo
+        $slot.ExitCode | Should -Be 2
+        $slot.Envelope.errors[0].code | Should -Be 'invalid_value'
+    }
+
+    It 'reports missing accounts and environments as configuration warnings' {
+        $set = Invoke-CliTest -Arguments @('playwright', 'set', '--enabled', 'on', '--yes') -TargetPath $script:Repo
+        $set.ExitCode | Should -Be 0
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $validate.ExitCode | Should -Be 0
+        $warnings = @($validate.Data.issues | Where-Object { $_.Severity -eq 'warning' } | ForEach-Object { $_.Path })
+        $warnings | Should -Contain 'playwright.accounts'
+        $warnings | Should -Contain 'playwright.environments'
+    }
+
+    It 'blocks Playwright commands on versions that do not support the capability' {
+        $configPath = Join-Path $script:Repo 'alm-config.psd1'
+        $content = Get-Content -LiteralPath $configPath -Raw
+        Set-Content -LiteralPath $configPath -Value ($content -replace "ref = 'main'", "ref = 'v1.37.1'") -NoNewline
+        $blocked = Invoke-CliTest -Arguments @('playwright', 'show') -TargetPath $script:Repo
+        $blocked.ExitCode | Should -Be 4
+        $blocked.Envelope.errors[0].code | Should -Be 'feature_unsupported'
+    }
+}

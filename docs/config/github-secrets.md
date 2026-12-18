@@ -343,6 +343,24 @@ in variables; genuine secrets belong in Secrets.
 The environment-analysis action uses the same `DataverseEnvVar_<schema_name>` runtime
 names and never includes the values in the report.
 
+### Playwright test accounts
+
+When `playwright` is enabled, each configured account slot needs values in every
+selected environment. Setup writes these automatically.
+
+| Variable or secret name | Kind | Description |
+| --- | --- | --- |
+| `ALM_TEST_<SLOT>_USERNAME` | Variable | Test-account UPN. |
+| `ALM_TEST_<SLOT>_PASSWORD` | Secret | Test-account password for password authentication. |
+| `ALM_TEST_<SLOT>_TOTP_SECRET` | Secret | Optional Base32 authenticator-app seed for password authentication. |
+| `ALM_TEST_<SLOT>_CERTIFICATE` | Secret | Base64 PFX certificate and private key for certificate authentication. |
+| `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD` | Secret | Optional PFX password for certificate authentication. |
+
+The generated `TEST.yml` passes only the credential secret names for the selected
+`accountAuthentication` method through `secrets-json`. The runner never writes their
+values to logs, reports or `alm-config.psd1`. See
+[Playwright UI tests](alm-config.md#playwright-ui-tests).
+
 ### Entra ID federated credential setup
 
 For each GitHub environment (Dev-main, TEST-main, PROD, …), add a federated credential

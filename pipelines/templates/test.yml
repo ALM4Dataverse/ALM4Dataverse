@@ -1,0 +1,109 @@
+# Runs configured Playwright UI tests against a development environment without
+# exporting or changing Dataverse solutions. The generated TEST.yml caller supplies
+# the application branch, optional Playwright grep filter and test-account secrets.
+parameters:
+  - name: branch
+    type: string
+    default: main
+  - name: testFilter
+    type: string
+    default: ''
+  - name: runner
+    type: object
+    default:
+      pool:
+        vmImage: windows-2022
+  # Version of the shared templates this caller was generated for. The first step
+  # rejects stale caller files and instructs setup regeneration.
+  - name: sharedTemplateVersion
+    type: string
+    default: ''
+  # Secret names from the development variable group to expose only to the test step.
+  - name: testSecretVariables
+    type: object
+    default: []
+
+stages:
+  - stage: Test
+    displayName: 'UI tests for ${{ parameters.branch }}'
+    jobs:
+      - job: TestJob
+        pool: ${{ parameters.runner.pool }}
+        ${{ if ne(parameters.runner.container.image, '') }}:
+          container: ${{ parameters.runner.container.image }}
+        displayName: 'Playwright UI tests'
+        timeoutInMinutes: 120
+        variables:
+          - group: 'Environment-Dev-${{ parameters.branch }}'
+        steps:
+          - template: steps/validate-shared-template-version.yml
+            parameters:
+              sharedTemplateVersion: ${{ parameters.sharedTemplateVersion }}
+
+          - checkout: self
+            persistCredentials: false
+            fetchDepth: 1
+            displayName: 'Checkout application'
+            path: self
+
+          - checkout: ALM4Dataverse
+            fetchDepth: 1
+            displayName: 'Checkout ALM4Dataverse'
+            path: alm
+
+          - pwsh: |
+              $ErrorActionPreference = 'Stop'
+              $baseDirectory = '$(Pipeline.Workspace)/self'
+              Push-Location -LiteralPath $baseDirectory
+              try {
+                & '$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1' -ForPlaywrightTests
+              }
+              finally {
+                Pop-Location
+              }
+            displayName: 'Install Node.js and test dependencies'
+            workingDirectory: '$(Pipeline.Workspace)/self'
+
+          - pwsh: |
+              $ErrorActionPreference = 'Stop'
+              $baseUrl = '$(DATAVERSE_URL)'
+              if ([string]::IsNullOrWhiteSpace($baseUrl) -or $baseUrl -match '^\$\(.+\)$') {
+                throw 'DATAVERSE_URL is missing from the Environment-Dev-${{ parameters.branch }} variable group.'
+              }
+              & '$(Pipeline.Workspace)/alm/pipelines/scripts/run-playwright-tests.ps1' `
+                -BaseDirectory '$(Pipeline.Workspace)/self' `
+                -Stage standalone `
+                -EnvironmentName 'Dev-${{ parameters.branch }}' `
+                -BaseUrl $baseUrl `
+                -TestFilter $env:ALM_TEST_FILTER `
+                -ResultPath '$(Pipeline.Workspace)/self/playwright-results/result.json'
+            displayName: 'Run Playwright UI tests'
+            workingDirectory: '$(Pipeline.Workspace)/self'
+            env:
+              ALM_TEST_FILTER: ${{ parameters.testFilter }}
+              ${{ each secretVariable in parameters.testSecretVariables }}:
+                ${{ secretVariable }}: $(${{ secretVariable }})
+
+          - pwsh: |
+              $junitPath = '$(Pipeline.Workspace)/self/playwright-results/standalone/results.xml'
+              if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+                Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright UI tests]$junitPath"
+              }
+            displayName: 'Publish Playwright test results'
+            condition: always()
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Playwright report'
+            condition: always()
+            continueOnError: true
+            inputs:
+              targetPath: '$(Pipeline.Workspace)/self/playwright-report'
+              artifact: 'playwright-report'
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Playwright results'
+            condition: always()
+            continueOnError: true
+            inputs:
+              targetPath: '$(Pipeline.Workspace)/self/playwright-results'
+              artifact: 'playwright-results'

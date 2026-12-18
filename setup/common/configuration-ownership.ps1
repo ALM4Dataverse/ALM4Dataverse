@@ -25,6 +25,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'GitHubUseRepositoryVariablePrefix' = 'Managed'
         'GitHubUseImmutableWifSubject'     = 'Managed'
         'azDOUseAlm4DataverseExtension'    = 'Managed'
+        'playwright'                       = 'Managed'
         'runner'                            = 'Managed'
         'environmentValueSources'          = 'Managed'
         'branches'                         = 'Managed'
@@ -115,6 +116,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'fabric'                     = @('workspaces')
         'fabric.workspaces'          = @('name', 'path', 'workspaceIdEnvironmentVariable', 'itemTypes', 'parameterFile', 'unpublish')
         'runner'                       = @('GitHub', 'azDO')
+        'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'accountAuthentication', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
         'environmentValueSources'      = @('variables', 'secrets', 'environments')
         'environmentValueSources.variables' = @('mode', 'file')
         'environmentValueSources.variables.file' = @('path', 'branch')
