@@ -2286,8 +2286,9 @@ environments under test, with only the access the tests need. Set
    certificate option.
 
 The scaffold presents the certificate to the public-cloud
-`https://login.microsoftonline.com` origin. A sovereign-cloud tenant needs that origin
-adjusted in `alm/auth.setup.ts`.
+`https://login.microsoftonline.com` and `https://certauth.login.microsoftonline.com`
+origins. A sovereign-cloud tenant needs those origins adjusted in
+`alm/auth.setup.ts`.
 
 Some tenants still display a password option when CBA is enabled; that is a Microsoft
 limitation, not an ALM4Dataverse requirement. See

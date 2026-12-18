@@ -645,6 +645,9 @@ type Account = {
 const accounts: Account[] = JSON.parse(process.env.ALM_TEST_ACCOUNTS ?? '[]');
 const loginHost = 'login.microsoftonline.com';
 const loginOrigin = `https://${loginHost}`;
+// Certificate authentication redirects to certauth.login.microsoftonline.com.
+// Chromium only presents a client certificate for matching origins.
+const certificateOrigin = 'https://certauth.login.microsoftonline.com';
 
 // Entra ID renders a hidden, off-screen password input on the username page.
 // Excluding moveOffScreen keeps the helper on the real password step instead of
@@ -877,7 +880,10 @@ async function createContext(browser: Browser, account: Account, temporaryDirect
     : undefined;
 
   return browser.newContext({
-    clientCertificates: [{ origin: loginOrigin, pfxPath, passphrase }],
+    clientCertificates: [
+      { origin: loginOrigin, pfxPath, passphrase },
+      { origin: certificateOrigin, pfxPath, passphrase },
+    ],
   });
 }
 
