@@ -24,7 +24,8 @@ Describe 'Dependency cache resolution' {
         & $script:cacheScript -BaseDirectory $script:cacheDirectory
         $firstOutput = Get-Content $env:GITHUB_OUTPUT -Raw
         $firstOutput | Should -Match 'module_cache_enabled=true'
-        $firstOutput | Should -Match '(?m)^module_cache_path=.+PowerShell[\\/]Modules'
+        $expectedModulesPath = if ($IsWindows) { 'PowerShell[\\/]Modules' } else { 'powershell[\\/]Modules' }
+        $firstOutput | Should -Match "(?m)^module_cache_path=.+$expectedModulesPath\r?$"
         $firstOutput | Should -Match 'pac_cache_key=alm4dataverse-Windows-paccli-[a-f0-9]{64}'
         Remove-Item $env:GITHUB_OUTPUT
         Set-Content (Join-Path $script:cacheDirectory 'alm-config.psd1') -Value "@{ scriptDependencies = @{ TestModule = 'prerelease' }; pacCliVersion = '2.7.4' }"
