@@ -756,8 +756,7 @@ async function waitForOtpOrCompletion(page: Page, timeout = 30000, account?: Acc
     }
     // A configured TOTP seed can be unused when a tenant does not require MFA.
     // Stop waiting for an OTP field once the authenticated KMSI prompt appears.
-    const staySignedIn = page.locator('#kmsiTitle:visible, div:has-text("Stay signed in?"):visible').first();
-    if (await staySignedIn.isVisible().catch(() => false)) {
+    if (await isStaySignedInVisible(page)) {
       return null;
     }
     await page.waitForTimeout(250);
@@ -767,6 +766,36 @@ async function waitForOtpOrCompletion(page: Page, timeout = 30000, account?: Acc
 
 async function submitVisible(page: Page): Promise<void> {
   await page.locator('input[type=submit]:visible, button[type=submit]:visible').first().click();
+}
+
+async function isStaySignedInVisible(page: Page): Promise<boolean> {
+  const staySignedIn = page.locator('#kmsiTitle:visible, div:has-text("Stay signed in?"):visible').first();
+  return await staySignedIn.isVisible().catch(() => false);
+}
+
+async function waitForCertificateStep(page: Page, selectors: string[], timeout = 30000, account?: Account): Promise<{ locator: ReturnType<Page['locator']>; selector: string } | null> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (!isLoginPage(page)) {
+      return null;
+    }
+    const error = await readSignInError(page);
+    if (error) {
+      const slot = account ? ` for account slot '${account.Id}'` : '';
+      throw new Error(`Entra ID rejected the sign-in${slot}: ${error}`);
+    }
+    for (const selector of selectors) {
+      const locator = page.locator(selector).first();
+      if (await locator.isVisible().catch(() => false)) {
+        return { locator, selector };
+      }
+    }
+    if (await isStaySignedInVisible(page)) {
+      return null;
+    }
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`None of the expected Entra ID fields appeared: ${selectors.join(', ')}`);
 }
 
 async function completeSignIn(page: Page, account: Account): Promise<void> {
@@ -847,7 +876,7 @@ async function signInWithCertificate(page: Page, account: Account): Promise<void
     return;
   }
 
-  const firstStep = await waitForVisible(page, [...certificateLinkSelectors, ...usernameSelectors], 60000, account);
+  const firstStep = await waitForCertificateStep(page, [...certificateLinkSelectors, ...usernameSelectors], 60000, account);
   if (!firstStep) {
     return;
   }
@@ -860,10 +889,10 @@ async function signInWithCertificate(page: Page, account: Account): Promise<void
   await firstStep.locator.fill(account.Username);
   await submitVisible(page);
 
-  // The certificate link can live on the password page after the username is
-  // accepted. Some tenants skip it and start the browser certificate prompt
-  // immediately, which appears as a navigation away from the sign-in host.
-  const certificateStep = await waitForVisible(page, certificateLinkSelectors, 30000, account);
+  // A certificate link can live on the password page after the username is
+  // accepted. Some tenants skip the link and navigate straight to certificate
+  // authentication, completing at the KMSI prompt or the application.
+  const certificateStep = await waitForCertificateStep(page, certificateLinkSelectors, 30000, account);
   if (certificateStep) {
     await certificateStep.locator.click();
   }
