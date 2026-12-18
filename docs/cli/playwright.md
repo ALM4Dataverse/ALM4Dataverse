@@ -32,6 +32,16 @@ shown by `alm4d playwright account list`. For password authentication these are
 `ALM_TEST_<SLOT>_USERNAME`, `ALM_TEST_<SLOT>_CERTIFICATE` and optional
 `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`.
 
+> [!WARNING]
+> Strongly prefer **Password + TOTP** or **Certificate** authentication. Do not use
+> password-only accounts: they remove the second factor and keep a reusable password
+> in CI secret storage. See
+> [Set up test accounts](../config/alm-config.md#set-up-test-accounts) and the
+> Microsoft Entra guides for
+> [OATH/TOTP tokens](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
+> and
+> [certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
+
 The `--run-on`, `--environments` and `--excluded-environments` options are repeatable.
 For example, `--run-on preExport --run-on preDeploy` selects both stages. Passing an
 option replaces that list. Pass an empty `--environments` or

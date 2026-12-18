@@ -2223,9 +2223,15 @@ The scaffolded `alm/auth.setup.ts` signs in each slot, saves token state under
 `.auth/<slot>.json`, and reuses it for the test projects.
 
 Password authentication stores `ALM_TEST_<SLOT>_PASSWORD` and an optional
-`ALM_TEST_<SLOT>_TOTP_SECRET`. A slot without a TOTP seed is supported for accounts
-without MFA; if the tenant prompts for a code, that slot fails with a clear sign-in
-error. Certificate authentication stores `ALM_TEST_<SLOT>_CERTIFICATE` (the Base64
+`ALM_TEST_<SLOT>_TOTP_SECRET`. A slot without a TOTP seed is supported only for
+accounts without MFA and is **strongly discouraged**: password-only accounts remove
+the second factor and leave a reusable password in CI storage. Enable MFA and use an
+authenticator app TOTP seed, or use certificate authentication. If the tenant prompts
+for a code when no TOTP seed is configured, that slot fails with a clear sign-in error.
+See [OATH/TOTP tokens](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-oath-tokens)
+and
+[certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
+Certificate authentication stores `ALM_TEST_<SLOT>_CERTIFICATE` (the Base64
 PFX) and an optional `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`, and presents the
 certificate through Playwright's Chromium `clientCertificates` support.
 
@@ -2235,13 +2241,19 @@ report as the `playwright-report` artifact and publishes JUnit results; see
 [Reports and failure behavior](../usage/adding-ui-tests.md#reports-and-failure-behavior).
 
 > [!WARNING]
-> Automated password sign-in supports an authenticator app TOTP seed. Push
-> notifications, number matching, FIDO keys and other interactive MFA methods cannot
-> run unattended. Certificate sign-in needs a certificate that Microsoft Entra ID
-> accepts for the account and a tenant policy that allows certificate-based
-> authentication. Use dedicated non-production test accounts, keep their secrets in
-> provider secret storage, and exclude production with `environmentMode = 'OptIn'`
-> or `excludedEnvironments` unless you deliberately accept the risk.
+> **Strongly prefer MFA with TOTP or certificate authentication rather than
+> password-only.** A password-only test account has no second factor and keeps a
+> reusable password in CI secret storage. Automated password sign-in supports an
+> authenticator app TOTP seed. Push notifications, number matching, FIDO keys and
+> other interactive MFA methods cannot run unattended. Certificate sign-in needs a
+> certificate that Microsoft Entra ID accepts for the account and a tenant policy
+> that allows certificate-based authentication. See
+> [OATH/TOTP token setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
+> and
+> [certificate-based authentication setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
+> Use dedicated non-production test accounts, keep their secrets in provider secret
+> storage, and exclude production with `environmentMode = 'OptIn'` or
+> `excludedEnvironments` unless you deliberately accept the risk.
 
 #### Set up test accounts
 
@@ -2256,8 +2268,12 @@ environments under test, with only the access the tests need. Set
 2. Enable MFA for the account. The recommended approach is a Conditional Access
    policy; per-user MFA also works. See
    [Enable per-user Microsoft Entra multifactor authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userstates).
-3. Register an authenticator app for the account and capture the Base32 setup key
-   offered by manual setup. Store that key as `ALM_TEST_<SLOT>_TOTP_SECRET`. See
+3. Register an authenticator app TOTP method for the account and capture the Base32
+   setup key. Store that key as `ALM_TEST_<SLOT>_TOTP_SECRET`. Prefer this over a
+   password-only account; password-only authentication is strongly discouraged. See
+   [How to manage OATH tokens in Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens),
+   [OATH token concepts](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-oath-tokens)
+   and
    [Manage user authentication methods](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userdevicesettings).
 4. Store the account password as `ALM_TEST_<SLOT>_PASSWORD` and avoid methods that
    need a human, such as push approval or number matching.
@@ -2267,7 +2283,9 @@ environments under test, with only the access the tests need. Set
 1. Configure Microsoft Entra ID certificate-based authentication: trusted certificate
    authorities, username binding and the authentication policy that allows (or
    requires) certificates for the test account. Follow
-   [Set up Microsoft Entra certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
+   [Set up Microsoft Entra certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication)
+   and
+   [Configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
    The [CBA overview](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication)
    explains the supported certificate fields and user bindings.
 2. Issue a user certificate from a trusted authority and bind it to the test account,

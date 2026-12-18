@@ -9,16 +9,26 @@ run only in the environments you choose.
 - A Playwright project that signs in and tests your application. Setup can scaffold a
   starter project, but you must replace the example test with real checks.
 - One or more dedicated test accounts in the same Microsoft Entra tenant. Each account
-  needs a username and either a password with an optional authenticator app TOTP seed
-  or a certificate. See [Set up test accounts](../config/alm-config.md#set-up-test-accounts).
+  needs a username and either a password with an authenticator app TOTP seed or a
+  certificate. See [Set up test accounts](../config/alm-config.md#set-up-test-accounts)
+  and the Microsoft Entra guides for
+  [OATH/TOTP tokens](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
+  and
+  [certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
 - Permission to write GitHub environment secrets/variables or Azure DevOps
   `Environment-<name>` variable-group values.
 
 > [!WARNING]
-> Automated password sign-in supports TOTP codes. Push notifications, number matching,
-> FIDO keys and other interactive MFA methods cannot run unattended. Certificate
-> sign-in needs a tenant policy and certificate that Microsoft Entra ID accepts for
-> the account. Conditional Access policies can also block hosted agents. Use dedicated
+> **Do not use password-only test accounts.** Strongly prefer **Password + TOTP** or
+> **Certificate** authentication. A password-only account skips the second factor and
+> keeps a reusable password in CI secret storage, so a leak gives immediate access.
+> When you use password authentication, enable MFA for the account and provide the
+> authenticator app TOTP seed. Automated password sign-in supports TOTP codes; push
+> notifications, number matching, FIDO keys and other interactive MFA methods cannot
+> run unattended. Certificate sign-in needs a tenant policy and certificate that
+> Microsoft Entra ID accepts for the account; see
+> [Configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
+> Conditional Access policies can also block hosted agents. Use dedicated
 > non-production accounts and exclude production unless you accept that risk.
 
 ![Guided setup map showing the Configure UI tests step](./screenshots/playwright-tests-step.png)
@@ -28,9 +38,13 @@ run only in the environments you choose.
 1. Sign in and open the setup map.
 2. Choose **Configure UI tests**.
 3. Turn **Enabled** on.
-4. Choose **Authentication**. Use **Password + TOTP** for a password and optional
-   authenticator app seed, or **Certificate** for Microsoft Entra ID certificate-based
-   authentication. This choice applies to every account slot.
+4. Choose **Authentication**. Strongly prefer **Password + TOTP** (a password and
+   authenticator app seed) or **Certificate** (Microsoft Entra ID certificate-based
+   authentication); do not use password-only accounts. This choice applies to every
+   account slot. See
+   [OATH/TOTP token setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
+   and
+   [certificate-based authentication setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
 5. Review the test folder. The default is `tests/playwright`.
 6. Choose whether tests run before EXPORT, before DEPLOY, after DEPLOY, or a
    combination. Most teams start with before EXPORT and before DEPLOY.

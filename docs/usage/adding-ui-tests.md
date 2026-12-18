@@ -76,15 +76,21 @@ A slot is a name such as `maker`, `approver` or `reader`. Every environment fill
 same slots with its own users. `playwright.accountAuthentication` selects one method
 for all slots:
 
-- **Password** requires a username and password. A TOTP secret is optional; leave it
-  out for an account without MFA.
+- **Password** requires a username and password. A TOTP secret is optional only for
+  accounts without MFA; **password-only accounts are strongly discouraged**. Enable
+  MFA and configure an authenticator app TOTP seed. See
+  [OATH/TOTP token setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens).
 - **Certificate** requires a username and a Base64 PFX certificate. The PFX password
-  is optional.
+  is optional. See
+  [certificate-based authentication setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication)
+  and
+  [configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
 
 Both methods need a dedicated test account. Follow
 [Set up test accounts](../config/alm-config.md#set-up-test-accounts) for the Microsoft
 Entra ID configuration, including enabling MFA or certificate-based authentication and
-mapping the certificate to the account.
+mapping the certificate to the account. Strongly prefer TOTP MFA or certificate
+authentication over password-only access.
 
 > [!IMPORTANT]
 > The scaffold never overwrites existing files. A project created before certificate

@@ -758,9 +758,10 @@
 
     # Optional Playwright UI tests against the deployed application. Tests are off
     # by default and run only in the environments selected here. Account slots use
-    # accountAuthentication to choose Password + TOTP or Certificate sign-in.
-    # Password slots become ALM_TEST_<SLOT>_USERNAME, _PASSWORD and optional
-    # _TOTP_SECRET; certificate slots use _USERNAME, _CERTIFICATE (Base64 PFX) and
+    # accountAuthentication to choose Password + TOTP or Certificate sign-in;
+    # password-only accounts are strongly discouraged. Password slots become
+    # ALM_TEST_<SLOT>_USERNAME, _PASSWORD and optional _TOTP_SECRET (strongly
+    # recommended); certificate slots use _USERNAME, _CERTIFICATE (Base64 PFX) and
     # optional _CERTIFICATE_PASSWORD. Setup fills values per environment and never
     # writes secrets to this file.
     #
