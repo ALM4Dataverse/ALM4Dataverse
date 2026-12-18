@@ -7,7 +7,7 @@
     },
     "ghcr.io/devcontainers/features/git:1": {},
     "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/node:1": {}
+    "ghcr.io/devcontainers/features/node:2": {}
   },
   // Setup binds its browser wizard to this loopback port and the message it prints
   // tells you to open it. Keep it aligned with Get-SetupDevContainerPort.
