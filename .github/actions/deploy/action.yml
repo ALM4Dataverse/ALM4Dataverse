@@ -385,6 +385,7 @@ runs:
         ENVIRONMENT_POINTER_TAG: ${{ steps.resolve.outputs.environment_pointer_tag }}
         RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
         $status = if ($env:RESOLVE_OUTCOME -ne 'success' -or $env:DEPLOY_OUTCOME -ne 'success' -or $env:TAGS_OUTCOME -ne 'success') { 'Failed' } else { 'Succeeded' }
         $artifactDescription = if ($env:ARTIFACT_SOURCE -eq 'release') {
             if ($env:RELEASE_DOWNLOAD_OUTCOME -eq 'success') { "Release '$($env:RELEASE_TAG)' asset 'artifacts.zip'" } else { "BUILD run $($env:BUILD_RUN_ID) Actions artifact (Release download fallback)" }

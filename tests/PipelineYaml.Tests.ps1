@@ -38,6 +38,7 @@ Describe 'Workflow and pipeline YAML validation' {
         foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
             $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
             $action | Should -Match 'Write-AlmCiOperationSummary'
+            $action | Should -Match '\. "\$env:GITHUB_ACTION_PATH/\.\./\.\./\.\./pipelines/scripts/ci-output\.ps1"'
         }
         foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
             $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw

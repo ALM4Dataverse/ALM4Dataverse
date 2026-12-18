@@ -565,6 +565,7 @@ runs:
         VALIDATION_ENVIRONMENT: ${{ inputs.environment-name }}
         RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
         $succeeded = @('BUILD_OUTCOME', 'TAG_OUTCOME', 'RELEASE_OUTCOME', 'DISPATCH_OUTCOME') | ForEach-Object { [Environment]::GetEnvironmentVariable($_) } | Where-Object { $_ -ne 'success' }
         $status = if (@($succeeded).Count -eq 0) { 'Succeeded' } else { 'Failed' }
         $fields = [ordered]@{
