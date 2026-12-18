@@ -16,6 +16,7 @@ function Get-AnalysisMarkdownSummary {
     Add-AnalysisSolutionComponentReportSection -Lines $lines -Report $Report
     Add-AnalysisInfrastructureReportSection -Lines $lines -Report $Report
     Add-AnalysisSharePointPnpReportSection -Lines $lines -Report $Report
+    Add-AnalysisFabricReportSection -Lines $lines -Report $Report
     Add-AnalysisConfiguredItemsReportSection -Lines $lines -Report $Report
     $lines.Add('')
     $lines.Add('For more detail, download the JSON report: `environment-analysis-report.json`.')

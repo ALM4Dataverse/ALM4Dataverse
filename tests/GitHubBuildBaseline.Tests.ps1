@@ -66,6 +66,59 @@ Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-order.log') -Value 
         Should -Invoke gh -Times 1 -Exactly
     }
 
+    It 'switches Fabric CLI locks for baseline and candidate artifacts' {
+        $fakeInstall = Join-Path $env:RUNNER_TEMP 'fake-install-dependencies.ps1'
+        Set-Content -LiteralPath $fakeInstall -Value @'
+param([switch]$InfrastructureOnly)
+Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-order.log') -Value "install:$((Get-Location).Path):$InfrastructureOnly"
+'@
+        $fabricConfig = "fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) }"
+        Set-Content (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ buildValidation = @{ baselineRelease = 'release-1' }; $fabricConfig }"
+        $baselineSource = Join-Path $env:RUNNER_TEMP 'baseline-source'
+        Set-Content (Join-Path $baselineSource 'alm-config.psd1') -Value "@{ $fabricConfig }"
+        Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'baseline.zip') -Force
+        Compress-Archive -Path (Join-Path $baselineSource '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'baseline.zip')
+
+        & $script:githubBaselineScript -ArtifactsPath $script:candidatePath -EnvironmentName TEST -BranchName main -InstallDependenciesScript $fakeInstall
+
+        $order = @(Get-Content (Join-Path $env:RUNNER_TEMP 'deploy-order.log'))
+        $order.Count | Should -Be 4
+        $order[0] | Should -Be "install:$($order[1]):True"
+        $order[1] | Should -Match 'alm4dataverse-baseline-'
+        $order[2] | Should -Be "install:$($script:candidatePath):True"
+        $order[3] | Should -Be $script:candidatePath
+    }
+
+    It 'installs only the baseline Fabric CLI when the candidate has no Fabric configuration from <Source>' -ForEach @(
+        @{ Source = 'configuration' }
+        @{ Source = 'defaults' }
+    ) {
+        $fakeInstall = Join-Path $env:RUNNER_TEMP 'fake-install-dependencies.ps1'
+        Set-Content -LiteralPath $fakeInstall -Value @'
+param([switch]$InfrastructureOnly)
+Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-order.log') -Value "install:$((Get-Location).Path):$InfrastructureOnly"
+'@
+        $fabricConfig = "fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES' }) }"
+        $baselineSource = Join-Path $env:RUNNER_TEMP 'baseline-source'
+        if ($Source -eq 'configuration') {
+            Set-Content (Join-Path $baselineSource 'alm-config.psd1') -Value "@{ $fabricConfig }"
+        }
+        else {
+            New-Item -ItemType Directory -Path (Join-Path $baselineSource 'alm') -Force | Out-Null
+            Set-Content (Join-Path $baselineSource 'alm/alm-config-defaults.psd1') -Value "@{ $fabricConfig }"
+        }
+        Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'baseline.zip') -Force
+        Compress-Archive -Path (Join-Path $baselineSource '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'baseline.zip')
+
+        & $script:githubBaselineScript -ArtifactsPath $script:candidatePath -EnvironmentName TEST -BranchName main -InstallDependenciesScript $fakeInstall
+
+        $order = @(Get-Content (Join-Path $env:RUNNER_TEMP 'deploy-order.log'))
+        $order.Count | Should -Be 3
+        $order[0] | Should -Be "install:$($order[1]):True"
+        $order[1] | Should -Match 'alm4dataverse-baseline-'
+        $order[2] | Should -Be $script:candidatePath
+    }
+
     It 'uses the selected branch baseline instead of the legacy global baseline' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') `
             -Value "@{ buildValidation = @{ baselineRelease = 'release-1' }; branches = @{ main = @{ buildValidation = @{ baselineRelease = '' } } } }"

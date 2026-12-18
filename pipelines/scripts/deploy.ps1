@@ -25,6 +25,13 @@
     reverse order; the postDeploy hook runs afterward. A data folder missing from
     the artifact is skipped.
 
+    Configured Power BI and Fabric workspaces are validated before deployment
+    changes begin, then deployed with the pinned Fabric CLI after data, SharePoint,
+    Power Pages and CMR deployment and before the postDeploy hook. Workspace target
+    GUIDs come from provider environment variables, and ALM_ENVIRONMENT_NAME selects
+    parameter.yml values. Deployment publishes item definitions, not data, and is not
+    transactional across workspaces.
+
     Declarative securityAssignments run after the postDeploy hook and before
     post-deployment settings. Rules for one principal run sequentially in
     configuration order; distinct principals can run in parallel. Environments
@@ -82,6 +89,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
 
 Write-Host "##[section]Deploying "
@@ -97,6 +105,14 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         Assert-AlmSharePointPnpPrerequisite
         $null = Resolve-AlmSharePointPnpAuthenticationContext
     }
+    $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequirePaths -RequireWorkspaceIds -RequireParameterFiles)
+    if ($fabricWorkspaces.Count -gt 0) {
+        $null = Assert-AlmFabricPrerequisite
+        if ([string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) {
+            throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
+        }
+        Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
+    }
     Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
         ArtifactsPath = $ArtifactsPath
         UseUnmanagedSolutions = $UseUnmanagedSolutions
@@ -109,6 +125,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
         Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
     }
     Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext @{}
+    Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
     Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
         ArtifactsPath = $ArtifactsPath
         UseUnmanagedSolutions = $UseUnmanagedSolutions
@@ -126,6 +143,14 @@ $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfi
 if ($sharePointPnpSets.Count -gt 0) {
     Assert-AlmSharePointPnpPrerequisite
     $null = Resolve-AlmSharePointPnpAuthenticationContext
+}
+$fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequirePaths -RequireWorkspaceIds -RequireParameterFiles)
+if ($fabricWorkspaces.Count -gt 0) {
+    $null = Assert-AlmFabricPrerequisite
+    if ([string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) {
+        throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
+    }
+    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $fabricWorkspaces -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
 }
 # Resolve module parameters for this deployment only. Hooks receive the merged
 # configuration with unresolved module declarations and environment-variable names,
@@ -444,6 +469,8 @@ if ($sharePointPnpSets.Count -gt 0) {
 }
 
 Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext $powerPlatformEnvironmentContext
+
+Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
 
 Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
     ArtifactsPath = $ArtifactsPath

@@ -20,6 +20,7 @@
         'common/security-assignments.ps1'
         'common/deployment-assets-and-hooks.ps1'
         'common/sharepoint-pnp-configuration.ps1'
+        'common/fabric-configuration.ps1'
         'common/classic-power-pages-configuration.ps1'
         'common/runtime-dependencies.ps1'
         'common/cmr-configuration.ps1'

@@ -109,7 +109,8 @@ Analysis does not import solutions, change Dataverse records or apply infrastruc
 plans. Terraform planning can read remote state and run configured providers and data
 sources, and may briefly acquire its normal state lock. Only use it with trusted
 Terraform code. SharePoint PnP template files are listed but are not compared with a
-live SharePoint site.
+live SharePoint site. Fabric workspace item folders are listed but are not compared
+with a live Fabric workspace.
 
 Scheduled analysis is off by default. During setup, opt in each deployment
 environment that should be checked daily. A scheduled or manual run fails when it
@@ -270,6 +271,12 @@ Assessment: **Not configured**. Template files are listed, but this report does 
 
 No SharePoint template folders are configured.
 
+### Power BI and Fabric workspaces
+
+Assessment: **Not configured**. Workspace item folders are listed, but this report does not connect to Fabric or compare workspace definitions.
+
+No Fabric workspaces are configured.
+
 ## Other configured items
 
 These configured items and deployment behaviors could not be fully compared. The reason is shown for each one.
@@ -307,10 +314,11 @@ Some comparisons need extra setup or permissions:
   environment. Check the report to see which was used.
 - Code Apps configured with `codeAppPublishMethod = 'pac'` are not yet assessed;
   that method deploys project files separately from the solution package.
-- CMR apps, process ownership and activation, customization publishing, solution
-  import mode and same-version skip decisions, infrastructure module parameter values,
-  managed identity ID replacement, and data drift since the last deployed build are
-  not compared. They appear in **Other configured items** with a reason.
+- CMR apps, Power BI and Fabric workspaces, process ownership and activation,
+  customization publishing, solution import mode and same-version skip decisions,
+  infrastructure module parameter values, managed identity ID replacement, and data
+  drift since the last deployed build are not compared. They appear in **Other
+  configured items** with a reason.
 - Deployment hook files are compared by content, but their effects are unknown and
   they are never executed. Inspect hook changes before deployment.
 - Infrastructure plans need suitable Azure and Terraform backend access for each
@@ -447,9 +455,11 @@ a development environment, and BUILD validation deploys to its validation enviro
     `.portalconfig/manifest.yml`; code sites upload with `pac pages upload-code-site`.
     Code Apps using `codeAppPublishMethod = 'pac'` push built files after customizations
     are published. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
-11. **Deploy configuration data and SharePoint templates.** Configured
+11. **Deploy configuration data, SharePoint templates and Fabric workspaces.** Configured
     [`data`](versioning-configuration-data.md) records are created or updated, deletion
-    markers are processed, and configured SharePoint PnP template sets deploy.
+    markers are processed, configured SharePoint PnP template sets deploy, CMR apps
+    deploy, and configured Power BI and Fabric workspaces deploy with the pinned Fabric
+    CLI. See [Deploying Power BI and Fabric workspaces](powerbi-fabric.md).
 12. **Run `postDeploy`, security assignments, and post-deployment settings.**
     `postDeploy` hooks run after data. Configured security assignments run after
     `postDeploy` and before post-deployment organization and Power Platform settings. Role,

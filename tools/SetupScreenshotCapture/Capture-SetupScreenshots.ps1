@@ -1702,6 +1702,61 @@ function Get-CaptureScene {
             WebWaitText = "Repository path for 'core-site'"
         },
         [pscustomobject]@{
+            Name = 'fabric-step'
+            Provider = 'common'
+            ExpectedText = 'Configure Power BI and Fabric workspaces'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'fabric-editor'
+            Provider = 'common'
+            ExpectedText = 'Fabric settings'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+            )
+            WebWaitText = 'Fabric settings'
+        },
+        [pscustomobject]@{
+            Name = 'fabric-workspace'
+            Provider = 'common'
+            ExpectedText = "Repository path for 'sales'"
+            Rows = 32
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit Fabric workspace 'sales'"; Input = "$arrowDown`r" })
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+                [ordered]@{ waitText = "Edit Fabric workspace 'sales'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Repository path' }
+            )
+            WebWaitText = "Repository path for 'sales'"
+        },
+        [pscustomobject]@{
+            Name = 'fabric-add-workspace'
+            Provider = 'common'
+            ExpectedText = 'Fabric workspace name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+            )
+            WebWaitText = 'Fabric workspace name'
+        },
+        [pscustomobject]@{
+            Name = 'fabric-workspace-name'
+            Provider = 'common'
+            ExpectedText = 'Fabric workspace name'
+            Rows = 32
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit Fabric workspace 'sales'"; Input = "`r" })
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure Power BI and Fabric workspaces' }
+                [ordered]@{ waitText = "Edit Fabric workspace 'sales'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Name' }
+            )
+            WebWaitText = 'Fabric workspace name'
+        },
+        [pscustomobject]@{
             Name = 'configuration-settings-menu'
             Provider = 'common'
             ExpectedText = 'Manage organization and Power Platform settings'
@@ -4245,6 +4300,23 @@ switch ($scene) {
             CmrNodeVersion = '24.11.1'
         }
     }
+    { $_ -in @('fabric-step', 'fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
+        $captureFabricConfiguration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{
+                        name = 'sales'
+                        path = 'fabric/sales'
+                        workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+                        itemTypes = @('SemanticModel', 'Report', 'Notebook', 'Lakehouse')
+                        parameterFile = 'parameter.yml'
+                        unpublish = $false
+                    }
+                )
+            }
+        }
+        $captureFabricDefaults = [pscustomobject]@{ FabricCliVersion = '1.9.0' }
+    }
     { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $captureSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
         sharepointpnp = @{
@@ -4289,6 +4361,40 @@ switch ($scene) {
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'fabric-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure assets and hooks'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Power BI and Fabric workspaces'
+                IsOptional = $true
+                Summary = { Get-SetupFabricSummary -Configuration $captureFabricConfiguration -Defaults $captureFabricDefaults }
+                SubItems = { Get-SetupFabricMenuItems -Configuration $captureFabricConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    { $_ -in @('fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
+        $initialEditTarget = switch ($scene) {
+            'fabric-add-workspace' { [pscustomobject]@{ Kind = 'Add' } }
+            { $_ -in @('fabric-workspace', 'fabric-workspace-name') } { [pscustomobject]@{ Kind = 'Workspace'; Index = 0 } }
+            default { $null }
+        }
+        $action = {
+            Invoke-SetupFabricEditor `
+                -Configuration $captureFabricConfiguration `
+                -InitialEditTarget $initialEditTarget `
+                -Defaults $captureFabricDefaults `
+                -HelpDocRelativePath 'docs/setup/fabric.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            Invoke-CaptureEditorPrompt -Action $action -StepName 'Configure Power BI and Fabric workspaces' -StepSummary '1 Fabric workspace(s); CLI 1.9.0'
+        } else { & $action }
     }
     { $_ -in @('sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $initialEditTarget = switch ($scene) {
@@ -5118,6 +5224,7 @@ IsOptional = $true
                 'Configure data',
                 'Configure assets and hooks',
                 'Configure SharePoint PnP templates',
+                'Configure Power BI and Fabric workspaces',
                 'Configure classic Power Pages sites',
                 'Advanced'
             )
@@ -5132,6 +5239,7 @@ IsOptional = $true
                 'Configure data',
                 'Configure assets and hooks',
                 'Configure SharePoint PnP templates',
+                'Configure Power BI and Fabric workspaces',
                 'Configure classic Power Pages sites',
                 'Advanced'
             )
@@ -5155,6 +5263,7 @@ IsOptional = $true
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
                 'Configure SharePoint PnP templates' = '1 template set; default URL variable SHAREPOINT_SITE_URL'
+                'Configure Power BI and Fabric workspaces' = '1 Fabric workspace(s); CLI 1.9.0'
                 'Configure classic Power Pages sites' = '1 site: ContosoPortal'
                 'Advanced' = if ($isGitHubSetup) {
                     'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
@@ -5212,6 +5321,20 @@ IsOptional = $true
                     @{
                         name = 'core-site'
                         path = 'sharepoint/core-site'
+                    }
+                )
+            }
+        }
+        $sampleFabricConfiguration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{
+                        name = 'sales'
+                        path = 'fabric/sales'
+                        workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+                        itemTypes = @('SemanticModel', 'Report')
+                        parameterFile = 'parameter.yml'
+                        unpublish = $false
                     }
                 )
             }
@@ -5322,6 +5445,13 @@ IsOptional = $true
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupSharePointPnpMenuItems -Configuration $sampleSharePointPnpConfiguration)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure Power BI and Fabric workspaces') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupFabricMenuItems -Configuration $sampleFabricConfiguration)
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure classic Power Pages sites') {

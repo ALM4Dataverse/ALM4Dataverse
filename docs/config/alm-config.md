@@ -168,6 +168,8 @@ modules = @(
 | `cmrApps` | Array of app keys or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
+| `fabricCliVersion` | String | `'1.9.0'`; exact Fabric CLI (`ms-fabric-cli`) version, `''` for latest stable, or `'prerelease'`. Exact pins are recommended. |
+| `fabric` | Hashtable | `@{ workspaces = @() }`; workspace-scoped Power BI and Fabric items. See [Power BI and Fabric workspaces](#power-bi-and-fabric-workspaces). |
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
@@ -2065,6 +2067,118 @@ install the same version.
 Guided setup can edit these settings with the
 [SharePoint PnP templates step](../setup/sharepoint-pnp.md).
 
+### Power BI and Fabric workspaces
+
+`fabric.workspaces` declares workspace-scoped Microsoft Fabric and Power BI content
+that is bundled into the BUILD artifact and deployed with the pinned Fabric CLI
+(`fab deploy`, backed by `fabric-cicd`). The repository configuration stores only
+workspace labels, repository paths, item-type scopes and environment-variable names.
+Target workspace GUIDs and environment-specific parameter values belong in each
+target's provider environment configuration.
+
+```powershell
+fabric = @{
+    workspaces = @(
+        @{
+            name = 'sales'
+            path = 'fabric/sales'
+            workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+            itemTypes = @(
+                'SemanticModel'
+                'Report'
+                'Notebook'
+                'DataPipeline'
+                'Lakehouse'
+            )
+            parameterFile = 'parameter.yml'
+            unpublish = $false
+        }
+    )
+}
+```
+
+Each workspace entry supports:
+
+- `name`: a unique safe label used in setup, logs and analysis.
+- `path`: a repository-relative folder containing Fabric Git-format item folders such
+  as `Sales.SemanticModel` and `Sales.Report`.
+- `workspaceIdEnvironmentVariable`: the name of the process environment variable that
+  supplies the target workspace GUID. The variable must exist and contain a GUID in
+  every environment that deploys the workspace, including the BUILD validation
+  environment when validation deploys Fabric content.
+- `itemTypes`: optional array of Fabric item types to publish and manage. When omitted,
+  all supported item types are in scope. An explicit array is required when
+  `unpublish = $true`.
+- `parameterFile`: optional path, relative to the workspace folder, to a
+  `parameter.yml` file. Relative paths must remain inside the workspace folder.
+- `unpublish`: optional Boolean, default `$false`. When `$true`, orphaned workspace
+  items of the configured `itemTypes` only are removed during deployment. Keep it
+  `$false` unless the workspace is dedicated to this repository and the item-type
+  scope is explicit.
+
+BUILD validates every configured workspace folder, requires at least one item folder
+matching the configured types, validates any configured parameter file, and packages
+the folder automatically, so it does not need to be repeated in `assets`. DEPLOY
+requires `ALM_ENVIRONMENT_NAME`, which is passed to `fab deploy --target_env` and must
+match the environment keys in `parameter.yml`. Fabric deployment runs after Dataverse
+solutions, data, Power Pages and CMR apps, and before `postDeploy` hooks. IMPORT and
+BUILD validation also run it, and repositories with `requiresDataverse = $false` can
+deploy Fabric workspaces without a Dataverse connection.
+
+#### Per-environment provider values
+
+Keep target-specific values in the provider environment for each configured target:
+
+- `workspaceIdEnvironmentVariable` names a provider variable or secret holding the
+  target workspace GUID (GitHub environment variables/secrets or Azure DevOps
+  `Environment-<name>` variable groups).
+- `parameter.yml` supports fabric-cicd `$ENV:NAME` tokens. ALM4Dataverse enables the
+  `enable_environment_variable_replacement` feature for you; each `$ENV:NAME` token
+  resolves from the plain environment variable `NAME`, which the provider supplies for
+  that target environment. Only tokens in mappings for the target environment or an
+  `_ALL_` mapping need values in that target. Missing or empty active variables fail
+  deployment before any workspace changes. For example:
+
+```yaml
+find_replace:
+  - find_value: "00000000-0000-0000-0000-000000000000"
+    replace_value:
+      TEST: "$ENV:FABRIC_SALES_LAKEHOUSE_ID"
+      PROD: "$ENV:FABRIC_SALES_LAKEHOUSE_ID"
+```
+
+The same `NAME` may be used in each environment mapping when the provider supplies a
+different value for each target, or distinct variable names can be used. Guided setup
+lists the workspace GUID variables and `$ENV:` variable names as required environment
+values for every configured DEV, validation and deployment environment. Variable names
+owned by the pipeline or runner (such as `PATH`, `HOME`, `AZURE_*`, `ALM_*`, `ACTIONS_*`
+and `FAB_*`) are rejected for both workspace GUID and `$ENV:` parameter names.
+
+#### Authentication and prerequisites
+
+Fabric deployment reuses the existing pipeline identity. The child Fabric CLI process
+receives the configured service-principal credentials (client secret, federated token
+file, or a GitHub Actions OIDC token exchange) in an isolated Fabric CLI home directory,
+or uses its Azure CLI sign-in mode when only a local `az login` session is available.
+Federated assertions are resolved again before each workspace deployment so multi-workspace
+runs use fresh short-lived tokens. Credentials and tokens are never written to repository
+configuration or logs. Only the public cloud is supported in this release; other clouds
+are rejected until their Fabric endpoints are verified.
+
+The Fabric tenant administrator must allow service principals to call Fabric APIs
+(**Service principals can call Fabric public APIs**, formerly **Allow service
+principals to use Power BI APIs**) and include the deployment application in the
+allowed security group when the setting is scoped. The deployment identity needs at
+least Contributor access to each target workspace. Connect the development workspace
+to Git separately if you want Fabric's own Git integration to commit item files into
+the repository; the first release does not export Fabric items automatically.
+
+Fabric deployment publishes item definitions, not data. Lakehouse, warehouse and SQL
+data, connections, shortcuts, schedules, refresh, row-level security members and some
+permissions are not deployed and must be managed separately. See the
+[Power BI and Fabric workspaces guide](../setup/fabric.md) for setup and operational
+guidance.
+
 ### Hooks
 
 Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook stage is an ordered array of script paths relative to the repository root (or hook-entry hashtables) executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
@@ -2203,7 +2317,7 @@ The placeholder is replaced with the absolute path before execution, allowing yo
 
 ### Runtime and dependency versions
 
-`pacCliVersion`, `nodeVersion`, `scriptDependencies` and `nugetDependencies` are merged
+`pacCliVersion`, `nodeVersion`, `fabricCliVersion`, `scriptDependencies` and `nugetDependencies` are merged
 over [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1). Omit a key to inherit
 the shared default. The guided setup **Advanced** step edits application overrides, shows
 the shared value, and resets an item by removing its key. See
@@ -2212,6 +2326,7 @@ the shared value, and resets an item by removing its key. See
 | Setting | Resolved by | Notes |
 | --- | --- | --- |
 | `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the installed version in `scriptDependencies.lock.json`. |
+| `fabricCliVersion` | BUILD, DEPLOY, IMPORT, Environment Analysis | Installed only when Fabric workspaces are configured; BUILD records the concrete installed package version in `scriptDependencies.lock.json` even when a floating selector is configured. Exact cached versions are reused; floating selectors are reinstalled so cached tools cannot stay stale. |
 | `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps` or `codeSites`. |
 | `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the exact loaded versions in the lock file. |
 | `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Exact versions; DEPLOY and IMPORT load the assemblies for filtered placeholders. |
@@ -2234,7 +2349,7 @@ scriptDependencies = @{
 - `'prerelease'`: Installs the latest prerelease version
 - Specific version (e.g., `'3.4.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
-The build writes the exact loaded module versions and installed PAC version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
+The build writes the exact loaded module versions, installed PAC version and, when Fabric workspaces are configured, the installed Fabric CLI package version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 
 > [!NOTE]
 > **Advanced: reproducibility and caching.** Packages must still be obtainable from their

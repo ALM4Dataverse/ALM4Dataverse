@@ -44,6 +44,18 @@
     cmrNodeVersion = '24.11.1'
     cmrApps = @()
 
+    # Fabric CLI version used when Fabric workspaces are configured.
+    # Accepts '' (latest stable), 'prerelease', or an exact version.
+    # Exact pins are recommended so artifacts stay reproducible.
+    fabricCliVersion = '1.9.0'
+
+    # Workspace-scoped Power BI and Fabric items. Workspace GUIDs and values
+    # used by parameter.yml $ENV: tokens come from each target's provider
+    # environment configuration, never from this file.
+    fabric = @{
+        workspaces = @()
+    }
+
     # Whether every configured Power Platform environment must include Dataverse.
     # Set to $false for repositories whose environments omit Dataverse. EXPORT, BUILD and DEPLOY then allow
     # CMR apps and fail clearly when Dataverse-dependent features are configured.

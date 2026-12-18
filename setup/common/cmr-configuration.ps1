@@ -938,6 +938,7 @@ function Get-SetupCombinedRuntimeValueRequirement {
     param(
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][object]$CmrConfiguration,
+        [Parameter()][AllowNull()][object]$FabricConfiguration,
         [Parameter()][AllowNull()][AllowEmptyString()][string]$RepositoryRoot = ''
     )
 
@@ -946,6 +947,9 @@ function Get-SetupCombinedRuntimeValueRequirement {
     $candidates = @(Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements')
     if ($null -ne $CmrConfiguration) {
         $candidates += @(Get-SetupCmrRuntimeValueRequirement -Configuration ([pscustomobject]$CmrConfiguration) -RepositoryRoot $RepositoryRoot)
+    }
+    if ($null -ne $FabricConfiguration) {
+        $candidates += @(Get-SetupFabricRuntimeValueRequirement -Configuration ([pscustomobject]$FabricConfiguration) -RepositoryRoot $RepositoryRoot)
     }
     foreach ($requirement in $candidates) {
         if ($null -eq $requirement) { continue }

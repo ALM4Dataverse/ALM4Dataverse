@@ -313,6 +313,17 @@ function Test-Alm4dConfigData {
             }
         }
     }
+    if ($Config.Contains('fabric') -or $Config.Contains('fabricCliVersion')) {
+        try {
+            $fabricConfiguration = Get-SetupFabricConfiguration -Config $Config
+            foreach ($issue in @(Test-SetupFabricConfiguration -Configuration $fabricConfiguration)) {
+                $issues.Add([pscustomobject]@{ Severity = ([string]$issue.Severity).ToLowerInvariant(); Path = 'fabric'; Message = [string]$issue.Message })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'fabric'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('environmentValueSources') -and $null -ne $Config['environmentValueSources']) {
         foreach ($issue in @(Get-SetupEnvironmentValueSourceIssue -Sources $Config['environmentValueSources'])) {
             $issues.Add([pscustomobject]@{

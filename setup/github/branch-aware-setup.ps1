@@ -99,6 +99,7 @@ function Invoke-GitHubBranchAwareSetup {
     $configurationDataGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-data') -FeatureName 'Configure data' -Configuration $setupVersionConfiguration
     $assetsAndHooksGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('assets', 'hooks') -FeatureName 'Configure assets and hooks' -Configuration $setupVersionConfiguration
     $sharePointPnpGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('sharepoint-pnp') -FeatureName 'Configure SharePoint PnP templates' -Configuration $setupVersionConfiguration
+    $fabricGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('fabric') -FeatureName 'Configure Power BI and Fabric workspaces' -Configuration $setupVersionConfiguration
     $classicPowerPagesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('classic-pages') -FeatureName 'Configure classic Power Pages sites' -Configuration $setupVersionConfiguration
     $runnerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runner-configuration') -FeatureName 'Configure job runners' -Configuration $setupVersionConfiguration
     $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
@@ -223,6 +224,8 @@ function Invoke-GitHubBranchAwareSetup {
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             CmrChanged = $false
+            Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            FabricChanged = $false
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
             RuntimeDependenciesChanged = $false
@@ -244,6 +247,9 @@ function Invoke-GitHubBranchAwareSetup {
         }
         if ($existingConfiguration.Contains('sharepointpnp')) {
             $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+        }
+        if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
+            Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
         }
         # Preview must see the committed or default subject format even when the
         # Advanced step has not been opened in this run.
@@ -328,7 +334,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -351,7 +357,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -388,7 +394,7 @@ function Invoke-GitHubBranchAwareSetup {
                             PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                         }
                     })
-                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
 
                     Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                     $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
@@ -822,7 +828,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
                                 }
 
-                                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                                 Initialize-GitHubDataverseRuntimeValueState `
                                     -EnvironmentConfiguration $environmentConfiguration `
                                     -Requirements $runtimeValueRequirements `
@@ -1238,7 +1244,7 @@ function Invoke-GitHubBranchAwareSetup {
                     if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
                     if (-not $ApplyConfig) {
                         try {
-                            $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                            $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                             foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                                 Initialize-GitHubDataverseRuntimeValueState `
                                     -EnvironmentConfiguration $environmentConfiguration `
@@ -1497,6 +1503,34 @@ function Invoke-GitHubBranchAwareSetup {
                     $wizardState.SharePointPnp = $result.Configuration
                     $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
                     $wizardState.SharePointPnpChanged = [bool]$wizardState.SharePointPnpChanged -or [bool]$result.Changed
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure Power BI and Fabric workspaces'
+                Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
+                HelpDocRelativePath = 'docs/setup/fabric.md'
+                IsOptional = $true
+                UnavailableReason = $fabricGate.Reason
+                UnavailableWarning = $fabricGate.Warning
+                InputSignature = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+                Summary = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+                Warning = {
+                    $issues = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) { "Fix $($issues.Count) Power BI and Fabric issue(s) before applying: $($issues[0].Message)" }
+                }
+                SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
+                Action = {
+                    param($menuTarget)
+                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $documentationRef
+                    if ($null -eq $result) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.Fabric = $result.Configuration
+                    if ($result.Changed) {
+                        $wizardState.FabricChanged = $true
+                        Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+                    }
                 }
             },
             [pscustomobject]@{
@@ -1778,6 +1812,11 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
                         return $false
                     }
+                    $fabricErrors = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq 'Error')
+                    if ($fabricErrors.Count -gt 0) {
+                        Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
 
                     $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                             -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
@@ -1808,7 +1847,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -PersistD365Apps:$wizardState.D365AppsChanged `
                             -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
                             -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)) `
+                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1835,7 +1874,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
                                 -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
-                                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot) `
+                                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
                                 -IsNewRepository:$IsNewRepository `
                                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
                         'The list shows only changes that remain to be made.'
@@ -1905,6 +1944,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                             'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
+                            'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })

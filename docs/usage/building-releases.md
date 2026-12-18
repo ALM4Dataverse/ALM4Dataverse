@@ -94,13 +94,14 @@ artifacts/
   solution-check/
 ```
 
-The artifact root contains `solutions/`, `alm/` and any configured `assets` or `data`
-folders at their repository-relative paths. The `data/` entry shown here is only an
-example of a configured folder; it appears only if the repository configures a `data`
-folder or includes one in `assets`. `solution-check/` exists only when checks generate
-reports. `managed-identities.json` exists only when a solution configures
-`managedIdentities`; it contains public certificate hash material used to report
-federated identity credential values.
+The artifact root contains `solutions/`, `alm/` and any configured `assets`, `data`
+or Fabric workspace folders at their repository-relative paths. The `data/` entry shown
+above is only an example of a configured folder; it appears only if the repository
+configures a `data` folder or includes one in `assets`. Fabric workspace folders
+configured under `fabric.workspaces` are packaged automatically. `solution-check/`
+exists only when checks generate reports. `managed-identities.json` exists only when a
+solution configures `managedIdentities`; it contains public certificate hash material
+used to report federated identity credential values.
 
 > [!NOTE]
 > **Advanced: packaged tooling.** The `alm` directory snapshots the shared repository,

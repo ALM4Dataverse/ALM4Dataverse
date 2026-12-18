@@ -7,6 +7,19 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration For Fabric Workspaces
+
+**You'll see:** a shared template version error naming setup and the selected ref when an
+application repository still uses template version `9` after upgrading. The generated
+callers now include Fabric workspace runtime values and secret mappings and carry the
+updated BUILD validation CLI lock handling.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
 ## v1.41.0
 
 ### CMR Apps Use Repository Keys And Per-App Connection Variables

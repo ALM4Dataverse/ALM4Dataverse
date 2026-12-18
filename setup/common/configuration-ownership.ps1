@@ -61,6 +61,8 @@ function Get-SetupConfigurationOwnershipDefinition {
         'export'                           = 'Managed'
         'build'                            = 'Managed'
         'sharepointpnp'                    = 'Managed'
+        'fabric'                           = 'Managed'
+        'fabricCliVersion'                 = 'Managed'
         'importTimeoutSeconds'             = 'Managed'
         'buildValidation'                  = 'Managed'
         'solutionCheck'                    = 'Managed'
@@ -110,6 +112,8 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
+        'fabric'                     = @('workspaces')
+        'fabric.workspaces'          = @('name', 'path', 'workspaceIdEnvironmentVariable', 'itemTypes', 'parameterFile', 'unpublish')
         'runner'                       = @('GitHub', 'azDO')
         'environmentValueSources'      = @('variables', 'secrets', 'environments')
         'environmentValueSources.variables' = @('mode', 'file')
@@ -435,6 +439,36 @@ function Get-SetupConfigurationOwnership {
                                 -Path "sharepointpnp.sets[$setName#$setIndex].$property" `
                                 -Status 'Preserved' `
                                 -Description 'Unknown SharePoint PnP set property. Setup reports it and preserves it.'))
+                }
+            }
+        }
+    }
+
+    if ($Configuration.Contains('fabric') -and $Configuration.fabric -is [System.Collections.IDictionary]) {
+        $fabric = $Configuration.fabric
+        foreach ($property in @($fabric.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['fabric']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "fabric.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown Fabric setting. Setup reports it and preserves it.'))
+        }
+        if ($fabric.Contains('workspaces') -and
+            $fabric.workspaces -is [System.Collections.IEnumerable] -and
+            $fabric.workspaces -isnot [System.Collections.IDictionary] -and
+            $fabric.workspaces -isnot [string]) {
+            $workspaceIndex = 0
+            foreach ($workspace in @($fabric.workspaces)) {
+                $workspaceIndex++
+                if ($workspace -isnot [System.Collections.IDictionary]) { continue }
+                $workspaceName = [string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'name')
+                if ([string]::IsNullOrWhiteSpace($workspaceName)) { $workspaceName = "#$workspaceIndex" }
+                foreach ($property in @($workspace.Keys | Sort-Object)) {
+                    if ([string]$property -in $nested['fabric.workspaces']) { continue }
+                    $records.Add((Get-SetupConfigurationOwnershipMember `
+                                -Path "fabric.workspaces[$workspaceName#$workspaceIndex].$property" `
+                                -Status 'Preserved' `
+                                -Description 'Unknown Fabric workspace property. Setup reports it and preserves it.'))
                 }
             }
         }

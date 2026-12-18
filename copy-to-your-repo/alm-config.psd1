@@ -211,6 +211,44 @@
     #     )
     # }
 
+    # Workspace-scoped Power BI and Fabric items, in the folder format produced
+    # by Fabric Git integration: <item-name>.<ItemType> folders, plus an optional
+    # parameter.yml. BUILD packages each configured folder and DEPLOY runs
+    # fab deploy with the pinned fabricCliVersion.
+    #
+    # Target-specific values stay in the provider:
+    # - workspaceIdEnvironmentVariable names a provider variable holding the
+    #   target workspace GUID for each environment.
+    # - parameter.yml can use $ENV:VARIABLE_NAME values in find_replace; those
+    #   variables are supplied per environment by the provider.
+    #
+    # unpublish defaults to $false. To remove orphaned workspace items, set it
+    # to $true and also specify itemTypes as an explicit safety scope.
+    #
+    # Example:
+    # fabric = @{
+    #     workspaces = @(
+    #         @{
+    #             name = 'sales'
+    #             path = 'fabric/sales'
+    #             workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'
+    #             itemTypes = @(
+    #                 'SemanticModel'
+    #                 'Report'
+    #                 'Notebook'
+    #                 'DataPipeline'
+    #                 'Lakehouse'
+    #             )
+    #             parameterFile = 'parameter.yml'
+    #             unpublish = $false
+    #         }
+    #     )
+    # }
+
+    # Optional Fabric CLI override. Omitted uses the shared default in
+    # alm-config-defaults.psd1.
+    # fabricCliVersion = '1.9.0'
+
     # Solutions to process, in dependency order. An empty array is supported for
     # data-only or hook-only projects. Example entry:
     # @{

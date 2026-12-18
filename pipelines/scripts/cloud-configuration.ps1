@@ -55,7 +55,9 @@ function Get-AlmCloudConfiguration {
     .OUTPUTS
         PSCustomObject with Name, PowerPlatformApiUrl, EnvironmentApiHost, BapApiUrl,
         DiscoveryServiceUrl, AuthorityHost, AuthorityHostWithSlash, GraphApiUrl,
-        GraphApiBaseUrl, AzureEnvironment, PacCloud and PowerAppsServiceResource.
+        GraphApiBaseUrl, AzureEnvironment, PacCloud, PowerAppsServiceResource,
+        FabricApiUrl and FabricApiScope. Fabric endpoints are populated only for the
+        public cloud until other cloud endpoints are verified.
     #>
     [OutputType([pscustomobject])]
     param(
@@ -157,6 +159,8 @@ function Get-AlmCloudConfiguration {
         }
     }
 
+    # Fabric workspace deployment is currently verified only for the public cloud.
+    $fabricApiUrl = if ($name -eq 'public') { 'https://api.fabric.microsoft.com' } else { '' }
     return [pscustomobject]@{
         Name                     = $name
         PowerPlatformApiUrl      = $values.PowerPlatformApiUrl
@@ -173,6 +177,8 @@ function Get-AlmCloudConfiguration {
         KeyVaultDnsSuffix        = $values.KeyVaultDnsSuffix
         PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
+        FabricApiUrl             = $fabricApiUrl
+        FabricApiScope           = if ($fabricApiUrl) { "$fabricApiUrl/.default" } else { '' }
     }
 }
 

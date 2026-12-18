@@ -343,9 +343,19 @@ stages:
 
               . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
               $candidateConfig = Get-AlmConfig -BaseDirectory "$(Build.ArtifactStagingDirectory)" -LogConfig $false
+              $hasFabricWorkspaces = {
+                param($Config)
+                if ($null -eq $Config -or $Config -isnot [System.Collections.IDictionary]) { return $false }
+                if (-not $Config.Contains('fabric') -or $null -eq $Config['fabric'] -or $Config['fabric'] -isnot [System.Collections.IDictionary]) { return $false }
+                if (-not $Config['fabric'].Contains('workspaces') -or $null -eq $Config['fabric']['workspaces']) { return $false }
+                return @($Config['fabric']['workspaces']).Count -gt 0
+              }
               $candidateHasModules = $null -ne $candidateConfig.modules -and @($candidateConfig.modules).Count -gt 0
+              $candidateHasFabric = & $hasFabricWorkspaces $candidateConfig
+              $candidateHasInfrastructure = $candidateHasModules -or $candidateHasFabric
               $baselineBuildId = '$(BuildValidationBaselineBuildId)'
               $baselineHasModules = $false
+              $baselineHasInfrastructure = $false
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 $baselineArtifactsPath = '$(snapshot.BaselinePath)'
                 $baselineDeployScript = Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1'
@@ -353,16 +363,19 @@ stages:
                   throw "Downloaded baseline run '$baselineBuildId' does not contain the expected deployment script."
                 }
                 # Read both bundled configurations: the baseline may predate the
-                # current helpers and may have different module declarations.
+                # current helpers and may have different module and Fabric declarations.
                 $baselineConfig = Import-PowerShellDataFile -Path (Join-Path $baselineArtifactsPath 'alm-config.psd1')
                 $baselineHasModules = $null -ne $baselineConfig.modules -and @($baselineConfig.modules).Count -gt 0
+                $baselineHasFabric = & $hasFabricWorkspaces $baselineConfig
                 $baselineDefaultsPath = Join-Path $baselineArtifactsPath 'alm/alm-config-defaults.psd1'
                 if (Test-Path -LiteralPath $baselineDefaultsPath -PathType Leaf) {
                   $baselineDefaults = Import-PowerShellDataFile -Path $baselineDefaultsPath
                   $baselineHasModules = $baselineHasModules -or
                     ($null -ne $baselineDefaults.modules -and @($baselineDefaults.modules).Count -gt 0)
+                  $baselineHasFabric = $baselineHasFabric -or (& $hasFabricWorkspaces $baselineDefaults)
                 }
-                if ($baselineHasModules) {
+                $baselineHasInfrastructure = $baselineHasModules -or $baselineHasFabric
+                if ($baselineHasInfrastructure) {
                   # Use the baseline's CLI lock without reloading its PowerShell
                   # dependencies into the candidate's existing process.
                   Push-Location $baselineArtifactsPath
@@ -392,10 +405,12 @@ stages:
                 & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
               }
 
-              if ($baselineHasModules -and $candidateHasModules) {
+              if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
                 # Restore the candidate's CLI lock after deploying the baseline.
                 & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -InfrastructureOnly
-                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+                if ($candidateHasModules) {
+                  & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+                }
               }
               Write-Host '##[section]Deploying candidate build artifacts to the BUILD validation environment'
               & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `

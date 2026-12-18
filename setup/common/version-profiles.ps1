@@ -35,8 +35,8 @@ function Get-AlmVersionProfileCatalog {
             Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
         }
         'current' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '9'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '10'; Floating = $true
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -151,6 +151,7 @@ function Get-AlmCommandCapability {
     $command = $CommandName.Trim().ToLowerInvariant()
     if ($command -match '^(classic-pages|classic power pages)(\s|$)') { return 'classic-pages' }
     if ($command -match '^(sharepoint|sharepoint pnp)(\s|$)') { return 'sharepoint-pnp' }
+    if ($command -match '^(fabric|fabric workspace)(\s|$)') { return 'fabric' }
     if ($command -match '^(d365-app|d365-apps|dynamics 365 apps)(\s|$)') { return 'd365-apps' }
     if ($command -match '^(cmr|cmr-apps)(\s|$)') { return 'runtime-dependencies' }
     if ($command -match '^solution(\s+mapping|\s+mappings|$)') { return 'solution-mappings' }
@@ -178,6 +179,7 @@ function Get-AlmConfigKeyCapability {
         '^(solutions\.managedIdentities)$' { return 'managed-identities' }
         '^(classicPowerPagesSites)$' { return 'classic-pages' }
         '^(sharepointpnp)$' { return 'sharepoint-pnp' }
+        '^(fabric|fabricCliVersion)$' { return 'fabric' }
         '^(d365Apps)$' { return 'd365-apps' }
         '^(modules)$' { return 'infrastructure-modules' }
         '^(data|dataJobs)$' { return 'configuration-data' }
@@ -295,6 +297,7 @@ function Get-AlmVersionProfileFeatureLabel {
     switch ($Capability) {
         'classic-pages' { return 'Classic Power Pages sites' }
         'sharepoint-pnp' { return 'SharePoint PnP templates' }
+        'fabric' { return 'Power BI and Fabric workspaces' }
         'd365-apps' { return 'Dynamics 365 apps' }
         'solution-check' { return 'Solution Checker' }
         'solution-mappings' { return 'plug-ins, Code Apps and web resources' }
@@ -329,7 +332,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
     foreach ($capability in @(
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
-            'assets', 'hooks', 'sharepoint-pnp', 'classic-pages', 'runner-configuration',
+            'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'classic-pages', 'runner-configuration',
             'managed-identities'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
@@ -444,6 +447,17 @@ function Test-AlmSetupFeatureConfigured {
         'classic-pages' {
             return ($Configuration.Contains('classicPowerPagesSites') -and @($Configuration['classicPowerPagesSites']).Count -gt 0)
         }
+        'fabric' {
+            if ($Configuration.Contains('fabricCliVersion') -and (Test-AlmSetupConfigurationValue -Value $Configuration['fabricCliVersion'])) { return $true }
+            if (-not $Configuration.Contains('fabric') -or $Configuration['fabric'] -isnot [System.Collections.IDictionary]) { return $false }
+            $fabricConfiguration = $Configuration['fabric']
+            if ($fabricConfiguration.Contains('workspaces') -and @($fabricConfiguration['workspaces']).Count -gt 0) { return $true }
+            foreach ($key in $fabricConfiguration.Keys) {
+                if ([string]$key -in @('workspaces')) { continue }
+                if (Test-AlmSetupConfigurationValue -Value $fabricConfiguration[$key]) { return $true }
+            }
+            return $false
+        }
         'sharepoint-pnp' {
             if (-not $Configuration.Contains('sharepointpnp') -or $Configuration['sharepointpnp'] -isnot [System.Collections.IDictionary]) { return $false }
             $pnpConfiguration = $Configuration['sharepointpnp']
@@ -510,7 +524,7 @@ function Test-AlmSetupFeatureConfigured {
             foreach ($key in @('scriptDependencies', 'nugetDependencies')) {
                 if ($Configuration.Contains($key) -and $Configuration[$key] -is [System.Collections.IDictionary] -and $Configuration[$key].Count -gt 0) { return $true }
             }
-            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'requiresDataverse', 'dataverseDependentModules', 'dataverseDependentPowerShellModules', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
+            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'requiresDataverse', 'dataverseDependentModules', 'dataverseDependentPowerShellModules', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion', 'fabricCliVersion')) {
                 if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
             }
             return $false

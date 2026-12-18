@@ -94,6 +94,7 @@ function Invoke-AzDoBranchAwareSetup {
     $configurationDataGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-data') -FeatureName 'Configure data' -Configuration $setupVersionConfiguration
     $assetsAndHooksGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('assets', 'hooks') -FeatureName 'Configure assets and hooks' -Configuration $setupVersionConfiguration
     $sharePointPnpGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('sharepoint-pnp') -FeatureName 'Configure SharePoint PnP templates' -Configuration $setupVersionConfiguration
+    $fabricGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('fabric') -FeatureName 'Configure Power BI and Fabric workspaces' -Configuration $setupVersionConfiguration
     $classicPowerPagesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('classic-pages') -FeatureName 'Configure classic Power Pages sites' -Configuration $setupVersionConfiguration
     $runnerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runner-configuration') -FeatureName 'Configure job runners' -Configuration $setupVersionConfiguration
     $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
@@ -212,6 +213,8 @@ function Invoke-AzDoBranchAwareSetup {
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         CmrChanged = $false
+        Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        FabricChanged = $false
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
         RuntimeDependenciesChanged = $false
@@ -232,6 +235,9 @@ function Invoke-AzDoBranchAwareSetup {
     }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+    }
+    if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
+        Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
     }
     # The settings writer leaves unrelated root keys and comments untouched, so a
     # cloud change is written only when the guided selection differs from the
@@ -315,7 +321,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
                     -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `
                         -EnvironmentConfiguration $environmentConfiguration `
@@ -335,7 +341,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
                     -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `
                         -EnvironmentConfiguration $environmentConfiguration `
@@ -370,7 +376,7 @@ function Invoke-AzDoBranchAwareSetup {
                         PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                     }
                 })
-                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
 
                 Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                 $selectedBranchMappings = @(Select-BranchEnvironmentMapping `
@@ -666,7 +672,7 @@ function Invoke-AzDoBranchAwareSetup {
                             throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
                         }
 
-                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                         Initialize-AzDoDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
                             -Requirements $runtimeValueRequirements `
@@ -1013,7 +1019,7 @@ function Invoke-AzDoBranchAwareSetup {
                 if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
                 if (-not $ApplyConfig) {
                     try {
-                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                         foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                             Initialize-AzDoDataverseRuntimeValueState `
                                 -EnvironmentConfiguration $environmentConfiguration `
@@ -1270,6 +1276,34 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure Power BI and Fabric workspaces'
+            Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
+            HelpDocRelativePath = 'docs/setup/fabric.md'
+            IsOptional = $true
+            UnavailableReason = $fabricGate.Reason
+            UnavailableWarning = $fabricGate.Warning
+            InputSignature = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+            Summary = { Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults }
+            Warning = {
+                $issues = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot | Where-Object Severity -eq Error)
+                if ($issues.Count -gt 0) { "Fix $($issues.Count) Power BI and Fabric issue(s) before applying: $($issues[0].Message)" }
+            }
+            SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
+            Action = {
+                param($menuTarget)
+                $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $ALM4DataverseRef
+                if ($null -eq $result) {
+                    & $requestSetupWizardBackCommand
+                    return
+                }
+                $wizardState.Fabric = $result.Configuration
+                if ($result.Changed) {
+                    $wizardState.FabricChanged = $true
+                    Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+                }
+            }
+        },
+        [pscustomobject]@{
             Name = 'Configure classic Power Pages sites'
             Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
             HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
@@ -1486,6 +1520,11 @@ function Invoke-AzDoBranchAwareSetup {
                     Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
                     return $false
                 }
+                $fabricErrors = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot | Where-Object Severity -eq 'Error')
+                if ($fabricErrors.Count -gt 0) {
+                    Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
+                    return $false
+                }
 
                 $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                         -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
@@ -1522,6 +1561,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                     -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
                     -CmrConfiguration $wizardState.Cmr `
+                    -FabricConfiguration $wizardState.Fabric `
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
@@ -1541,7 +1581,7 @@ function Invoke-AzDoBranchAwareSetup {
                             -SharedRepositoryName $SharedRepositoryState.Name `
                             -SharedRepositoryState $SharedRepositoryState `
                             -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
-                            -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot) `
+                            -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot) `
                             -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
                     'The list shows only changes that remain to be made.'
                 }
@@ -1598,6 +1638,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                         'CMR apps'                  = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
+                        'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Data configuration'        = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
