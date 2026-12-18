@@ -89,6 +89,8 @@ function Get-SetupConfigurationWriteSetting {
         Edited securityAssignments value, or null when unchanged.
     .PARAMETER PersistSecurityAssignments
         Writes securityAssignments even when every rule was cleared.
+    .PARAMETER Playwright
+        Serialized UI test settings to write, or null to leave the section alone.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -97,7 +99,8 @@ function Get-SetupConfigurationWriteSetting {
         [Parameter()][AllowEmptyCollection()][object[]]$D365Apps = @(),
         [Parameter()][switch]$PersistD365Apps,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SecurityAssignments,
-        [Parameter()][switch]$PersistSecurityAssignments
+        [Parameter()][switch]$PersistSecurityAssignments,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright
     )
 
     $result = [ordered]@{}
@@ -109,6 +112,9 @@ function Get-SetupConfigurationWriteSetting {
     }
     if ($PersistSecurityAssignments -or $null -ne $SecurityAssignments) {
         $result['securityAssignments'] = if ($null -ne $SecurityAssignments) { $SecurityAssignments } else { [ordered]@{} }
+    }
+    if ($null -ne $Playwright) {
+        $result['playwright'] = $Playwright
     }
     return $result
 }

@@ -1559,6 +1559,48 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'playwright-tests-step'
+            Provider = 'common'
+            ExpectedText = 'Configure UI tests'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'playwright-tests-editor'
+            Provider = 'common'
+            ExpectedText = 'Playwright UI tests'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'playwright-tests-certificate-editor'
+            Provider = 'common'
+            ExpectedText = 'Playwright UI tests'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'playwright-tests-account-values'
+            Provider = 'common'
+            ExpectedText = 'Fill UI test account values'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'playwright-tests-account-test'
+            Provider = 'common'
+            ExpectedText = 'Test UI test account sign-in'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'playwright-tests-account-slot'
+            Provider = 'common'
+            ExpectedText = 'Select account slot to test'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'assets-and-hooks-menu'
             Provider = 'common'
             ExpectedText = 'Configure deployment assets and hooks'
@@ -4366,6 +4408,80 @@ switch ($scene) {
             )
         }
         }
+    }
+    { $_ -in @('playwright-tests-step', 'playwright-tests-editor', 'playwright-tests-certificate-editor', 'playwright-tests-account-values', 'playwright-tests-account-test', 'playwright-tests-account-slot') } {
+        $capturePlaywrightConfiguration = [ordered]@{
+            enabled              = $true
+            path                 = 'tests/playwright'
+            runOn                = @('preExport', 'preDeploy')
+            failOperation        = $true
+            timeoutMinutes       = 30
+            accounts             = @('maker', 'approver')
+            accountAuthentication = 'Password'
+            environmentMode      = 'OptIn'
+            environments         = @('Dev-main', 'TEST')
+            excludedEnvironments = @()
+            devWorkflow          = $true
+        }
+        $capturePlaywrightTargets = @(
+            [pscustomobject]@{
+                Name          = 'Dev-main'
+                Url           = 'https://contoso-dev.crm.dynamics.com'
+                Configuration = [pscustomobject]@{ ShortName = 'Dev-main'; Url = 'https://contoso-dev.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+            }
+            [pscustomobject]@{
+                Name          = 'TEST'
+                Url           = 'https://contoso-test.crm.dynamics.com'
+                Configuration = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+            }
+        )
+    }
+    'playwright-tests-editor' {
+        Invoke-SetupPlaywrightTestEditor `
+            -Configuration $capturePlaywrightConfiguration `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-playwright') `
+            -BranchStates @() `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-certificate-editor' {
+        $capturePlaywrightConfiguration.accountAuthentication = 'Certificate'
+        Invoke-SetupPlaywrightTestEditor `
+            -Configuration $capturePlaywrightConfiguration `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-playwright') `
+            -BranchStates @() `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-account-values' {
+        Select-SetupPlaywrightAccountValuesTargetEnvironment `
+            -Targets $capturePlaywrightTargets `
+            -Accounts @('maker', 'approver') `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-account-test' {
+        Select-SetupPlaywrightTestTargetEnvironment `
+            -Targets $capturePlaywrightTargets `
+            -Accounts @('maker', 'approver') `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-account-slot' {
+        Select-SetupPlaywrightTestAccountSlot `
+            -Accounts @('maker', 'approver') `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure data'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure UI tests'
+                IsOptional = $true
+                Summary = { Get-SetupPlaywrightTestSummary -Configuration $capturePlaywrightConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'assets-and-hooks-step' {
         $steps = @(

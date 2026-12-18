@@ -145,7 +145,7 @@ stages:
                   PowerPlatformSPN: ${{ branch.value }}
 
         - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
 
               $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
               $environmentUrl = ''
@@ -233,7 +233,7 @@ stages:
 
         - ${{ if or(eq(parameters.buildEnvironmentName, ''), ne(convertToJson(parameters.buildValidationEnvironments), '{}')) }}:
           - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
               Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/build.ps1" `
                 -SourceDirectory "$(Pipeline.Workspace)/self" `
@@ -309,7 +309,7 @@ stages:
 
           - pwsh: |
               $ErrorActionPreference = 'Stop'
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1"
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
 
               $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
               $environmentUrl = ''
@@ -455,6 +455,34 @@ stages:
               ${{ each secretVariable in parameters.secretVariables }}:
                 ${{ if or(ne(parameters.requiresDataverse, true), ne(secretVariable, 'AZURE_CLIENT_SECRET')) }}:
                   ${{ secretVariable }}: $(${{ secretVariable }})
+
+        # BUILD validation deploys the candidate through the same pre- and
+        # post-deploy gates. Keep the interactive report and publish test results.
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright report'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Build.ArtifactStagingDirectory)/playwright-report'
+            artifact: 'playwright-report'
+
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright results'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Build.ArtifactStagingDirectory)/playwright-results'
+            artifact: 'playwright-results'
+
+        - pwsh: |
+            foreach ($stage in @('preDeploy', 'postDeploy')) {
+              $junitPath = "$(Build.ArtifactStagingDirectory)/playwright-results/$stage/results.xml"
+              if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+                Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright $stage]$junitPath"
+              }
+            }
+          displayName: 'Publish Playwright test results'
+          condition: always()
 
         # Publish only a completed pre-validation snapshot, including partial build
         # diagnostics after failure. Failed builds are not deployable releases.

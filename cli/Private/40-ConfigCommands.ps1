@@ -939,6 +939,80 @@ function Invoke-Alm4dConfigIntent {
                 foreach ($key in @($Config.Keys | Where-Object { [string]$_ -ieq 'environmentValueSources' })) { $Config.Remove($key) }
             }
         }
+        '^playwright set$' {
+            $root = Initialize-Alm4dConfigMap -Config $Config -Key 'playwright'
+            if (Test-Alm4dIntentOption -Options $o -Name 'enabled') {
+                $root['enabled'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'enabled')
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'path') {
+                $root['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'path')
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'run-on') {
+                $stages = [System.Collections.Generic.List[string]]::new()
+                foreach ($stageValue in @(Get-Alm4dIntentArray -Options $o -Name 'run-on')) {
+                    $stage = [string]$stageValue
+                    $canonical = @('preExport', 'preDeploy', 'postDeploy') | Where-Object { $_ -ieq $stage } | Select-Object -First 1
+                    if (-not $canonical) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Unknown Playwright stage '$stage'." -Hint 'Use preExport, preDeploy or postDeploy.' }
+                    if (-not ($stages -contains $canonical)) { $stages.Add([string]$canonical) }
+                }
+                $root['runOn'] = @($stages.ToArray())
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'fail-operation') {
+                $root['failOperation'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'fail-operation')
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'timeout-minutes') {
+                $timeoutValue = [string](Get-Alm4dIntentOption -Options $o -Name 'timeout-minutes')
+                $timeoutMinutes = 0
+                if (-not [int]::TryParse($timeoutValue, [ref]$timeoutMinutes) -or $timeoutMinutes -lt 1 -or $timeoutMinutes -gt 240) {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Playwright timeout '$timeoutValue' must be a whole number from 1 through 240."
+                }
+                $root['timeoutMinutes'] = $timeoutMinutes
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'account-authentication') {
+                $authenticationValue = [string](Get-Alm4dIntentOption -Options $o -Name 'account-authentication')
+                $authentication = @('Password', 'Certificate') | Where-Object { $_ -ieq $authenticationValue } | Select-Object -First 1
+                if (-not $authentication) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Playwright account authentication '$authenticationValue' must be Password or Certificate." }
+                $root['accountAuthentication'] = [string]$authentication
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'environment-mode') {
+                $modeValue = [string](Get-Alm4dIntentOption -Options $o -Name 'environment-mode')
+                $mode = @('OptIn', 'All') | Where-Object { $_ -ieq $modeValue } | Select-Object -First 1
+                if (-not $mode) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Playwright environment mode '$modeValue' must be OptIn or All." }
+                $root['environmentMode'] = [string]$mode
+            }
+            foreach ($listOption in @(
+                    @{ Option = 'environments'; Key = 'environments' },
+                    @{ Option = 'excluded-environments'; Key = 'excludedEnvironments' }
+                )) {
+                if (Test-Alm4dIntentOption -Options $o -Name $listOption.Option) {
+                    $values = @(Get-Alm4dIntentArray -Options $o -Name $listOption.Option | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+                    $root[$listOption.Key] = @($values)
+                }
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'dev-workflow') {
+                $root['devWorkflow'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'dev-workflow')
+            }
+            try { $null = Get-AlmPlaywrightTestConfiguration -Config $Config }
+            catch { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message }
+        }
+        '^playwright account add$|^playwright account remove$' {
+            $slot = ([string]$p[0]).Trim().ToLowerInvariant()
+            if ($slot -notmatch '^[a-z][a-z0-9_]{0,31}$') {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Playwright account slot '$($p[0])' is invalid." -Hint 'Use a lower-case letter followed by up to 31 lower-case letters, digits or underscores.'
+            }
+            $root = Initialize-Alm4dConfigMap -Config $Config -Key 'playwright'
+            $accounts = @(Get-Alm4dMapValue -Map $root -Key 'accounts' -Default @() | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+            $exists = @($accounts | Where-Object { $_ -eq $slot }).Count -gt 0
+            if ($type -eq 'playwright account add' -and $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'playwright_account_exists' -Message "Playwright account slot '$slot' is already configured."
+            }
+            if ($type -eq 'playwright account remove' -and -not $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'playwright_account_not_found' -Message "Playwright account slot '$slot' is not configured."
+            }
+            $root['accounts'] = if ($type -eq 'playwright account add') { @($accounts + $slot) } else { @($accounts | Where-Object { $_ -ne $slot }) }
+            try { $null = Get-AlmPlaywrightTestConfiguration -Config $Config }
+            catch { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message }
+        }
         default {
             Stop-Alm4d -ExitCode 1 -Code 'unsupported_intent' -Message "No configuration handler exists for intent '$type'."
         }
@@ -1043,6 +1117,49 @@ function Invoke-Alm4dConfigRead {
             useAzDoExtension = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'azDOUseAlm4DataverseExtension' -Default $true)
         }
         return New-Alm4dResult -Data $data -Human @("Promotion: $($data.promotionMode)", "Use environments: $($data.useEnvironments)")
+    }
+    if ($command -eq 'playwright account list') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $effectiveConfig = Get-Alm4dEffectiveConfig -Config $target.Config
+        $settings = Get-AlmPlaywrightTestConfiguration -Config $effectiveConfig
+        $authentication = [string]$settings.AccountAuthentication
+        $accounts = @(foreach ($slot in @($settings.Accounts)) {
+                $entry = [ordered]@{
+                    slot                  = [string]$slot
+                    authentication        = $authentication
+                    usernameVariable      = Get-AlmPlaywrightAccountVariableName -Account $slot -Kind username
+                }
+                if ($authentication -eq 'Certificate') {
+                    $entry['certificateVariable'] = Get-AlmPlaywrightAccountVariableName -Account $slot -Kind certificate
+                    $entry['certificatePasswordVariable'] = Get-AlmPlaywrightAccountVariableName -Account $slot -Kind certificatePassword
+                }
+                else {
+                    $entry['passwordVariable'] = Get-AlmPlaywrightAccountVariableName -Account $slot -Kind password
+                    $entry['totpVariable'] = Get-AlmPlaywrightAccountVariableName -Account $slot -Kind totpSecret
+                }
+                $entry
+            })
+        $human = @(Format-Alm4dTable -Rows $accounts -Properties 'slot', 'authentication', 'usernameVariable' -EmptyText 'No Playwright account slots are configured.')
+        return New-Alm4dResult -Data ([ordered]@{ accountAuthentication = $authentication; accounts = @($accounts) }) -Human $human
+    }
+    if ($command -eq 'playwright show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $effectiveConfig = Get-Alm4dEffectiveConfig -Config $target.Config
+        $settings = Get-AlmPlaywrightTestConfiguration -Config $effectiveConfig
+        $data = [ordered]@{
+            enabled               = [bool]$settings.Enabled
+            path                  = [string]$settings.Path
+            runOn                 = @($settings.RunOn)
+            failOperation         = [bool]$settings.FailOperation
+            timeoutMinutes        = [int]$settings.TimeoutMinutes
+            accounts              = @($settings.Accounts)
+            accountAuthentication = [string]$settings.AccountAuthentication
+            environmentMode       = [string]$settings.EnvironmentMode
+            environments          = @($settings.Environments)
+            excludedEnvironments  = @($settings.ExcludedEnvironments)
+            devWorkflow           = [bool]$settings.DevWorkflow
+        }
+        return New-Alm4dResult -Data $data -Human @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
     }
     if ($command -eq 'cloud show') {
         $target = Get-Alm4dTargetForContext -Context $Context

@@ -91,6 +91,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
+. (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
 Write-Host "##[section]Deploying "
 
@@ -210,6 +211,16 @@ Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutio
     ArtifactsPath = $ArtifactsPath
     UseUnmanagedSolutions = $UseUnmanagedSolutions
 }
+
+# Pre-deploy UI tests gate the target before any solution import. The test project
+# and its lock file are packaged with the artifact, so the tested code matches the
+# build being promoted rather than the deployment job's checkout.
+$null = Invoke-AlmPlaywrightTestRun `
+    -BaseDirectory $ArtifactsPath `
+    -Stage preDeploy `
+    -EnvironmentName $deployEnvironmentName `
+    -BaseUrl ([string]$env:DATAVERSE_URL) `
+    -Config $solutionsConfig
 
 if (@($resolvedModules).Count -gt 0) {
     Write-Host "##[section]Deploying infrastructure modules"
@@ -506,5 +517,13 @@ Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatfor
 # Verify after hooks and post-deployment settings so an unmanaged layer or a hook
 # change is visible before the deployment is reported as successful.
 Assert-AlmManagedIdentityDeployment -State $managedIdentityState -UseUnmanagedSolutions:$UseUnmanagedSolutions
+
+# Optional post-deploy UI tests validate the newly imported application version.
+$null = Invoke-AlmPlaywrightTestRun `
+    -BaseDirectory $ArtifactsPath `
+    -Stage postDeploy `
+    -EnvironmentName $deployEnvironmentName `
+    -BaseUrl ([string]$env:DATAVERSE_URL) `
+    -Config $solutionsConfig
 
 Write-Host "##[section]Deployment  completed successfully!"

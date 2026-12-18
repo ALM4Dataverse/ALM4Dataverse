@@ -87,7 +87,7 @@ stages:
                 # its bundled ALM scripts, not the current repository's tool version.
                 # The credential resolver returns null when no candidate is expanded.
                 - pwsh: |
-                    & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/installdependencies.ps1"
+                    & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
                     $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
                     $environmentUrl = ''
                     if ($requiresDataverse) {
@@ -175,6 +175,34 @@ stages:
                     ${{ each secretVariable in parameters.secretVariables }}:
                       ${{ if or(ne(parameters.requiresDataverse, true), ne(secretVariable, 'AZURE_CLIENT_SECRET')) }}:
                         ${{ secretVariable }}: $(${{ secretVariable }})
+
+                # Keep the interactive Playwright report and JUnit results even when
+                # a pre- or post-deploy gate fails. One folder per stage is inside.
+                - task: PublishPipelineArtifact@1
+                  displayName: 'Publish Playwright report'
+                  condition: always()
+                  continueOnError: true
+                  inputs:
+                    targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-report'
+                    artifact: 'playwright-report'
+
+                - task: PublishPipelineArtifact@1
+                  displayName: 'Publish Playwright results'
+                  condition: always()
+                  continueOnError: true
+                  inputs:
+                    targetPath: '$(Pipeline.Workspace)/build/artifacts/playwright-results'
+                    artifact: 'playwright-results'
+
+                - pwsh: |
+                    foreach ($stage in @('preDeploy', 'postDeploy')) {
+                      $junitPath = "$(Pipeline.Workspace)/build/artifacts/playwright-results/$stage/results.xml"
+                      if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+                        Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright $stage]$junitPath"
+                      }
+                    }
+                  displayName: 'Publish Playwright test results'
+                  condition: always()
 
                 # Move the environment pointer only after deployment succeeds.
                 # Metadata binds the selected run to its source; older artifacts

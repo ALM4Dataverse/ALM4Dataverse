@@ -252,9 +252,35 @@ runs:
           }
         }
 
-        & "./alm/pipelines/scripts/installdependencies.ps1"
+        & "./alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
         & "./alm/pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         & "./alm/pipelines/scripts/deploy.ps1" -ArtifactsPath "."
+
+    # Keep the interactive Playwright report and JUnit results even when a pre- or
+    # post-deploy gate fails. The report root contains one folder per stage.
+    - name: Upload Playwright report
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-report
+        path: artifacts/playwright-report
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Upload Playwright results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-results
+        path: artifacts/playwright-results
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Summarize Playwright report
+      if: always()
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory 'artifacts/playwright-report'
 
     # Publish only after deployment succeeds. A per-build gate is create-only (an
     # existing ref is accepted); the environment pointer is a new annotated object

@@ -596,6 +596,102 @@ stages:
     return Set-SetupGeneratedTextFile -Path $importPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
+function Update-AzDoTestPipelineInWorkingTree {
+    <#
+    .SYNOPSIS
+    Writes the manual DEV Playwright test pipeline as pipelines/TEST.yml.
+    .DESCRIPTION
+    Creates the pipeline only when UI tests are enabled, the DEV workflow is
+    selected and account slots exist. The caller accepts a branch and optional
+    Playwright grep expression, attaches Environment-Dev-<branch>, and passes only
+    the configured test-account secret names to the shared template. Disabling the
+    feature removes a file only when it carries the generated notice.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$SharedRepositoryName,
+        [Parameter()][string]$SharedRepositoryRef = 'main',
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = 'main'
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps TEST pipeline')) { return $false }
+
+    $pipelinePath = Join-Path $RepoRoot 'pipelines/TEST.yml'
+    $enabled = $null -ne $Playwright -and [bool](Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'enabled') -and
+        [bool](Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'devWorkflow') -and
+        @(Get-OptionalObjectPropertyValue -InputObject $Playwright -PropertyName 'accounts').Count -gt 0
+    if (-not $enabled) {
+        if (Test-Path -LiteralPath $pipelinePath -PathType Leaf) {
+            $existing = [System.IO.File]::ReadAllText($pipelinePath)
+            if ($existing -match 'Setup generates this file from alm-config\.psd1') {
+                Remove-Item -LiteralPath $pipelinePath -Force
+                Write-Host "Removed generated TEST pipeline '$pipelinePath' because Playwright UI tests are not enabled." -ForegroundColor Yellow
+            }
+        }
+        return $true
+    }
+
+    $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
+    $templateVersion = Get-AlmSharedTemplateVersion
+    $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
+    $defaultBranchValue = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch.Replace("'", "''") }
+    $secretLines = @(
+        foreach ($secretName in @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $Playwright)) {
+            "    - $secretName"
+        }
+    )
+    $secretBlock = if ($secretLines.Count -gt 0) {
+        "`n    testSecretVariables:`n" + ($secretLines -join "`n")
+    }
+    else {
+        ''
+    }
+
+    $newContent = @"
+# Setup generates this file from alm-config.psd1: direct edits are not supported.
+# Change the playwright settings, commit them, and apply again to regenerate this pipeline.
+
+trigger: none # Run manually against a development environment without exporting
+
+parameters:
+- name: branch
+  type: string
+  default: '$defaultBranchValue'
+- name: testFilter
+  type: string
+  default: ''
+
+resources:
+  repositories:
+    - repository: ALM4Dataverse
+      type: git
+      name: $SharedRepositoryName
+      ref: '$escapedSharedRepositoryRef'
+
+variables:
+- group: Environment-Dev-`${{ parameters.branch }}
+
+stages:
+- template: pipelines/templates/test.yml@ALM4Dataverse
+  parameters:
+    branch: `${{ parameters.branch }}
+    testFilter: `${{ parameters.testFilter }}
+    runner: $runnerJson
+    sharedTemplateVersion: '$templateVersion'$secretBlock
+"@
+
+    $pipelineDirectory = Split-Path -Parent $pipelinePath
+    if (-not (Test-Path -LiteralPath $pipelineDirectory)) {
+        New-Item -ItemType Directory -Path $pipelineDirectory -Force | Out-Null
+    }
+    Set-Content -LiteralPath $pipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    Write-Host "Updated TEST pipeline '$pipelinePath'." -ForegroundColor Green
+    return $true
+}
+
 function Initialize-DataverseApplicationUser {
     # Ensure an app-ID systemuser and its root-business-unit administrator/customizer roles.
     # Uses interactive tenant-scoped tokens, not the app's credentials; missing root BU,

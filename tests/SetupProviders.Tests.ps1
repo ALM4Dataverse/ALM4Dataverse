@@ -2148,7 +2148,7 @@ Describe 'Generated GitHub workflow files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
-        foreach ($name in @('Get-GitHubSecretsJsonBody', 'Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-EnvironmentAnalysisWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
+        foreach ($name in @('Get-GitHubSecretsJsonBody', 'Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-EnvironmentAnalysisWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Update-TestWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -2353,6 +2353,53 @@ Describe 'Generated GitHub workflow files' {
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
         Get-Content (Join-Path $workingRoot '.github/workflows/EXPORT.yml') -Raw | Should -Be $exportContent
+    }
+
+    It 'maps certificate secrets when certificate authentication is selected' {
+        $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $workingRoot -Force | Out-Null
+
+        Update-TestWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable' `
+            -Playwright ([ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }) `
+            -DefaultBranch 'main'
+
+        $content = Get-Content (Join-Path $workingRoot '.github/workflows/TEST.yml') -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE'
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $content | Should -Not -Match 'ALM_TEST_MAKER_PASSWORD'
+    }
+
+    It 'generates a manual TEST workflow with only configured account secrets' {
+        $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $workingRoot -Force | Out-Null
+        $playwright = [ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker', 'approver') }
+
+        Update-TestWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable' `
+            -Playwright $playwright `
+            -DefaultBranch 'main'
+
+        $content = Get-Content (Join-Path $workingRoot '.github/workflows/TEST.yml') -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $content | Should -Match 'name: TEST'
+        $content | Should -Match 'ALM_TEST_MAKER_PASSWORD'
+        $content | Should -Match 'ALM_TEST_APPROVER_TOTP_SECRET'
+        $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
+        $content | Should -Match "shared-template-version: '11'"
+
+        Update-TestWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable' `
+            -Playwright ([ordered]@{ enabled = $false }) `
+            -DefaultBranch 'main'
+        Test-Path (Join-Path $workingRoot '.github/workflows/TEST.yml') | Should -BeFalse
     }
 
     It 'keeps secret-input merges byte-stable for <Label> generated newlines' -ForEach @(
@@ -3244,6 +3291,7 @@ Describe 'Generated Azure DevOps pipeline files' {
                 'Update-AzDoBuildPipelineInWorkingTree'
                 'Update-AzDoExportPipelineInWorkingTree'
                 'Update-AzDoImportPipelineInWorkingTree'
+                'Update-AzDoTestPipelineInWorkingTree'
                 'Update-DeployPipelineInWorkingTree'
                 'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree'
             )) {
@@ -3398,6 +3446,47 @@ Describe 'Generated Azure DevOps pipeline files' {
             $content | Should -Match 'group: Environment-Dev-\$\{\{ variables\[''Build.SourceBranchName''\] \}\}'
             @([regex]::Matches($content, '(?m)^\s*-\s*''DataverseEnvVar_contoso_APIKey''\s*$')).Count | Should -Be 1
         }
+    }
+
+    It 'generates a manual Azure DevOps TEST pipeline with certificate secrets' {
+        Update-AzDoTestPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef main `
+            -Playwright ([ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }) `
+            -DefaultBranch main
+        $path = Join-Path $workingRoot 'pipelines/TEST.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE'
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $content | Should -Not -Match 'ALM_TEST_MAKER_PASSWORD'
+    }
+
+    It 'generates a manual Azure DevOps TEST pipeline with only configured account secrets' {
+        Update-AzDoTestPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef main `
+            -Playwright ([ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker') }) `
+            -DefaultBranch main
+        $path = Join-Path $workingRoot 'pipelines/TEST.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Match 'group: Environment-Dev-\$\{\{ parameters.branch \}\}'
+        $content | Should -Match "testSecretVariables:[\s\S]*- ALM_TEST_MAKER_PASSWORD"
+        $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
+        $content | Should -Match "sharedTemplateVersion: '11'"
+
+        Update-AzDoTestPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef main `
+            -Playwright ([ordered]@{ enabled = $false }) `
+            -DefaultBranch main
+        Test-Path -LiteralPath $path | Should -BeFalse
     }
 
     It 'formats Azure shared refs as branches, tags or commit SHAs' {

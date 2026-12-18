@@ -324,6 +324,20 @@ function Test-Alm4dConfigData {
             $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'fabric'; Message = $_.Exception.Message })
         }
     }
+    if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
+        try {
+            $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config
+            if ($playwrightConfiguration.Enabled -and @($playwrightConfiguration.Accounts).Count -eq 0) {
+                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = 'playwright.accounts'; Message = 'Playwright UI tests are enabled but no account slots are configured.' })
+            }
+            if ($playwrightConfiguration.Enabled -and $playwrightConfiguration.EnvironmentMode -eq 'OptIn' -and @($playwrightConfiguration.Environments).Count -eq 0) {
+                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = 'playwright.environments'; Message = 'Playwright UI tests are enabled in OptIn mode but no environments are selected.' })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'playwright'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('environmentValueSources') -and $null -ne $Config['environmentValueSources']) {
         foreach ($issue in @(Get-SetupEnvironmentValueSourceIssue -Sources $Config['environmentValueSources'])) {
             $issues.Add([pscustomobject]@{

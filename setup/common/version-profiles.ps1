@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '11'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -152,6 +152,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(classic-pages|classic power pages)(\s|$)') { return 'classic-pages' }
     if ($command -match '^(sharepoint|sharepoint pnp)(\s|$)') { return 'sharepoint-pnp' }
     if ($command -match '^(fabric|fabric workspace)(\s|$)') { return 'fabric' }
+    if ($command -match '^playwright(\s|$)') { return 'playwright' }
     if ($command -match '^(d365-app|d365-apps|dynamics 365 apps)(\s|$)') { return 'd365-apps' }
     if ($command -match '^(cmr|cmr-apps)(\s|$)') { return 'runtime-dependencies' }
     if ($command -match '^solution(\s+mapping|\s+mappings|$)') { return 'solution-mappings' }
@@ -180,6 +181,7 @@ function Get-AlmConfigKeyCapability {
         '^(classicPowerPagesSites)$' { return 'classic-pages' }
         '^(sharepointpnp)$' { return 'sharepoint-pnp' }
         '^(fabric|fabricCliVersion)$' { return 'fabric' }
+        '^(playwright)$' { return 'playwright' }
         '^(d365Apps)$' { return 'd365-apps' }
         '^(modules)$' { return 'infrastructure-modules' }
         '^(data|dataJobs)$' { return 'configuration-data' }
@@ -298,6 +300,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'classic-pages' { return 'Classic Power Pages sites' }
         'sharepoint-pnp' { return 'SharePoint PnP templates' }
         'fabric' { return 'Power BI and Fabric workspaces' }
+        'playwright' { return 'Playwright UI tests' }
         'd365-apps' { return 'Dynamics 365 apps' }
         'solution-check' { return 'Solution Checker' }
         'solution-mappings' { return 'plug-ins, Code Apps and web resources' }
@@ -332,7 +335,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
     foreach ($capability in @(
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
-            'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'classic-pages', 'runner-configuration',
+            'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
             'managed-identities'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
@@ -473,6 +476,13 @@ function Test-AlmSetupFeatureConfigured {
         }
         'environment-value-sources' {
             return ($Configuration.Contains('environmentValueSources') -and $Configuration['environmentValueSources'] -is [System.Collections.IDictionary] -and $Configuration['environmentValueSources'].Count -gt 0)
+        }
+        'playwright' {
+            if (-not $Configuration.Contains('playwright') -or $Configuration['playwright'] -isnot [System.Collections.IDictionary]) { return $false }
+            $playwrightConfiguration = $Configuration['playwright']
+            if ($playwrightConfiguration.Contains('enabled') -and $playwrightConfiguration['enabled'] -eq $true) { return $true }
+            if ($playwrightConfiguration.Contains('accounts') -and @($playwrightConfiguration['accounts']).Count -gt 0) { return $true }
+            return $false
         }
         'solution-check' {
             if ($Configuration.Contains('solutionCheck') -and (& $testSolutionChecker $Configuration['solutionCheck'])) { return $true }

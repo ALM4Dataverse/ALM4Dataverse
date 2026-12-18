@@ -173,8 +173,33 @@ runs:
           }
         }
 
-        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/import.ps1" `
           -SourceDirectory "$env:GITHUB_WORKSPACE/self" `
           -ArtifactStagingDirectory "${{ runner.temp }}/import-staging"
+
+    # Unmanaged imports run the same deploy gates; keep their evidence too.
+    - name: Upload Playwright report
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-report
+        path: ${{ runner.temp }}/import-staging/playwright-report
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Upload Playwright results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: playwright-results
+        path: ${{ runner.temp }}/import-staging/playwright-results
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Summarize Playwright report
+      if: always()
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory "${{ runner.temp }}/import-staging/playwright-report"

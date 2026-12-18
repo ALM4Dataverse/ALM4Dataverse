@@ -486,7 +486,21 @@ function Show-SetupCompletionScreen {
             }
         ) -join [Environment]::NewLine
 
-        [Spectre.Console.AnsiConsole]::Write((New-SpectrePanel -Content ([Spectre.Console.Markup]::new($linkMarkup)) -Header 'Next steps' -BorderColor 'yellow3' -Expand))
-        [Spectre.Console.AnsiConsole]::WriteLine()
+        try {
+            [Spectre.Console.AnsiConsole]::Write((New-SpectrePanel -Content ([Spectre.Console.Markup]::new($linkMarkup)) -Header 'Next steps' -BorderColor 'yellow3' -Expand))
+            [Spectre.Console.AnsiConsole]::WriteLine()
+        }
+        catch {
+            # A provider-supplied label or URL can contain markup delimiters. Setup
+            # has already completed, so fall back to plain links instead of failing.
+            Write-Warning "The next-step links could not be rendered: $($_.Exception.Message)"
+            foreach ($nextStep in $NextStepLinks) {
+                $url = if ($nextStep -is [System.Collections.IDictionary]) { [string]$nextStep['Url'] } elseif ($nextStep -is [pscustomobject]) { [string]$nextStep.Url } else { [string]$nextStep }
+                $label = if ($nextStep -is [System.Collections.IDictionary] -and $nextStep.Contains('Label')) { [string]$nextStep['Label'] } elseif ($nextStep -is [pscustomobject]) { [string]$nextStep.Label } else { $url }
+                if (-not [string]::IsNullOrWhiteSpace($url)) {
+                    Write-Host "- ${label}: $url"
+                }
+            }
+        }
     }
 }

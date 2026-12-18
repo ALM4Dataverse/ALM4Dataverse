@@ -100,6 +100,7 @@ function Invoke-GitHubBranchAwareSetup {
     $assetsAndHooksGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('assets', 'hooks') -FeatureName 'Configure assets and hooks' -Configuration $setupVersionConfiguration
     $sharePointPnpGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('sharepoint-pnp') -FeatureName 'Configure SharePoint PnP templates' -Configuration $setupVersionConfiguration
     $fabricGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('fabric') -FeatureName 'Configure Power BI and Fabric workspaces' -Configuration $setupVersionConfiguration
+    $playwrightGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('playwright') -FeatureName 'Configure UI tests' -Configuration $setupVersionConfiguration
     $classicPowerPagesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('classic-pages') -FeatureName 'Configure classic Power Pages sites' -Configuration $setupVersionConfiguration
     $runnerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runner-configuration') -FeatureName 'Configure job runners' -Configuration $setupVersionConfiguration
     $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
@@ -214,6 +215,8 @@ function Invoke-GitHubBranchAwareSetup {
             DataJobSettingsChanged = $false
             AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             AssetsAndHooksChanged = $false
+            Playwright = Get-SetupPlaywrightTestConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            PlaywrightChanged = $false
             SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             SharePointPnpChanged = $false
             ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
@@ -1524,6 +1527,34 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure UI tests'
+                Help = Get-SetupStepHelpText -Name 'Configure UI tests'
+                HelpDocRelativePath = 'docs/setup/playwright-tests.md'
+                IsOptional = $true
+                UnavailableReason = $playwrightGate.Reason
+                UnavailableWarning = $playwrightGate.Warning
+                InputSignature = {
+                    ConvertTo-SetupPowerShellDataLiteral -Value (ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright)
+                }
+                Summary = {
+                    Get-SetupPlaywrightTestSummary -Configuration $wizardState.Playwright
+                }
+                Warning = {
+                    $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $CloneRoot -BranchStates @($wizardState.BranchStates))
+                    if ($warnings.Count -gt 0) { "Fix $($warnings.Count) UI test warning(s): $($warnings[0])" }
+                }
+                Action = {
+                    $result = Invoke-SetupPlaywrightTestEditor `
+                        -Configuration $wizardState.Playwright `
+                        -RepositoryRoot $CloneRoot `
+                        -BranchStates @($wizardState.BranchStates) `
+                        -HelpRef $documentationRef
+                    if ($null -eq $result) { return }
+                    $wizardState.Playwright = $result.Configuration
+                    $wizardState.PlaywrightChanged = [bool]$wizardState.PlaywrightChanged -or [bool]$result.Changed
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Configure SharePoint PnP templates'
                 Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
@@ -1890,8 +1921,9 @@ function Invoke-GitHubBranchAwareSetup {
                             -D365Apps @($wizardState.D365Apps) `
                             -PersistD365Apps:$wizardState.D365AppsChanged `
                             -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
+                        -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) + @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $wizardState.Playwright) | Select-Object -Unique) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1901,7 +1933,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                         -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                         -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
-                        -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null })
+                        -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null }) `
+                        -Playwright $wizardState.Playwright
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {
@@ -1920,6 +1953,8 @@ function Invoke-GitHubBranchAwareSetup {
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
                                 -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
                                 -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                                -PlaywrightConfiguration $wizardState.Playwright `
+                                -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                                 -IsNewRepository:$IsNewRepository `
                                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
                         'The list shows only changes that remain to be made.'
@@ -2146,8 +2181,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
+                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -2190,8 +2226,9 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
                     -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
+                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }

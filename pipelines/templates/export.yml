@@ -80,7 +80,7 @@ stages:
         # Resolve-ConnectionVariable returns the first nonempty, expanded candidate
         # or null. Unknown task-output macros must not be passed as credentials.
         - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1"
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
               $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
               $environmentUrl = ''
               if ($requiresDataverse) {
@@ -172,6 +172,32 @@ stages:
               ${{ if or(ne(parameters.requiresDataverse, true), ne(secretVariable, 'AZURE_CLIENT_SECRET')) }}:
                 ${{ secretVariable }}: $(${{ secretVariable }})
 
+        # Keep the interactive report and JUnit results even when the pre-export
+        # gate stops the export. Stage folders separate preExport from deploy runs.
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright report'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Pipeline.Workspace)/self/playwright-report'
+            artifact: 'playwright-report'
+
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright results'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Pipeline.Workspace)/self/playwright-results'
+            artifact: 'playwright-results'
+
+        - pwsh: |
+            $junitPath = '$(Pipeline.Workspace)/self/playwright-results/preExport/results.xml'
+            if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+              Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright preExport]$junitPath"
+            }
+          displayName: 'Publish Playwright test results'
+          condition: always()
+
         # Push to the explicit source ref because pipeline checkout may be detached.
         # The existing exit-code policy treats commit exit 1 as no changes.
         - pwsh: |
@@ -180,7 +206,8 @@ stages:
             if ($LASTEXITCODE -ne 0) { throw "git config user.email failed with exit code $LASTEXITCODE" }
             git config user.name "$(Build.RequestedFor)"
             if ($LASTEXITCODE -ne 0) { throw "git config user.name failed with exit code $LASTEXITCODE" }
-            git add .
+            # UI test reports are run evidence, not source changes.
+            git add -- . ':(exclude)playwright-report' ':(exclude)playwright-results'
             if ($LASTEXITCODE -ne 0) { throw "git add failed with exit code $LASTEXITCODE" }
             git commit -m "${{ parameters.commitMessage }}"
             if ($LASTEXITCODE -eq 0) {

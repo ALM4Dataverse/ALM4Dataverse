@@ -44,6 +44,16 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | `AZURE_CLIENT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra application/client ID for pipeline authentication. |
 | `AZURE_TENANT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra tenant GUID or domain. |
 | `AZURE_CLIENT_SECRET` | Dataverse-independent environments (`requiresDataverse = $false`) | Secret value for the Entra application; mark it secret and list it under each caller's `secretVariables`. |
+| `ALM_TEST_<SLOT>_USERNAME` | Playwright UI tests for that account slot | Test-account UPN. |
+| `ALM_TEST_<SLOT>_PASSWORD` | Playwright password authentication | Test-account password, marked secret. |
+| `ALM_TEST_<SLOT>_TOTP_SECRET` | Playwright password authentication when the account uses TOTP MFA | Base32 authenticator-app seed, marked secret. |
+| `ALM_TEST_<SLOT>_CERTIFICATE` | Playwright certificate authentication | Base64 PFX certificate and private key, marked secret. |
+| `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD` | Playwright certificate authentication when the PFX is password-protected | PFX password, marked secret. |
+
+When Playwright tests are enabled, setup also writes `DATAVERSE_URL` and lists the
+credential names for the selected `accountAuthentication` method in the generated
+`TEST.yml` pipeline. Values remain in the variable group. See
+[Playwright UI tests](alm-config.md#playwright-ui-tests).
 
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
