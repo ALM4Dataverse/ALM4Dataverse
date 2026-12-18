@@ -178,12 +178,11 @@ Describe 'Deployment backup checkpoints' {
         Mock Get-DataverseWhoAmI { [pscustomobject]@{ OrganizationId = 'org-id' } }
         Mock Get-PowerPlatformApiAccessToken { 'pp-token' }
         Mock Resolve-PowerPlatformEnvironmentId { 'env-guid' }
-        Mock Get-BapApiAccessToken { 'bap-token' }
-        Mock Invoke-RestMethod { [pscustomobject]@{ name = 'checkpoint-1' } }
+        Mock Invoke-RestMethod { [pscustomobject]@{ id = 'checkpoint-1' } }
         $created = Invoke-AlmDeploymentBackup -Context $context -Config $config
         $created.Status | Should -Be 'Succeeded'
         $created.Reference | Should -Be 'checkpoint-1'
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'https://api.powerplatform.com/environmentmanagement/environments/env-guid/backups?api-version=2024-10-01' -and $Headers.Authorization -eq 'Bearer pp-token' }
 
         Mock Invoke-RestMethod { throw 'Forbidden: insufficient permission' }
         $failed = Invoke-AlmDeploymentBackup -Context $context -Config $config

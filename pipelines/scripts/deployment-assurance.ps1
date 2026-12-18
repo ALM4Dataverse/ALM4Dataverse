@@ -546,9 +546,9 @@ function Invoke-AlmDeploymentBackup {
         }
     }
     $cloud = Get-AlmCloudConfiguration -Cloud ([string]$Context.TargetEnvironment.Cloud)
-    $uri = "$($cloud.BapApiUrl)/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/$resolvedEnvironmentId/backup?api-version=2020-10-01"
+    $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId/backups?api-version=2024-10-01"
     try {
-        $accessToken = Get-BapApiAccessToken
+        $accessToken = Get-PowerPlatformApiAccessToken
         $response = Invoke-RestMethod -Method POST -Uri $uri -Headers @{ Authorization = "Bearer $accessToken" } -ContentType 'application/json' -Body (@{ label = "alm4d-$($Context.DeploymentId)" } | ConvertTo-Json -Compress) -ErrorAction Stop
     }
     catch {
@@ -579,7 +579,7 @@ function Invoke-AlmDeploymentBackup {
     if ([string]::IsNullOrWhiteSpace($reference)) {
         $reference = "backup-$($Context.DeploymentId)"
     }
-    $restoreUrl = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId"
+    $restoreUrl = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId/backups/$reference"
     return [pscustomobject]@{
         Status     = 'Succeeded'
         Reference  = $reference
