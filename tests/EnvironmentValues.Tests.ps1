@@ -185,9 +185,13 @@ Describe 'Resolve environment values' {
         Set-Content -LiteralPath (Join-Path $root 'environments/TEST-main.values.json') -Value '{"DATAVERSE_URL":"unprefixed","TEST_MAIN_DATAVERSE_URL":"prefixed","FALLBACK_VAR":"fallback"}'
         $githubEnv = Join-Path $TestDrive ("github-env-" + [guid]::NewGuid().ToString('N'))
         $oldGithubEnv = $env:GITHUB_ENV
+        $oldGithubActions = $env:GITHUB_ACTIONS
+        $oldTfBuild = $env:TF_BUILD
         $oldValues = @{ DATAVERSE_URL = [Environment]::GetEnvironmentVariable('DATAVERSE_URL'); FALLBACK_VAR = [Environment]::GetEnvironmentVariable('FALLBACK_VAR') }
         try {
             $env:GITHUB_ENV = $githubEnv
+            $env:GITHUB_ACTIONS = $null
+            $env:TF_BUILD = $null
             $warnings = @()
             $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST-main' -WarningVariable warnings -WarningAction SilentlyContinue
             $result.VariableNames | Should -Be @('DATAVERSE_URL', 'FALLBACK_VAR')
@@ -198,6 +202,8 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
+            $env:GITHUB_ACTIONS = $oldGithubActions
+            $env:TF_BUILD = $oldTfBuild
             foreach ($name in $oldValues.Keys) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
         }
     }
