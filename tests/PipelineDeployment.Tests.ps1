@@ -705,6 +705,7 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
         # capture it and delegate through the capture.
         $null = Get-PesterRealCommand -Name Test-Path
         Mock Compress-DataverseSolutionFile {
+            if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
             try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
@@ -742,7 +743,12 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
         Write-DeploymentConfig -VersionCollisionGuard $true
         New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
         $null = Get-PesterRealCommand -Name Test-Path
-        Mock Compress-DataverseSolutionFile { Set-Content -LiteralPath $OutputPath -Value 'packed' }
+        Mock Compress-DataverseSolutionFile {
+            if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
+        }
         Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
         Mock Get-Module {
             if ($Name -eq 'Az.Accounts') {

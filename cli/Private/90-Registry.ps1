@@ -427,6 +427,7 @@ function Initialize-Alm4dCommandRegistry {
         @('playwright show', 'Show Playwright UI test settings.', 0, 0), @('playwright account list', 'List Playwright account slots and their provider variables.', 0, 0),
         @('infrastructure-module list', 'List infrastructure modules.', 0, 0), @('infrastructure-module show', 'Show an infrastructure module.', 1, 1),
         @('runner show', 'Show job runner settings.', 0, 0), @('tuning show', 'Show build, export and deployment tuning.', 0, 0),
+        @('workaround show', 'Show build workaround settings.', 0, 0),
         @('value-source show', 'Show environment variable and secret source settings.', 0, 0),
         @('deployment show', 'Show deployment strategy settings.', 0, 0), @('assurance show', 'Show deployment assurance settings.', 0, 0), @('runtime list', 'Show runtime dependency versions.', 0, 0), @('runtime show', 'Show runtime dependency versions.', 0, 0),
         @('identity list', 'List identities from Microsoft Entra.', 0, 0), @('identity show', 'Show an identity.', 1, 1)
@@ -495,6 +496,7 @@ function Initialize-Alm4dCommandRegistry {
         @('setting unset', 'Remove an organization or Power Platform setting.', @{ phase = 'String' }, 1, 1),
         @('runner set', 'Set job runner configuration.', @{ provider = 'String'; scope = 'String'; 'runs-on' = 'StringArray'; 'vm-image' = 'String'; pool = 'String'; demands = 'StringArray'; 'container-image' = 'String' }, 0, 0),
         @('tuning set', 'Set build, export, versioning or timeout tuning.', @{ 'version-default' = 'String'; 'branch-version' = 'StringArray'; 'export-parallel' = 'Bool'; 'export-max-parallel' = 'Int'; 'build-parallel' = 'Bool'; 'build-max-parallel' = 'Int'; 'version-collision-guard' = 'Bool'; 'import-timeout' = 'Int'; baseline = 'String' }, 0, 0),
+        @('workaround set', 'Set build workaround settings.', @{ 'agent-file-attachment-paths' = 'Bool' }, 0, 0),
         @('runtime set', 'Set a runtime dependency version.', @{ kind = 'String'; name = 'String'; version = 'String' }, 0, 0),
         @('runtime remove', 'Remove a runtime dependency override.', @{ kind = 'String'; name = 'String' }, 0, 0),
         @('deployment set', 'Set deployment strategy and credential storage.', @{ promotion = 'String'; 'use-environments' = 'Bool'; 'use-repository-variable-prefix' = 'Bool'; 'immutable-subject' = 'Bool'; 'use-extension' = 'Bool' }, 0, 0),

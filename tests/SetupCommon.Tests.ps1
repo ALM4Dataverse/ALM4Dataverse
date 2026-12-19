@@ -10473,6 +10473,35 @@ Describe 'Setup build, export and deployment tuning' {
         $defaults['importTimeoutSeconds'] | Should -Be $shared.importTimeoutSeconds
     }
 
+    It 'hides workaround tuning controls when the target version does not support them' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            $settings = [ordered]@{}
+            (Test-SetupVersionCapabilitySupported -Capability 'workarounds') | Should -BeFalse
+            (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'workarounds.agentFileAttachmentPaths' })) | Should -BeFalse
+            (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'build.parallel' })) | Should -BeTrue
+            Get-SetupBuildExportTuningSummary -Settings $settings | Should -Not -Match 'agent attachment paths'
+            Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Not -Match 'agent attachment paths'
+            Mock Select-FromMenu { $null }
+            $result = Invoke-SetupBuildExportTuningEditor `
+                -Settings $settings `
+                -Scope Build `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef 'test'
+            $result.Keys | Should -Not -Contain 'workarounds.agentFileAttachmentPaths'
+            Should -Invoke Select-FromMenu -Times 1 -Exactly
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     It 'reads explicit overrides and treats omitted, null and blank values as inherited' {
         $settings = Get-SetupBuildExportTuningSettings -Config @{
             buildVersion         = @{ default = '2.1'; branches = @{ main = '3.0' } }

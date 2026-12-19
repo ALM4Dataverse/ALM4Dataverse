@@ -84,6 +84,26 @@ function Get-Alm4dConfigMap {
     return $null
 }
 
+function Get-Alm4dWorkaroundSetting {
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Config)
+    $settings = [ordered]@{ agentFileAttachmentPaths = $true }
+    if ($null -eq $Config -or -not $Config.Contains('workarounds') -or $null -eq $Config['workarounds']) { return $settings }
+    $workarounds = $Config['workarounds']
+    if ($workarounds -isnot [System.Collections.IDictionary]) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'workarounds must be a hashtable.'
+    }
+    if ($workarounds.Contains('agentFileAttachmentPaths')) {
+        $value = $workarounds['agentFileAttachmentPaths']
+        if ($null -ne $value -and -not ($value -is [string] -and $value -eq '')) {
+            if ($value -isnot [bool]) {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'workarounds.agentFileAttachmentPaths must be $true or $false.'
+            }
+            $settings['agentFileAttachmentPaths'] = [bool]$value
+        }
+    }
+    return $settings
+}
+
 function Initialize-Alm4dConfigMap {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config, [Parameter(Mandatory)][string]$Key)
     $value = Get-Alm4dMapValue -Map $Config -Key $Key
@@ -824,6 +844,13 @@ function Invoke-Alm4dConfigIntent {
             if (Test-Alm4dIntentOption -Options $o -Name 'import-timeout') { Set-Alm4dMapValue -Map $Config -Key 'importTimeoutSeconds' -Value ([int](Get-Alm4dIntentOption -Options $o -Name 'import-timeout')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'baseline') { (Initialize-Alm4dConfigMap -Config $Config -Key 'buildValidation')['baselineRelease'] = [string](Get-Alm4dIntentOption -Options $o -Name 'baseline') }
         }
+        '^workaround set$' {
+            if (-not (Test-Alm4dIntentOption -Options $o -Name 'agent-file-attachment-paths')) {
+                Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'workaround set requires --agent-file-attachment-paths on|off.'
+            }
+            $map = Initialize-Alm4dConfigMap -Config $Config -Key 'workarounds'
+            $map['agentFileAttachmentPaths'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'agent-file-attachment-paths')
+        }
         '^runtime set$|^runtime remove$' {
             $kind = [string](Get-Alm4dIntentOption -Options $o -Name 'kind')
             $name = [string](Get-Alm4dIntentOption -Options $o -Name 'name')
@@ -1395,6 +1422,12 @@ function Invoke-Alm4dConfigRead {
         'runner' {
             $data = @{ runner = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'runner' -Default @{}) }
             $human = @((ConvertTo-Alm4dJsonCompatible -Value $data.runner | ConvertTo-Json -Depth 20) -split "`n")
+        }
+        'workaround' {
+            $data = [ordered]@{
+                workarounds = (Get-Alm4dWorkaroundSetting -Config $target.Config)
+            }
+            $human = @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 10) -split "`n")
         }
         'tuning' {
             $data = [ordered]@{

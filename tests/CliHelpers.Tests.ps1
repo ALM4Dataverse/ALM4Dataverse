@@ -193,6 +193,18 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ deploymentAssurance = @{ preflight = $false; verification = $false; backup = @{ environments = @() } } }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ deploymentAssurance = @{ preflight = $true } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'deployment-assurance' -Configuration @{ hooks = @{ postDeployVerification = @('verify.ps1') } }) | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'workarounds') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'workarounds') | Should -BeFalse
+            (Get-AlmCommandCapability -CommandName 'workaround show') | Should -Be 'workarounds'
+            (Get-AlmConfigKeyCapability -Key 'workarounds') | Should -Be 'workarounds'
+            (Get-AlmVersionProfileFeatureLabel -Capability 'workarounds') | Should -Be 'build workarounds'
+            (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('workarounds') -FeatureName 'Configure build workarounds') | Should -Match 'build workarounds.*not supported'
+            (Test-AlmSetupFeatureConfigured -Capability 'workarounds' -Configuration @{}) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'workarounds' -Configuration @{ workarounds = @{ agentFileAttachmentPaths = $true } }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'workarounds' -Configuration @{ workarounds = @{ agentFileAttachmentPaths = $false } }) | Should -BeTrue
+            $oldWorkaroundConfig = @{ workarounds = @{ agentFileAttachmentPaths = $false } }
+            @(Get-AlmUnsupportedConfigKey -Config $oldWorkaroundConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')).Key | Should -Contain 'workarounds'
+            @(Get-AlmUnsupportedConfigKey -Config $oldWorkaroundConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
             $oldAssuranceConfig = @{ deploymentAssurance = @{ preflight = $true }; hooks = @{ postDeployVerification = @('verify.ps1') } }
             $oldAssuranceUnsupported = @(Get-AlmUnsupportedConfigKey -Config $oldAssuranceConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1'))
             @($oldAssuranceUnsupported | ForEach-Object { $_.Key }) | Should -Contain 'deploymentAssurance'

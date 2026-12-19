@@ -1764,6 +1764,9 @@ and [filename decoding issue](https://github.com/microsoft/powerplatform-build-t
 are fixed or your solutions do not contain agent file attachments. The guided setup
 **Advanced** step can edit this value; see
 [configure build, export and deployment tuning](../setup/build-export-tuning.md).
+From the command line, use `alm4d workaround show` or
+`alm4d workaround set --agent-file-attachment-paths on|off`; see
+[workaround commands](../cli/workaround.md).
 
 ### Configuration Data
 

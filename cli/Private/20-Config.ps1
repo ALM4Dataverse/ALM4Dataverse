@@ -287,6 +287,18 @@ function Test-Alm4dConfigData {
             $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'solutionCheck.failThreshold'; Message = "Unknown Solution Checker threshold '$threshold'." })
         }
     }
+    if ($Config.Contains('workarounds') -and $null -ne $Config['workarounds']) {
+        $workarounds = $Config['workarounds']
+        if ($workarounds -isnot [System.Collections.IDictionary]) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'workarounds'; Message = 'workarounds must be a hashtable.' })
+        }
+        elseif ($workarounds.Contains('agentFileAttachmentPaths')) {
+            $workaroundValue = $workarounds['agentFileAttachmentPaths']
+            if ($null -ne $workaroundValue -and -not ($workaroundValue -is [string] -and $workaroundValue -eq '') -and $workaroundValue -isnot [bool]) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'workarounds.agentFileAttachmentPaths'; Message = 'workarounds.agentFileAttachmentPaths must be $true or $false.' })
+            }
+        }
+    }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
         $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'postDeployVerification', 'dataMigrations')
         foreach ($stage in @($Config['hooks'].Keys)) {

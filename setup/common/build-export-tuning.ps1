@@ -103,6 +103,27 @@ function Get-SetupBuildExportTuningDefinition {
     )
 }
 
+function Test-SetupBuildExportTuningDefinitionSupported {
+    <#
+    .SYNOPSIS
+        Reports whether the active version profile supports a tuning setting.
+    .DESCRIPTION
+        Tuning definitions remain in the shared catalog so validation, ownership and
+        writers stay stable, while editors and summaries hide settings that an older
+        ALM4Dataverse version cannot apply.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Definition
+    )
+
+    if ([string]$Definition.Path -like 'workarounds.*') {
+        return (Test-SetupVersionCapabilitySupported -Capability 'workarounds')
+    }
+    return $true
+}
+
 function Get-SetupBuildExportTuningDefaultSettings {
     <#
     .SYNOPSIS
@@ -627,7 +648,7 @@ function Get-SetupBuildExportTuningScopeSummary {
         [Parameter(Mandatory)][ValidateSet('Version', 'Export', 'Build', 'Import')][string]$Scope
     )
 
-    $scopePaths = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope } | ForEach-Object { $_.Path })
+    $scopePaths = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope -and (Test-SetupBuildExportTuningDefinitionSupported -Definition $_) } | ForEach-Object { $_.Path })
     $issues = @(Get-SetupBuildExportTuningIssue -Settings $Settings | Where-Object { $_.Path -in $scopePaths })
     if ($issues.Count -gt 0) {
         return "Invalid: $($issues[0].Message)"
@@ -653,8 +674,11 @@ function Get-SetupBuildExportTuningScopeSummary {
         'Build' {
             $mode = if ([bool]$effective['build.parallel']) { 'Parallel' } else { 'Sequential' }
             $guard = if ([bool]$effective['build.versionCollisionGuard']) { 'collision guard on' } else { 'collision guard off' }
-            $workaround = if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'agent attachment paths on' } else { 'agent attachment paths off' }
-            return "$mode; max parallel $($effective['build.maxParallel']); $guard; $workaround"
+            $parts = @($mode, "max parallel $($effective['build.maxParallel'])", $guard)
+            if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
+                $parts += if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'agent attachment paths on' } else { 'agent attachment paths off' }
+            }
+            return ($parts -join '; ')
         }
         'Import' {
             return "Import timeout $($effective['importTimeoutSeconds'])s"
@@ -683,7 +707,11 @@ function Get-SetupBuildExportTuningSummary {
     $branchCount = @($effective['buildVersion.branches'].Keys).Count
     $versionText = "Version $($effective['buildVersion.default'])$(if ($branchCount -gt 0) { " ($branchCount branch override(s))" } else { '' })"
     $exportText = "export $(if ([bool]$effective['export.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['export.maxParallel'])/$($effective['export.maxConcurrentOperations']))"
-    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['build.maxParallel']), collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' }), agent attachment paths $(if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'on' } else { 'off' }))"
+    $buildParts = @("max $($effective['build.maxParallel'])", "collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' })")
+    if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
+        $buildParts += "agent attachment paths $(if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'on' } else { 'off' })"
+    }
+    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) ($($buildParts -join ', '))"
     return "$versionText; $exportText; $buildText; import timeout $($effective['importTimeoutSeconds'])s"
 }
 
@@ -721,7 +749,7 @@ function Show-SetupBuildExportTuningTable {
 
     $effective = Merge-SetupBuildExportTuningSettings -Settings $Settings
     $rows = [System.Collections.Generic.List[object]]::new()
-    foreach ($definition in Get-SetupBuildExportTuningDefinition) {
+    foreach ($definition in @(Get-SetupBuildExportTuningDefinition | Where-Object { Test-SetupBuildExportTuningDefinitionSupported -Definition $_ })) {
         $source = if ($null -ne $Settings -and $Settings.Contains($definition.Path)) { 'override' } else { 'default' }
         $rows.Add(@($definition.Path, (Format-SetupBuildExportTuningValue -Definition $definition -Value $effective[$definition.Path]), $source))
     }
@@ -1010,7 +1038,7 @@ function Invoke-SetupBuildExportTuningEditor {
     )
 
     $current = Copy-SetupBuildExportTuningSettings -Settings $Settings
-    $definitions = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope })
+    $definitions = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope -and (Test-SetupBuildExportTuningDefinitionSupported -Definition $_) })
     $scopePaths = @($definitions | ForEach-Object { $_.Path })
     $title = switch ($Scope) {
         'Version' { 'Version base and branch overrides' }
