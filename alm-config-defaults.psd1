@@ -5,7 +5,7 @@
         # 4.1.0 adds cloud-aware Dataverse environment discovery and includes the 3.5.5 fixes.
         "Rnwood.Dataverse.Data.PowerShell" = "4.1.0"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
-        "Az.Accounts" = "5.5.0"
+        "Az.Accounts" = "5.5.5"
     }
 
     # Power Apps CLI version used by pipeline scripts.
