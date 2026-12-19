@@ -444,7 +444,7 @@ if ($rnwoodDataverseVersion -like '__*') {
         $config = Import-PowerShellDataFile -Path $configPath
         $rnwoodDataverseVersion = $config.scriptDependencies.'Rnwood.Dataverse.Data.PowerShell'
     } else {
-        throw "This script appears to be running in development mode but alm-config-defaults.psd1 was not found at $configPath. Please download the released version from https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1"
+        throw "This script appears to be running in development mode but alm-config-defaults.psd1 was not found at $configPath. Download setup-azdo.ps1 from a reviewed release at https://github.com/ALM4Dataverse/ALM4Dataverse/releases"
     }
 }
 

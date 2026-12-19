@@ -86,19 +86,24 @@ waiting for approval. Until it is approved, you can
 ### With the Released PowerShell Script
 
 On Linux, in Azure Cloud Shell or a Dev Container, or when you prefer the command line,
-download and review the released script for your provider, then run it in PowerShell:
+download and review the released script for your provider, then run it in PowerShell.
+Choose a reviewed release tag and replace `vX.Y.Z`; the download URL is pinned to that
+tag instead of a moving latest release. Each release also publishes `SHA256SUMS` so you
+can check the downloaded asset.
 
 **GitHub Actions**
 
 ```powershell
-Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1' -OutFile './setup-github.ps1'
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-github.ps1" -OutFile './setup-github.ps1'
 .\setup-github.ps1
 ```
 
 **Azure DevOps**
 
 ```powershell
-Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1' -OutFile './setup-azdo.ps1'
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-azdo.ps1" -OutFile './setup-azdo.ps1'
 .\setup-azdo.ps1
 ```
 

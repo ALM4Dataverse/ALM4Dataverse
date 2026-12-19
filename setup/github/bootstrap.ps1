@@ -4,11 +4,13 @@ function Install-PortableGitHubCli {
         Returns the bin directory of the GitHub CLI used by setup.
     .DESCRIPTION
         Uses gh from PATH on non-Windows systems, where setup cannot install system
-        packages. On Windows, reuses an existing gh.exe without checking its version or
-        downloads the latest architecture-specific release and replaces the installation
-        directory. Throws for a missing non-Windows gh, unsupported Windows architectures
-        or download/extraction failures. The Windows archive is removed in finally; the
-        extracted installation is retained for reuse.
+        packages. On Windows, reuses a cached gh.exe only when its version marker
+        matches the pinned release, otherwise downloads the architecture-specific
+        pinned release, verifies its SHA-256 digest before extraction and replaces
+        the installation directory. Throws for a missing non-Windows gh, unsupported
+        Windows architectures, checksum mismatches or download/extraction failures.
+        The Windows archive and any rejected download are removed in finally; the
+        verified installation is retained for reuse.
     .PARAMETER Destination
         Windows installation directory for the downloaded GitHub CLI.
     .PARAMETER Platform
@@ -37,10 +39,13 @@ function Install-PortableGitHubCli {
         default { throw "Unsupported processor architecture '$env:PROCESSOR_ARCHITECTURE' for GitHub CLI." }
     }
 
+    $ghInfo = Get-GitHubCliBootstrapInfo -Architecture $architecture
     $installDir = Join-Path $Destination 'GitHubCLI'
     $ghBinDir = Join-Path $installDir 'bin'
     $ghExe = Join-Path $ghBinDir 'gh.exe'
-    if (Test-Path -LiteralPath $ghExe) {
+    $versionMarker = Join-Path $installDir '.alm4dataverse-version'
+    if ((Test-Path -LiteralPath $ghExe -PathType Leaf) -and
+        (Test-BootstrapCacheVersion -MarkerPath $versionMarker -ExpectedVersion $ghInfo.Version)) {
         Write-Host "GitHub CLI already available at: $ghExe"
         return $ghBinDir
     }
@@ -51,22 +56,17 @@ function Install-PortableGitHubCli {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         }
 
-        Write-Host "Downloading GitHub CLI..." -ForegroundColor Yellow
-        $release = Invoke-RestMethod `
-            -Uri 'https://api.github.com/repos/cli/cli/releases/latest' `
-            -Headers @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' } `
-            -UseBasicParsing
-        $asset = $release.assets |
-            Where-Object { $_.name -match "^gh_.+_windows_$architecture\.zip$" } |
-            Select-Object -First 1
-        if (-not $asset) {
-            throw "Could not find a GitHub CLI release archive for Windows architecture '$architecture'."
+        Write-Host "Downloading GitHub CLI $($ghInfo.Version)..." -ForegroundColor Yellow
+        Invoke-WebRequest -Uri $ghInfo.Url -OutFile $archivePath -UseBasicParsing
+        if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+            throw "Failed to download GitHub CLI archive $($ghInfo.FileName)."
         }
+
+        Assert-BootstrapDownloadHash -Path $archivePath -ExpectedSha256 $ghInfo.Sha256 -Label "GitHub CLI $($ghInfo.Version)"
 
         if (Test-Path -LiteralPath $installDir) {
             Remove-Item -LiteralPath $installDir -Recurse -Force
         }
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -UseBasicParsing
         Expand-SetupConsoleArchive -ArchivePath $archivePath -DestinationPath $installDir
 
         $ghBinDir = Join-Path $installDir 'bin'
@@ -74,6 +74,8 @@ function Install-PortableGitHubCli {
         if (-not (Test-Path -LiteralPath $ghExe)) {
             throw "GitHub CLI was extracted but gh.exe was not found at the expected location: $ghExe"
         }
+
+        Write-BootstrapCacheVersion -MarkerPath $versionMarker -Version $ghInfo.Version
 
         Write-Host "GitHub CLI downloaded to: $ghExe"
         return $ghBinDir

@@ -1,0 +1,13 @@
+# Changes to privileged automation require maintainer review.
+# Paths match the current repository layout; update them if files move.
+
+/.github/workflows/ @alm4dataverse/maintainers
+/.github/actions/ @alm4dataverse/maintainers
+/.github/scripts/ @alm4dataverse/maintainers
+/.github/CODEOWNERS @alm4dataverse/maintainers
+/.github/dependabot.yml @alm4dataverse/maintainers
+/.gitleaks.toml @alm4dataverse/maintainers
+/setup-* @alm4dataverse/maintainers
+/setup/ @alm4dataverse/maintainers
+/pipelines/scripts/ @alm4dataverse/maintainers
+/prepare-release.ps1 @alm4dataverse/maintainers

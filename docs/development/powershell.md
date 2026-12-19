@@ -362,12 +362,13 @@ helpers use tested `ShouldProcess` guards.
 ## CI Checks
 
 The Repository Validation workflow runs on pull requests, pushes to `main`, version
-tags, and manual dispatch. It runs the local validator on Windows and Linux using
-PowerShell 7, checks checked-in and setup-generated GitHub workflows with
-`actionlint`, and validates checked-in and setup-generated Azure DevOps pipelines
-against Microsoft's Azure Pipelines schema. Windows additionally parses the
-generated installers with Windows PowerShell 5.1. This is a syntax check, not a
-full setup runtime compatibility test.
+tags, manual dispatch, and as the reusable validation gate for the stable release
+workflow. It runs a pinned gitleaks secret scan with the repository allowlist, runs the
+local validator on Windows and Linux using PowerShell 7, checks checked-in and
+setup-generated GitHub workflows with `actionlint`, and validates checked-in and
+setup-generated Azure DevOps pipelines against Microsoft's Azure Pipelines schema.
+Windows additionally parses the generated installers with Windows PowerShell 5.1. This
+is a syntax check, not a full setup runtime compatibility test.
 
 Test and coverage reports are retained as workflow artifacts for 14 days,
 including when validation fails. On coverage-enforcing pull requests, the per-file
@@ -377,8 +378,9 @@ manual runs and pull requests labeled `upstream-release` skip command coverage a
 run the syntax, analyzer and Pester checks.
 
 Repository maintainers should require **Validation Required** in the branch
-ruleset. The workflow alone does not configure branch protection or make the
-existing release workflow wait for validation.
+ruleset. The workflow alone does not configure branch protection; the stable release
+workflow calls this reusable validation and cannot publish or move `stable` unless it
+passes for the tagged commit.
 
 Pull requests created using `GITHUB_TOKEN` do not automatically trigger the
 pull-request workflow. Dependency automation needs a GitHub App token or another

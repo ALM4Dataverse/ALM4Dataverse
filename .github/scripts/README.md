@@ -23,6 +23,8 @@ The [workflow](../workflows/update-dependencies.yml) runs daily at **02:00 UTC**
 **Actions > Update Script Dependencies > Run workflow**. It checks `scriptDependencies`,
 not the PAC CLI version. New branches use `deps/update-<module>-to-<version>`; existing
 matching open PR branches are reused. Commits use `chore(deps): update <module> to <version>`.
+See [dependency coverage](../../docs/maintainers.md#dependency-coverage) for every
+dependency surface and its documented intentional exclusions.
 
 > [!CAUTION]
 > The PR script rebases and pushes with `--force-with-lease`. Run it only in its intended

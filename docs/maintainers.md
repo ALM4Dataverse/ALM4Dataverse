@@ -290,6 +290,7 @@ Run these checks without Dataverse or platform credentials:
 | Environment mapping | Direct/prefixed variables, selected-secret precedence, and preservation of existing runtime values. | Synthetic process values only; no Azure login. |
 | Parallel export | Concurrency limits, failures, logs, hooks, version stability and resource cleanup. | Real thread jobs with a fake Dataverse module and temporary Git repositories; no live service calls. |
 | Documentation | Local files/heading links, PowerShell/YAML/JSON fenced syntax, and presence of config/action/template names in references. | Not an external-link crawler, live example execution, or semantic proof of all documented behavior. |
+| Secret scan | Pinned gitleaks scans tracked files with the [allowlist](../.gitleaks.toml) for documented placeholder values. | Detects secret patterns in the working tree; repository secret scanning and push protection are complementary server-side controls. |
 
 For a focused documentation check:
 
@@ -310,11 +311,14 @@ for suite organization, coverage gates and saved reports.
 ## Dev Container
 
 The optional [Dev Container](../.devcontainer/devcontainer.json) provides PowerShell, Git
-and the screenshot dependencies. It is not a security boundary, so it disables SELinux
-confinement to keep the bind-mounted workspace readable on enforcing hosts such as Fedora.
-Rebuild an existing container after changing these options or its forwarded ports; an
-attached container keeps the mounts, security options and port forwarding it was created
-with.
+and the screenshot dependencies. Its base image is pinned by digest and its PowerShell
+feature uses the exact version recorded in the lock file; Dependabot updates both through
+the `devcontainers` ecosystem. The `fonts-noto-mono` package comes from the Ubuntu
+archive at container creation and is intentionally not version-pinned. The container is
+not a security boundary, so it disables SELinux confinement to keep the bind-mounted
+workspace readable on enforcing hosts such as Fedora. Rebuild an existing container after
+changing these options or its forwarded ports; an attached container keeps the mounts,
+security options and port forwarding it was created with.
 
 The container has no browser or display. The browser setup detects the development
 container, uses the port that `devcontainer.json` forwards, and prints where to open it
@@ -398,6 +402,35 @@ links its documentation entries to the floating `/stable/` version; the site's s
 theme prompts visitors who arrive from another site to choose a documentation version,
 with the latest stable release selected by default.
 
+## Security Automation
+
+The Repository Validation workflow runs a pinned gitleaks secret scan job on pull
+requests, pushes and version tags. The [gitleaks configuration](../.gitleaks.toml) extends
+the upstream default rules and allowlists only documented placeholder credential values
+and one known non-secret CLI test assignment. It intentionally has no path-wide exception
+for tests or docs, so a secret added there still fails CI. Update the allowlist only with
+a narrow placeholder pattern or a reviewed false-positive line.
+
+To verify detection locally, run the same pinned gitleaks version with the repository
+configuration:
+
+```powershell
+gitleaks dir . --config .gitleaks.toml --no-banner --redact --verbose
+```
+
+To verify the CI gate from a throwaway branch, add a file containing a clearly fake but
+token-shaped value, such as a synthetic GitHub personal access token made of non-sensitive
+characters, and push the branch or open a pull request. The **Secret Scan** job and
+**Validation Required** check must fail. Remove the file and branch afterward; never use a
+real credential for the check.
+
+[CODEOWNERS](../.github/CODEOWNERS) requires maintainer review for privileged automation:
+`.github/workflows/`, `.github/actions/`, `.github/scripts/`, setup entrypoints and
+`setup/`, `pipelines/scripts/`, release preparation and the security configuration files.
+For a fork, update the owner handle to a team or user that exists in that repository.
+GitHub only requests CODEOWNER review when the repository's branch protection or ruleset
+enables it.
+
 ## Dependency Updates
 
 The [Update Script Dependencies workflow](../.github/workflows/update-dependencies.yml)
@@ -422,6 +455,25 @@ with no updates as a complete result. It does **not** update `pacCliVersion`, ac
 versions, or runner images. Review those separately and verify installer/cache/lock
 behavior when changing them; action pins follow [GitHub Actions pinning](#github-actions-pinning).
 Existing build artifacts retain their old locked versions.
+
+### Dependency Coverage
+
+Dependabot covers ecosystems with tracked manifests: `github-actions` and `devcontainers`.
+The Update Script Dependencies workflow covers PowerShell modules in `scriptDependencies`.
+Every remaining dependency surface is listed here as an intentional manual review so a new
+pin is not added without an update path and owner.
+
+| Surface | Where pinned | Update path | Exclusion or review note |
+| --- | --- | --- | --- |
+| GitHub Actions | Workflow and composite action `uses:` references | Dependabot `github-actions` | Follow [GitHub Actions pinning](#github-actions-pinning) and confirm the commit and version comment when merging a Dependabot PR. |
+| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; features use exact lock versions. |
+| PowerShell modules | `scriptDependencies` in `alm-config-defaults.psd1` | Update Script Dependencies workflow | The custom updater checks PowerShell Gallery and opens dependency PRs. |
+| PAC CLI | `pacCliVersion` in `alm-config-defaults.psd1` | Manual | Intentionally excluded from the PowerShell updater because it is a NuGet-delivered tool, not a Gallery module. Update it deliberately and test installer/cache/lock behavior. |
+| Runtime infrastructure and package pins | `azureCliVersion`, `bicepCliVersion`, `terraformCliVersion`, `nodeVersion`, `fabricCliVersion`, `cmrCliVersion`, `cmrNodeVersion` and `nugetDependencies` in `alm-config-defaults.psd1` | Manual | Pinned versions are checked during tool installation and recorded in `scriptDependencies.lock.json`. The `pip` installer is used only for the configured Azure CLI wheel; there is no separate requirements manifest. |
+| Screenshot-capture NuGet packages | `Get-CapturePackageSpecification` in `tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1` | Manual | Versions are embedded in the capture tool and downloaded at runtime rather than declared in a `.csproj` manifest. Review Avalonia/SkiaSharp/Terminal upgrades and regenerate affected captures and tests. |
+| Screenshot-capture Playwright npm tooling | `$script:CaptureWebPlaywrightVersion` in `Capture-SetupScreenshots.ps1` | Manual | Installed into a runtime cache, not a repository `package.json` manifest. Review browser compatibility and regenerate browser captures. |
+| Bootstrap downloads | `setup/common/bootstrap-dependencies.ps1` | Manual | Portable Git and GitHub CLI are pinned by version, direct release URL and per-architecture SHA-256 digest. Update the version, URL and digest together with the focused bootstrap tests. |
+| Repository container images | Runner settings in application `alm-config.psd1` | Not a repository dependency | No repository `Dockerfile` exists. User-configured job container images belong to each application's runner configuration. |
 
 ## GitHub Actions Pinning
 
@@ -545,8 +597,9 @@ changed) stops the run, so its branch is never overwritten.
 | `UpstreamRepo` | No | Upstream repository URL; defaults to the public ALM4Dataverse repository. Set it for a fork. |
 
 It embeds shared setup helpers, the release ref, upstream URL, and the setup module
-version read from defaults, then checks that required placeholders were replaced.
-Source scripts need adjacent helpers; the resulting release assets are standalone.
+version read from defaults, then checks that required placeholders were replaced and
+writes `SHA256SUMS` for the generated setup scripts and CLI archive. Source scripts need
+adjacent helpers; the resulting release assets are standalone.
 
 For a local preparation check, use a temporary output directory and an illustrative tag:
 
@@ -570,19 +623,23 @@ Releasing is a deliberate remote operation:
 
 1. Review the intended source commit, docs, compatibility changes, local checks, and non-production hosted/Dataverse test results. If [upgrade notes](usage/upgrade-notes.md) has an `Unreleased` heading, rename it to the new version and keep only breaking changes that require action.
 2. Create and push the intended version tag through the maintainer's authorized release process.
-3. The workflow prepares standalone setup scripts and force-moves `stable` to that version commit.
-4. It creates/updates a non-draft, non-prerelease GitHub Release, generates setup links/notes, and uploads/replaces both setup-script assets.
-5. Verify the version Release, assets, `stable` ref, and onboarding links. Communicate required caller/configuration changes.
+3. The workflow calls Repository Validation for that commit and will not prepare assets, move `stable`, or publish if validation fails.
+4. It prepares standalone setup scripts plus `SHA256SUMS`, force-moves `stable` to that version commit, creates or updates a non-draft/non-prerelease GitHub Release, generates setup links/notes, and uploads or replaces the setup scripts, CLI archive and checksum file.
+5. Verify the version Release, assets (including matching SHA256SUMS), `stable` ref, and onboarding links. Communicate required caller/configuration changes.
 
-The workflow requires `contents: write` and permission to move `stable`.
+The workflow requires `contents: write` and permission to move `stable`. Bootstrap
+downloads are pinned by version, direct release URL and SHA-256 digest in
+`setup/common/bootstrap-dependencies.ps1`; setup verifies each downloaded Git or GitHub
+CLI archive before extraction and replaces cached copies whose recorded version differs.
 
 > [!CAUTION]
 > Release publication moves `stable`, so consumers following it can pick up changed
 > automation. Commit-pinned consumers need an explicit update. Do not move an existing
 > immutable version tag as a routine correction.
 
-The default download links use GitHub's latest Release selection; check that they expose
-the intended assets after publication.
+User-facing download instructions must use a reviewed version tag rather than a floating
+latest-release URL for code execution. Keep release notes and guides aligned with the
+tag-pinned URLs and publish `SHA256SUMS` with every release.
 
 ## Live Verification Boundaries
 

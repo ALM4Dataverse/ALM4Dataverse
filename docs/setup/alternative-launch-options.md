@@ -4,16 +4,18 @@ On Windows, the recommended route is
 [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
 from the XrmToolBox Tool Library; see [Automated Setup](automated-setup.md#in-xrmtoolbox-recommended-on-windows).
 
-If you have reviewed and trust the release, you can download and run the setup script
-in one command instead of saving the script first. These commands fetch the released
-script and run it immediately, so only use them after reviewing the release or its
-source code.
+If you have reviewed and trust a specific release, you can download and run its setup
+script in one command instead of saving the script first. Choose that release tag and
+replace `vX.Y.Z` in the commands below. These commands fetch the script from the pinned
+tag and run it immediately, so only use them after reviewing the release or its source
+code; a moving latest-release URL is intentionally not used because it can change.
 
 <details>
 <summary>GitHub Actions</summary>
 
 ```powershell
-iex (irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1)
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+iex (irm "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-github.ps1")
 ```
 
 </details>
@@ -22,7 +24,8 @@ iex (irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download
 <summary>Azure DevOps</summary>
 
 ```powershell
-iex (irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1)
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+iex (irm "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-azdo.ps1")
 ```
 
 </details>

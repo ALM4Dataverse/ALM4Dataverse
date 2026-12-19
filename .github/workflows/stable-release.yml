@@ -12,9 +12,15 @@ permissions:
   contents: write
 
 jobs:
-  # This workflow does not wait on Repository Validation. Release-tag publication
-  # must be governed by maintainer policy; a tag trigger alone is not a test gate.
+  # Publish only the commit that passed Repository Validation. Calling the reusable
+  # workflow keeps the tag-triggered gate aligned with pull-request validation.
+  validate:
+    uses: ./.github/workflows/validation.yml
+    permissions:
+      contents: read
+
   create-stable-release:
+    needs: validate
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -40,6 +46,7 @@ jobs:
             echo "SETUP_AZDO_FILE=release/setup-azdo.ps1"
             echo "SETUP_GITHUB_FILE=release/setup-github.ps1"
             echo "CLI_FILE=release/alm4d-cli.zip"
+            echo "CHECKSUMS_FILE=release/SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Update stable tag
@@ -68,6 +75,8 @@ jobs:
           Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library on Windows to run guided setup for GitHub Actions or Azure DevOps and open the project dashboard. You do not need to connect to Dataverse first. The tool needs XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime.
 
           **Power Platform ToolBox Desktop (coming soon):** The same tool is waiting for Power Platform ToolBox marketplace approval. Until it is approved, [sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
+
+          Verify the downloaded assets against [SHA256SUMS](https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/SHA256SUMS) before running a setup script.
 
           ### Azure DevOps - Automated Setup
           
@@ -166,6 +175,7 @@ jobs:
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_GITHUB_FILE }}', name: 'setup-github.ps1' },
               { path: '${{ steps.prepare_setup.outputs.CLI_FILE }}',         name: 'alm4d-cli.zip' },
+              { path: '${{ steps.prepare_setup.outputs.CHECKSUMS_FILE }}',   name: 'SHA256SUMS' },
             ];
 
             // Listing/deletion failures are warned; a later upload can still fail.

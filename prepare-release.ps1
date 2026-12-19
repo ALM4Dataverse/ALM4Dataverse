@@ -6,7 +6,8 @@
     This extracts the release logic from the GitHub workflow for testability.
 
 .DESCRIPTION
-    Processes setup-azdo.ps1 and setup-github.ps1 by replacing placeholders with actual values.
+    Processes setup-azdo.ps1 and setup-github.ps1 by replacing placeholders with actual values,
+    packages the alm4d CLI, and writes SHA256SUMS for every published release asset.
     This script can be run locally to test the release preparation process.
 
 .PARAMETER TagName
@@ -325,7 +326,31 @@ finally {
 }
 Write-Host ""
 
-# Step 5: Display summary
+# Step 5: Generate checksums for every published release asset.
+Write-Host "Step 5: Generating SHA256SUMS ..." -ForegroundColor Yellow
+$checksumPath = Join-Path $OutputDir 'SHA256SUMS'
+$checksumLines = [System.Collections.Generic.List[string]]::new()
+try {
+    foreach ($assetName in @('setup-azdo.ps1', 'setup-github.ps1', 'alm4d-cli.zip')) {
+        $assetPath = Join-Path $OutputDir $assetName
+        if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) {
+            throw "Release asset not found for checksum generation: $assetPath"
+        }
+        $assetHash = (Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        # Standard sha256sum text format: lowercase digest, two spaces, then the asset name.
+        $checksumLines.Add("$assetHash  $assetName")
+    }
+    $checksumContent = ($checksumLines -join "`n") + "`n"
+    [System.IO.File]::WriteAllText($checksumPath, $checksumContent, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "  Wrote $checksumPath" -ForegroundColor Green
+}
+catch {
+    Write-Host "ERROR: Could not generate SHA256SUMS: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+Write-Host ""
+
+# Step 6: Display summary
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "✓ Release preparation complete" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
@@ -334,8 +359,9 @@ Write-Host "Output files:"
 Write-Host "  $(Join-Path $OutputDir 'setup-azdo.ps1')"
 Write-Host "  $(Join-Path $OutputDir 'setup-github.ps1')"
 Write-Host "  $cliPackagePath"
+Write-Host "  $checksumPath"
 Write-Host ""
 Write-Host "Next steps:"
 Write-Host "  1. Review the processed files"
-Write-Host "  2. Upload to GitHub release as assets"
+Write-Host "  2. Upload to GitHub release as assets, including SHA256SUMS"
 Write-Host ""

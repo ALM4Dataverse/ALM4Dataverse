@@ -60,10 +60,13 @@ for approval; see [Run Setup](../setup/automated-setup.md#run-setup) for the sid
 link and the requirements.
 
 Alternatively, open PowerShell in an empty working folder, download the released setup
-script, and read it before running it:
+script from a reviewed release tag, and read it before running it. Replace `vX.Y.Z` with
+the tag you reviewed rather than relying on a moving latest release, and optionally check
+the file against the release's `SHA256SUMS`:
 
 ```powershell
-Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1' -OutFile './setup-github.ps1'
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-github.ps1" -OutFile './setup-github.ps1'
 .\setup-github.ps1
 ```
 
