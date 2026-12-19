@@ -251,14 +251,16 @@ Describe 'Shared runtime artifact copy' {
     }
 
     It 'accepts a Git checkout reached through a linked ancestor' {
-        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'pipelines/scripts') -Force
-        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'runtime'
-        & git -C $script:source init --quiet 2>$null
-        & git -C $script:source add pipelines/scripts/run.ps1 2>$null
+        $realParent = Join-Path $script:root 'real-parent'
+        $repoSource = Join-Path $realParent 'shared'
+        $null = New-Item -ItemType Directory -Path (Join-Path $repoSource 'pipelines/scripts') -Force
+        Set-Content -LiteralPath (Join-Path $repoSource 'pipelines/scripts/run.ps1') -Value 'runtime'
+        & git -C $repoSource init --quiet 2>$null
+        & git -C $repoSource add pipelines/scripts/run.ps1 2>$null
         $global:LASTEXITCODE | Should -Be 0
         $linkedParent = Join-Path $script:root 'linked-parent'
         try {
-            $null = New-Item -ItemType SymbolicLink -Path $linkedParent -Target $script:root -ErrorAction Stop
+            $null = New-Item -ItemType SymbolicLink -Path $linkedParent -Target $realParent -ErrorAction Stop
         }
         catch {
             Set-ItResult -Skipped -Because 'creating symbolic links is not supported on this runner'
