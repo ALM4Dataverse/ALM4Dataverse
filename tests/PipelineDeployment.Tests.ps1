@@ -483,6 +483,101 @@ Describe 'Deployment options' {
         Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
     }
 
+    It 'repairs legacy agent attachment packages before import unless the workaround is disabled' -ForEach @(
+        @{ Enabled = $true }
+        @{ Enabled = $false }
+    ) {
+        $enabledLiteral = if ($Enabled) { '$true' } else { '$false' }
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{}
+    workarounds = @{ agentFileAttachmentPaths = $enabledLiteral }
+}
+"@
+        $solutionsPath = Join-Path $TestDrive 'solutions'
+        New-Item -ItemType Directory -Path $solutionsPath -Force | Out-Null
+        $packagePath = Join-Path $solutionsPath 'Example_managed.zip'
+        if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entries = @{
+                'botcomponents/comp/botcomponent.xml' = '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>'
+                'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md' = 'attachment'
+            }
+            foreach ($entryData in $entries.GetEnumerator()) {
+                $entry = $archive.CreateEntry($entryData.Key)
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write($entryData.Value) } finally { $writer.Dispose() }
+            }
+        }
+        finally { $archive.Dispose() }
+
+        try {
+            & $script:deployScript -ArtifactsPath $TestDrive
+
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($packagePath)
+            try { $entryNames = @($archive.Entries | ForEach-Object FullName) } finally { $archive.Dispose() }
+            if ($Enabled) {
+                $entryNames | Should -Contain 'botcomponents/comp/filedata/references%2FOrders%2C%20Subscriptions%20%231.md'
+                $entryNames | Should -Not -Contain 'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md'
+            }
+            else {
+                $entryNames | Should -Contain 'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md'
+                $entryNames | Should -Not -Contain 'botcomponents/comp/filedata/references%2FOrders%2C%20Subscriptions%20%231.md'
+            }
+            Should -Invoke Import-DataverseSolution -Times 1 -Exactly
+        }
+        finally {
+            Remove-Item -LiteralPath $packagePath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'fails ambiguous package repair before deployment hooks or imports' {
+        $hookDirectory = Join-Path $TestDrive 'hooks'
+        New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
+        $hookPath = Join-Path $hookDirectory 'pre.ps1'
+        Set-Content -LiteralPath $hookPath -Value 'param($Context); Set-Content -LiteralPath (Join-Path $Context.ArtifactsPath "hook-ran.txt") -Value ran'
+        $configHookPath = 'hooks/pre.ps1'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{ preDeploy = @('$configHookPath') }
+    workarounds = @{ agentFileAttachmentPaths = `$true }
+}
+"@
+        $solutionsPath = Join-Path $TestDrive 'solutions'
+        New-Item -ItemType Directory -Path $solutionsPath -Force | Out-Null
+        $packagePath = Join-Path $solutionsPath 'Example_managed.zip'
+        if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entries = @{
+                'botcomponents/comp/botcomponent.xml' = '<botcomponent><filedata>Report%20%231.md</filedata></botcomponent>'
+                'botcomponents/comp/filedata/Report%20%231.md' = 'encoded'
+                'botcomponents/comp/filedata/Report #1.md' = 'decoded'
+            }
+            foreach ($entryData in $entries.GetEnumerator()) {
+                $entry = $archive.CreateEntry($entryData.Key)
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write($entryData.Value) } finally { $writer.Dispose() }
+            }
+        }
+        finally { $archive.Dispose() }
+
+        try {
+            { & $script:deployScript -ArtifactsPath $TestDrive } | Should -Throw '*already exists*'
+            Test-Path -LiteralPath (Join-Path $TestDrive 'hook-ran.txt') | Should -BeFalse
+            Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        }
+        finally {
+            Remove-Item -LiteralPath $packagePath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $TestDrive 'hook-ran.txt') -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'applies JSON-only and conflicting connection-reference values with JSON precedence' {
         $savedEnvironment = @{}
         foreach ($name in @('DataverseConnRef_contoso_jsononly', 'DataverseConnRef_contoso_conflict', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS')) {

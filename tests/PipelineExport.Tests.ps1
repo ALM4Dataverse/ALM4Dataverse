@@ -9,6 +9,7 @@ public static class AlmExportMappingTestCapture
 {
     public static string MappingPath { get; set; }
     public static string MappingXml { get; set; }
+    public static bool ExistingSourceRepaired { get; set; }
     public static readonly System.Collections.Generic.List<string> CompressionMappingPaths = new System.Collections.Generic.List<string>();
     public static readonly System.Collections.Generic.List<string> GitStatusArguments = new System.Collections.Generic.List<string>();
 }
@@ -108,6 +109,7 @@ Describe 'Export and version changes' {
         $script:capturedWarnings = @()
         [AlmExportMappingTestCapture]::MappingPath = $null
         [AlmExportMappingTestCapture]::MappingXml = $null
+        [AlmExportMappingTestCapture]::ExistingSourceRepaired = $false
         [AlmExportMappingTestCapture]::CompressionMappingPaths.Clear()
         [AlmExportMappingTestCapture]::GitStatusArguments.Clear()
     }
@@ -120,6 +122,58 @@ Describe 'Export and version changes' {
         Should -Invoke Compare-DataverseSolutionComponents -Times 0 -Exactly
         [xml]$xml = Get-Content (Join-Path $script:exportSource 'solutions/Example/Other/Solution.xml') -Raw
         $xml.ImportExportXml.SolutionManifest.Version | Should -Be '1.2.3.5'
+    }
+
+    It 'repairs agent attachment source before comparing existing source and after unpacking' {
+        $expectedName = 'references%2FOrders%2C%20Subscriptions%20%231.md'
+        $decodedRelative = 'references/Orders, Subscriptions #1.md'
+        $existingComponentPath = Join-Path $script:exportSource 'solutions/Example/botcomponents/comp'
+        $existingLegacyFile = Join-Path (Join-Path $existingComponentPath 'filedata') $decodedRelative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $existingLegacyFile) -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $existingComponentPath 'botcomponent.xml') -Value '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>' -NoNewline
+        Set-Content -LiteralPath $existingLegacyFile -Value 'existing attachment' -NoNewline
+        Mock Compress-DataverseSolutionFile {
+            $encodedPath = Join-Path $Path 'botcomponents/comp/filedata/references%2FOrders%2C%20Subscriptions%20%231.md'
+            if (Test-Path -LiteralPath $encodedPath) { [AlmExportMappingTestCapture]::ExistingSourceRepaired = $true }
+            Set-Content -LiteralPath $OutputPath -Value 'packed'
+        }
+        Mock Export-DataverseSolution {
+            New-Item -ItemType Directory -Path (Join-Path $OutFolder 'Other'), (Join-Path $OutFolder 'botcomponents/comp/filedata/references') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $OutFolder 'Other/Solution.xml') -Value '<ImportExportXml><SolutionManifest><Version>1.2.3.4</Version></SolutionManifest></ImportExportXml>'
+            Set-Content -LiteralPath (Join-Path $OutFolder 'botcomponents/comp/botcomponent.xml') -Value '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>' -NoNewline
+            Set-Content -LiteralPath (Join-Path $OutFolder "botcomponents/comp/filedata/$decodedRelative") -Value 'unpacked attachment' -NoNewline
+        }
+
+        & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -EnvironmentName TEST -BranchName main -DefaultBranchName main
+
+        [AlmExportMappingTestCapture]::ExistingSourceRepaired | Should -BeTrue
+        $finalFiledata = Join-Path $script:exportSource 'solutions/Example/botcomponents/comp/filedata'
+        Test-Path -LiteralPath (Join-Path $finalFiledata $expectedName) | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $finalFiledata $decodedRelative) | Should -BeFalse
+    }
+
+    It 'keeps decoded agent attachment source when the workaround is disabled' {
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{}
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+    workarounds = @{ agentFileAttachmentPaths = $false }
+}
+'@
+        Mock Export-DataverseSolution {
+            New-Item -ItemType Directory -Path (Join-Path $OutFolder 'Other'), (Join-Path $OutFolder 'botcomponents/comp/filedata/references') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $OutFolder 'Other/Solution.xml') -Value '<ImportExportXml><SolutionManifest><Version>1.2.3.4</Version></SolutionManifest></ImportExportXml>'
+            Set-Content -LiteralPath (Join-Path $OutFolder 'botcomponents/comp/botcomponent.xml') -Value '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>' -NoNewline
+            Set-Content -LiteralPath (Join-Path $OutFolder 'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md') -Value 'unpacked attachment' -NoNewline
+        }
+
+        & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -EnvironmentName TEST -BranchName main -DefaultBranchName main
+
+        $finalFiledata = Join-Path $script:exportSource 'solutions/Example/botcomponents/comp/filedata'
+        Test-Path -LiteralPath (Join-Path $finalFiledata 'references/Orders, Subscriptions #1.md') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $finalFiledata 'references%2FOrders%2C%20Subscriptions%20%231.md') | Should -BeFalse
     }
 
     It 'increments the revision when only a configured code app changes' {

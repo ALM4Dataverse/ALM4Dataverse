@@ -10897,6 +10897,7 @@ Describe 'Configuration ownership reporting' {
                 })
             }
             hooks               = @{ preDeploy = @(); notAStage = @() }
+            workarounds         = @{ agentFileAttachmentPaths = $true; customWorkaround = 'keep' }
             mysteryKey          = 42
         }
 
@@ -10931,6 +10932,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'
         @($ownership | Where-Object Path -eq 'sharepointpnp.siteUrlEnvironmentVariable').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'buildValidation.handEdited').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'workarounds').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'workarounds.customWorkaround').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'workarounds.agentFileAttachmentPaths').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'hooks.notAStage').Status | Should -Be 'Unsupported'
         ($ownership | Where-Object Path -eq 'mysteryKey').Status | Should -Be 'Unsupported'
         @($ownership | Where-Object Path -eq 'branches[main].developmentEnvironment').Count | Should -Be 0

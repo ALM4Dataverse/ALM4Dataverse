@@ -193,6 +193,22 @@ Describe 'Agent file attachment source repair' {
         Get-Content -LiteralPath (Join-Path $filedataPath 'references%2FOrders%2C%20Subscriptions%20%231.md') -Raw | Should -Be 'nested attachment'
     }
 
+    It 'throws when metadata matches both encoded and decoded source files' {
+        $solutionPath = Join-Path $TestDrive 'metadata-collision'
+        $componentPath = Join-Path $solutionPath 'botcomponents/comp'
+        $filedataPath = Join-Path $componentPath 'filedata'
+        New-Item -ItemType Directory -Path $filedataPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $componentPath 'botcomponent.xml') -Value '<botcomponent><filedata>Report%20%231.md</filedata></botcomponent>' -NoNewline
+        $encodedFile = Join-Path $filedataPath 'Report%20%231.md'
+        $decodedFile = Join-Path $filedataPath 'Report #1.md'
+        Set-Content -LiteralPath $encodedFile -Value 'encoded' -NoNewline
+        Set-Content -LiteralPath $decodedFile -Value 'decoded' -NoNewline
+
+        { Repair-AlmAgentFileAttachmentSource -SolutionPath $solutionPath } | Should -Throw '*multiple files match expected filedata name*'
+        Test-Path -LiteralPath $encodedFile | Should -BeTrue
+        Test-Path -LiteralPath $decodedFile | Should -BeTrue
+    }
+
     It 'leaves an already encoded flat file untouched when metadata matches' {
         $solutionPath = Join-Path $TestDrive 'metadata-correct'
         $componentPath = Join-Path $solutionPath 'botcomponents/comp'

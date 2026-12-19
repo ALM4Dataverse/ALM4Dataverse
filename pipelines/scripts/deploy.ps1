@@ -299,6 +299,21 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
     }
 }
 
+# Repair agent attachment entry names in already-built packages before preflight
+# or any target mutation, so a malformed package or collision fails while the
+# target is still untouched and an artifact created before this workaround still
+# imports successfully.
+if ($workaroundSettings['agentFileAttachmentPaths']) {
+    foreach ($solution in $solutions) {
+        if (-not (Test-Path -LiteralPath $solution.File -PathType Leaf)) {
+            continue
+        }
+        foreach ($repair in @(Repair-AlmAgentFileAttachmentPackage -PackagePath $solution.File)) {
+            Write-Host "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in solution '$($solution.Name)'."
+        }
+    }
+}
+
 $preflightResult = Invoke-AlmDeploymentPreflight -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -EnvironmentContext @{}
 foreach ($finding in @($preflightResult.Findings | Where-Object Status -ne 'Passed')) {
     Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
@@ -398,19 +413,6 @@ foreach ($solution in $solutions) {
 # Managed identities are solution components. Replace the development application
 # and tenant IDs in place before staging so the import keeps a managed layer.
 $managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
-
-# Repair agent attachment entry names in already-built packages too, so deploying
-# an artifact created before this workaround still imports successfully.
-if ($workaroundSettings['agentFileAttachmentPaths']) {
-    foreach ($solution in $solutions) {
-        if (-not (Test-Path -LiteralPath $solution.File -PathType Leaf)) {
-            continue
-        }
-        foreach ($repair in @(Repair-AlmAgentFileAttachmentPackage -PackagePath $solution.File)) {
-            Write-Host "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in solution '$($solution.Name)'."
-        }
-    }
-}
 
 $connectionReferences = $preflightResult.ConnectionReferences
 $environmentVariables = $preflightResult.EnvironmentVariables

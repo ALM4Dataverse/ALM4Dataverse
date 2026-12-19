@@ -152,10 +152,15 @@ function Repair-AlmAgentFileAttachmentSource {
                 $sourceFile = $files[0]
             }
             else {
-                $sourceFile = @($files | Where-Object {
+                $matchingFiles = @($files | Where-Object {
                         $relative = [System.IO.Path]::GetRelativePath($filedataPath, $_.FullName) -replace '\\', '/'
                         $relative -ceq $expectedName -or $relative -ieq $expectedName -or $relative -ceq $decodedExpected -or $relative -ieq $decodedExpected
-                    }) | Select-Object -First 1
+                    })
+                if ($matchingFiles.Count -gt 1) {
+                    $matchedPaths = @($matchingFiles | ForEach-Object { [System.IO.Path]::GetRelativePath($filedataPath, $_.FullName) -replace '\\', '/' } | Sort-Object) -join ', '
+                    throw "Cannot repair agent file attachment for component '$($componentDirectory.Name)' in solution folder '$root': multiple files match expected filedata name '$expectedName': $matchedPaths."
+                }
+                $sourceFile = if ($matchingFiles.Count -eq 1) { $matchingFiles[0] } else { $null }
             }
             if ($null -eq $sourceFile) {
                 if ($files.Count -gt 0) {
