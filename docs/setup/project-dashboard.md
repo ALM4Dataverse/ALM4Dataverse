@@ -5,9 +5,20 @@
 > incomplete or incorrect. Verify important information in the provider before acting
 > on it.
 
-Open the dashboard from guided setup after signing in and selecting an application
-repository: choose **PREVIEW: Show project dashboard** from the setup menu. To open it
-directly, run the provider script with `-Dashboard`, for example
+Open the dashboard in
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from XrmToolBox: choose **Dashboard** beside a saved target, or select an existing folder
+or repository and choose **Open dashboard**. A remote repository opens directly; with a
+local folder, choose the existing repository to show. The dashboard opens in the same
+XrmToolBox tab.
+
+**Power Platform ToolBox Desktop is coming soon.** The same **ALM4Dataverse Setup and
+Dashboard** tool is waiting for marketplace approval. Until it is approved, you can
+[sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
+
+You can also open the dashboard from guided setup after signing in and selecting an
+application repository: choose **PREVIEW: Show project dashboard** from the setup menu.
+To open it directly, run the provider script with `-Dashboard`, for example
 `.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard`. The dashboard uses the
 browser setup by default; add `-Console` to use the terminal view.
 

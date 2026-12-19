@@ -45,9 +45,19 @@ repository; GitHub workflows use it directly. See the
 
 ## Getting Started
 
-Pick a platform and follow its quickstart: it takes you from nothing to a first test
-deployment using automated setup. Setup opens a guided wizard in your browser and asks
-only for the choices it needs; pass `-Console` when you prefer the console menu.
+The recommended way to run setup on Windows is
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from the XrmToolBox Tool Library. The tool opens the same guided wizard inside XrmToolBox
+and can also open the project dashboard; you do not need to connect to Dataverse first.
+
+**Power Platform ToolBox Desktop is coming soon.** The same **ALM4Dataverse Setup and
+Dashboard** tool is waiting for marketplace approval. Until it is approved, you can
+[sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
+
+You can also run setup with the released PowerShell script in a terminal, in Azure Cloud
+Shell or in a Dev Container. Pick a platform and follow its quickstart: it takes you from
+nothing to a first test deployment using automated setup. The wizard asks only for the
+choices it needs; pass `-Console` when you prefer the console menu.
 
 - [Quickstart: GitHub Actions](docs/getting-started/quickstart-github.md)
 - [Quickstart: Azure DevOps](docs/getting-started/quickstart-azdo.md)
@@ -72,7 +82,10 @@ Not sure which platform? Read
 
 **PREVIEW:** The project dashboard gives you one view of recent commits,
 development and deployment environments, running jobs, deployment results, pending
-approvals and release coverage. Open it from guided setup, or run
+approvals and release coverage. Open it in
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from XrmToolBox: choose **Dashboard** beside a saved target, or **Open dashboard** for a
+selected folder or repository. You can also open it from guided setup, or run
 `.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard` for a read-only view.
 Start EXPORT and IMPORT, approve pending deployments and compare environments from the
 dashboard; results may be incomplete or incorrect. See

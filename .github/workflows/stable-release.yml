@@ -59,11 +59,17 @@ jobs:
         run: |
           TAG_NAME="${{ steps.get_tag.outputs.TAG_NAME }}"
           
-          # Create release notes with automated setup command and links
+          # Create release notes with the primary XrmToolBox route, script commands and links
           cat << EOF > release_notes.md
           ## Getting Started
           
-          ### Azure DevOps — Automated Setup (Recommended)
+          ### ALM4Dataverse Setup and Dashboard in XrmToolBox (Recommended)
+
+          Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library on Windows to run guided setup for GitHub Actions or Azure DevOps and open the project dashboard. You do not need to connect to Dataverse first. The tool needs XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime.
+
+          **Power Platform ToolBox Desktop (coming soon):** The same tool is waiting for Power Platform ToolBox marketplace approval. Until it is approved, [sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
+
+          ### Azure DevOps - Automated Setup
           
           Run this command in Windows PowerShell to set up ALM4Dataverse with Azure DevOps:
           
@@ -71,7 +77,7 @@ jobs:
           iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-azdo.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
           \`\`\`
           
-          ### GitHub Actions — Automated Setup
+          ### GitHub Actions - Automated Setup
           
           Run this command in Windows PowerShell to set up ALM4Dataverse with GitHub Actions:
           
@@ -82,7 +88,8 @@ jobs:
           📚 **Documentation:**
           - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
           - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
-          - [Automated Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - GitHub Actions and Azure DevOps guided setup
+          - [Automated Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - XrmToolBox, PowerShell script and Power Platform ToolBox setup routes
+          - [Project Dashboard Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/project-dashboard/) - Open and use the project dashboard
           - [Azure DevOps Manual Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/azdo-manual-setup/) - Step-by-step manual configuration
           - [Documentation Home](https://alm4dataverse.github.io/${TAG_NAME}/) - Overview and documentation for this version
           EOF

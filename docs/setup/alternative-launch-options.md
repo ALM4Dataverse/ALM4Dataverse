@@ -1,5 +1,9 @@
 # Alternative Setup Launch Options
 
+On Windows, the recommended route is
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from the XrmToolBox Tool Library; see [Automated Setup](automated-setup.md#in-xrmtoolbox-recommended-on-windows).
+
 If you have reviewed and trust the release, you can download and run the setup script
 in one command instead of saving the script first. These commands fetch the released
 script and run it immediately, so only use them after reviewing the release or its

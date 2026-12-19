@@ -22,8 +22,10 @@ EXPORT, BUILD and DEPLOY.
 - A licensed Dataverse user in each environment to own and activate processes (the
   service account). This is separate from the application identity.
 - The unique names of the unmanaged solutions in development, in dependency order.
-- Windows PowerShell 5.1 or PowerShell 7 on Windows, or PowerShell 7 and Git on Linux,
-  with internet access. You can also run setup in
+- On Windows, [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+  from the XrmToolBox Tool Library. Alternatively use Windows PowerShell 5.1 or
+  PowerShell 7 on Windows, or PowerShell 7 and Git on Linux, with internet access. You
+  can also run setup in
   [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell).
 
 ## Choose A Setup Route
@@ -34,10 +36,10 @@ creates everything else.
 
 | | Automated setup | Manual setup |
 | --- | --- | --- |
-| Who does the work | One guided script, run in PowerShell locally or in Azure Cloud Shell with internet access | You create the project, repositories, connections, groups, environments and approvals yourself, step by step |
+| Who does the work | One guided wizard, opened in ALM4Dataverse Setup and Dashboard in XrmToolBox or run with the script in PowerShell locally or in Azure Cloud Shell with internet access | You create the project, repositories, connections, groups, environments and approvals yourself, step by step |
 | `alm-config.psd1` | Setup writes it from your answers | You write and commit it yourself |
 | Pipelines | Generated from `alm-config.psd1` by setup at the end | Generated from `alm-config.psd1` by the APPLY-CONFIG pipeline (or `-ApplyConfig` locally) |
-| Choose when | Recommended: any computer or Azure Cloud Shell can run it | Running PowerShell locally is restricted, or you want to create each resource yourself |
+| Choose when | Recommended: use ALM4Dataverse Setup and Dashboard in XrmToolBox on Windows, or run the script on any computer or Azure Cloud Shell | Running PowerShell locally is restricted, or you want to create each resource yourself |
 
 The automated route is the default. Its prerequisites and guided steps are in
 [Azure DevOps automated setup](../setup/automated-setup.md); the manual route's
@@ -49,15 +51,25 @@ below.
 
 ## 1. Run Setup
 
-Open PowerShell in an empty working folder, download the released setup script, and
-read it before running it:
+On Windows, install
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from the XrmToolBox Tool Library and open it from the **Tools** tab. You do not need to
+connect to Dataverse first. The tool runs the same guided wizard inside XrmToolBox and can
+open the project dashboard for a saved target.
+
+Power Platform ToolBox Desktop support is coming soon while the marketplace listing waits
+for approval; see [Run Setup](../setup/automated-setup.md#run-setup) for the side-loading
+link and the requirements.
+
+Alternatively, open PowerShell in an empty working folder, download the released setup
+script, and read it before running it:
 
 ```powershell
 Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1' -OutFile './setup-azdo.ps1'
 .\setup-azdo.ps1
 ```
 
-Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu
+The script opens a guided wizard in your browser. Pass `-Console` to use the console menu
 instead. In Azure Cloud Shell, setup prints the port to expose through the **Web preview**
 menu and the wizard opens in the new tab.
 
