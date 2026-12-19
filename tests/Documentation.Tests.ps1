@@ -60,7 +60,9 @@ Describe 'Documentation validation' {
         $siteLinks.Count | Should -BeGreaterThan 0
         foreach ($link in $siteLinks) {
             if ($link -eq 'https://alm4dataverse.github.io/') { continue }
-            $link | Should -Match '^https://alm4dataverse\.github\.io/stable/'
+            # Project sections such as /alm4dataverse-toolbox/ have their own
+            # floating /stable/ version alongside the main site's /stable/ pages.
+            $link | Should -Match '^https://alm4dataverse\.github\.io/(?:[^/]+/)?stable/'
         }
     }
 }
