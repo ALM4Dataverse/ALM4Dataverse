@@ -393,7 +393,10 @@ documentation site matching the running ref: release tags use `/vX.Y.Z/`, `stabl
 `/stable/`, and `main` or development refs use `/latest/`. Fork repositories keep
 repository tree links to the selected fork and ref. The
 [scaffolded application AGENTS.md](../copy-to-your-repo/AGENTS.md) also links to the
-versioned site and explains how to switch versions.
+versioned site and explains how to switch versions. The root [README](../README.md)
+links its documentation entries to the floating `/stable/` version; the site's shared
+theme prompts visitors who arrive from another site to choose a documentation version,
+with the latest stable release selected by default.
 
 ## Dependency Updates
 

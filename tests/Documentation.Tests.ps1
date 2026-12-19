@@ -23,6 +23,7 @@ Describe 'Documentation validation' {
             '# Fixture'
             '[Local](target%20file.md#target-heading)'
             '[Self](#fixture)'
+            '[Published](https://alm4dataverse.github.io/v1.47.0/faqs/#should-i-use-azure-devops-or-github)'
             '[External](https://example.invalid/unavailable)'
             '```powershell'
             'Get-Item .'
@@ -40,6 +41,8 @@ Describe 'Documentation validation' {
     It 'rejects <Label>' -ForEach @(
         @{ Label = 'missing local files'; Text = '[Missing](missing.md)'; Message = '*missing link target*' }
         @{ Label = 'missing heading anchors'; Text = "# Fixture`n[Missing](#missing)"; Message = '*missing heading*' }
+        @{ Label = 'missing published documentation pages'; Text = '[Missing](https://alm4dataverse.github.io/v1.47.0/not-a-page/)'; Message = '*missing documentation site page*' }
+        @{ Label = 'missing published heading anchors'; Text = '[Missing](https://alm4dataverse.github.io/v1.47.0/faqs/#not-a-heading)'; Message = '*missing documentation site heading*' }
         @{ Label = 'malformed PowerShell'; Text = (@('```powershell', 'if (', '```') -join "`n"); Message = '*invalid powershell example*' }
         @{ Label = 'malformed YAML'; Text = (@('```yaml', 'key: [unclosed', '```') -join "`n"); Message = '*invalid yaml example*' }
         @{ Label = 'malformed JSON'; Text = (@('```json', '{invalid', '```') -join "`n"); Message = '*invalid json example*' }
@@ -47,5 +50,17 @@ Describe 'Documentation validation' {
         $path = Join-Path $script:documentRoot 'invalid.md'
         Set-Content -LiteralPath $path -Value $Text
         { & $script:documentationChecker -Paths $path -SkipCoverage } | Should -Throw $Message
+    }
+
+    It 'points README documentation links at floating pages on the published site' {
+        $readme = Get-Content -LiteralPath (Join-Path $repoRoot 'README.md') -Raw
+        @([regex]::Matches($readme, '\]\(docs/[^)]*\.md(?:#[^)]*)?\)')).Count | Should -Be 0
+        $siteLinks = @([regex]::Matches($readme, '\]\((https://alm4dataverse\.github\.io/[^)]+)\)') |
+            ForEach-Object { $_.Groups[1].Value })
+        $siteLinks.Count | Should -BeGreaterThan 0
+        foreach ($link in $siteLinks) {
+            if ($link -eq 'https://alm4dataverse.github.io/') { continue }
+            $link | Should -Match '^https://alm4dataverse\.github\.io/stable/'
+        }
     }
 }

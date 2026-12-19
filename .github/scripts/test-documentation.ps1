@@ -58,27 +58,55 @@ foreach ($path in $Paths) {
     $document = [Markdig.Markdown]::Parse($text)
 
     foreach ($node in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($document)) {
-        if ($node -is [Markdig.Syntax.Inlines.LinkInline] -and $node.Url -and
-            $node.Url -notmatch '^(?:[a-z][a-z0-9+.-]*:|//)') {
-            $linkCount++
-            # Query strings are not filesystem paths; decode escaped path characters
-            # only after separating the fragment and query components.
-            $parts = $node.Url -split '#', 2
-            $relativePath = [Uri]::UnescapeDataString(($parts[0] -split '\?', 2)[0])
-            $target = if ($relativePath) {
-                [IO.Path]::GetFullPath((Join-Path $file.DirectoryName $relativePath))
+        if ($node -is [Markdig.Syntax.Inlines.LinkInline] -and $node.Url) {
+            if ($node.Url -match '^https://alm4dataverse\.github\.io(?:[/?#]|$)') {
+                $uri = [Uri]$node.Url
+                $sitePath = [Uri]::UnescapeDataString($uri.AbsolutePath.Trim('/'))
+                $siteSegments = @($sitePath.Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+                # Versioned ALM4Dataverse pages mirror the local docs tree. Other
+                # project sections and unversioned redirects stay external.
+                if ($siteSegments.Count -gt 0 -and
+                    $siteSegments[0] -match '^(?:stable|latest|v\d+\.\d+\.\d+(?:\.\d+)?)$') {
+                    $linkCount++
+                    if ($siteSegments.Count -gt 1) {
+                        $relativePage = $siteSegments[1..($siteSegments.Count - 1)] -join '/'
+                        $pageStem = Join-Path (Join-Path $repoRoot 'docs') $relativePage
+                        $target = @("$pageStem.md", (Join-Path $pageStem 'index.md')) |
+                            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                            Select-Object -First 1
+                        if (-not $target) {
+                            $failures.Add("$($file.Name): missing documentation site page '$($node.Url)'.")
+                        }
+                        elseif ($uri.Fragment) {
+                            $fragment = [Uri]::UnescapeDataString($uri.Fragment.TrimStart('#'))
+                            if ($fragment -notin @(Get-HeadingId -Path $target)) {
+                                $failures.Add("$($file.Name): missing documentation site heading '$($node.Url)'.")
+                            }
+                        }
+                    }
+                }
             }
-            else {
-                $file.FullName
-            }
+            elseif ($node.Url -notmatch '^(?:[a-z][a-z0-9+.-]*:|//)') {
+                $linkCount++
+                # Query strings are not filesystem paths; decode escaped path characters
+                # only after separating the fragment and query components.
+                $parts = $node.Url -split '#', 2
+                $relativePath = [Uri]::UnescapeDataString(($parts[0] -split '\?', 2)[0])
+                $target = if ($relativePath) {
+                    [IO.Path]::GetFullPath((Join-Path $file.DirectoryName $relativePath))
+                }
+                else {
+                    $file.FullName
+                }
 
-            if (-not (Test-Path -LiteralPath $target)) {
-                $failures.Add("$($file.Name): missing link target '$($node.Url)'.")
-            }
-            elseif ($parts.Count -gt 1 -and $parts[1] -and [IO.Path]::GetExtension($target) -eq '.md') {
-                $fragment = [Uri]::UnescapeDataString($parts[1])
-                if ($fragment -notin @(Get-HeadingId -Path $target)) {
-                    $failures.Add("$($file.Name): missing heading '$($node.Url)'.")
+                if (-not (Test-Path -LiteralPath $target)) {
+                    $failures.Add("$($file.Name): missing link target '$($node.Url)'.")
+                }
+                elseif ($parts.Count -gt 1 -and $parts[1] -and [IO.Path]::GetExtension($target) -eq '.md') {
+                    $fragment = [Uri]::UnescapeDataString($parts[1])
+                    if ($fragment -notin @(Get-HeadingId -Path $target)) {
+                        $failures.Add("$($file.Name): missing heading '$($node.Url)'.")
+                    }
                 }
             }
         }
@@ -200,7 +228,7 @@ if (-not $SkipCoverage) {
 if ($failures.Count) {
     throw ($failures -join [Environment]::NewLine)
 }
-Write-Host "PASS: $($Paths.Count) documentation files, $linkCount local links, $exampleCount parsed examples."
+Write-Host "PASS: $($Paths.Count) documentation files, $linkCount local or published documentation links, $exampleCount parsed examples."
 if (-not $SkipCoverage) {
     Write-Host 'PASS: Configuration keys, hook names, action inputs/outputs, and template parameters are documented.'
 }
