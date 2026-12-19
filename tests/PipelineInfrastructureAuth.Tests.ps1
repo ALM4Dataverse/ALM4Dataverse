@@ -67,11 +67,13 @@ BeforeAll {
         return ''
     }
     function Start-AlmCiTimingPhase {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test stub for the pipeline timing helper; no state changes occur.')]
         param($Name, $Category, $Detail, $Path, $Scope)
         $null = @($Name, $Category, $Detail, $Path, $Scope)
         return $null
     }
     function Stop-AlmCiTimingPhase {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test stub for the pipeline timing helper; no state changes occur.')]
         param($Timer, $Status)
         $null = @($Timer, $Status)
     }
