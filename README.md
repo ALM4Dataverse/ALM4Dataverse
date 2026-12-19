@@ -29,19 +29,19 @@ regenerate them.
 
 | Operation | Purpose | Result |
 | --- | --- | --- |
-| [APPLY-CONFIG](docs/config/pipelines.md#apply-config) | Apply committed `alm-config.psd1` changes | Regenerate the application's pipeline or workflow files from its configuration. |
-| [EXPORT](docs/usage/exporting-changes.md) | Capture development changes | Unpacked solution source, version updates, optional data, and a pushed commit. |
-| [BUILD](docs/usage/building-releases.md) | Package a selected source commit | Managed/unmanaged packages, configured assets, deployment scripts, and a dependency lock; optional checker and deployment validation. |
-| [DEPLOY](docs/usage/deploying.md) | Promote an existing successful build | Target settings applied during import, process ownership/activation, hooks, and deployment history. No rebuild. |
-| [IMPORT](docs/usage/importing-changes.md) | Synchronize a development environment | A build from source deployed unmanaged, including normal build/deployment hooks. |
+| [APPLY-CONFIG](https://alm4dataverse.github.io/stable/config/pipelines/#apply-config) | Apply committed `alm-config.psd1` changes | Regenerate the application's pipeline or workflow files from its configuration. |
+| [EXPORT](https://alm4dataverse.github.io/stable/usage/exporting-changes/) | Capture development changes | Unpacked solution source, version updates, optional data, and a pushed commit. |
+| [BUILD](https://alm4dataverse.github.io/stable/usage/building-releases/) | Package a selected source commit | Managed/unmanaged packages, configured assets, deployment scripts, and a dependency lock; optional checker and deployment validation. |
+| [DEPLOY](https://alm4dataverse.github.io/stable/usage/deploying/) | Promote an existing successful build | Target settings applied during import, process ownership/activation, hooks, and deployment history. No rebuild. |
+| [IMPORT](https://alm4dataverse.github.io/stable/usage/importing-changes/) | Synchronize a development environment | A build from source deployed unmanaged, including normal build/deployment hooks. |
 
 Each application gets its own **application repository** holding its solution source,
 configuration, data and small workflow or pipeline files. The reusable automation lives
 in the **shared repository**: the public ALM4Dataverse repository, or a copy or fork that
 your organization controls. Azure DevOps projects use an imported copy of the shared
 repository; GitHub workflows use it directly. See the
-[application repository layout](docs/concepts/application-repository.md) and the
-[glossary](docs/concepts/glossary.md).
+[application repository layout](https://alm4dataverse.github.io/stable/concepts/application-repository/) and the
+[glossary](https://alm4dataverse.github.io/stable/concepts/glossary/).
 
 ## Getting Started
 
@@ -59,8 +59,8 @@ Shell or in a Dev Container. Pick a platform and follow its quickstart: it takes
 nothing to a first test deployment using automated setup. The wizard asks only for the
 choices it needs; pass `-Console` when you prefer the console menu.
 
-- [Quickstart: GitHub Actions](docs/getting-started/quickstart-github.md)
-- [Quickstart: Azure DevOps](docs/getting-started/quickstart-azdo.md)
+- [Quickstart: GitHub Actions](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/)
+- [Quickstart: Azure DevOps](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/)
 
 Preview setup's proposed file changes before applying them. The menu shows where to
 configure the application, and the review screen lets you inspect the generated changes.
@@ -71,11 +71,11 @@ configure the application, and the review screen lets you inspect the generated 
 </p>
 
 Not sure which platform? Read
-[Should I use Azure DevOps or GitHub?](docs/faqs.md#should-i-use-azure-devops-or-github)
+[Should I use Azure DevOps or GitHub?](https://alm4dataverse.github.io/stable/faqs/#should-i-use-azure-devops-or-github)
 
 > [!IMPORTANT]
 > ALM4Dataverse doesn't create environments, test your application, or guarantee
-> rollback. Read [responsibilities and limits](docs/concepts/responsibilities.md) before
+> rollback. Read [responsibilities and limits](https://alm4dataverse.github.io/stable/concepts/responsibilities/) before
 > production depends on it.
 
 ## Project Dashboard
@@ -89,7 +89,7 @@ selected folder or repository. You can also open it from guided setup, or run
 `.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard` for a read-only view.
 Start EXPORT and IMPORT, approve pending deployments and compare environments from the
 dashboard; results may be incomplete or incorrect. See
-[Project Dashboard guide](docs/setup/project-dashboard.md) for the full walkthrough.
+[Project Dashboard guide](https://alm4dataverse.github.io/stable/setup/project-dashboard/) for the full walkthrough.
 
 ![PREVIEW project dashboard showing branch lanes, recent commits, environment health, deployment approvals and release actions](docs/setup/screenshots/github-dashboard.png)
 
@@ -131,7 +131,7 @@ dashboard; results may be incomplete or incorrect. See
 ![Comparison of ALM4Dataverse, Power Platform Pipelines and hand-crafted Azure DevOps or GitHub pipelines across common Dataverse application ALM capabilities, each marked as standard, by extension, or not present](docs/alm4dataverse-vs-power-platform-pipelines.drawio.png)
 
 For when each approach fits, see the FAQ on
-[Power Platform Pipelines and alternatives](docs/faqs.md#why-should-i-use-this-instead-of-power-platform-pipelines).
+[Power Platform Pipelines and alternatives](https://alm4dataverse.github.io/stable/faqs/#why-should-i-use-this-instead-of-power-platform-pipelines).
 It covers Managed Environment licensing, keeping existing pipelines, using both
 approaches in one organization, and the retirement of the ALM Accelerator.
 
@@ -139,64 +139,66 @@ approaches in one organization, and the retirement of the ALM Accelerator.
 
 Read the published documentation at [alm4dataverse.github.io](https://alm4dataverse.github.io/).
 The site opens the latest stable release by default and keeps recent versions in the
-version selector. It also has sections for the PowerShell module, Migration4Dataverse,
-the ALM4Dataverse Azure DevOps extensions and the ToolBox plugins.
+version selector. When you arrive from another site, it asks which version you need,
+with the latest stable release selected by default. It also has sections for the
+PowerShell module, Migration4Dataverse, the ALM4Dataverse Azure DevOps extensions and the
+ToolBox plugins.
 
 ### Set Up
 
 | Platform | Guides |
 | --- | --- |
-| GitHub Actions | [Quickstart](docs/getting-started/quickstart-github.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/github-manual-setup.md), [environment checklist](docs/setup/github-variables.md) |
-| Azure DevOps | [Quickstart](docs/getting-started/quickstart-azdo.md), [requirements](docs/setup/azdo-organisation-requirements.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/azdo-manual-setup.md) |
+| GitHub Actions | [Quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/), [automated setup](https://alm4dataverse.github.io/stable/setup/automated-setup/), [manual setup](https://alm4dataverse.github.io/stable/setup/github-manual-setup/), [environment checklist](https://alm4dataverse.github.io/stable/setup/github-variables/) |
+| Azure DevOps | [Quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/), [requirements](https://alm4dataverse.github.io/stable/setup/azdo-organisation-requirements/), [automated setup](https://alm4dataverse.github.io/stable/setup/automated-setup/), [manual setup](https://alm4dataverse.github.io/stable/setup/azdo-manual-setup/) |
 
 For optional wizard steps, see the
-[complete list of optional configuration guides](docs/setup/automated-setup.md#4-review-optional-configuration),
-including [solutions and Solution Checker](docs/setup/solutions-and-solution-checker.md),
-[Dynamics 365 apps](docs/setup/d365-apps.md),
-[organization and Power Platform settings](docs/setup/configuration-settings.md),
-[component mappings](docs/setup/component-mappings.md),
-[classic Power Pages sites](docs/setup/classic-power-pages.md),
-[configuration data](docs/setup/data-configuration.md),
-[assets and hooks](docs/setup/assets-and-hooks.md),
-[SharePoint PnP templates](docs/setup/sharepoint-pnp.md),
-[Bicep and Terraform modules](docs/setup/infrastructure-modules.md),
-[runtime and dependency versions](docs/setup/runtime-dependencies.md),
-[build, export and deployment tuning](docs/setup/build-export-tuning.md),
-[security assignments](docs/setup/security-assignments.md) and
-[advanced settings](docs/setup/advanced-settings.md). For applying a committed
+[complete list of optional configuration guides](https://alm4dataverse.github.io/stable/setup/automated-setup/#4-review-optional-configuration),
+including [solutions and Solution Checker](https://alm4dataverse.github.io/stable/setup/solutions-and-solution-checker/),
+[Dynamics 365 apps](https://alm4dataverse.github.io/stable/setup/d365-apps/),
+[organization and Power Platform settings](https://alm4dataverse.github.io/stable/setup/configuration-settings/),
+[component mappings](https://alm4dataverse.github.io/stable/setup/component-mappings/),
+[classic Power Pages sites](https://alm4dataverse.github.io/stable/setup/classic-power-pages/),
+[configuration data](https://alm4dataverse.github.io/stable/setup/data-configuration/),
+[assets and hooks](https://alm4dataverse.github.io/stable/setup/assets-and-hooks/),
+[SharePoint PnP templates](https://alm4dataverse.github.io/stable/setup/sharepoint-pnp/),
+[Bicep and Terraform modules](https://alm4dataverse.github.io/stable/setup/infrastructure-modules/),
+[runtime and dependency versions](https://alm4dataverse.github.io/stable/setup/runtime-dependencies/),
+[build, export and deployment tuning](https://alm4dataverse.github.io/stable/setup/build-export-tuning/),
+[security assignments](https://alm4dataverse.github.io/stable/setup/security-assignments/) and
+[advanced settings](https://alm4dataverse.github.io/stable/setup/advanced-settings/). For applying a committed
 configuration without the wizard, see
-[Apply a Committed Configuration](docs/setup/apply-committed-config.md). For
-terminal-based setup, see [console setup](docs/setup/console-setup.md).
+[Apply a Committed Configuration](https://alm4dataverse.github.io/stable/setup/apply-committed-config/). For
+terminal-based setup, see [console setup](https://alm4dataverse.github.io/stable/setup/console-setup/).
 
 ### Use It Day To Day
 
-- [Branching strategies](docs/usage/branching-strategies.md): choose development and promotion branches.
-- [Exporting changes](docs/usage/exporting-changes.md): capture maker changes and understand version increments.
-- [Building releases](docs/usage/building-releases.md): artifacts, checker reports, deployment validation, and GitHub Release cleanup.
-- [Deploying](docs/usage/deploying.md): select builds, promote, retry, redeploy, and plan recovery.
-- [Versioning configuration data](docs/usage/versioning-configuration-data.md): export, FetchXML-query, and deploy configuration records declaratively.
-- [Importing changes](docs/usage/importing-changes.md): synchronize development from source.
-- [Troubleshooting](docs/usage/troubleshooting.md): diagnose authentication, triggers, packaging, imports, and missing artifacts.
+- [Branching strategies](https://alm4dataverse.github.io/stable/usage/branching-strategies/): choose development and promotion branches.
+- [Exporting changes](https://alm4dataverse.github.io/stable/usage/exporting-changes/): capture maker changes and understand version increments.
+- [Building releases](https://alm4dataverse.github.io/stable/usage/building-releases/): artifacts, checker reports, deployment validation, and GitHub Release cleanup.
+- [Deploying](https://alm4dataverse.github.io/stable/usage/deploying/): select builds, promote, retry, redeploy, and plan recovery.
+- [Versioning configuration data](https://alm4dataverse.github.io/stable/usage/versioning-configuration-data/): export, FetchXML-query, and deploy configuration records declaratively.
+- [Importing changes](https://alm4dataverse.github.io/stable/usage/importing-changes/): synchronize development from source.
+- [Troubleshooting](https://alm4dataverse.github.io/stable/usage/troubleshooting/): diagnose authentication, triggers, packaging, imports, and missing artifacts.
 
 ### Extend And Customize
 
-- [Writing hooks](docs/usage/writing-hooks.md): run your own PowerShell during export, build and deployment.
-- [Advanced data import and export with hooks](docs/config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative setting is not enough.
-- [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
-- [Adding Azure resources](docs/usage/adding-azure-resources.md): develop and deploy Bicep or Terraform alongside your application.
-- [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
-- [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared version.
+- [Writing hooks](https://alm4dataverse.github.io/stable/usage/writing-hooks/): run your own PowerShell during export, build and deployment.
+- [Advanced data import and export with hooks](https://alm4dataverse.github.io/stable/config/example-hooks/data-import-export/): hook-based configuration-data moves when the declarative setting is not enough.
+- [Adding solutions, plug-ins, web resources, and Code Apps](https://alm4dataverse.github.io/stable/usage/adding-dataverse-components/): build components from source into solutions.
+- [Adding Azure resources](https://alm4dataverse.github.io/stable/usage/adding-azure-resources/): develop and deploy Bicep or Terraform alongside your application.
+- [Updating and customizing](https://alm4dataverse.github.io/stable/usage/updating/): shared-code upgrades, forks, re-running setup, and credential rotation.
+- [Upgrade notes](https://alm4dataverse.github.io/stable/usage/upgrade-notes/): breaking changes that need action when you move to a newer shared version.
 
 ### Reference
 
-- [ALM4Dataverse CLI](docs/cli/overview.md): `alm4d` commands for setup, configuration, plans, operations and the dashboard, with an [agent guide](docs/cli/agents.md).
-- [ALM configuration](docs/config/alm-config.md): every application/default setting, merge behavior, hook context, checker, and timeout.
-- [Pipelines, actions, and scripts](docs/config/pipelines.md): inputs, outputs, parameters, permissions, and direct PowerShell usage.
-- [Git tag catalog](docs/config/git-tags.md): solution reservations, build identities, deployment pointers, gates, and cleanup metadata.
-- [GitHub variables and secrets](docs/config/github-secrets.md): credentials, prefixes, secret selection, and OIDC.
-- [Azure DevOps variable groups](docs/config/azdo-environment-variable-group.md): process owner, target values, and secrets.
-- [Azure DevOps service connections](docs/config/azdo-environment-service-connection.md): authentication and authorization.
-- [Frequently asked questions](docs/faqs.md)
+- [ALM4Dataverse CLI](https://alm4dataverse.github.io/stable/cli/overview/): `alm4d` commands for setup, configuration, plans, operations and the dashboard, with an [agent guide](https://alm4dataverse.github.io/stable/cli/agents/).
+- [ALM configuration](https://alm4dataverse.github.io/stable/config/alm-config/): every application/default setting, merge behavior, hook context, checker, and timeout.
+- [Pipelines, actions, and scripts](https://alm4dataverse.github.io/stable/config/pipelines/): inputs, outputs, parameters, permissions, and direct PowerShell usage.
+- [Git tag catalog](https://alm4dataverse.github.io/stable/config/git-tags/): solution reservations, build identities, deployment pointers, gates, and cleanup metadata.
+- [GitHub variables and secrets](https://alm4dataverse.github.io/stable/config/github-secrets/): credentials, prefixes, secret selection, and OIDC.
+- [Azure DevOps variable groups](https://alm4dataverse.github.io/stable/config/azdo-environment-variable-group/): process owner, target values, and secrets.
+- [Azure DevOps service connections](https://alm4dataverse.github.io/stable/config/azdo-environment-service-connection/): authentication and authorization.
+- [Frequently asked questions](https://alm4dataverse.github.io/stable/faqs/)
 
 ### AI Agents
 
@@ -211,6 +213,6 @@ configuration. Agents working on this repository should start with the root
 
 - [Contributing](CONTRIBUTING.md): how to propose changes, run checks, and write documentation.
 - [Security policy](SECURITY.md): how to report a vulnerability privately.
-- [Maintainer guide](docs/maintainers.md): source map, tests, dependency updates, and shared releases.
-- [PowerShell development](docs/development/powershell.md): local checks, analyzer policy, and coverage.
+- [Maintainer guide](https://alm4dataverse.github.io/stable/maintainers/): source map, tests, dependency updates, and shared releases.
+- [PowerShell development](https://alm4dataverse.github.io/stable/development/powershell/): local checks, analyzer policy, and coverage.
 - [Maintainer scripts and checks](.github/scripts/README.md)
