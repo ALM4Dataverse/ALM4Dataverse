@@ -7,6 +7,22 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Shared Hooks In Maintainer-Only Folders Are No Longer Packaged
+
+**You'll see:** after upgrading and rebuilding, a shared `[alm]` hook stored under
+`.github`, `cli`, `docs`, `scripts`, `setup`, `tests`, `tools`, `copy-to-your-repo` or
+`.devcontainer`, or as a root documentation, logo, setup or release file, fails with
+`Hook script not found` when a hook runs from the build artifact, such as BUILD
+validation deployment, DEPLOY, IMPORT deployment or artifact-based Playwright runs.
+Build hooks that run during packing still use the full shared checkout. Build artifacts
+no longer copy those maintainer-only paths.
+
+**Do this:** move shared hook scripts and any files they read outside those paths in the
+shared repository ref (for example under `custom-hooks/`), then rebuild. Hooks packaged
+from the application repository as assets are unchanged.
+
 ## v1.46.0
 
 ### Generated Workflows And Pipelines Need Regeneration For Deployment Assurance

@@ -155,3 +155,159 @@ Describe 'BUILD artifact snapshot' {
         { & $script:snapshotScript -SourcePath $script:source -DestinationPath $script:destination } | Should -Throw '*already exists*'
     }
 }
+
+Describe 'Shared runtime artifact copy' {
+    BeforeAll {
+        . (Join-Path $script:repositoryRoot 'pipelines/scripts/common.ps1')
+    }
+
+    BeforeEach {
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:source = Join-Path $script:root 'shared'
+        $script:destination = Join-Path $script:root 'artifacts/alm'
+        $null = New-Item -ItemType Directory -Path $script:source, $script:root -Force
+        $script:savedExitCode = $global:LASTEXITCODE
+    }
+
+    AfterEach {
+        $global:LASTEXITCODE = $script:savedExitCode
+    }
+
+    It 'copies tracked and untracked non-ignored working-tree files without .git, ignored or maintainer files' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'pipelines/scripts'), (Join-Path $script:source 'custom-hooks'), (Join-Path $script:source 'docs'), (Join-Path $script:source 'config'), (Join-Path $script:source 'ignored-dir') -Force
+        Set-Content -LiteralPath (Join-Path $script:source '.gitignore') -Value "ignored.txt`nignored-dir/`n*.tmp"
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'tracked version'
+        $unicodeHook = "custom-hooks/$([char]0x00FC)nicode.ps1"
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'cli') -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'cli/alm4d.psm1') -Value 'cli'
+        Set-Content -LiteralPath (Join-Path $script:source 'custom-hooks/audit.ps1') -Value 'hook'
+        Set-Content -LiteralPath (Join-Path $script:source $unicodeHook) -Value 'unicode'
+        Set-Content -LiteralPath (Join-Path $script:source 'docs/guide.md') -Value 'guide'
+        Set-Content -LiteralPath (Join-Path $script:source 'README.md') -Value 'readme'
+        Set-Content -LiteralPath (Join-Path $script:source 'ignored.txt') -Value 'ignored'
+        Set-Content -LiteralPath (Join-Path $script:source 'ignored-dir/file.txt') -Value 'ignored'
+        Set-Content -LiteralPath (Join-Path $script:source 'scratch.tmp') -Value 'ignored'
+        Set-Content -LiteralPath (Join-Path $script:source 'config/new.json') -Value '{}'
+
+        & git -C $script:source init --quiet 2>$null
+        & git -C $script:source add .gitignore pipelines/scripts/run.ps1 cli/alm4d.psm1 custom-hooks/audit.ps1 $unicodeHook docs/guide.md README.md 2>$null
+        $global:LASTEXITCODE | Should -Be 0
+        # The artifact must match the scripts executed from the working tree, not the index.
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'working tree version'
+
+        Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination
+
+        Get-Content -LiteralPath (Join-Path $script:destination 'pipelines/scripts/run.ps1') | Should -Be 'working tree version'
+        Get-Content -LiteralPath (Join-Path $script:destination 'custom-hooks/audit.ps1') | Should -Be 'hook'
+        Get-Content -LiteralPath (Join-Path $script:destination $unicodeHook) | Should -Be 'unicode'
+        Get-Content -LiteralPath (Join-Path $script:destination 'config/new.json') | Should -Be '{}'
+        Test-Path -LiteralPath (Join-Path $script:destination '.git') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination '.gitignore') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'cli') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'docs') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'README.md') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'ignored.txt') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'ignored-dir') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'scratch.tmp') | Should -BeFalse
+    }
+
+    It 'copies an extracted non-Git action tree without .git or maintainer entries' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'pipelines/scripts'), (Join-Path $script:source 'custom-hooks'), (Join-Path $script:source 'cli'), (Join-Path $script:source 'docs'), (Join-Path $script:source 'nested/module/.git') -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'runtime'
+        Set-Content -LiteralPath (Join-Path $script:source 'custom-hooks/audit.ps1') -Value 'hook'
+        Set-Content -LiteralPath (Join-Path $script:source 'cli/alm4d.psm1') -Value 'cli'
+        Set-Content -LiteralPath (Join-Path $script:source 'docs/guide.md') -Value 'guide'
+        Set-Content -LiteralPath (Join-Path $script:source 'nested/module/.git/config') -Value 'metadata'
+        Set-Content -LiteralPath (Join-Path $script:source 'nested/module/file.ps1') -Value 'module'
+
+        Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination
+
+        Get-Content -LiteralPath (Join-Path $script:destination 'pipelines/scripts/run.ps1') | Should -Be 'runtime'
+        Get-Content -LiteralPath (Join-Path $script:destination 'custom-hooks/audit.ps1') | Should -Be 'hook'
+        Get-Content -LiteralPath (Join-Path $script:destination 'nested/module/file.ps1') | Should -Be 'module'
+        Test-Path -LiteralPath (Join-Path $script:destination 'cli') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'docs') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'nested/module/.git') | Should -BeFalse
+    }
+
+    It 'resolves relative paths against the PowerShell location' {
+        $work = Join-Path $script:root 'work'
+        $other = Join-Path $script:root 'other'
+        $null = New-Item -ItemType Directory -Path (Join-Path $work 'shared'), $other -Force
+        Set-Content -LiteralPath (Join-Path $work 'shared/file.txt') -Value 'relative'
+        $savedLocation = Get-Location
+        $savedCurrentDirectory = [Environment]::CurrentDirectory
+        try {
+            Set-Location -LiteralPath $work
+            [Environment]::CurrentDirectory = $other
+            Copy-AlmSharedRuntime -SourcePath 'shared' -DestinationPath 'artifacts/alm'
+            Get-Content -LiteralPath (Join-Path $work 'artifacts/alm/file.txt') | Should -Be 'relative'
+            Test-Path -LiteralPath (Join-Path $other 'artifacts') | Should -BeFalse
+        }
+        finally {
+            Set-Location -LiteralPath $savedLocation
+            [Environment]::CurrentDirectory = $savedCurrentDirectory
+        }
+    }
+
+    It 'accepts a Git checkout reached through a linked ancestor' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'pipelines/scripts') -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'runtime'
+        & git -C $script:source init --quiet 2>$null
+        & git -C $script:source add pipelines/scripts/run.ps1 2>$null
+        $global:LASTEXITCODE | Should -Be 0
+        $linkedParent = Join-Path $script:root 'linked-parent'
+        try {
+            $null = New-Item -ItemType SymbolicLink -Path $linkedParent -Target $script:root -ErrorAction Stop
+        }
+        catch {
+            Set-ItResult -Skipped -Because 'creating symbolic links is not supported on this runner'
+            return
+        }
+        Copy-AlmSharedRuntime -SourcePath (Join-Path $linkedParent 'shared') -DestinationPath $script:destination
+        Get-Content -LiteralPath (Join-Path $script:destination 'pipelines/scripts/run.ps1') | Should -Be 'runtime'
+    }
+
+    It 'fails instead of copying when a .git directory is not a valid work tree' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source '.git') -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'ignored.txt') -Value 'x'
+
+        { Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination } | Should -Throw '*Git work tree*'
+        Test-Path -LiteralPath $script:destination | Should -BeFalse
+    }
+
+    It 'rejects linked or reparse paths in <Mode> copies' -ForEach @(
+        @{ Mode = 'Git'; Git = $true }
+        @{ Mode = 'non-Git'; Git = $false }
+    ) {
+        $outside = Join-Path $script:root 'outside'
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'custom-hooks'), (Join-Path $script:source 'pipelines/scripts'), $outside -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'runtime'
+        Set-Content -LiteralPath (Join-Path $outside 'secret.txt') -Value 'outside'
+        $link = Join-Path $script:source 'custom-hooks/linked'
+        try {
+            $null = New-Item -ItemType SymbolicLink -Path $link -Target $outside -ErrorAction Stop
+        }
+        catch {
+            Set-ItResult -Skipped -Because 'creating symbolic links is not supported on this runner'
+            return
+        }
+        if ($Git) {
+            & git -C $script:source init --quiet 2>$null
+            & git -C $script:source add pipelines/scripts/run.ps1 custom-hooks/linked 2>$null
+            $global:LASTEXITCODE | Should -Be 0
+        }
+
+        { Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination } | Should -Throw '*linked or reparse*'
+        Test-Path -LiteralPath (Join-Path $script:destination 'custom-hooks/linked') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination 'custom-hooks/linked/secret.txt') | Should -BeFalse
+    }
+
+    It 'refuses overlapping or already existing destinations' {
+        Set-Content -LiteralPath (Join-Path $script:source 'file.txt') -Value 'x'
+        { Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath (Join-Path $script:source 'nested') } | Should -Throw '*must be separate*'
+        { Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:root } | Should -Throw '*must be separate*'
+        $null = New-Item -ItemType Directory -Path $script:destination -Force
+        { Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination } | Should -Throw '*already exists*'
+    }
+}

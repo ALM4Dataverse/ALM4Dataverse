@@ -806,7 +806,7 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
             try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
         }
         Mock Register-AlmSolutionContent { throw 'IMPORT must not claim a solution version.' }
-        Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
+        Mock Copy-AlmSharedRuntime { New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null }
         Mock Get-Module {
             if ($Name -eq 'Az.Accounts') {
                 return [pscustomobject]@{ Version = [version]'5.5.0'; PrivateData = @{ PSData = @{} } }
@@ -844,7 +844,7 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
             $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
             try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
         }
-        Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
+        Mock Copy-AlmSharedRuntime { New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null }
         Mock Get-Module {
             if ($Name -eq 'Az.Accounts') {
                 return [pscustomobject]@{ Version = [version]'5.5.0'; PrivateData = @{ PSData = @{} } }

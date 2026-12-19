@@ -105,7 +105,10 @@ used to report federated identity credential values.
 
 > [!NOTE]
 > **Advanced: packaged tooling.** The `alm` directory snapshots the shared repository,
-> including its deployment scripts/defaults. The lock records the exact loaded PowerShell
+> including its deployment scripts/defaults, while excluding `.git` metadata and
+> maintainer-only content such as documentation, setup, tests, tools and the CLI. Git
+> checkouts also omit files ignored by Git; GitHub action checkouts are archive extracts
+> that already omit ignored and untracked files. The lock records the exact loaded PowerShell
 > module versions and installed PAC version. Deployment uses these packaged scripts,
 > settings, and versions instead of rebuilding source or using newer deployment scripts.
 > Target-specific credentials/settings are still supplied at runtime.
@@ -255,7 +258,7 @@ for configuration examples, settings, authentication behavior, and reports.
 - The optional PAC Solution Checker and Dataverse deployment validation run as described in [BUILD validation](#build-validation).
 - If you've configured any hook extensions in `alm-config.psd1`, these will be executed and can add to the build steps and the assets.
 - Any additional paths configured in `assets` will be copied to the build assets.
-- The configuration, shared scripts/defaults, and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
+- The configuration, shared scripts/defaults (excluding `.git` metadata, maintainer-only docs/setup/tests/tools/CLI, and Git-ignored files when copying from a Git checkout), and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
 
 ### Use BUILD As A Merge Gate
 

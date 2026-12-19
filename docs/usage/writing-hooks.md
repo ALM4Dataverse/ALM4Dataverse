@@ -242,7 +242,9 @@ For local BUILD and DEPLOY runs of the full scripts, see
 
 A shared fork of ALM4Dataverse can provide hooks for every application repository that uses it. Reference
 them with the `[alm]` placeholder, for example `'[alm]/custom-hooks/audit.ps1'`, and add
-them to the fork's `alm-config-defaults.psd1`. See
+them to the fork's `alm-config-defaults.psd1`. Keep shared hooks outside maintainer-only
+entries that are omitted from build artifacts, such as `cli`, `docs`, `setup`, `tests`,
+`tools` and `scripts`. See
 [hook script paths](../config/alm-config.md#hook-script-path-placeholder) and
 [updating and customizing](updating.md#choose-the-smallest-extension-point).
 

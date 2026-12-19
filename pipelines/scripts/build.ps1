@@ -33,6 +33,8 @@
     Invalid data configuration fails before packing starts.
     Artifact contents include deployment scripts, configuration, exact dependency
     versions and the pinned Fabric CLI version when Fabric workspaces are configured.
+    The shared runtime copy excludes `.git` metadata, maintainer-only docs, setup,
+    tests, tools and the CLI, and (in Git checkouts) Git-ignored files.
     Artifacts also include CMR client build output and deployment metadata;
     source-mode CMR artifacts include filtered project source while excluding CMR
     configuration, installed dependencies and unsafe files. When
@@ -1073,7 +1075,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
         Stop-AlmCiGroup
     }
     Start-AlmCiGroup "Copying deployment scripts"
-    Copy-Item (Join-Path $PSScriptRoot '../..') -Destination (Join-Path $ArtifactStagingDirectory 'alm') -Recurse -Force -Verbose
+    Copy-AlmSharedRuntime -SourcePath (Join-Path $PSScriptRoot '../..') -DestinationPath (Join-Path $ArtifactStagingDirectory 'alm')
     Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
     $lockConfig = @{
         scriptDependencies = if ($config.scriptDependencies -is [hashtable]) { $config.scriptDependencies.Clone() } else { @{} }
@@ -1711,7 +1713,7 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDir
 Stop-AlmCiGroup
 
 Start-AlmCiGroup "Copying deployment scripts"
-Copy-Item $PSScriptRoot/../.. -Destination "$ArtifactStagingDirectory/alm" -Recurse -Force -Verbose
+Copy-AlmSharedRuntime -SourcePath (Join-Path $PSScriptRoot '../..') -DestinationPath (Join-Path $ArtifactStagingDirectory 'alm')
 Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
 
 # Pin what this process actually loaded/installed, not the requested floating

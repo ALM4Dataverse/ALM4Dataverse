@@ -2552,7 +2552,7 @@ hooks = @{
 }
 ```
 
-The placeholder is replaced with the absolute path before execution, allowing you to use custom hook scripts provided by the ALM4Dataverse fork.
+The placeholder is replaced with the absolute path before execution, allowing you to use custom hook scripts provided by the ALM4Dataverse fork. Keep shared hook scripts and their supporting files outside the maintainer-only entries omitted from build artifacts (`.devcontainer`, `.github`, `cli`, `copy-to-your-repo`, `docs`, `scripts`, `setup`, `tests`, `tools`, and root documentation, logo, setup and release files). See [shared runtime artifact contents](../maintainers.md#shared-runtime-artifact-contents).
 
 ### Runtime and dependency versions
 
