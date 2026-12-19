@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Copilot UI preview</title>
+<style>
+  :root {
+    --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+    --bg: #faf9f8;
+    --surface: #ffffff;
+    --surface-2: #faf9f8;
+    --surface-3: #f3f2f1;
+    --fg: #242424;
+    --fg-2: #424242;
+    --fg-3: #616161;
+    --stroke: #d1d1d1;
+    --stroke-2: #e0e0e0;
+    --stroke-3: #f0f0f0;
+    --brand: #0f6cbd;
+    --brand-hover: #115ea3;
+    --brand-2: #e6f2fb;
+    --brand-3: #cfe8fa;
+    --success: #107c10;
+    --success-bg: #f1faf1;
+    --success-border: #9fd89f;
+    --warning: #bc4b09;
+    --warning-bg: #fff9f5;
+    --warning-border: #fdcfb4;
+    --warning-strong: #9a3a00;
+    --danger: #c50f1f;
+    --danger-bg: #fdf3f4;
+    --danger-border: #eeacb2;
+    --info-bg: #f5fafd;
+    --info-border: #b4d6fa;
+    --running: #6b35a8;
+    --running-bg: #f5f0ff;
+    --running-border: #d8c6f2;
+    --shadow-2: 0 1px 2px rgba(0, 0, 0, .14), 0 0 2px rgba(0, 0, 0, .12);
+    --shadow-4: 0 2px 4px rgba(0, 0, 0, .14), 0 0 2px rgba(0, 0, 0, .12);
+    --shadow-8: 0 4px 8px rgba(0, 0, 0, .14), 0 0 2px rgba(0, 0, 0, .12);
+    --shadow-16: 0 8px 16px rgba(0, 0, 0, .14), 0 0 2px rgba(0, 0, 0, .12);
+    --shadow-64: 0 32px 64px rgba(0, 0, 0, .24), 0 0 8px rgba(0, 0, 0, .2);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+  body { font-family: var(--font); color: var(--fg); background: var(--bg); font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; }
+  svg { display: block; flex: none; }
+  .screen { width: 100vw; height: 100vh; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .topbar { height: 64px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; border-bottom: 1px solid var(--stroke-2); background: var(--bg); }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-name { font-size: 16.5px; font-weight: 650; letter-spacing: -.2px; line-height: 1.1; }
+  .brand-name span { font-weight: 500; }
+  .brand-sub { font-size: 9.5px; color: var(--fg-3); letter-spacing: .1px; margin-top: 2px; }
+  .top-right { display: flex; align-items: center; gap: 14px; }
+  .provider { font-size: 11.5px; color: var(--brand); background: var(--brand-2); border: 1px solid #b4d6fa; border-radius: 4px; padding: 3px 7px; font-weight: 600; }
+  .version { font-size: 11.5px; color: var(--fg-3); }
+  .page { flex: 1; min-height: 0; padding: 14px 28px 20px; display: block; overflow: hidden; }
+  .page.with-assistant { display: grid; grid-template-columns: minmax(0, 1fr) 416px; gap: 18px; align-items: stretch; }
+  .content { min-width: 0; height: 100%; min-height: 0; position: relative; }
+  .setup-card, .dash-card { background: var(--surface); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: var(--shadow-2); height: 100%; overflow: hidden; }
+  .setup-card { padding: 18px 22px 16px; display: flex; flex-direction: column; }
+  .dash-card { padding: 18px 20px 14px; display: flex; flex-direction: column; }
+  .muted { color: var(--fg-3); }
+  .mono { font-family: var(--mono); font-size: .92em; }
+  .tiny { font-size: 11.5px; line-height: 1.38; }
+  .eyebrow { font-size: 12.5px; color: var(--fg-2); }
+  .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: 2px 0 12px; }
+  h1 { font-size: 24px; line-height: 1.2; letter-spacing: -.45px; font-weight: 650; margin: 0; }
+  .head-actions { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 3px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--stroke); border-radius: 4px; background: #fff; font-size: 12.5px; font-weight: 600; white-space: nowrap; box-shadow: 0 1px 1px rgba(0,0,0,.03); }
+  .btn:hover { background: var(--surface-2); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { background: var(--brand-hover); }
+  .btn.subtle { background: transparent; border-color: transparent; box-shadow: none; color: var(--fg-2); font-weight: 500; }
+  .btn.danger-outline { color: var(--danger); border-color: var(--danger-border); background: #fff; }
+  .btn.assistant-entry { height: 38px; border-color: #a9c9e8; background: #fff; color: #0b5cab; }
+  .assistant-entry-label { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.12; }
+  .assistant-entry-subtitle { font-size: 8.5px; font-weight: 600; color: var(--fg-3); }
+  .btn.assistant-entry .preview-tag { font-size: 9.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; color: var(--brand); background: var(--brand-2); border-radius: 3px; padding: 2px 4px; }
+  .btn.sm { height: 27px; padding: 0 9px; font-size: 11.5px; }
+  .btn.full { width: 100%; }
+  .icon-btn { width: 30px; height: 30px; border: 0; background: transparent; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg-2); padding: 0; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 2px 6px; font-size: 10.5px; line-height: 1.3; font-weight: 650; white-space: nowrap; }
+  .badge.success { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+  .badge.brand { background: var(--brand-2); color: var(--brand); border: 1px solid #b4d6fa; }
+  .badge.warn { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border); }
+  .badge.running { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+  .badge.neutral { background: var(--surface-3); color: var(--fg-2); border: 1px solid var(--stroke-2); }
+
+  /* Setup overview */
+  .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .summary-card { border: 1px solid var(--stroke); border-radius: 6px; padding: 10px 12px; min-height: 84px; position: relative; }
+  .summary-card.active { border-color: var(--info-border); }
+  .summary-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .summary-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; display: flex; align-items: center; gap: 6px; }
+  .summary-desc { color: var(--fg-3); font-size: 11.2px; line-height: 1.35; margin-top: 6px; }
+  .setup-section { border: 1px solid var(--stroke-2); border-radius: 6px; padding: 10px 12px; margin-top: 10px; }
+  .section-head { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; }
+  .section-head .check-dot { margin-left: auto; }
+  .section-desc { font-size: 11.4px; color: var(--fg-3); margin: 2px 0 8px; line-height: 1.35; }
+  .branch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .branch-card { border: 1px solid var(--stroke); border-radius: 5px; padding: 8px 10px; }
+  .branch-title { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 12.5px; margin-bottom: 6px; }
+  .branch-title .badge { margin-left: auto; }
+  .mapping-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--stroke-3); }
+  .mapping-row:first-of-type { border-top: 0; }
+  .tag { width: 52px; font-size: 9.5px; font-weight: 700; letter-spacing: .2px; text-align: center; border-radius: 3px; padding: 2px 0; flex: none; }
+  .tag.dev { color: var(--brand); background: var(--brand-2); }
+  .tag.test { color: #0d6b45; background: #e9f7ef; }
+  .tag.prod { color: #5c3b8b; background: #f5f0ff; }
+  .tag.build { color: var(--fg-3); background: var(--surface-3); }
+  .mapping-text { min-width: 0; font-size: 11.2px; line-height: 1.3; }
+  .mapping-text strong { display: block; font-size: 11.7px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mapping-text span { color: var(--fg-3); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mapping-row .row-end { margin-left: auto; color: var(--fg-3); font-size: 11px; white-space: nowrap; }
+  .new-row { border-top: 1px dashed var(--stroke); background: #f8fbfe; margin: 4px -4px 0; padding: 5px 4px; border-radius: 3px; }
+  .new-row .tag { box-shadow: inset 0 0 0 1px #b4d6fa; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip-card { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 9px; border: 1px solid var(--stroke); border-radius: 4px; font-size: 11.5px; background: #fff; }
+  .chip-card strong { font-weight: 600; }
+  .chip-card.add { color: var(--fg-2); border-style: dashed; background: #fbfbfb; }
+  .chip-card.highlight { border-color: var(--info-border); background: var(--info-bg); box-shadow: 0 0 0 1px #cfe8fa; }
+  .setup-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--stroke-2); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .setup-footer .hint { font-size: 11.6px; color: var(--fg-2); }
+  .setup-footer .actions { display: flex; align-items: center; gap: 10px; }
+  .toast { position: absolute; top: 12px; right: 12px; z-index: 5; background: var(--success-bg); border: 1px solid var(--success-border); color: #0d5e0d; font-size: 11.8px; font-weight: 600; border-radius: 5px; padding: 7px 10px; display: flex; align-items: center; gap: 6px; box-shadow: var(--shadow-4); }
+
+  /* Setup configuration pages */
+  .config-card { padding: 22px 26px; }
+  .back-link { display: inline-flex; align-items: center; gap: 5px; color: var(--brand); font-size: 12.5px; font-weight: 600; margin-bottom: 14px; }
+  .config-heading { margin-bottom: 6px; }
+  .config-desc { font-size: 12.8px; color: var(--fg-2); max-width: 670px; margin: 0 0 14px; }
+  .config-banner { border: 1px solid var(--info-border); background: var(--info-bg); border-radius: 5px; padding: 9px 11px; display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: #0b4f8a; margin-bottom: 14px; }
+  .config-list { border: 1px solid var(--stroke); border-radius: 6px; overflow: hidden; }
+  .config-row { display: flex; align-items: center; gap: 11px; padding: 12px 13px; border-top: 1px solid var(--stroke-2); }
+  .config-row:first-child { border-top: 0; }
+  .config-row .ord { width: 24px; height: 24px; border-radius: 50%; background: var(--surface-3); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 650; color: var(--fg-2); flex: none; }
+  .config-row .row-main { min-width: 0; }
+  .config-row .row-main strong { display: block; font-size: 13.5px; }
+  .config-row .row-main span { display: block; color: var(--fg-3); font-size: 11.6px; margin-top: 1px; }
+  .config-row .row-side { margin-left: auto; display: flex; align-items: center; gap: 16px; color: var(--fg-3); font-size: 11.5px; }
+  .row-mini-actions { display: flex; gap: 2px; }
+  .row-mini-actions button { width: 25px; height: 25px; border: 1px solid var(--stroke-2); background: #fff; border-radius: 3px; color: var(--fg-3); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+  .config-add { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--stroke); color: var(--fg-2); background: #fbfbfb; border-radius: 4px; padding: 7px 10px; font-size: 12px; font-weight: 600; margin-top: 11px; }
+  .config-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--stroke-2); display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--fg-3); }
+  .setting-table { border: 1px solid var(--stroke); border-radius: 6px; overflow: hidden; }
+  .setting-row { display: grid; grid-template-columns: 1.2fr .8fr auto; gap: 12px; align-items: center; padding: 11px 13px; border-top: 1px solid var(--stroke-2); font-size: 12.4px; }
+  .setting-row:first-child { border-top: 0; }
+  .setting-row.head { background: var(--surface-2); font-size: 10.5px; text-transform: uppercase; letter-spacing: .4px; color: var(--fg-3); font-weight: 700; padding: 7px 13px; }
+  .setting-row strong { font-weight: 600; }
+  .unset { color: var(--fg-3); font-style: italic; }
+  .config-help-list { margin: 8px 0 0 18px; padding: 0; color: var(--fg-2); font-size: 12.4px; line-height: 1.65; }
+
+  /* Assistant pane */
+  .assistant { height: 100%; max-height: 822px; align-self: start; background: var(--surface); border: 1px solid var(--stroke); border-radius: 9px; box-shadow: 0 3px 12px rgba(0,0,0,.08); display: flex; flex-direction: column; overflow: hidden; position: relative; z-index: 2; }
+  .assistant-head { flex: none; height: 52px; padding: 0 12px 0 14px; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid var(--stroke-2); }
+  .bot-mark { width: 28px; height: 28px; border-radius: 7px; background: radial-gradient(circle at 28% 22%, #30363d, #161b22); border: 1px solid rgba(255,255,255,.08); display: inline-flex; align-items: center; justify-content: center; box-shadow: inset 0 1px 0 rgba(255,255,255,.25); flex: none; }
+  .bot-mark svg { width: 17px; height: 17px; }
+  .assistant-title { min-width: 0; }
+  .assistant-title strong { display: block; font-size: 13.5px; font-weight: 650; line-height: 1.2; }
+  .assistant-title span { display: block; font-size: 10.5px; color: var(--fg-3); margin-top: 1px; }
+  .assistant-head .spacer { flex: 1; }
+  .boundary-strip { flex: none; padding: 8px 14px; border-bottom: 1px solid var(--stroke-2); display: flex; align-items: flex-start; gap: 6px; font-size: 10.9px; color: var(--fg-2); line-height: 1.35; background: #fff; }
+  .boundary-strip svg { color: var(--brand); flex: none; margin-top: 1px; }
+  .boundary-strip strong { font-weight: 600; color: var(--fg); }
+  .context-bar { flex: none; padding: 7px 14px; background: var(--surface-2); border-bottom: 1px solid var(--stroke-2); display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--fg-2); }
+  .context-bar .ctx-label { color: var(--fg-3); }
+  .context-bar strong { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat { flex: 1; min-height: 0; overflow: hidden; padding: 13px 14px 8px; display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; }
+  .chat > * { flex: 0 0 auto; }
+  .msg { font-size: 12.6px; line-height: 1.43; }
+  .msg p { margin: 0 0 6px; }
+  .msg p:last-child { margin-bottom: 0; }
+  .msg.from-assistant { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; align-items: start; }
+  .msg.from-assistant .mini-bot { width: 21px; height: 21px; border-radius: 6px; background: #24292f; color: #fff; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; }
+  .msg.from-assistant .msg-body { min-width: 0; }
+  .msg.user { align-self: flex-end; max-width: 86%; background: var(--brand-2); border: 1px solid #cfe8fa; color: #173d5c; padding: 7px 10px; border-radius: 10px 10px 2px 10px; }
+  .msg .cite { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-size: 11.2px; font-weight: 600; margin-top: 2px; }
+  .msg .soft-note { background: var(--surface-2); border: 1px solid var(--stroke-2); border-radius: 5px; padding: 7px 9px; font-size: 11.3px; color: var(--fg-2); margin-top: 7px; line-height: 1.4; }
+  .msg .evidence { margin: 5px 0 6px; padding: 7px 9px; border-left: 2px solid #9bc9ef; background: #f8fbfe; border-radius: 0 4px 4px 0; font-size: 11.4px; color: var(--fg-2); line-height: 1.45; }
+  .msg .evidence strong { color: var(--fg); }
+  .suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .suggestions button { border: 1px solid var(--stroke); background: #fff; border-radius: 13px; padding: 4px 9px; font-size: 11px; color: var(--fg-2); font-weight: 500; line-height: 1.3; }
+  .actions-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .composer { flex: none; border-top: 1px solid var(--stroke-2); padding: 9px 12px 8px; background: #fff; }
+  .composer-box { display: flex; align-items: center; gap: 8px; border: 1px solid var(--stroke); border-radius: 7px; padding: 6px 6px 6px 10px; background: #fff; min-height: 38px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .composer-box .placeholder { flex: 1; color: #8a8a8a; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .composer-box .send { width: 26px; height: 26px; border-radius: 5px; border: 0; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+  .composer-box .send.disabled { background: #c8c8c8; }
+  .composer-hint { text-align: center; color: var(--fg-3); font-size: 10.1px; margin-top: 5px; line-height: 1.25; }
+
+  /* Consent and sign-in */
+  .pane-body { flex: 1; min-height: 0; overflow: hidden; padding: 18px 18px 14px; display: flex; flex-direction: column; }
+  .consent-hero { width: 42px; height: 42px; border-radius: 11px; background: linear-gradient(145deg, #d9ecfb, #efe8fb); color: var(--brand); display: inline-flex; align-items: center; justify-content: center; margin-bottom: 11px; }
+  .pane-body h2 { font-size: 19px; letter-spacing: -.25px; margin: 0 0 5px; font-weight: 650; }
+  .pane-body .lead { color: var(--fg-2); font-size: 12.8px; margin: 0 0 13px; line-height: 1.45; }
+  .cap-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 13px; }
+  .cap-item { display: flex; gap: 9px; align-items: flex-start; font-size: 12.2px; line-height: 1.4; }
+  .cap-icon { width: 24px; height: 24px; border-radius: 5px; background: var(--surface-3); color: var(--fg-2); display: inline-flex; align-items: center; justify-content: center; flex: none; margin-top: 1px; }
+  .cap-item strong { display: block; font-size: 12.3px; font-weight: 650; }
+  .cap-item span { color: var(--fg-3); font-size: 11.4px; display: block; }
+  .info-box { border: 1px solid var(--stroke-2); border-radius: 6px; background: var(--surface-2); padding: 10px 11px; font-size: 11.6px; line-height: 1.42; color: var(--fg-2); }
+  .info-box strong { color: var(--fg); font-weight: 650; display: block; font-size: 11.9px; margin-bottom: 4px; }
+  .info-box ul { margin: 0 0 5px; padding-left: 15px; }
+  .info-box li { margin: 1px 0; }
+  .info-box .link { font-weight: 600; color: var(--brand); display: inline-flex; align-items: center; gap: 3px; margin-top: 2px; font-size: 11.4px; }
+  .consent-fine { color: var(--fg-3); font-size: 11px; line-height: 1.4; margin-top: 9px; }
+  .pane-actions { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 7px; }
+  .pane-actions .btn { height: 35px; font-size: 12.8px; }
+  .pane-actions .btn.text { border: 0; background: transparent; box-shadow: none; color: var(--fg-2); height: 28px; font-weight: 500; }
+  .setup-progress { display: flex; gap: 9px; margin-bottom: 13px; }
+  .progress-step { flex: 1; border: 1px solid var(--stroke-2); border-radius: 6px; padding: 8px 9px; display: flex; gap: 7px; align-items: flex-start; font-size: 11.3px; color: var(--fg-3); line-height: 1.3; }
+  .progress-step.done { background: var(--success-bg); border-color: var(--success-border); color: #155b15; }
+  .progress-step.current { background: var(--info-bg); border-color: var(--info-border); color: #164c7a; }
+  .progress-step strong { display: block; font-size: 11.4px; font-weight: 650; color: inherit; }
+  .progress-icon { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex: none; margin-top: 1px; }
+  .signin-card { border: 1px solid var(--stroke); border-radius: 8px; padding: 12px 13px; margin-bottom: 10px; }
+  .signin-step { display: flex; gap: 9px; align-items: center; font-size: 12.5px; padding: 5px 0; }
+  .signin-step + .signin-step { border-top: 1px solid var(--stroke-3); margin-top: 5px; padding-top: 9px; }
+  .num-circle { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: var(--fg-2); flex: none; }
+  .device-code { margin-left: auto; font-family: var(--mono); font-size: 17px; font-weight: 700; letter-spacing: 2.4px; color: var(--fg); background: var(--surface-2); border: 1px dashed var(--stroke); border-radius: 5px; padding: 5px 9px; user-select: all; }
+  .waiting-line { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 11.5px; color: var(--fg-2); background: var(--surface-2); border-radius: 5px; padding: 7px 9px; line-height: 1.35; }
+  .spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid #b9d6ef; border-top-color: var(--brand); display: inline-block; flex: none; }
+  .spinner.sm { width: 11px; height: 11px; border-width: 1.7px; }
+
+  /* Plans */
+  .plan { border: 1px solid var(--stroke); border-radius: 8px; background: #fff; overflow: hidden; box-shadow: var(--shadow-2); margin-top: 1px; }
+  .plan-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; background: var(--surface-2); border-bottom: 1px solid var(--stroke-2); }
+  .plan-head .plan-symbol { width: 25px; height: 25px; border-radius: 6px; background: #fff; border: 1px solid var(--stroke); color: var(--fg-2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .plan-head .plan-title { min-width: 0; }
+  .plan-head .plan-title strong { display: block; font-size: 12.2px; font-weight: 650; line-height: 1.2; }
+  .plan-head .plan-title span { display: block; font-size: 10.5px; color: var(--fg-3); margin-top: 1px; }
+  .plan-head .badge { margin-left: auto; flex: none; }
+  .plan-step { display: grid; grid-template-columns: 21px minmax(0, 1fr); gap: 7px; padding: 8px 11px; border-top: 1px solid var(--stroke-3); }
+  .plan-step:first-of-type { border-top: 0; }
+  .step-dot { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--fg-2); font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; margin-top: 1px; }
+  .step-dot.done { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+  .step-dot.running { background: var(--info-bg); color: var(--brand); border: 1px solid var(--info-border); }
+  .step-dot.risk { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border); }
+  .plan-step strong { display: block; font-size: 12.1px; line-height: 1.3; font-weight: 650; }
+  .plan-step .step-meta { display: block; color: var(--fg-3); font-size: 11.1px; line-height: 1.38; margin-top: 2px; }
+  .plan-step .step-meta b { color: var(--fg-2); font-weight: 600; }
+  .plan-step .step-link { display: inline-flex; align-items: center; gap: 3px; color: var(--brand); font-size: 11.1px; font-weight: 600; margin-top: 3px; }
+  .plan-step .step-side { grid-column: 2; display: flex; align-items: center; gap: 5px; color: var(--success); font-size: 10.7px; font-weight: 600; margin-top: 2px; }
+  .plan-step.running-step { background: #f8fbfe; }
+  .plan-step.pending-step { opacity: .66; }
+  .plan-note { display: flex; gap: 6px; align-items: flex-start; padding: 8px 11px; border-top: 1px solid var(--stroke-2); background: #f8fbfe; color: #28567c; font-size: 11px; line-height: 1.4; }
+  .plan-note.warn { background: var(--warning-bg); color: #7d3a0b; border-color: #f6dcc8; }
+  .plan-note.risk { background: var(--danger-bg); color: #8d1724; border-color: #f2d2d6; }
+  .plan-actions { padding: 9px 11px 10px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; border-top: 1px solid var(--stroke-2); }
+  .plan-actions .btn { height: 29px; font-size: 11.7px; padding: 0 11px; }
+  .plan-actions .reject { margin-left: auto; color: var(--fg-3); font-size: 11px; font-weight: 600; }
+  .plan-small { font-size: 10.7px; color: var(--fg-3); line-height: 1.4; padding: 0 11px 9px; }
+  .details-grid { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 2px 6px; font-size: 10.9px; margin-top: 5px; line-height: 1.38; }
+  .details-grid .k { color: var(--fg-3); }
+  .details-grid .v { color: var(--fg-2); min-width: 0; overflow-wrap: anywhere; }
+  .plan-progress { padding: 7px 11px 0; }
+  .progress-bar { height: 4px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+  .progress-bar > i { display: block; width: 64%; height: 100%; background: var(--brand); border-radius: inherit; }
+  .step-confirm { margin: 8px 0 0; border: 1px solid var(--warning-border); background: var(--warning-bg); color: #6e360b; border-radius: 5px; padding: 7px 8px; font-size: 11.1px; line-height: 1.4; }
+  .stale-card, .boundary-card { border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: 8px; padding: 10px 11px; font-size: 11.8px; line-height: 1.43; color: #54300e; }
+  .stale-card .stale-head, .boundary-card .stale-head { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 12.2px; margin-bottom: 3px; color: #5c3008; }
+  .stale-card .nothing, .boundary-card .nothing { font-weight: 650; color: #3d2208; }
+  .boundary-card { border-color: var(--info-border); background: var(--info-bg); color: #244a6a; }
+  .boundary-card .stale-head { color: #173d5c; }
+
+  /* Dashboard */
+  .dash-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .dash-title-row h1 { font-size: 22px; }
+  .dash-tools { display: flex; gap: 4px; }
+  .branch-block { border: 1px solid var(--stroke); border-radius: 7px; padding: 10px 12px 11px; margin-top: 10px; }
+  .branch-block:first-of-type { margin-top: 0; }
+  .branch-block.highlight { box-shadow: 0 0 0 2px #cfe8fa; border-color: #8dbde7; }
+  .branch-head { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+  .branch-head .count { font-size: 10.5px; font-weight: 600; color: #0d6b45; background: var(--success-bg); border-radius: 3px; padding: 1px 5px; }
+  .branch-head .count.neg { color: var(--danger); background: var(--danger-bg); }
+  .branch-head .right-note { margin-left: auto; font-size: 10.5px; font-weight: 600; color: var(--fg-3); background: var(--surface-2); border: 1px solid var(--stroke-2); padding: 2px 6px; border-radius: 4px; }
+  .dev-box { border: 1px solid #82b6e8; background: #f5fafd; border-radius: 5px; padding: 8px 10px; }
+  .dev-row { display: flex; align-items: center; gap: 7px; }
+  .env-name { font-weight: 650; font-size: 12.4px; display: flex; align-items: center; gap: 6px; }
+  .dev-actions { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .pill-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--brand); color: var(--brand); background: #fff; border-radius: 12px; padding: 3px 10px; font-size: 10.4px; font-weight: 650; line-height: 1.2; }
+  .pill-btn.running { border-color: #bda6df; color: var(--running); background: #fff; }
+  .pill-btn.primary { background: var(--brand); color: #fff; }
+  .pill-btn.disabled { border-color: var(--success-border); color: var(--success); }
+  .commit-line { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--fg-2); margin-top: 8px; line-height: 1.3; }
+  .commit-line .sha { color: var(--brand); font-family: var(--mono); font-size: 10px; }
+  .commit-line .commit-msg { color: var(--fg-3); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .env-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  .env-card { border: 1px solid var(--stroke); border-radius: 5px; overflow: hidden; background: var(--surface-2); }
+  .env-card.target { border-color: #82b6e8; box-shadow: 0 0 0 2px #e6f2fb; }
+  .env-card-head { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: 1px solid var(--stroke-2); background: #fff; font-size: 11.4px; font-weight: 650; }
+  .env-card-head .env-status { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 10.3px; font-weight: 600; color: var(--success); white-space: nowrap; }
+  .env-card-head .env-status.bad { color: var(--danger); }
+  .env-card-head .env-status.warn { color: var(--warning); }
+  .env-body { padding: 7px 9px 8px; }
+  .deploy-row { display: flex; align-items: center; gap: 6px; font-size: 10.4px; font-weight: 600; color: var(--fg-2); padding: 3px 0; line-height: 1.3; }
+  .deploy-row .deploy-label { font-family: var(--mono); font-size: 9.9px; font-weight: 600; }
+  .deploy-row .deploy-state { color: var(--success); }
+  .deploy-row .deploy-state.pending { color: var(--fg-3); font-weight: 500; }
+  .deploy-row .deploy-state.queued { color: var(--success); }
+  .deploy-row .approve { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--brand); color: var(--brand); border-radius: 12px; padding: 4px 10px 4px 8px; background: #fff; font-size: 10.5px; font-weight: 650; flex: none; }
+  .deploy-row .approve.highlight { background: var(--brand); color: #fff; box-shadow: 0 0 0 2px #cfe8fa; }
+  .deploy-row .approved-chip { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 650; color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); border-radius: 10px; padding: 2px 7px; white-space: nowrap; }
+  .deploy-meta { color: var(--fg-3); font-size: 10.1px; padding: 2px 0 0 20px; line-height: 1.3; }
+  .deploy-item + .deploy-item { border-top: 1px solid var(--stroke-2); margin-top: 4px; padding-top: 5px; }
+  .dash-activity { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--fg-3); margin-top: auto; padding-top: 8px; border-top: 1px solid var(--stroke-2); }
+  .dash-activity .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+
+  /* Modal */
+  .modal-backdrop { position: absolute; inset: 0; background: rgba(28, 28, 28, .4); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .modal { width: 540px; background: #fff; border: 1px solid var(--stroke); border-radius: 10px; box-shadow: var(--shadow-64); overflow: hidden; }
+  .modal-head { display: flex; gap: 10px; align-items: flex-start; padding: 17px 20px 12px; }
+  .modal-icon { width: 34px; height: 34px; border-radius: 8px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .modal-head h2 { font-size: 18px; letter-spacing: -.2px; margin: 0 0 3px; font-weight: 650; }
+  .modal-head p { margin: 0; color: var(--fg-2); font-size: 12.4px; line-height: 1.4; }
+  .modal-body { padding: 0 20px 6px 64px; }
+  .modal-summary { border: 1px solid var(--stroke); border-radius: 6px; overflow: hidden; margin-bottom: 11px; }
+  .modal-summary-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; padding: 7px 10px; border-top: 1px solid var(--stroke-2); font-size: 12px; line-height: 1.38; }
+  .modal-summary-row:first-child { border-top: 0; background: var(--surface-2); font-weight: 650; }
+  .modal-summary-row .k { color: var(--fg-3); font-weight: 500; }
+  .modal-warning { display: flex; gap: 7px; align-items: flex-start; border: 1px solid var(--warning-border); background: var(--warning-bg); color: #6d340a; border-radius: 5px; padding: 8px 10px; font-size: 11.7px; line-height: 1.4; }
+  .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 20px 16px; }
+  .modal-foot .left-link { margin-right: auto; color: var(--fg-3); font-size: 11.5px; font-weight: 600; }
+
+  /* Embedded launchers */
+  .launcher { width: 100vw; height: 100vh; background: #dfe4ea; display: flex; flex-direction: column; overflow: hidden; }
+  .launcher.pptb { background: #e7eaf0; }
+  .launcher-top { flex: none; height: 36px; background: #17243a; color: #fff; display: flex; align-items: center; padding: 0 14px; gap: 12px; font-size: 11.5px; }
+  .launcher-top .app-mark { width: 17px; height: 17px; border-radius: 4px; background: linear-gradient(135deg, #6e42c1, #2b88d8); display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; }
+  .launcher-top .window-controls { margin-left: auto; display: flex; gap: 15px; color: #cbd5e1; font-size: 12px; letter-spacing: 1px; }
+  .launcher-tabs { flex: none; height: 37px; background: #fff; border-bottom: 1px solid #c8cfd8; display: flex; align-items: stretch; padding: 0 12px; gap: 2px; font-size: 11.5px; }
+  .launcher-tab { display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; color: #516071; }
+  .launcher-tab.active { color: #17243a; font-weight: 650; border-bottom: 2px solid #6e42c1; background: #f8f7fd; }
+  .launcher-xrm .launcher-top { background: #f1f3f5; color: #1c2530; border-bottom: 1px solid #c6cbd1; }
+  .launcher-xrm .launcher-top .window-controls { color: #4a5560; }
+  .launcher-xrm .launcher-tabs { height: 42px; background: #f8f9fa; border-bottom: 1px solid #c8cfd8; font-size: 11.7px; align-items: center; }
+  .launcher-xrm .launcher-tab { height: 100%; }
+  .launcher-xrm .launcher-tab.active { border-bottom: 2px solid #0f6cbd; background: #fff; color: #0f4c81; }
+  .launcher-ribbon { flex: none; height: 50px; background: #fff; border-bottom: 1px solid #d6dbe0; display: flex; align-items: center; gap: 22px; padding: 0 18px; font-size: 10.5px; color: #46515d; }
+  .launcher-ribbon .ribbon-group { display: inline-flex; align-items: center; gap: 5px; padding-right: 18px; border-right: 1px solid #e1e5e9; height: 28px; }
+  .launcher-ribbon .ribbon-group:last-child { border-right: 0; }
+  .embed-wrap { flex: 1; min-height: 0; padding: 10px 14px 13px; position: relative; }
+  .embed-app { height: 100%; background: var(--bg); border: 1px solid #b9c1ca; border-radius: 5px; overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow-8); position: relative; }
+  .embed-app .topbar { height: 52px; padding: 0 20px; }
+  .embed-app .brand-sub { display: none; }
+  .embed-app .page { padding: 10px 16px 14px; }
+  .embed-app .assistant { max-height: none; }
+  .handoff-toast { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 15; background: #1f2937; color: #fff; border-radius: 7px; padding: 8px 12px; font-size: 11.3px; display: flex; align-items: center; gap: 7px; box-shadow: var(--shadow-16); white-space: nowrap; }
+  .handoff-toast .dot { width: 6px; height: 6px; border-radius: 50%; background: #7ee787; flex: none; }
+  .embedded-context-note { position: absolute; left: 28px; bottom: 20px; z-index: 14; background: #fff; border: 1px solid var(--stroke); border-radius: 6px; box-shadow: var(--shadow-8); padding: 7px 10px; font-size: 10.8px; color: var(--fg-2); display: flex; gap: 6px; align-items: center; max-width: 420px; line-height: 1.35; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ghcp-gradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#58a6ff"/><stop offset="48%" stop-color="#a371f7"/><stop offset="100%" stop-color="#f778ba"/></linearGradient></defs></svg>
+<div id="app"></div>
+<script>
+(() => {
+  const icons = {
+    sparkle: '<path d="M12 3.5l1.7 4.8 4.8 1.7-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/>',
+    sparkleSm: '<path d="M12 4l1.5 4.5L18 10l-4.5 1.5L12 16l-1.5-4.5L6 10l4.5-1.5L12 4z"/>',
+    githubCopilot: '<path d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z" fill="url(#ghcp-gradient)" stroke="none"/>',
+    check: '<path d="M5 12.5l4.2 4.2L19 6.8"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    chevronRight: '<path d="M9 5l7 7-7 7"/>',
+    chevronLeft: '<path d="M15 5l-7 7 7 7"/>',
+    arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 8.7 4.6 4.6 0 0 0 7 18z"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M6 10c7 0 12-1 12-2"/>',
+    cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1z"/>',
+    shield: '<path d="M12 3l7 3v5.5c0 4.4-2.9 7.8-7 9.5-4.1-1.7-7-5.1-7-9.5V6l7-3z"/><path d="M8.5 12l2.4 2.4 4.6-4.8"/>',
+    lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.7"/>',
+    edit: '<path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18l-4 1z"/><path d="M14.5 6.5l3 3"/>',
+    clipboard: '<rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V3.8h6V5M9 10h6M9 14h6"/>',
+    external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.7-3.8L4 9M4 4v5h5M4 13a8 8 0 0 0 14.7 3.8L20 15M20 20v-5h-5"/>',
+    play: '<path d="M8 5l11 7-11 7V5z"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    warning: '<path d="M12 4l9.2 16H2.8L12 4z"/><path d="M12 10v4M12 17.2v.2"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.2"/>',
+    file: '<path d="M6 3h8l4 4v14H6V3z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+    more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    message: '<path d="M4 5h16v11H9l-5 4V5z"/>',
+    compass: '<circle cx="12" cy="12" r="9"/><path d="M15.7 8.3l-2.1 5.3-5.3 2.1 2.1-5.3 5.3-2.1z"/>',
+    copy: '<rect x="8" y="8" width="11" height="12" rx="1.5"/><path d="M5 16V4h11"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/>',
+    github: '<path d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.8c-2.7.6-3.3-1.2-3.3-1.2-.4-1.1-1-1.4-1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .8.1-.7.4-1.1.6-1.4-2.2-.3-4.5-1.1-4.5-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.3 4.7-4.5 5 .4.3.7 1 .7 1.9v2.8c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z"/>'
+  };
+  function ico(name, size = 15, stroke = 1.7) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ''}</svg>`;
+  }
+  function brand() {
+    return `<div class="brand">
+      <svg width="37" height="36" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="16" cy="17" r="11" fill="#2f9e55"/><circle cx="25.5" cy="23.5" r="11" fill="#7fcf99"/>
+        <path d="M11.5 18.5c1.5-4 6.4-5.2 9.7-2.6M19.8 15.8l2.1.2-.3 2.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M28.5 21.5c-1.4 4-6.3 5.2-9.6 2.6M20.2 24.2l-2.1-.2.3-2.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div><div class="brand-name">ALM<span>4</span>Dataverse</div><div class="brand-sub">From idea to production, instantly</div></div>
+    </div>`;
+  }
+  function topbar(extra = '') {
+    return `<header class="topbar">${brand()}<div class="top-right"><span class="provider">GitHub</span><span class="version">v0.0.0</span>${extra}</div></header>`;
+  }
+  function checkIcon(size = 12) { return ico('check', size, 2.1); }
+  function botMark(size = 15) { return `<span class="bot-mark">${ico('githubCopilot', 17)}</span>`; }
+  function miniBot() { return `<span class="mini-bot">${ico('githubCopilot', 11)}</span>`; }
+  function badge(text, kind = 'success', withIcon = false) {
+    return `<span class="badge ${kind}">${withIcon && kind === 'success' ? ico('check', 10, 2.2) : ''}${text}</span>`;
+  }
+
+  function assistantShell({ context, body, composer = true, composerHint, placeholder = 'Ask about this screen...', headerExtra = '' }) {
+    return `<aside class="assistant">
+      <div class="assistant-head">${botMark()}<div class="assistant-title"><strong>GitHub Copilot</strong><span>for ALM4Dataverse</span></div><span class="spacer"></span>${headerExtra}<button class="icon-btn" aria-label="Close assistant">${ico('close', 17)}</button></div>
+      <div class="boundary-strip">${ico('shield', 12)}<span><strong>AI answers can be wrong.</strong> Nothing changes without an approved plan.</span></div>
+      ${context ? `<div class="context-bar">${ico('compass', 11.5)}<span class="ctx-label">On screen</span><strong>${context}</strong></div>` : ''}
+      ${body}
+      ${composer ? `<div class="composer"><div class="composer-box"><span class="placeholder">${placeholder}</span><button class="send" aria-label="Send">${ico('arrowUp', 14, 2)}</button></div><div class="composer-hint">${composerHint || 'GitHub Copilot can make mistakes. Review plans before approving.'}</div></div>` : ''}
+    </aside>`;
+  }
+  function userMsg(text) { return `<div class="msg user">${text}</div>`; }
+  function assistantMsg(html, mini = true) {
+    return `<div class="msg from-assistant">${mini ? miniBot() : ''}<div class="msg-body">${html}</div></div>`;
+  }
+  function suggestions(items) {
+    return `<div class="suggestions">${items.map(t => `<button>${t}</button>`).join('')}</div>`;
+  }
+
+  function paneHeaderOnly(extra = '') {
+    return `<div class="assistant-head">${botMark()}<div class="assistant-title"><strong>GitHub Copilot</strong><span>for ALM4Dataverse</span></div><span class="spacer"></span>${extra}<button class="icon-btn" aria-label="Close assistant">${ico('close', 17)}</button></div>`;
+  }
+
+  /* ---------- Setup overview ---------- */
+  function setupOverview({ variant = 'default', withAssistant = false } = {}) {
+    const hasProd = variant === 'complete' || variant === 'running';
+    const hasCodeApps = variant === 'complete' || variant === 'running';
+    const mainMappings = `
+      <div class="mapping-row"><span class="tag dev">DEV</span><div class="mapping-text"><strong>Dev-main</strong><span>Contoso Development · default</span></div><span class="row-end">${ico('chevronRight', 12)}</span></div>
+      <div class="mapping-row"><span class="tag test">TEST</span><div class="mapping-text"><strong>Contoso Test</strong><span>Deployment · manual approval</span></div><span class="row-end">${ico('chevronRight', 12)}</span></div>
+      ${hasProd ? `<div class="mapping-row ${variant === 'running' ? 'new-row' : ''}"><span class="tag prod">PROD</span><div class="mapping-text"><strong>Contoso Production</strong><span>Deployment · manual approval</span></div><span class="row-end">${ico('chevronRight', 12)}</span></div>` : ''}
+    `;
+    const devMappings = `
+      <div class="mapping-row"><span class="tag dev">DEV</span><div class="mapping-text"><strong>Dev-develop</strong><span>Contoso Development · default</span></div><span class="row-end">${ico('chevronRight', 12)}</span></div>
+      <div class="mapping-row"><span class="tag test">TEST</span><div class="mapping-text"><strong>Contoso Test</strong><span>Deployment · manual approval</span></div><span class="row-end">${ico('chevronRight', 12)}</span></div>
+    `;
+    const envChips = hasCodeApps
+      ? `<div class="chips"><span class="chip-card ${variant === 'running' ? 'highlight' : ''}">${ico('settings', 13)}<span><strong>PowerApps_AllowCodeApps</strong> = True · TEST, PROD</span></span><span class="chip-card add">${ico('sparkle', 12)}<span>Add environment setting</span></span></div>`
+      : `<div class="chips"><span class="chip-card add">${ico('sparkle', 12)}<span>Add environment setting</span></span></div>`;
+    const content = `<section class="content">
+      ${variant === 'running' ? `<div class="toast">${checkIcon(12)} Updated by approved plan</div>` : ''}
+      <div class="setup-card">
+        <div class="eyebrow">Guided setup</div>
+        <div class="title-row">
+          <h1>GitHub Actions ALM4Dataverse setup</h1>
+          <div class="head-actions">
+            <button class="btn assistant-entry">${ico('githubCopilot', 14)}<span class="assistant-entry-label">GitHub Copilot<span class="assistant-entry-subtitle">for ALM4Dataverse</span></span><span class="preview-tag">Preview</span></button>
+            <button class="btn">${ico('message', 13)}<span>Show project dashboard</span></button>
+          </div>
+        </div>
+        <div class="summary-grid">
+          <div class="summary-card active">
+            <div class="summary-top"><div class="summary-title">${ico('cloud', 14)}Select cloud</div><span class="check-dot">${badge('Complete', 'success', true)}</span></div>
+            <div class="summary-desc">The Microsoft cloud used for Dataverse and Power Platform.</div>
+            <div class="summary-desc" style="margin-top:4px;color:var(--fg-2)">Public cloud</div>
+          </div>
+          <div class="summary-card">
+            <div class="summary-top"><div class="summary-title">${ico('file', 14)}Shared workflow repository</div><span class="check-dot">${badge('Complete', 'success', true)}</span></div>
+            <div class="summary-desc">Found the shared ALM4Dataverse workflow repository.</div>
+            <div class="summary-desc" style="margin-top:4px;color:var(--fg-2)">example-org/alm-templates · stable</div>
+          </div>
+          <div class="summary-card">
+            <div class="summary-top"><div class="summary-title">${ico('branch', 14)}Repository update strategy</div><span class="check-dot">${badge('Complete', 'success', true)}</span></div>
+            <div class="summary-desc">How deployment branches receive shared workflow updates.</div>
+            <div class="summary-desc" style="margin-top:4px;color:var(--fg-2)">main · manual gate</div>
+          </div>
+          <div class="summary-card">
+            <div class="summary-top"><div class="summary-title">${ico('shield', 14)}Deployment strategy</div><span class="check-dot">${badge('Complete', 'success', true)}</span></div>
+            <div class="summary-desc">GitHub environments use manual approval before deployment.</div>
+          </div>
+        </div>
+
+        <div class="setup-section">
+          <div class="section-head">${ico('branch', 15)}<span>Choose branches and environments</span><span class="check-dot">${badge(hasProd ? 'Complete' : 'In progress', hasProd ? 'success' : 'brand', hasProd)}</span></div>
+          <div class="section-desc">Choose which branches hold solutions and where each branch deploys.</div>
+          <div class="branch-grid">
+            <div class="branch-card">
+              <div class="branch-title">${ico('branch', 13)}main${badge(hasProd ? 'Complete' : '2 targets', hasProd ? 'success' : 'neutral', hasProd)}</div>
+              ${mainMappings}
+            </div>
+            <div class="branch-card">
+              <div class="branch-title">${ico('branch', 13)}develop${badge('2 targets', 'neutral')}</div>
+              ${devMappings}
+            </div>
+          </div>
+        </div>
+
+        <div class="setup-section">
+          <div class="section-head">${ico('cube', 15)}<span>Configure solutions</span><span class="check-dot">${badge('Complete', 'success', true)}</span></div>
+          <div class="section-desc">Dataverse solutions kept in source control and the order they deploy in.</div>
+          <div class="chips"><span class="chip-card">${ico('cube', 13)}<span><strong>1</strong> Core</span></span><span class="chip-card">${ico('cube', 13)}<span><strong>2</strong> Sales</span></span><span class="chip-card add">${ico('sparkle', 12)}<span>Add solution</span></span></div>
+        </div>
+
+        <div class="setup-section">
+          <div class="section-head">${ico('settings', 15)}<span>Configure environment settings</span><span class="check-dot">${badge(hasCodeApps ? 'Complete' : 'Optional', hasCodeApps ? 'success' : 'neutral', hasCodeApps)}</span></div>
+          <div class="section-desc">Keep Dataverse and Power Platform settings the same in each environment.</div>
+          ${envChips}
+        </div>
+
+        <div class="setup-footer">
+          <div class="hint">${variant === 'running' ? 'Guided setup is receiving changes from your approved plan.' : 'Nothing is blocking Preview or Apply.'}</div>
+          <div class="actions"><button class="btn subtle">Exit without applying changes</button><button class="btn">Preview changes</button><button class="btn primary">Apply changes</button></div>
+        </div>
+      </div>
+    </section>`;
+    if (!withAssistant) return `<div class="screen">${topbar()}<main class="page">${content}</main></div>`;
+    return content;
+  }
+
+  function setupConfigSolutions() {
+    return `<section class="content"><div class="setup-card config-card">
+      <div class="back-link">${ico('chevronLeft', 13)} Guided setup</div>
+      <div class="eyebrow">Configuration</div>
+      <h1 class="config-heading">Configure solutions</h1>
+      <p class="config-desc">Choose the Dataverse solutions to keep in source control and the order they are deployed in. Solutions are imported from first to last.</p>
+      <div class="config-banner">${ico('info', 15)}<span>Setup writes the order to <span class="mono">alm-config.psd1</span>. It does not import anything until a deployment runs.</span></div>
+      <div class="config-list">
+        <div class="config-row"><span class="ord">1</span><div class="row-main"><strong>Core</strong><span>First in deployment order</span></div><div class="row-side"><span>Managed in this repository</span><div class="row-mini-actions"><button>${ico('arrowUp', 12)}</button><button>${ico('arrowDown', 12)}</button><button>${ico('edit', 12)}</button></div></div></div>
+        <div class="config-row"><span class="ord">2</span><div class="row-main"><strong>Sales</strong><span>Deploys after Core</span></div><div class="row-side"><span>Managed in this repository</span><div class="row-mini-actions"><button>${ico('arrowUp', 12)}</button><button>${ico('arrowDown', 12)}</button><button>${ico('edit', 12)}</button></div></div></div>
+      </div>
+      <button class="config-add">${ico('sparkle', 13)} Add solution</button>
+      <div class="config-help" style="margin-top:15px"><div class="section-head">${ico('info', 14)} Why order matters</div><ul class="config-help-list"><li>A solution should come after any solution it depends on.</li><li>Setup keeps this order in every branch and deployment.</li><li>Changing the order here does not deploy or import a solution.</li></ul></div>
+      <div class="config-footer"><span>2 solutions selected</span><div style="display:flex;gap:8px"><button class="btn">Cancel</button><button class="btn primary">Save order</button></div></div>
+    </div></section>`;
+  }
+
+  function setupConfigSettings() {
+    return `<section class="content"><div class="setup-card config-card">
+      <div class="back-link">${ico('chevronLeft', 13)} Guided setup</div>
+      <div class="eyebrow">Configuration</div>
+      <h1 class="config-heading">Configure environment settings</h1>
+      <p class="config-desc">Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.</p>
+      <div class="config-banner">${ico('info', 15)}<span>Settings are exported from DEV and applied to each deployment environment when you deploy.</span></div>
+      <div class="setting-table">
+        <div class="setting-row head"><span>Setting</span><span>Value</span><span></span></div>
+        <div class="setting-row"><strong class="mono">PowerApps_AllowCodeApps</strong><span class="unset">Not set</span><button class="btn sm">${ico('edit', 12)} Edit</button></div>
+        <div class="setting-row"><span class="mono" style="color:var(--fg-3)">No other settings</span><span class="muted">—</span><span></span></div>
+      </div>
+      <button class="config-add">${ico('sparkle', 13)} Add environment setting</button>
+      <div class="config-help" style="margin-top:15px"><div class="section-head">${ico('info', 14)} How values are used</div><ul class="config-help-list"><li>The value here is kept in <span class="mono">alm-config.psd1</span>.</li><li>During deployment, setup sets it in each target environment.</li><li>Saving a value here does not change an environment yet.</li></ul></div>
+      <div class="config-footer"><span>0 settings configured</span><div style="display:flex;gap:8px"><button class="btn">Cancel</button><button class="btn primary">Save settings</button></div></div>
+    </div></section>`;
+  }
+
+  /* ---------- Dashboard ---------- */
+  function dashboard({ state = 'default', highlight = 'none', primary = 'hotfix' } = {}) {
+    const hotfixCard = `
+      <div class="branch-block ${primary === 'hotfix' ? 'highlight' : ''}">
+        <div class="branch-head">${ico('branch', 15)} hotfix <span class="count">+2</span><span class="count neg">−14</span><span class="right-note">Open PR · checks pending</span></div>
+        <div class="dev-box">
+          <div class="dev-row"><span class="env-name">${ico('cube', 14)} Dev-hotfix</span><span class="badge neutral" style="margin-left:auto">branch head</span></div>
+          <div class="dev-actions">
+            <button class="pill-btn">${ico('arrowUp', 11)} EXPORT</button>
+            <button class="pill-btn">${ico('arrowDown', 11)} IMPORT</button>
+            ${state === 'exporting' ? `<span class="tiny muted" style="margin-left:4px">latest export finished 12 Dec, 12:10</span>` : ''}
+          </div>
+          <div class="commit-line"><span class="sha">b17e4d60</span><span class="commit-msg">Fix contact synchronization retry</span><span style="margin-left:auto;flex:none;color:var(--fg-3)">12 Dec, 10:20</span></div>
+        </div>
+        <div class="env-grid">
+          <div class="env-card">
+            <div class="env-card-head"><span class="env-name">${ico('cube', 13)} TEST</span><span class="env-status">${checkIcon(11)} Last DEPLOY ok</span></div>
+            <div class="env-body">
+              <div class="deploy-row"><span class="deploy-label">DEPLOY 1.0.185-hotfix</span><span class="deploy-state">· success</span><span style="margin-left:auto;color:var(--fg-3);font-weight:500">11 Dec, 21:20</span></div>
+            </div>
+          </div>
+          <div class="env-card ${highlight === 'prod' || highlight === 'result' ? 'target' : ''}">
+            <div class="env-card-head"><span class="env-name">${ico('cube', 13)} PROD</span>${highlight === 'result' ? `<span class="env-status">${checkIcon(11)} Approval recorded</span>` : `<span class="env-status warn">${ico('clock', 11)} Pending approval</span>`}</div>
+            <div class="env-body">
+              <div class="deploy-item">
+                <div class="deploy-row">
+                  <span class="deploy-label">DEPLOY 1.0.186-hotfix</span>
+                  ${highlight === 'none' ? `<span class="deploy-state pending">· pending approval</span><button class="approve">${checkIcon(11)} Approve</button>` : ''}
+                  ${highlight === 'prod' ? `<span class="deploy-state pending">· pending approval</span><button class="approve highlight">${checkIcon(11)} Approve</button>` : ''}
+                  ${highlight === 'result' ? `<span class="deploy-state queued">· queued</span><span class="approved-chip">${checkIcon(11)} Approved by you</span>` : ''}
+                </div>
+                <div class="deploy-meta">${highlight === 'result' ? 'Approved at 12:14 · deployment queued' : 'Requested 12 Dec, 12:00 · follows 1.0.184-main'}</div>
+              </div>
+              <div class="deploy-item">
+                <div class="deploy-row"><span class="deploy-label">DEPLOY 1.0.187-hotfix</span><span class="deploy-state pending">· pending approval</span>${state !== 'result' ? `<button class="approve">${checkIcon(11)} Approve</button>` : `<span class="deploy-state pending" style="margin-left:auto">still waiting</span>`}</div>
+                <div class="deploy-meta">Requested 12 Dec, 12:10</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    const developCard = `
+      <div class="branch-block ${primary === 'develop' ? 'highlight' : ''}">
+        <div class="branch-head">${ico('branch', 15)} develop <span class="count">+7</span><span class="count neg">−0</span><span class="right-note">PR #186 · checks pending</span></div>
+        <div class="dev-box">
+          <div class="dev-row"><span class="env-name">${ico('cube', 14)} Dev-develop</span><span class="badge neutral" style="margin-left:auto">branch head</span></div>
+          <div class="dev-actions">
+            <button class="pill-btn">${ico('arrowUp', 11)} EXPORT</button>
+            <button class="pill-btn">${ico('arrowDown', 11)} IMPORT</button>
+            ${state === 'export-plan' ? `<span class="tiny" style="margin-left:4px;color:var(--brand);font-weight:600">${ico('githubCopilot', 11)} selected in plan</span>` : ''}
+          </div>
+          <div class="commit-line"><span class="sha">f42d8c11</span><span class="commit-msg">Add customer preferences table</span><span style="margin-left:auto;flex:none;color:var(--fg-3)">12 Dec, 12:20</span></div>
+        </div>
+        <div class="env-grid">
+          <div class="env-card">
+            <div class="env-card-head"><span class="env-name">${ico('cube', 13)} TEST</span><span class="env-status bad">${ico('close', 11, 2)} Last DEPLOY failed</span></div>
+            <div class="env-body"><div class="deploy-row"><span class="deploy-label">DEPLOY 1.1.92-develop</span><span class="deploy-state">success · 12 Dec, 08:20</span></div><div class="deploy-row"><span class="deploy-label">DEPLOY f42d8c11</span><span style="color:var(--danger)">failure · 12 Dec, 12:20</span></div></div>
+          </div>
+          <div class="env-card">
+            <div class="env-card-head"><span class="env-name">${ico('cube', 13)} PROD</span><span class="env-status">${checkIcon(11)} Last DEPLOY ok</span></div>
+            <div class="env-body"><div class="deploy-row"><span class="deploy-label">DEPLOY 1.1.92-develop</span><span class="deploy-state">success · 12 Dec, 09:20</span></div></div>
+          </div>
+        </div>
+      </div>`;
+
+    const order = primary === 'develop' ? developCard + hotfixCard : hotfixCard + developCard;
+    return `<section class="content"><div class="dash-card">
+      <div class="dash-title-row"><div><div class="eyebrow">Preview dashboard</div><h1>example-org/service-hub</h1></div><div class="dash-tools"><button class="icon-btn">${ico('refresh', 16)}</button><button class="icon-btn">${ico('chevronLeft', 17)}</button></div></div>
+      ${order}
+      <div class="dash-activity"><span class="dot"></span><span>Connected · board refreshed 12 Dec, 12:13</span><span style="margin-left:auto">Activity 1</span></div>
+    </div></section>`;
+  }
+
+  /* ---------- Assistant content ---------- */
+  function consentPane() {
+    return `<aside class="assistant">
+      ${paneHeaderOnly()}
+      <div class="pane-body">
+        <div class="consent-hero">${ico('sparkle', 23)}</div>
+        <h2>Want a hand with setup?</h2>
+        <p class="lead">GitHub Copilot can explain each step, suggest values, and carry out a plan you approve using setup’s own actions.</p>
+        <div class="cap-list">
+          <div class="cap-item"><span class="cap-icon">${ico('eye', 13)}</span><div><strong>Explain and suggest</strong><span>Answers questions, points to the right screen, and proposes values.</span></div></div>
+          <div class="cap-item"><span class="cap-icon">${ico('edit', 13)}</span><div><strong>Review before saving</strong><span>Suggestions open in the normal editor. You still make the change.</span></div></div>
+          <div class="cap-item"><span class="cap-icon">${ico('shield', 13)}</span><div><strong>Carry out a plan</strong><span>Any change uses a registered action and runs only after you approve the plan.</span></div></div>
+        </div>
+        <div class="info-box">
+          <strong>What leaves this computer</strong>
+          <ul>
+            <li>The current screen and non-secret setup values it needs.</li>
+            <li>Never tokens, passwords, or secret values.</li>
+            <li>Messages are not kept after setup closes.</li>
+          </ul>
+          <span class="link">See what would be shared ${ico('chevronRight', 10)}</span>
+        </div>
+        <p class="consent-fine">Uses your GitHub Copilot account. This is a separate sign-in from your GitHub setup sign-in. The pinned assistant downloads once and is verified before use.</p>
+        <div class="pane-actions">
+          <button class="btn primary full">Turn on GitHub Copilot</button>
+          <button class="btn text">Not now</button>
+        </div>
+      </div>
+    </aside>`;
+  }
+
+  function signInPane({ embedded = false } = {}) {
+    return `<aside class="assistant">
+      ${paneHeaderOnly()}
+      <div class="pane-body">
+        <div class="setup-progress">
+          <div class="progress-step done"><span class="progress-icon">${checkIcon(12)}</span><div><strong>Assistant ready</strong><span>Pinned version verified</span></div></div>
+          <div class="progress-step current"><span class="progress-icon"><span class="spinner sm"></span></span><div><strong>Sign in to Copilot</strong><span>Waiting for GitHub</span></div></div>
+        </div>
+        <h2>Sign in to GitHub Copilot</h2>
+        <p class="lead">This is separate from your GitHub setup sign-in. Setup never shares its provider token with the assistant.</p>
+        <div class="signin-card">
+          <div class="signin-step"><span class="num-circle">1</span><span>Open the GitHub sign-in page</span></div>
+          <div class="signin-step" style="padding-top:7px"><span class="num-circle">2</span><span>Enter this one-time code</span><span class="device-code">K7QP-3M2D</span></div>
+          <div style="display:flex;gap:7px;margin-top:10px"><button class="btn primary" style="flex:1">${ico('external', 13)} ${embedded ? 'Reopen sign-in page' : 'Open sign-in page'}</button><button class="btn">${ico('copy', 13)} Copy code</button></div>
+        </div>
+        <div class="waiting-line"><span class="spinner"></span><span>${embedded ? 'Opened in your browser. This pane updates when you finish signing in.' : 'Waiting for authorization. You can close this pane and finish setup another way.'}</span></div>
+        <div style="margin-top:12px" class="info-box"><strong>While you wait</strong><ul><li>You can keep using the normal setup page.</li><li>Copilot access follows your GitHub account’s entitlement and your organization’s policy.</li></ul></div>
+        <div class="pane-actions"><button class="btn text">Cancel sign-in</button></div>
+      </div>
+    </aside>`;
+  }
+
+  function guideSetupPane() {
+    return assistantShell({
+      context: 'Configure solutions',
+      body: `<div class="chat">
+        ${assistantMsg(`<p>I can see <strong>Configure solutions</strong> and your current order: <strong>Core</strong>, then <strong>Sales</strong>. Ask me anything about this screen.</p>${suggestions(['Why does order matter?', 'What should come first?', 'Check my selection'])}`)}
+        ${userMsg('Why does the order of Core and Sales matter?')}
+        ${assistantMsg(`<p>Setup imports solutions from first to last. Put a solution after anything it depends on, so its dependencies are already in the target environment.</p><p>Your order is <strong>Core → Sales</strong>. That means Core is present before Sales is imported.</p><div class="soft-note">I haven’t changed your order. I can suggest a change or prepare a plan, but nothing runs without your approval.</div><a class="cite">Review solution order ${ico('external', 11)}</a>`)}
+      </div>`,
+      placeholder: 'Ask about this screen...',
+      composerHint: 'Changes always need an approved plan.'
+    });
+  }
+
+  function assistSetupPane() {
+    return assistantShell({
+      context: 'Configure environment settings',
+      body: `<div class="chat">
+        ${userMsg('Should I allow code apps for this project?')}
+        ${assistantMsg(`<p>If this project uses code apps, set <span class="mono">PowerApps_AllowCodeApps</span> to <strong>True</strong> for both deployment targets, TEST and PROD. DEV keeps the default so makers can still turn it on locally.</p>
+          <div class="plan">
+            <div class="plan-head"><span class="plan-symbol">${ico('edit', 13)}</span><div class="plan-title"><strong>Suggested setting</strong><span>Not saved anywhere yet</span></div>${badge('Suggestion', 'brand')}</div>
+            <div class="plan-step"><span class="step-dot">1</span><div><strong><span class="mono">PowerApps_AllowCodeApps</span> = True</strong><span class="step-meta">Applies to <b>TEST</b> and <b>PROD</b>. DEV is unchanged.</span><span class="step-meta">Saving this writes a setting to <span class="mono">alm-config.psd1</span>; the next deployment applies it.</span></div></div>
+            <div class="plan-actions"><button class="btn primary">${ico('edit', 12)} Review in editor</button><span class="reject">Dismiss</span></div>
+          </div>
+          <div class="soft-note">Choosing <strong>Review in editor</strong> opens the normal environment settings screen with this value ready to review. You still click Save there.</div>
+          <a class="cite">Environment settings reference ${ico('external', 11)}</a>`)}
+      </div>`,
+      placeholder: 'Ask about environment settings...',
+      composerHint: 'Suggestions open in the editor. You still click Save.'
+    });
+  }
+
+  function planReviewPane() {
+    return assistantShell({
+      context: 'Guided setup overview',
+      body: `<div class="chat">
+        ${userMsg('Finish setup for main. PROD is missing, and code apps should be allowed in TEST and PROD.')}
+        ${assistantMsg(`<p>I prepared a <strong>3-step plan</strong>. Review the targets and changes before anything runs.</p>
+        <div class="plan">
+          <div class="plan-head"><span class="plan-symbol">${ico('clipboard', 13)}</span><div class="plan-title"><strong>Proposed plan</strong><span>3 steps · nothing has run yet</span></div>${badge('Needs approval', 'brand')}</div>
+          <div class="plan-step"><span class="step-dot">1</span><div><strong>Add PROD to <span class="mono">main</span></strong><span class="step-meta"><b>Add</b> deployment environment <b>PROD</b> using the existing GitHub environment conventions.</span><span class="step-meta">Before: DEV, TEST · After: DEV, TEST, PROD</span><a class="step-link">View exact change ${ico('chevronRight', 10)}</a></div></div>
+          <div class="plan-step"><span class="step-dot">2</span><div><strong>Allow code apps in TEST and PROD</strong><span class="step-meta"><b>Add</b> <span class="mono">PowerApps_AllowCodeApps = True</span> for <b>TEST</b> and <b>PROD</b>. DEV is unchanged.</span><a class="step-link">View exact change ${ico('chevronRight', 10)}</a></div></div>
+          <div class="plan-step"><span class="step-dot">3</span><div><strong>Write config and regenerate GitHub workflows</strong><span class="step-meta"><b>2 files updated</b> · <span class="mono">alm-config.psd1</span>, generated caller workflows.</span><span class="step-meta">Uses the existing preview and writer; generated files are checked for drift.</span><a class="step-link">View 2 changed files ${ico('chevronRight', 10)}</a></div></div>
+          <div class="plan-note">${ico('shield', 12)}<span>Approving allows these 3 steps only. If the config or repository changes first, the plan stops and I’ll prepare a new one.</span></div>
+          <div class="plan-actions"><button class="btn primary">Approve plan</button><button class="btn">Ask for changes</button><span class="reject">Reject</span></div>
+        </div>`)}
+      </div>`,
+      placeholder: 'Ask for changes to this plan...',
+      composerHint: 'Approval applies to the plan shown here, once.'
+    });
+  }
+
+  function planRunningPane() {
+    return assistantShell({
+      context: 'Guided setup overview',
+      body: `<div class="chat">
+        ${userMsg('Finish setup for main. PROD is missing, and code apps should be allowed in TEST and PROD.')}
+        ${assistantMsg(`<p>Approved. I’m running the plan now and will stop if a step fails.</p>
+        <div class="plan">
+          <div class="plan-head"><span class="plan-symbol">${ico('clipboard', 13)}</span><div class="plan-title"><strong>Approved plan</strong><span>Step 2 of 3 · changes are saved as they complete</span></div>${badge('Running', 'running')}</div>
+          <div class="plan-step"><span class="step-dot done">${checkIcon(12)}</span><div><strong>Add PROD to <span class="mono">main</span></strong><span class="step-meta">Deployment environment PROD added to main.</span><span class="step-side">${checkIcon(11)} Done · saved</span></div></div>
+          <div class="plan-step running-step"><span class="step-dot running"><span class="spinner sm"></span></span><div><strong>Allow code apps in TEST and PROD</strong><span class="step-meta">Setting <span class="mono">PowerApps_AllowCodeApps = True</span> for TEST and PROD…</span></div></div>
+          <div class="plan-step pending-step"><span class="step-dot">3</span><div><strong>Write config and regenerate GitHub workflows</strong><span class="step-meta">Waiting · will run next.</span></div></div>
+          <div class="plan-progress"><div class="progress-bar"><i style="width:48%"></i></div></div>
+          <div class="plan-actions"><button class="btn danger-outline">${ico('stop', 12)} Stop after this step</button><span class="plan-small" style="padding:0;margin-left:auto">Can’t undo step 1</span></div>
+        </div>
+        <div class="soft-note">The setup page on the left updates as each step finishes. Closing this pane does not stop an approved plan.</div>`)}
+      </div>`,
+      placeholder: 'Ask a question while the plan runs...',
+      composerHint: 'Stop takes effect before the next step starts.'
+    });
+  }
+
+  function stalePlanPane() {
+    return assistantShell({
+      context: 'Guided setup overview',
+      body: `<div class="chat">
+        ${userMsg('Finish setup for main. PROD is missing, and code apps should be allowed in TEST and PROD.')}
+        ${assistantMsg(`<p>You approved the 3-step plan. Before step 1 could start, the host checked the configuration again and found it had changed.</p>
+        <div class="stale-card"><div class="stale-head">${ico('warning', 14)}<span>This plan is out of date</span></div><div class="nothing">Nothing was run.</div><div style="margin-top:4px"><span class="mono">alm-config.psd1</span> changed at 12:08, after this plan was prepared. Another setup window saved a change to <span class="mono">main</span>.</div></div>
+        <div class="actions-row"><button class="btn primary">${ico('refresh', 12)} Prepare a new plan</button><button class="btn">View what changed</button></div>
+        <div class="soft-note">Approved plans are single-use. If state changes, I show what is different and ask you to approve a fresh plan.</div>`)}
+      </div>`,
+      placeholder: 'Ask about what changed...',
+      composerHint: 'No settings or files were changed.'
+    });
+  }
+
+  function dashboardGuidePane() {
+    return assistantShell({
+      context: 'Project dashboard',
+      body: `<div class="chat">
+        ${assistantMsg(`<p>I can explain what the board shows and point you to the relevant deployment. I can also prepare a plan, but nothing changes until you approve it.</p>${suggestions(['Why is PROD waiting?', 'What failed on develop?', 'What can I do from this dashboard?'])}`)}
+        ${userMsg('Why is PROD waiting for approval on hotfix?')}
+        ${assistantMsg(`<p>Two deployments are waiting for approval in <strong>PROD</strong> on <span class="mono">hotfix</span>.</p>
+          <div class="evidence"><strong>1.0.186-hotfix</strong> · requested 12 Dec, 12:00<br>Follows the successful <span class="mono">1.0.184-main</span> deployment.<br><strong>1.0.187-hotfix</strong> · requested 12 Dec, 12:10<br>Both target <strong>PROD</strong>. The card shows “pending approval”, so GitHub is waiting for a reviewer.</div>
+          <p>Approving a deployment changes production. I can prepare an approval plan, and you’ll confirm the production step separately.</p>
+          <div class="actions-row"><button class="btn">${ico('eye', 12)} Show PROD on the board</button><button class="btn">Prepare an approval plan</button></div>
+          <a class="cite">Deployment approval guidance ${ico('external', 11)}</a>`)}
+      </div>`,
+      placeholder: 'Ask about a branch or deployment...',
+      composerHint: 'Deployments change only after you approve a plan.'
+    });
+  }
+
+  function productionPlanPane() {
+    return assistantShell({
+      context: 'Project dashboard',
+      body: `<div class="chat">
+        ${userMsg('Approve only 1.0.186-hotfix for PROD.')}
+        ${assistantMsg(`<p>That records a production deployment approval using your GitHub access. I prepared <strong>one step</strong> for you to review.</p>
+        <div class="plan">
+          <div class="plan-head"><span class="plan-symbol">${ico('shield', 13)}</span><div class="plan-title"><strong>Production approval</strong><span>1 step · high-impact action</span></div>${badge('Needs approval', 'brand')}</div>
+          <div class="plan-step"><span class="step-dot risk">${ico('warning', 11)}</span><div><strong>Approve deployment <span class="mono">1.0.186-hotfix</span> to PROD</strong><div class="details-grid">
+            <span class="k">Repository</span><span class="v">example-org/service-hub</span>
+            <span class="k">Branch</span><span class="v"><span class="mono">hotfix</span></span>
+            <span class="k">Commit</span><span class="v"><span class="mono">b17e4d60</span> · Fix contact synchronization retry</span>
+            <span class="k">Requested</span><span class="v">12 Dec, 12:00</span>
+          </div></div></div>
+          <div class="plan-note risk">${ico('warning', 12)}<span><strong>Production impact.</strong> GitHub records your approval and may start deploying this commit to PROD. <span class="mono">1.0.187-hotfix</span> is not included.</span></div>
+          <div class="plan-note">${ico('shield', 12)}<span>You will confirm this production step separately after approving the plan.</span></div>
+          <div class="plan-actions"><button class="btn primary">Approve plan</button><button class="btn">Ask for changes</button><span class="reject">Reject</span></div>
+        </div>
+        <div class="plan-small">This uses your GitHub permissions. GitHub Copilot never receives your token.</div>`)}
+      </div>`,
+      placeholder: 'Ask for changes to this plan...',
+      composerHint: 'Production steps always ask again before running.'
+    });
+  }
+
+  function productionResultPane() {
+    return assistantShell({
+      context: 'Project dashboard',
+      body: `<div class="chat">
+        ${userMsg('Approve only 1.0.186-hotfix for PROD.')}
+        ${assistantMsg(`<p>You confirmed the production step. GitHub accepted the approval, and the deployment is queued.</p>
+        <div class="plan">
+          <div class="plan-head"><span class="plan-symbol">${ico('clipboard', 13)}</span><div class="plan-title"><strong>Approved plan</strong><span>Completed 12 Dec, 12:14</span></div>${badge('Completed', 'success', true)}</div>
+          <div class="plan-step"><span class="step-dot done">${checkIcon(12)}</span><div><strong>Approve deployment <span class="mono">1.0.186-hotfix</span> to PROD</strong><span class="step-meta">Approval recorded for <span class="mono">b17e4d60</span> · deployment queued.</span></div></div>
+          <div class="plan-note">${ico('info', 12)}<span><span class="mono">1.0.187-hotfix</span> is still waiting for approval. I did not change it.</span></div>
+        </div>
+        <div class="soft-note">I stopped here. No import, export, or other action was started.</div>`)}
+      </div>`,
+      placeholder: 'Ask about the board...',
+      composerHint: 'Completed plan · 1 step changed state.'
+    });
+  }
+
+  function exportBoundaryPane() {
+    return assistantShell({
+      context: 'Project dashboard',
+      body: `<div class="chat">
+        ${userMsg('Export develop, then import it to TEST.')}
+        ${assistantMsg(`<p>I can prepare the export now. I can’t include the import in the same plan because it needs the artifact from that export, and that artifact doesn’t exist yet.</p>
+        <div class="plan">
+          <div class="plan-head"><span class="plan-symbol">${ico('clipboard', 13)}</span><div class="plan-title"><strong>Proposed plan</strong><span>1 step · nothing has run yet</span></div>${badge('Needs approval', 'brand')}</div>
+          <div class="plan-step"><span class="step-dot">1</span><div><strong>Start EXPORT on <span class="mono">develop</span></strong><span class="step-meta">Builds an artifact from commit <b class="mono">f42d8c11</b> in <b>Dev-develop</b>.</span><a class="step-link">View what this starts ${ico('chevronRight', 10)}</a></div></div>
+          <div class="plan-note">${ico('clock', 12)}<span>This plan starts the export and stops there. When the artifact is available, ask me to prepare the import. It will be a separate plan.</span></div>
+          <div class="plan-actions"><button class="btn primary">Approve plan</button><button class="btn">Ask for changes</button><span class="reject">Reject</span></div>
+        </div>`)}
+      </div>`,
+      placeholder: 'Ask about this export...',
+      composerHint: 'Long-running jobs are separate plans.'
+    });
+  }
+
+  function productionConfirmModal() {
+    return `<div class="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-head"><span class="modal-icon">${ico('warning', 18)}</span><div><h2 id="confirm-title">Confirm production deployment approval</h2><p>Your plan is approved. This step needs its own confirmation because it changes production.</p></div></div>
+        <div class="modal-body">
+          <div class="modal-summary">
+            <div class="modal-summary-row"><span>Action</span><span>Approve deployment <span class="mono">1.0.186-hotfix</span></span></div>
+            <div class="modal-summary-row"><span class="k">Target</span><span><strong>PROD</strong> in example-org/service-hub</span></div>
+            <div class="modal-summary-row"><span class="k">Commit</span><span><span class="mono">b17e4d60</span> on <span class="mono">hotfix</span></span></div>
+            <div class="modal-summary-row"><span class="k">Requested</span><span>12 Dec, 12:00 · by deployment workflow</span></div>
+          </div>
+          <div class="modal-warning">${ico('warning', 15)}<span>GitHub will record the approval using your account and may start deploying this commit to PROD immediately. <strong>1.0.187-hotfix is not affected.</strong></span></div>
+        </div>
+        <div class="modal-foot"><button class="left-link">Cancel entire plan</button><button class="btn">Cancel</button><button class="btn primary">${checkIcon(12)} Confirm approval</button></div>
+      </div>
+    </div>`;
+  }
+
+  /* ---------- Screens ---------- */
+  const screens = {
+    s01: () => setupOverview(),
+    s02: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupOverview({ withAssistant: true })}${consentPane()}</main></div>`,
+    s03: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupOverview({ withAssistant: true })}${signInPane()}</main></div>`,
+    s04: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupConfigSolutions()}${guideSetupPane()}</main></div>`,
+    s05: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupConfigSettings()}${assistSetupPane()}</main></div>`,
+    s06: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupOverview({ withAssistant: true })}${planReviewPane()}</main></div>`,
+    s07: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupOverview({ variant: 'running', withAssistant: true })}${planRunningPane()}</main></div>`,
+    s08: () => `<div class="screen">${topbar()}<main class="page with-assistant">${setupOverview({ withAssistant: true })}${stalePlanPane()}</main></div>`,
+    s09: () => `<div class="screen">${topbar()}<main class="page with-assistant">${dashboard()}${dashboardGuidePane()}</main></div>`,
+    s10: () => `<div class="screen">${topbar()}<main class="page with-assistant">${dashboard({ highlight: 'prod' })}${productionPlanPane()}</main></div>`,
+    s11: () => `<div class="screen">${topbar()}<main class="page with-assistant">${dashboard({ highlight: 'prod' })}${productionPlanPane()}</main>${productionConfirmModal()}</div>`,
+    s12: () => `<div class="screen">${topbar()}<main class="page with-assistant">${dashboard({ highlight: 'result', state: 'result' })}${productionResultPane()}</main></div>`,
+    s13: () => `<div class="screen">${topbar()}<main class="page with-assistant">${dashboard({ primary: 'develop', state: 'export-plan' })}${exportBoundaryPane()}</main></div>`,
+    s14: () => embeddedScreen('pptb'),
+    s15: () => embeddedScreen('xrm')
+  };
+
+  function embeddedScreen(kind) {
+    const pptb = kind === 'pptb';
+    const launcherTop = pptb
+      ? `<div class="launcher-top"><span class="app-mark">P</span><span><strong>Power Platform ToolBox</strong> &nbsp;·&nbsp; ALM4Dataverse Setup</span><span class="window-controls">— &nbsp; □ &nbsp; ×</span></div>
+         <div class="launcher-tabs"><span class="launcher-tab active">${ico('sparkle', 12)} ALM4Dataverse Setup</span><span class="launcher-tab">${ico('cube', 12)} Environment Variables</span><span class="launcher-tab">${ico('cloud', 12)} Solution Explorer</span></div>`
+      : `<div class="launcher-top"><span class="app-mark" style="background:#0f6cbd">X</span><span><strong>XrmToolBox</strong> &nbsp;·&nbsp; ALM4Dataverse Setup</span><span class="window-controls">— &nbsp; □ &nbsp; ×</span></div>
+         <div class="launcher-tabs"><span class="launcher-tab">File</span><span class="launcher-tab">Home</span><span class="launcher-tab">Tools</span><span class="launcher-tab active">ALM4Dataverse Setup</span><span class="launcher-tab">Plugins</span></div>
+         <div class="launcher-ribbon"><span class="ribbon-group">${ico('play', 13)} Run setup</span><span class="ribbon-group">${ico('refresh', 13)} Refresh status</span><span class="ribbon-group">${ico('message', 13)} Feedback</span></div>`;
+    return `<div class="launcher ${pptb ? 'pptb' : 'launcher-xrm'}">
+      ${launcherTop}
+      <div class="embed-wrap">
+        <div class="embed-app">
+          ${topbar()}
+          <main class="page with-assistant">${setupOverview({ withAssistant: true })}${signInPane({ embedded: true })}</main>
+        </div>
+        <div class="handoff-toast"><span class="dot"></span><span>Opened github.com/login/device in your browser</span></div>
+      </div>
+    </div>`;
+  }
+
+  const requested = new URLSearchParams(location.search).get('id') || 's01';
+  const html = (screens[requested] || screens.s01)();
+  document.getElementById('app').innerHTML = html;
+})();
+</script>
+</body>
+</html>
+
+
+

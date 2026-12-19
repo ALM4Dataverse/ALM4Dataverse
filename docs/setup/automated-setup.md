@@ -150,6 +150,28 @@ pending deployments and start a read-only environment comparison; results may be
 incomplete or incorrect. See [Project Dashboard (PREVIEW)](project-dashboard.md) for the
 full walkthrough, actions and screenshots.
 
+### Optional assistant and MCP access (PREVIEW)
+
+**PREVIEW:** In browser setup, the **GitHub Copilot** button opens an optional assistant
+panel. The initial panel offers two choices: turn on GitHub Copilot to explain the
+current setup screen or dashboard and prepare plans from the actions registered on that
+screen, or choose **Use MCP** to connect your own AI assistant through a local HTTP MCP
+endpoint without GitHub Copilot sign-in or BYOK setup. GitHub Copilot is off by default
+and uses an existing GitHub Copilot or GitHub CLI sign-in on the computer. When none
+exists, setup starts GitHub device-code sign-in and lets you enter your own model
+endpoint (BYOK) on the sign-in screen. MCP plans always wait for operator approval in
+setup. With GitHub Copilot, ordinary low-risk screen choices can run automatically as
+an agent; high-risk steps and file edits ask for approval and their own confirmation
+again. The assistant can use the whole-setup overview to orient a new or existing
+repository and reflect manually completed steps and summaries. With GitHub Copilot it can work as an agent through ordinary setup
+screens after you give it an objective, logging each action as a distinct row in chat,
+pausing for operator-only confirmations and secret inputs, and offering a **Stop**
+button. Setup also records each confirmation prompt and the operator's response for
+later agent turns, including rejections; high-risk steps and file edits still wait for
+your approval. See
+[Copilot assistant and MCP access](copilot-assistant.md) for consent, supported
+actions, data boundaries and troubleshooting.
+
 ### Run in Azure Cloud Shell
 
 #### GitHub Actions

@@ -53,8 +53,16 @@ $script:SetupWebUiHtml = @'
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <defs>
+      <linearGradient id="github-copilot-colour" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#58a6ff"/>
+        <stop offset="48%" stop-color="#a371f7"/>
+        <stop offset="100%" stop-color="#f778ba"/>
+      </linearGradient>
+    </defs>
     <!--
       Icons: Lucide v1.91.0 (https://lucide.dev), ISC license.
+      Custom GitHub Copilot brand mark uses the same 24x24 view box.
       Embedded locally so setup works offline and under the loopback CSP.
       Keep symbol IDs stable: setup JavaScript refers to them with icon('<name>').
       To update, follow docs/maintainers.md#icon-set.
@@ -65,6 +73,16 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-dismiss" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
+    </symbol>
+    <symbol id="icon-github-copilot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z" fill="url(#github-copilot-colour)" stroke="none"/>
+    </symbol>
+    <symbol id="icon-model" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
+      <path d="M4 17v2" />
+      <path d="M5 18H3" />
     </symbol>
     <symbol id="icon-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="10" />
@@ -316,6 +334,52 @@ $script:SetupWebUiHtml = @'
     </header>
     <div id="activity-log" class="activity-log" role="log" aria-live="polite"></div>
   </aside>
+
+  <button id="copilot-fab" class="copilot-fab" type="button" aria-controls="copilot-drawer" aria-expanded="false" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#icon-github-copilot"></use></svg>
+    <span class="copilot-fab-label">GitHub Copilot<span class="copilot-fab-subtitle">for ALM4Dataverse</span></span>
+    <span class="copilot-preview-tag">Preview</span>
+  </button>
+  <aside id="copilot-drawer" class="copilot-drawer" aria-label="GitHub Copilot for ALM4Dataverse" aria-hidden="true">
+    <header class="copilot-head">
+      <div class="copilot-heading">
+        <span class="copilot-head-icon" aria-hidden="true"><svg class="icon"><use href="#icon-github-copilot"></use></svg></span>
+        <div class="copilot-heading-text">
+          <h2>GitHub Copilot</h2>
+          <span class="copilot-subtitle">for ALM4Dataverse</span>
+        </div>
+      </div>
+      <button id="copilot-close" class="icon-button" type="button" aria-label="Close GitHub Copilot">Close</button>
+    </header>
+    <div class="copilot-boundary">
+      <strong>AI answers can be wrong.</strong> Setup validates actions and keeps final confirmations.
+    </div>
+    <div id="copilot-body" class="copilot-body"></div>
+  </aside>
+
+  <dialog id="copilot-env-dialog" class="copilot-env-dialog" aria-labelledby="copilot-env-title">
+    <div class="copilot-env-dialog-inner">
+      <div class="copilot-env-dialog-head">
+        <div>
+          <p class="eyebrow">BYOK</p>
+          <h2 id="copilot-env-title">Environment variables</h2>
+        </div>
+        <button id="copilot-env-close" class="icon-button" type="button" aria-label="Close environment variables">Close</button>
+      </div>
+      <p class="copilot-lead">Set these before starting setup to preselect BYOK. Values entered in the form are used only for this setup session and are never saved.</p>
+      <div class="copilot-env-list">
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_BASE_URL</code><span>Required. Endpoint URL using http or https. Do not include credentials in the URL.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_MODEL</code><span>Required. Model or deployment name sent to the endpoint.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_API_KEY</code><span>Provider-dependent. API key kept only in memory and never returned to the browser state or logs.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_API_KEY_COMMAND</code><span>Optional. Command that fetches a fresh API key before a request.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_TYPE</code><span>Optional. <code>openai</code> (default), <code>azure</code>, <code>anthropic</code> or <code>google</code>.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_PROVIDER</code><span>Optional. Local provider name used in the session, default <code>byok</code>.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_WIRE_API</code><span>Optional. <code>completions</code> (default) or <code>responses</code> for OpenAI and Azure endpoints.</span></div>
+        <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_AZURE_API_VERSION</code><span>Optional. Azure OpenAI API version when using the versioned route.</span></div>
+      </div>
+      <form method="dialog" class="copilot-env-dialog-actions"><button class="btn btn-primary" type="submit">Done</button></form>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" hidden role="status"></div>
 
@@ -6001,6 +6065,477 @@ body.device-signin #stage {
   }
 }
 
+.copilot-fab {
+    position: fixed;
+    right: 20px;
+    bottom: 64px;
+    z-index: 42;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 4px 12px;
+    border: 1px solid var(--brand-stroke-1);
+    border-radius: 21px;
+    background: var(--neutral-background-1);
+    color: var(--brand-foreground-1);
+    box-shadow: var(--shadow-8);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: right 160ms var(--curve-easy-ease);
+  }
+  .copilot-fab-label { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+  .copilot-fab-subtitle { font-size: 9px; font-weight: 600; color: var(--neutral-foreground-3); }
+  .copilot-fab:hover { background: var(--brand-background-2); }
+  .copilot-fab[hidden] { display: none; }
+  .copilot-preview-tag {
+    border-radius: 3px;
+    padding: 2px 4px;
+    background: var(--brand-background-2);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    text-transform: uppercase;
+  }
+  body.copilot-open { padding-right: 400px; }
+  body.copilot-open .copilot-fab { right: 420px; }
+  .copilot-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 46;
+    width: 400px;
+    max-width: 94vw;
+    display: flex;
+    flex-direction: column;
+    background: var(--neutral-background-1);
+    border-left: 1px solid var(--neutral-stroke-1);
+    box-shadow: var(--shadow-64);
+    transform: translateX(102%);
+    visibility: hidden;
+    transition: transform 160ms var(--curve-easy-ease), visibility 160ms;
+  }
+  .copilot-drawer.is-open { transform: translateX(0); visibility: visible; }
+  .copilot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--neutral-stroke-2);
+  }
+  .copilot-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .copilot-heading-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .copilot-head-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    background: radial-gradient(circle at 28% 22%, #30363d, #161b22);
+    border: 1px solid rgba(255,255,255,.08);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1px 3px rgba(22,27,34,.22);
+  }
+  .copilot-head-icon .icon { width: 21px; height: 21px; }
+  .copilot-head h2 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.15; }
+  .copilot-subtitle { font-size: 10.5px; font-weight: 600; color: var(--neutral-foreground-3); line-height: 1.2; }
+  .copilot-fab .icon { width: 17px; height: 17px; }
+  .copilot-boundary {
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--neutral-stroke-2);
+    color: var(--neutral-foreground-2);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .copilot-boundary::before { content: "⛨"; color: var(--brand-foreground-1); margin-right: 5px; }
+  .copilot-boundary strong { color: var(--neutral-foreground-1); font-weight: 600; }
+  .copilot-model-picker {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--neutral-foreground-3);
+    font-size: 11px;
+  }
+  .copilot-model-picker > .icon { width: 13px; height: 13px; flex: none; color: var(--neutral-foreground-3); }
+  .copilot-model-picker select,
+  .copilot-model-picker input[type="text"] {
+    min-width: 0;
+    height: 24px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-medium);
+    background: transparent;
+    color: var(--neutral-foreground-2);
+    font: inherit;
+    font-size: 11px;
+    padding: 0 5px;
+  }
+  .copilot-model-picker select { max-width: 240px; }
+  .copilot-model-picker input[type="text"] { width: 180px; flex: 0 1 180px; }
+  .copilot-model-picker select:hover,
+  .copilot-model-picker select:focus-visible,
+  .copilot-model-picker input[type="text"]:hover,
+  .copilot-model-picker input[type="text"]:focus-visible {
+    border-color: var(--neutral-stroke-2);
+    background: var(--neutral-background-2);
+    color: var(--neutral-foreground-1);
+    outline: none;
+  }
+  .copilot-model-picker select:focus-visible,
+  .copilot-model-picker input[type="text"]:focus-visible { box-shadow: 0 0 0 1px var(--brand-stroke-1); }
+  .copilot-model-apply {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-medium);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--neutral-foreground-3);
+    cursor: pointer;
+  }
+  .copilot-model-apply:hover,
+  .copilot-model-apply:focus-visible { background: var(--neutral-background-2); color: var(--brand-foreground-1); outline: none; }
+  .copilot-model-apply .icon { width: 13px; height: 13px; }
+  .copilot-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--neutral-foreground-3);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .4px;
+    text-transform: uppercase;
+  }
+  .copilot-divider::before,
+  .copilot-divider::after { content: ""; flex: 1; height: 1px; background: var(--neutral-stroke-2); }
+  .copilot-byok-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 11px;
+    border: 1px solid var(--neutral-stroke-2);
+    border-radius: var(--radius-large);
+    background: var(--neutral-background-2);
+  }
+  .copilot-byok-card > strong { font-size: 12.5px; color: var(--neutral-foreground-1); }
+  .copilot-byok-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .copilot-byok-field label { font-size: 11px; font-weight: 600; color: var(--neutral-foreground-1); }
+  .copilot-byok-field input,
+  .copilot-byok-field select {
+    width: 100%;
+    min-width: 0;
+    height: 30px;
+    border: 1px solid var(--neutral-stroke-1);
+    border-radius: var(--radius-medium);
+    background: var(--neutral-background-1);
+    color: var(--neutral-foreground-1);
+    font: inherit;
+    font-size: 11.5px;
+    padding: 0 7px;
+  }
+  .copilot-byok-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .copilot-byok-details { margin-top: 4px; border-top: 1px solid var(--neutral-stroke-2); padding-top: 7px; }
+  .copilot-byok-details > summary {
+    cursor: pointer;
+    color: var(--brand-foreground-1);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .copilot-byok-details[open] > summary { margin-bottom: 7px; }
+  .copilot-env-dialog {
+    width: min(560px, calc(100vw - 32px));
+    max-height: calc(100vh - 40px);
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--neutral-stroke-1);
+    border-radius: var(--radius-xlarge);
+    background: var(--neutral-background-1);
+    color: var(--neutral-foreground-1);
+    box-shadow: var(--shadow-64);
+  }
+  .copilot-env-dialog::backdrop { background: var(--busy-scrim); backdrop-filter: blur(2px); }
+  .copilot-env-dialog-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    max-height: calc(100vh - 40px);
+    padding: 18px 20px 20px;
+    overflow: auto;
+  }
+  .copilot-env-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .copilot-env-dialog-head .eyebrow { margin: 0 0 2px; }
+  .copilot-env-dialog-head h2 { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.2; }
+  .copilot-env-list { display: flex; flex-direction: column; gap: 7px; }
+  .copilot-env-item {
+    padding: 8px 10px;
+    border: 1px solid var(--neutral-stroke-2);
+    border-radius: var(--radius-large);
+    background: var(--neutral-background-2);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  .copilot-env-item code {
+    display: block;
+    color: var(--neutral-foreground-1);
+    font-family: var(--font-family-monospace);
+    font-size: 11.5px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .copilot-env-item > span { display: block; margin-top: 3px; color: var(--neutral-foreground-2); }
+  .copilot-env-item > span code { display: inline; font-weight: 500; background: var(--neutral-background-3); padding: 1px 4px; border-radius: 3px; }
+  .copilot-env-dialog-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
+  .copilot-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .copilot-body h3 { margin: 0 0 4px; font-size: 17px; font-weight: 650; }
+  .copilot-body p { margin: 0; font-size: 12.5px; line-height: 1.45; }
+  .copilot-lead { color: var(--neutral-foreground-2); }
+  .copilot-cap-list { display: flex; flex-direction: column; gap: 8px; }
+  .copilot-cap { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.4; }
+  .copilot-cap::before { content: "•"; color: var(--brand-foreground-1); font-weight: 700; }
+  .copilot-cap strong { display: block; }
+  .copilot-cap span { color: var(--neutral-foreground-3); }
+  .copilot-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--neutral-stroke-2);
+    border-radius: var(--radius-large);
+    background: var(--neutral-background-2);
+  }
+  .copilot-choice-head { display: flex; align-items: center; gap: 9px; }
+  .copilot-choice-head strong { display: block; font-size: 13px; font-weight: 650; color: var(--neutral-foreground-1); line-height: 1.2; }
+  .copilot-choice-head div > span { display: block; font-size: 10.5px; font-weight: 600; color: var(--neutral-foreground-3); margin-top: 1px; }
+  .copilot-choice p { font-size: 11.5px; color: var(--neutral-foreground-2); }
+  .copilot-choice .copilot-head-icon { width: 28px; height: 28px; border-radius: 7px; }
+  .copilot-choice .copilot-head-icon .icon { width: 18px; height: 18px; }
+  .copilot-choice-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    border: 1px solid var(--info-border);
+    background: var(--brand-background-2);
+    color: var(--brand-foreground-1);
+  }
+  .copilot-choice-badge .icon { width: 16px; height: 16px; }
+  .copilot-info {
+    border: 1px solid var(--neutral-stroke-2);
+    border-radius: var(--radius-large);
+    background: var(--neutral-background-2);
+    padding: 10px 11px;
+    color: var(--neutral-foreground-2);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .copilot-info strong { display: block; color: var(--neutral-foreground-1); margin-bottom: 3px; }
+  .copilot-info ul { margin: 0; padding-left: 16px; }
+  .copilot-mcp-info .copilot-command { margin-top: 3px; margin-bottom: 6px; }
+  .copilot-mcp-info p + p { margin-top: 6px; }
+  .copilot-selectable { user-select: all; }
+  .copilot-fine { color: var(--neutral-foreground-3); font-size: 11px; line-height: 1.4; }
+  .copilot-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 2px; }
+  .copilot-actions .btn { min-height: 32px; }
+  .copilot-messages { display: flex; flex-direction: column; gap: 9px; }
+  .copilot-msg { font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .copilot-msg.user {
+    align-self: flex-end;
+    max-width: 88%;
+    padding: 7px 10px;
+    border-radius: 10px 10px 2px 10px;
+    border: 1px solid var(--info-border);
+    background: var(--brand-background-2);
+    color: var(--neutral-foreground-1);
+  }
+  .copilot-msg.assistant { color: var(--neutral-foreground-1); }
+  .copilot-msg.action {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 6px 8px;
+    border: 1px solid var(--neutral-stroke-2);
+    border-radius: var(--radius-medium);
+    background: var(--neutral-background-2);
+    color: var(--neutral-foreground-2);
+    font-size: 11.5px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .copilot-msg.action .copilot-event-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--success-background);
+    color: var(--success-foreground);
+    border: 1px solid var(--success-border);
+  }
+  .copilot-msg.action .copilot-event-icon .icon { width: 12px; height: 12px; }
+  .copilot-msg.action .copilot-action-body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .copilot-msg.action .copilot-action-label {
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    color: var(--success-foreground);
+  }
+  .copilot-msg.warning,
+  .copilot-msg.error {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: var(--radius-large);
+    font-size: 11.5px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .copilot-msg.warning { border: 1px solid var(--warning-border); background: var(--warning-background); color: var(--warning-foreground); }
+  .copilot-msg.error { border: 1px solid var(--danger-border); background: var(--danger-background); color: var(--danger-foreground); }
+  .copilot-msg.warning .copilot-event-icon,
+  .copilot-msg.error .copilot-event-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+  }
+  .copilot-msg.warning .copilot-event-icon .icon,
+  .copilot-msg.error .copilot-event-icon .icon { width: 14px; height: 14px; }
+  .copilot-plan {
+    border: 1px solid var(--neutral-stroke-1);
+    border-radius: var(--radius-xlarge);
+    background: var(--neutral-background-1);
+    overflow: hidden;
+    box-shadow: var(--shadow-2);
+  }
+  .copilot-plan-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--neutral-stroke-2);
+    background: var(--neutral-background-2);
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .copilot-plan-badge {
+    border: 1px solid var(--info-border);
+    border-radius: 4px;
+    padding: 2px 6px;
+    background: var(--brand-background-2);
+    color: var(--brand-foreground-1);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .copilot-plan-step {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 7px;
+    padding: 9px 11px;
+    border-top: 1px solid var(--neutral-stroke-3);
+  }
+  .copilot-plan-step:first-of-type { border-top: 0; }
+  .copilot-step-n {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--neutral-background-3);
+    color: var(--neutral-foreground-2);
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .copilot-plan-step.risk .copilot-step-n { background: var(--warning-background); color: var(--warning-foreground); border: 1px solid var(--warning-border); }
+  .copilot-plan-step strong { display: block; font-size: 12px; line-height: 1.3; }
+  .copilot-plan-step span { display: block; margin-top: 2px; color: var(--neutral-foreground-3); font-size: 11px; line-height: 1.4; }
+  .copilot-plan-note {
+    padding: 8px 11px;
+    border-top: 1px solid var(--neutral-stroke-2);
+    background: var(--info-background);
+    color: var(--neutral-foreground-2);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .copilot-plan-note.risk { background: var(--warning-background); color: var(--warning-foreground); }
+  .copilot-plan-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 11px; border-top: 1px solid var(--neutral-stroke-2); align-items: center; }
+  .copilot-plan-actions .btn { min-height: 30px; }
+  .copilot-link { border: 0; background: transparent; color: var(--brand-foreground-1); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 4px 2px; margin-left: auto; }
+  .copilot-composer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--neutral-stroke-2); display: flex; flex-direction: column; gap: 6px; }
+  .copilot-composer-input { display: flex; gap: 7px; align-items: flex-end; }
+  .copilot-composer textarea {
+    flex: 1;
+    min-height: 38px;
+    max-height: 110px;
+    resize: vertical;
+    padding: 8px 9px;
+    border: 1px solid var(--neutral-stroke-1);
+    border-radius: var(--radius-large);
+    background: var(--neutral-background-1);
+    color: var(--neutral-foreground-1);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .copilot-composer-input .btn { min-height: 38px; }
+  .copilot-notice { border: 1px solid var(--warning-border); border-radius: var(--radius-large); background: var(--warning-background); color: var(--warning-foreground); padding: 9px 10px; font-size: 11.8px; line-height: 1.45; }
+  .copilot-status { color: var(--neutral-foreground-3); font-size: 11px; }
+  .copilot-agent-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 1px solid var(--info-border);
+    border-radius: var(--radius-large);
+    background: var(--info-background);
+    color: var(--neutral-foreground-2);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .copilot-agent-bar .btn { min-height: 26px; padding: 3px 9px; font-size: 11px; }
+  .copilot-inline-code { font-family: var(--font-family-monospace); font-size: .92em; background: var(--neutral-background-3); padding: 1px 4px; border-radius: 3px; }
+  .copilot-byok-card .copilot-inline-code { white-space: nowrap; }
+  .copilot-command { font-family: var(--font-family-monospace); font-size: 10.5px; line-height: 1.45; background: var(--neutral-background-3); border: 1px solid var(--neutral-stroke-2); border-radius: var(--radius-large); padding: 8px 9px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+  .copilot-device-code {
+    font-family: var(--font-family-monospace);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    text-align: center;
+    padding: 12px 10px;
+    border: 1px dashed var(--brand-stroke-1);
+    border-radius: var(--radius-large);
+    background: var(--brand-background-2);
+    color: var(--neutral-foreground-1);
+    user-select: all;
+  }
+  @media (max-width: 820px) {
+    body.copilot-open { padding-right: 0; }
+    body.copilot-open .copilot-fab { display: none; }
+    .copilot-drawer { width: 100vw; max-width: 100vw; }
+  }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -6442,6 +6977,10 @@ $script:SetupWebUiJavaScript = @'
     }
 
     renderActivity(state.activity);
+    if (state.copilot) {
+      copilotSending = state.copilot.status === 'busy';
+      renderCopilotPane(state.copilot);
+    }
 
     var prompt = state.prompt || null;
     var wizard = state.wizard || null;
@@ -6484,6 +7023,10 @@ $script:SetupWebUiJavaScript = @'
 
     if (state.finished) {
       stopPolling();
+    }
+
+    if (state.copilot) {
+      driveCopilotAgent(state.copilot, state);
     }
 
     publishEmbeddedState(state, prompt);
@@ -8602,7 +9145,641 @@ $script:SetupWebUiJavaScript = @'
     });
   }
 
+  var copilotState = {};
+  var copilotOpen = false;
+  var copilotRenderKey = '';
+  var copilotSending = false;
+  var copilotAgentLocalStopped = false;
+  var copilotAgentAutoPlanId = '';
+  var copilotAgentContinueWake = -1;
+
+  function postCopilotAction(payload, includePromptId, force) {
+    if (copilotSending && !force) {
+      return;
+    }
+    var body = Object.assign({ action: 'copilot' }, payload);
+    if (includePromptId && currentPromptId) {
+      body.id = currentPromptId;
+    }
+    if (!force) {
+      copilotSending = true;
+    }
+    fetch('api/action?token=' + encodeURIComponent(token), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Setup-Token': token
+      },
+      body: JSON.stringify(body)
+    }).then(function (response) {
+      if (!response.ok) {
+        throw new Error('Setup did not accept the assistant request (HTTP ' + response.status + ').');
+      }
+      scheduleTick(60);
+    }).catch(function (error) {
+      if (!force) {
+        copilotSending = false;
+      }
+      copilotRenderKey = '';
+      renderCopilotPane(copilotState);
+      showToast(error && error.message ? error.message : 'Could not reach the assistant.');
+    });
+  }
+
+  function copilotAgentBarHtml(state) {
+    if (!state || !state.agentActive) {
+      return '';
+    }
+    var label = state.agentPaused && state.agentPausedReason
+      ? state.agentPausedReason
+      : (state.agentWaiting ? 'Agent ready to continue' : 'Agent running');
+    if (copilotAgentLocalStopped) {
+      label = 'Stopping agent after the current operation...';
+    }
+    return '<div class="copilot-agent-bar"><span>' + escapeHtml(label) + '</span>' +
+      '<button class="btn" type="button" data-copilot-action="stop-agent"' + (copilotAgentLocalStopped ? ' disabled' : '') + '>' +
+      (copilotAgentLocalStopped ? 'Stopping...' : 'Stop') + '</button></div>';
+  }
+
+  function driveCopilotAgent(state, fullState) {
+    if (!state || !state.agentActive) {
+      copilotAgentAutoPlanId = '';
+      copilotAgentContinueWake = -1;
+      if (!state || state.status !== 'busy') {
+        copilotAgentLocalStopped = false;
+      }
+      return;
+    }
+    if (copilotAgentLocalStopped) {
+      return;
+    }
+    if (state.plan) {
+      var plan = state.plan;
+      var planKey = String(plan.id || '');
+      if (plan.autoRun === true && planKey && copilotAgentAutoPlanId !== planKey) {
+        copilotAgentAutoPlanId = planKey;
+        var planSteps = Array.isArray(plan.steps) ? plan.steps : [];
+        postCopilotAction({
+          operation: 'execute',
+          planToken: plan.id,
+          steps: planSteps.map(function (item) { return { actionId: item.actionId }; }),
+          confirmedRiskStepIds: [],
+          confirmedFileEditPaths: []
+        }, true);
+      }
+      return;
+    }
+    if (state.agentWaiting === true && !state.agentPaused && state.status === 'ready' &&
+        fullState && !fullState.busy && !fullState.finished && (fullState.prompt || fullState.wizard)) {
+      var wake = Number(state.agentWakeId) || 0;
+      if (copilotAgentContinueWake !== wake) {
+        copilotAgentContinueWake = wake;
+        postCopilotAction({ operation: 'agent-continue' }, false);
+      }
+    }
+  }
+
+  function copilotPlanHtml(plan, planNote) {
+    var actionSteps = plan && Array.isArray(plan.steps) ? plan.steps : [];
+    var fileEdits = plan && Array.isArray(plan.fileEdits) ? plan.fileEdits : [];
+    var screenChoice = plan && plan.promptChoice && typeof plan.promptChoice === 'object' ? plan.promptChoice : null;
+    if (!plan || (!actionSteps.length && !fileEdits.length && !screenChoice)) {
+      return '';
+    }
+    var steps = actionSteps.map(function (step, index) {
+      var risk = step.requiresConfirmation || step.risk === 'high';
+      return '<div class="copilot-plan-step' + (risk ? ' risk' : '') + '">' +
+        '<span class="copilot-step-n">' + (index + 1) + '</span>' +
+        '<div><strong>' + escapeHtml(step.title || step.actionId || 'Step') + '</strong>' +
+        '<span>' + escapeHtml(step.summary || '') + '</span>' +
+        (continuePlanNote(step) ? '<span>' + escapeHtml(continuePlanNote(step)) + '</span>' : '') +
+        '</div></div>';
+    }).join('');
+    var choiceStep = screenChoice
+      ? '<div class="copilot-plan-step">' +
+        '<span class="copilot-step-n">' + (actionSteps.length + 1) + '</span>' +
+        '<div><strong>' + escapeHtml(screenChoice.title || 'Answer setup screen') + '</strong>' +
+        '<span>' + escapeHtml(screenChoice.summary || '') + '</span>' +
+        (screenChoice.reason ? '<span>' + escapeHtml(screenChoice.reason) + '</span>' : '') +
+        '</div></div>'
+      : '';
+    var fileOffset = actionSteps.length + (screenChoice ? 1 : 0);
+    var fileSteps = fileEdits.map(function (edit, index) {
+      return '<div class="copilot-plan-step risk">' +
+        '<span class="copilot-step-n">' + (fileOffset + index + 1) + '</span>' +
+        '<div><strong>' + escapeHtml(edit.title || ((edit.change === 'create' ? 'Create' : 'Update') + ' repository file ' + (edit.path || ''))) + '</strong>' +
+        '<span>' + escapeHtml(edit.summary || '') + '</span>' +
+        (edit.reason ? '<span>' + escapeHtml(edit.reason) + '</span>' : '') +
+        '</div></div>';
+    }).join('');
+    var highRisk = actionSteps.some(function (step) { return step.requiresConfirmation || step.risk === 'high'; }) ||
+      fileEdits.some(function (edit) { return edit.requiresConfirmation !== false; });
+    return '<div class="copilot-plan">' +
+      '<div class="copilot-plan-head"><span>Proposed plan</span><span class="copilot-plan-badge">Needs approval</span></div>' +
+      steps + choiceStep + fileSteps +
+      (plan.summary ? '<div class="copilot-plan-note">' + escapeHtml(plan.summary) + '</div>' : '') +
+      (highRisk ? '<div class="copilot-plan-note risk">High-risk steps and repository file edits ask for their own confirmation before they run.</div>' : '') +
+      (planNote ? '<div class="copilot-plan-note risk">' + escapeHtml(planNote) + '</div>' : '') +
+      '<div class="copilot-plan-actions">' +
+      '<button class="btn btn-primary" type="button" data-copilot-action="approve">Approve plan</button>' +
+      '<button class="copilot-link" type="button" data-copilot-action="dismiss-plan">Dismiss</button>' +
+      '</div></div>';
+  }
+
+  function continuePlanNote(step) {
+    if (!step || !step.reason) {
+      return '';
+    }
+    return step.reason;
+  }
+
+  function copilotMessagesHtml(messages) {
+    if (!messages || !messages.length) {
+      return '';
+    }
+    return '<div class="copilot-messages">' + messages.map(function (message) {
+      var kind = String(message.kind || 'message');
+      var text = String(message.text || '');
+      if (kind === 'action') {
+        var label = 'Action';
+        var detail = text;
+        var prefixes = [
+          [/^Agent action:\s*/i, 'Agent action'],
+          [/^Completed the approved plan:\s*/i, 'Plan completed'],
+          [/^Approved plan step accepted:\s*/i, 'Plan step']
+        ];
+        for (var index = 0; index < prefixes.length; index++) {
+          if (prefixes[index][0].test(detail)) {
+            label = prefixes[index][1];
+            detail = detail.replace(prefixes[index][0], '');
+            break;
+          }
+        }
+        return '<div class="copilot-msg action" data-message-kind="action">' +
+          '<span class="copilot-event-icon" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>' +
+          '<div class="copilot-action-body"><span class="copilot-action-label">' + escapeHtml(label) + '</span>' +
+          '<span>' + escapeHtml(detail) + '</span></div></div>';
+      }
+      if (kind === 'warning' || kind === 'error') {
+        return '<div class="copilot-msg ' + kind + '" data-message-kind="' + kind + '">' +
+          '<span class="copilot-event-icon" aria-hidden="true"><svg class="icon"><use href="#icon-warning"></use></svg></span>' +
+          '<span>' + escapeHtml(text) + '</span></div>';
+      }
+      var role = message.role === 'user' ? 'user' : 'assistant';
+      return '<div class="copilot-msg ' + role + '">' + escapeHtml(text) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function copilotModelPickerHtml(state) {
+    if (!state || state.status !== 'ready') {
+      return '';
+    }
+    if (state.modelSource === 'byok') {
+      var title = state.byokHost ? ' title="BYOK endpoint: ' + escapeAttribute(state.byokHost) + '"' : '';
+      return '<div class="copilot-model-picker"' + title + '>' +
+        '<svg class="icon" aria-hidden="true"><use href="#icon-model"></use></svg>' +
+        '<input id="copilot-byok-model" type="text" value="' + escapeAttribute(state.byokModel || '') + '" placeholder="your-model" aria-label="BYOK model" autocomplete="off" spellcheck="false">' +
+        '<button class="copilot-model-apply" type="button" data-copilot-action="set-byok-model" aria-label="Apply BYOK model" title="Apply BYOK model"><svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg></button>' +
+        '</div>';
+    }
+    var models = Array.isArray(state.models) ? state.models : [];
+    var selected = state.selectedModel || '';
+    if (models.length && !models.some(function (model) { return model && model.id === selected; })) {
+      selected = models[0].id;
+    }
+    var options = models.length
+      ? models.map(function (model) {
+          return '<option value="' + escapeAttribute(model.id) + '"' + (model.id === selected ? ' selected' : '') + '>' + escapeHtml(model.name || model.id) + '</option>';
+        }).join('')
+      : (selected
+          ? '<option value="' + escapeAttribute(selected) + '" selected>' + escapeHtml(selected) + '</option>'
+          : '<option value="">Default model</option>');
+    return '<div class="copilot-model-picker">' +
+      '<svg class="icon" aria-hidden="true"><use href="#icon-model"></use></svg>' +
+      '<select id="copilot-copilot-model" aria-label="Model"' + (models.length ? '' : ' disabled') + '>' + options + '</select>' +
+      '</div>';
+  }
+
+  function copilotMcpConnectionHtml(state) {
+    if (state.mcpHttpUrl) {
+      return '<p class="copilot-fine">HTTP endpoint (loopback only):</p>' +
+        '<div class="copilot-command">' + escapeHtml(state.mcpHttpUrl) + '</div>' +
+        '<p class="copilot-fine">Authorization header: <span class="copilot-inline-code">Bearer &#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;</span> ' +
+        '<button type="button" class="copilot-link" style="margin-left:0" data-copilot-action="copy-mcp-token">Copy token</button></p>';
+    }
+    if (state.mcpHttpError) {
+      return '<div class="copilot-notice">HTTP endpoint unavailable: ' + escapeHtml(state.mcpHttpError) + '</div>';
+    }
+    return '<div class="copilot-status">Starting the loopback HTTP endpoint...</div>';
+  }
+
+  function copilotByokFormHtml(state) {
+    var baseUrl = state.byokEntryBaseUrl || '';
+    var model = state.byokEntryModel || '';
+    var type = String(state.byokEntryType || 'openai').toLowerCase();
+    var types = [
+      ['openai', 'OpenAI-compatible'],
+      ['azure', 'Azure OpenAI'],
+      ['anthropic', 'Anthropic'],
+      ['google', 'Google']
+    ];
+    var typeOptions = types.map(function (entry) {
+      return '<option value="' + entry[0] + '"' + (entry[0] === type ? ' selected' : '') + '>' + escapeHtml(entry[1]) + '</option>';
+    }).join('');
+    var keyPlaceholder = state.byokHasKey
+      ? 'Stored key is kept if left blank'
+      : 'Optional for local providers';
+    return '<div class="copilot-byok-card">' +
+      '<strong>Use your own model endpoint (BYOK)</strong>' +
+      '<p>Connect directly without GitHub Copilot sign-in. Endpoint details stay in this setup session; the API key is kept in memory and never shown again.</p>' +
+      '<div class="copilot-byok-field"><label for="copilot-byok-base-url">Endpoint URL</label>' +
+      '<input id="copilot-byok-base-url" type="url" value="' + escapeAttribute(baseUrl) + '" placeholder="https://your-endpoint.example/v1" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="copilot-byok-field"><label for="copilot-byok-model-input">Model</label>' +
+      '<input id="copilot-byok-model-input" type="text" value="' + escapeAttribute(model) + '" placeholder="your-model" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="copilot-byok-fields">' +
+      '<div class="copilot-byok-field"><label for="copilot-byok-api-key">API key</label>' +
+      '<input id="copilot-byok-api-key" type="password" value="" placeholder="' + escapeAttribute(keyPlaceholder) + '" autocomplete="off"></div>' +
+      '<div class="copilot-byok-field"><label for="copilot-byok-type">Provider type</label>' +
+      '<select id="copilot-byok-type">' + typeOptions + '</select></div>' +
+      '</div>' +
+      '<div class="copilot-actions"><button class="btn btn-primary" type="button" data-copilot-action="use-byok">Use BYOK</button>' +
+      '<button class="copilot-link" style="margin-left:0" type="button" data-copilot-action="show-byok-env">Environment variables</button></div>' +
+      '<p class="copilot-fine">Or set the BYOK environment variables before starting setup to select BYOK by default.</p>' +
+      '</div>';
+  }
+
+  function copilotFieldValue(id) {
+    var field = document.getElementById(id);
+    return field ? String(field.value || '') : '';
+  }
+
+  function renderCopilotPane(state) {
+    copilotState = state || {};
+    var fab = document.getElementById('copilot-fab');
+    var drawer = document.getElementById('copilot-drawer');
+    var body = document.getElementById('copilot-body');
+    if (!fab || !drawer || !body) {
+      return;
+    }
+    fab.hidden = !!copilotState.policyDisabled;
+    var key = JSON.stringify(copilotState) + '|' + (copilotOpen ? 'open' : 'closed') + '|' + (copilotSending ? 'sending' : 'idle');
+    if (key === copilotRenderKey) {
+      return;
+    }
+    copilotRenderKey = key;
+    drawer.classList.toggle('is-open', copilotOpen);
+    document.body.classList.toggle('copilot-open', copilotOpen);
+    drawer.setAttribute('aria-hidden', copilotOpen ? 'false' : 'true');
+    fab.setAttribute('aria-expanded', copilotOpen ? 'true' : 'false');
+    if (!copilotOpen) {
+      return;
+    }
+
+    var status = copilotState.status || 'off';
+    var messages = copilotState.messages || [];
+    var notice = copilotState.notice || '';
+    var html = '';
+
+    if (status === 'disabled' || copilotState.policyDisabled) {
+      html = '<h3>GitHub Copilot is disabled by policy</h3><p class="copilot-lead">This computer is configured not to run the assistant. The rest of setup works normally.</p>';
+      body.innerHTML = html;
+      return;
+    }
+
+    html += copilotAgentBarHtml(copilotState);
+
+    if (status === 'off') {
+      if (copilotState.mcpEnabled) {
+        html += '<h3>Your own AI assistant can connect</h3>' +
+          '<p class="copilot-lead">MCP access is on for this setup session. Add this loopback HTTP endpoint in your AI assistant while setup stays open:</p>' +
+          copilotMcpConnectionHtml(copilotState) +
+          '<div class="copilot-info"><strong>What your assistant can do</strong><ul>' +
+          '<li>Read the sanitized current screen context and available action list.</li>' +
+          '<li>Read existing repository text files when needed.</li>' +
+          '<li>Ask setup to show a plan here for your approval, including screen choices and repository file edits.</li>' +
+          '<li>It has no tool to approve or run a plan. Setup stays in control.</li>' +
+          '</ul></div>' +
+          copilotMessagesHtml(messages) +
+          copilotPlanHtml(copilotState.plan, copilotState.planNote) +
+          (copilotState.lastPlan ? '<div class="copilot-info"><strong>Last plan</strong><p>' + escapeHtml((copilotState.lastPlan.status || 'unknown') + (copilotState.lastPlan.message ? ': ' + copilotState.lastPlan.message : '')) + '</p></div>' : '') +
+          '<div class="copilot-actions"><button class="btn" type="button" data-copilot-action="disable-mcp">Turn off MCP access</button>' +
+          '<button class="btn" type="button" data-copilot-action="enable">Turn on built-in GitHub Copilot</button></div>' +
+          '<p class="copilot-fine">Keep MCP access on only while setup is open. Use these local connection details only in your MCP client configuration, not in chat.</p>';
+        body.innerHTML = html;
+        return;
+      }
+      html += '<h3>Choose how to use AI help</h3>' +
+        '<p class="copilot-lead">Both options share setup’s sanitized screen context and registered actions. GitHub Copilot can walk through ordinary setup steps for your objective and stops for operator confirmations; MCP proposals always wait for your approval.</p>' +
+        '<div class="copilot-choice">' +
+        '<div class="copilot-choice-head"><span class="copilot-head-icon" aria-hidden="true"><svg class="icon"><use href="#icon-github-copilot"></use></svg></span><div><strong>GitHub Copilot</strong><span>Built-in assistant</span></div></div>' +
+        '<p>Plans a new or existing setup end to end, explains screens and guides each choice, reads repository files, and prepares plans and file edits. Uses an existing GitHub Copilot or GitHub CLI sign-in, device-code sign-in, or your own BYOK endpoint.</p>' +
+        (copilotState.modelSource === 'byok' && copilotState.byok
+          ? '<p class="copilot-fine">Configured BYOK endpoint: ' + escapeHtml(copilotState.byokModel || 'configured model') + (copilotState.byokHost ? ' at ' + escapeHtml(copilotState.byokHost) : '') + '</p>'
+          : '') +
+        '<div class="copilot-actions"><button class="btn btn-primary" type="button" data-copilot-action="enable">Turn on GitHub Copilot</button></div>' +
+        '</div>' +
+        '<div class="copilot-choice">' +
+        '<div class="copilot-choice-head"><span class="copilot-choice-badge" aria-hidden="true"><svg class="icon"><use href="#icon-model"></use></svg></span><div><strong>Your own AI assistant</strong><span>MCP connection</span></div></div>' +
+        '<p>Connect your own MCP-capable assistant. No GitHub Copilot sign-in or BYOK is needed. Setup starts a local HTTP MCP endpoint while this page stays open. It can read the sanitized screen context and actions, read repository files, and propose plans, screen choices or repository file edits for your approval.</p>' +
+        '<div class="copilot-actions"><button class="btn" type="button" data-copilot-action="enable-mcp">Use MCP</button></div>' +
+        '</div>' +
+        '<div class="copilot-info"><strong>What leaves this computer</strong><ul>' +
+        '<li>The current screen and non-secret setup values it needs.</li>' +
+        '<li>Never tokens, passwords, or secret values.</li>' +
+        '<li>Messages are kept for this setup session only.</li>' +
+        '</ul></div>';
+      body.innerHTML = html;
+      return;
+    }
+
+    if (status === 'needs-sign-in') {
+      html += (notice ? '<div class="copilot-notice">' + escapeHtml(notice) + '</div>' : '') +
+        '<div class="copilot-info"><strong>Sign in with GitHub</strong><p>Use a one-time device code to sign in to GitHub Copilot. The sign-in is stored on this computer and setup never asks for your password.</p><p>If you already signed in with the GitHub CLI or Copilot CLI, choose Check again.</p></div>' +
+        copilotMessagesHtml(messages) +
+        '<div class="copilot-actions"><button class="btn btn-primary" type="button" data-copilot-action="auth-begin">Sign in with GitHub</button><button class="btn" type="button" data-copilot-action="check">Check again</button></div>' +
+        '<div class="copilot-divider">or</div>' +
+        copilotByokFormHtml(copilotState);
+      body.innerHTML = html;
+      return;
+    }
+
+    if (status === 'device-code') {
+      html += '<h3>Sign in to GitHub Copilot</h3>' +
+        '<p class="copilot-lead">Open the GitHub sign-in page and enter this one-time code:</p>' +
+        '<div class="copilot-device-code">' + escapeHtml(copilotState.deviceCode || '') + '</div>' +
+        '<div class="copilot-actions"><button class="btn btn-primary" type="button" data-copilot-action="open-signin">Open GitHub sign-in page</button><button class="btn" type="button" data-copilot-action="copy-code">Copy code</button></div>' +
+        '<div class="copilot-status">Waiting for you to finish sign-in in your browser...</div>' +
+        '<div class="copilot-actions"><button class="btn" type="button" data-copilot-action="auth-cancel">Cancel sign-in</button></div>' +
+        '<details class="copilot-byok-details"><summary>Use your own endpoint (BYOK) instead</summary>' +
+        copilotByokFormHtml(copilotState) + '</details>';
+      body.innerHTML = html;
+      return;
+    }
+
+    if (status === 'unavailable' || status === 'error') {
+      html += (notice ? '<div class="copilot-notice">' + escapeHtml(notice) + '</div>' : '') +
+        copilotMessagesHtml(messages) +
+        '<div class="copilot-actions"><button class="btn" type="button" data-copilot-action="check">Try again</button></div>';
+      body.innerHTML = html;
+      return;
+    }
+
+    if (status === 'busy') {
+      html += '<div class="copilot-status">Preparing the assistant and checking the current request…</div>' + copilotMessagesHtml(messages) +
+        (notice ? '<div class="copilot-notice">' + escapeHtml(notice) + '</div>' : '') +
+        copilotPlanHtml(copilotState.plan, copilotState.planNote);
+      body.innerHTML = html;
+      return;
+    }
+
+    if (!messages.length) {
+      html += '<p class="copilot-lead">Ask about this screen or give the agent an objective. It can work through setup menus, pauses for operator confirmations, and you can stop it at any time.</p>';
+    }
+    html += copilotMessagesHtml(messages);
+    html += copilotPlanHtml(copilotState.plan, copilotState.planNote);
+    if (notice) {
+      html += '<div class="copilot-notice">' + escapeHtml(notice) + '</div>';
+    }
+    if (copilotState.mcpEnabled) {
+      html += '<div class="copilot-info copilot-mcp-info"><strong>MCP access is on</strong>' +
+        '<p>Add this loopback HTTP endpoint in your AI assistant while setup stays open:</p>' +
+        copilotMcpConnectionHtml(copilotState) +
+        '<p>Keep MCP access on only while setup is open. Use these local connection details only in your MCP client configuration.</p></div>';
+    }
+    if (!copilotState.plan) {
+      html += '<div class="copilot-composer">' +
+        '<div class="copilot-composer-input">' +
+        '<textarea id="copilot-input" rows="1" placeholder="Ask about this screen..." aria-label="Message GitHub Copilot"></textarea>' +
+        '<button class="btn btn-primary" type="button" data-copilot-action="send">Send</button>' +
+        '</div>' +
+        copilotModelPickerHtml(copilotState) +
+        '</div>' +
+        '<p class="copilot-fine">' +
+        (copilotState.mcpEnabled
+          ? '<button type="button" class="copilot-link" style="margin-left:0" data-copilot-action="disable-mcp">Turn off MCP access</button>'
+          : '<button type="button" class="copilot-link" style="margin-left:0" data-copilot-action="enable-mcp">Use your own assistant via MCP</button>') +
+        '</p>';
+    } else {
+      html += '<p class="copilot-fine">Approve or dismiss this plan to continue the conversation.</p>';
+    }
+    body.innerHTML = html;
+    var input = document.getElementById('copilot-input');
+    if (input && document.activeElement !== input) {
+      input.focus();
+    }
+  }
+
+  function submitCopilotMessage() {
+    var input = document.getElementById('copilot-input');
+    if (!input) {
+      return;
+    }
+    var message = (input.value || '').trim();
+    if (!message) {
+      return;
+    }
+    copilotAgentLocalStopped = false;
+    copilotAgentAutoPlanId = '';
+    copilotAgentContinueWake = -1;
+    postCopilotAction({ operation: 'chat', message: message }, false);
+  }
+
+  function wireCopilotEvents() {
+    var fab = document.getElementById('copilot-fab');
+    var drawer = document.getElementById('copilot-drawer');
+    var close = document.getElementById('copilot-close');
+    var body = document.getElementById('copilot-body');
+    var envDialog = document.getElementById('copilot-env-dialog');
+    var envClose = document.getElementById('copilot-env-close');
+    if (!fab || !drawer || !close || !body) {
+      return;
+    }
+    function openEnvDialog() {
+      if (!envDialog) {
+        return;
+      }
+      if (typeof envDialog.showModal === 'function') {
+        if (!envDialog.open) {
+          envDialog.showModal();
+        }
+      } else {
+        envDialog.setAttribute('open', '');
+      }
+    }
+    function closeEnvDialog() {
+      if (!envDialog) {
+        return;
+      }
+      if (typeof envDialog.close === 'function') {
+        if (envDialog.open) {
+          envDialog.close();
+        }
+      } else {
+        envDialog.removeAttribute('open');
+      }
+    }
+    if (envClose) {
+      envClose.addEventListener('click', closeEnvDialog);
+    }
+    if (envDialog) {
+      envDialog.addEventListener('click', function (event) {
+        if (event.target === envDialog) {
+          closeEnvDialog();
+        }
+      });
+    }
+    fab.addEventListener('click', function () {
+      copilotOpen = true;
+      copilotRenderKey = '';
+      renderCopilotPane(copilotState);
+    });
+    close.addEventListener('click', function () {
+      copilotOpen = false;
+      copilotRenderKey = '';
+      renderCopilotPane(copilotState);
+    });
+    body.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-copilot-action]');
+      if (!button) {
+        return;
+      }
+      var action = button.getAttribute('data-copilot-action');
+      if (action === 'send') {
+        submitCopilotMessage();
+        return;
+      }
+      if (action === 'stop-agent') {
+        if (copilotAgentLocalStopped) {
+          return;
+        }
+        copilotAgentLocalStopped = true;
+        copilotAgentAutoPlanId = '';
+        copilotAgentContinueWake = -1;
+        postCopilotAction({ operation: 'stop-agent' }, false, true);
+        copilotRenderKey = '';
+        renderCopilotPane(copilotState);
+        showToast('Stopping the agent after the current operation...');
+        return;
+      }
+      if (action === 'enable') {
+        postCopilotAction({ operation: 'enable' }, false);
+        return;
+      }
+      if (action === 'show-byok-env') {
+        openEnvDialog();
+        return;
+      }
+      if (action === 'use-byok') {
+        postCopilotAction({
+          operation: 'use-byok',
+          baseUrl: copilotFieldValue('copilot-byok-base-url'),
+          model: copilotFieldValue('copilot-byok-model-input'),
+          apiKey: copilotFieldValue('copilot-byok-api-key'),
+          type: copilotFieldValue('copilot-byok-type')
+        }, false);
+        return;
+      }
+      if (action === 'set-byok-model') {
+        postCopilotAction({ operation: 'set-byok-model', model: copilotFieldValue('copilot-byok-model') }, false);
+        return;
+      }
+      if (action === 'auth-begin') {
+        postCopilotAction({ operation: 'auth-begin' }, false);
+        return;
+      }
+      if (action === 'auth-cancel') {
+        postCopilotAction({ operation: 'auth-cancel' }, false);
+        return;
+      }
+      if (action === 'open-signin') {
+        openExternal(copilotState.verificationUri || 'https://github.com/login/device');
+        return;
+      }
+      if (action === 'copy-code') {
+        copyText(copilotState.deviceCode || '', 'Device code copied.');
+        return;
+      }
+      if (action === 'copy-mcp-token') {
+        copyText(copilotState.mcpHttpToken || '', 'MCP HTTP token copied.');
+        return;
+      }
+      if (action === 'enable-mcp') {
+        postCopilotAction({ operation: 'enable-mcp' }, false);
+        return;
+      }
+      if (action === 'disable-mcp') {
+        postCopilotAction({ operation: 'disable-mcp' }, false);
+        return;
+      }
+      if (action === 'check') {
+        postCopilotAction({ operation: 'check' }, false);
+        return;
+      }
+      if (action === 'dismiss-plan') {
+        postCopilotAction({ operation: 'dismiss-plan' }, false);
+        return;
+      }
+      if (action === 'approve') {
+        var plan = copilotState.plan;
+        var planSteps = plan && Array.isArray(plan.steps) ? plan.steps : [];
+        var planFileEdits = plan && Array.isArray(plan.fileEdits) ? plan.fileEdits : [];
+        var planPromptChoice = plan && plan.promptChoice && typeof plan.promptChoice === 'object' ? plan.promptChoice : null;
+        if (!plan || (!planSteps.length && !planFileEdits.length && !planPromptChoice)) {
+          return;
+        }
+        var confirmed = [];
+        for (var i = 0; i < planSteps.length; i++) {
+          var step = planSteps[i];
+          if (step.requiresConfirmation || step.risk === 'high') {
+            var promptText = 'Confirm this high-risk step?\n\n' + (step.title || step.actionId) + '\n\n' + (step.summary || '');
+            if (!window.confirm(promptText)) {
+              return;
+            }
+            confirmed.push(step.actionId);
+          }
+        }
+        var confirmedFileEditPaths = [];
+        for (var f = 0; f < planFileEdits.length; f++) {
+          var edit = planFileEdits[f];
+          if (edit.requiresConfirmation !== false) {
+            var filePrompt = 'Confirm this repository file change?\n\n' + (edit.title || edit.path) + '\n\n' + (edit.reason || edit.summary || '');
+            if (!window.confirm(filePrompt)) {
+              return;
+            }
+          }
+          if (edit.path) {
+            confirmedFileEditPaths.push(edit.path);
+          }
+        }
+        postCopilotAction({
+          operation: 'execute',
+          planToken: plan.id,
+          steps: planSteps.map(function (item) { return { actionId: item.actionId }; }),
+          confirmedRiskStepIds: confirmed,
+          confirmedFileEditPaths: confirmedFileEditPaths
+        }, true);
+      }
+    });
+    body.addEventListener('change', function (event) {
+      if (event.target && event.target.id === 'copilot-copilot-model') {
+        postCopilotAction({ operation: 'select-model', model: event.target.value }, false);
+      }
+    });
+    body.addEventListener('keydown', function (event) {
+      if (event.target && event.target.id === 'copilot-input' && event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        submitCopilotMessage();
+      }
+      if (event.target && event.target.id === 'copilot-byok-model' && event.key === 'Enter') {
+        event.preventDefault();
+        postCopilotAction({ operation: 'set-byok-model', model: event.target.value }, false);
+      }
+    });
+  }
+
   function wireEvents() {
+    wireCopilotEvents();
     stage.addEventListener('click', async function (event) {
       var target = event.target.closest('button, a, [data-choice]');
       if (!target) {

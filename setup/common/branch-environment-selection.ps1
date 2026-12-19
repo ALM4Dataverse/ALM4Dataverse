@@ -1981,6 +1981,7 @@ function Invoke-SetupDataverseRuntimeValueEditor {
             if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
                 $replaceSecret = Read-YesNo `
                     -Prompt "Replace the configured secret for '$($requirement.DisplayName)'?" `
+                    -OperatorConfirmation `
                     -DefaultNo `
                     -PromptGuidanceLines @('The existing secret cannot be displayed. Choose No to keep it unchanged.') `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `

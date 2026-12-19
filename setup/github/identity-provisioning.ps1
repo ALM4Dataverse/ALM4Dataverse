@@ -41,6 +41,7 @@ function Initialize-EntraIdServicePrincipal {
 
     if (-not $SkipConfirmation -and -not (Read-YesNo `
                 -Prompt "Create Entra service principal for application '$ApplicationId' in tenant '$TenantId' now?" `
+                -OperatorConfirmation `
                 -PromptGuidanceLines @(
                     'This creates an enterprise application (service principal) immediately, before preview.',
                     'The service principal remains if setup is later stopped.'
@@ -254,6 +255,7 @@ function New-EntraIdApplication {
         }
         if (-not (Read-YesNo `
                     -Prompt "$operationDescription now?" `
+                    -OperatorConfirmation `
                     -PromptGuidanceLines $guidance `
                     -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                     -PromptGuidanceRef $ALM4DataverseRef `
@@ -289,6 +291,7 @@ function New-EntraIdApplication {
     if (-not $createdApplication -and $secretWillBeCreated) {
         if (-not (Read-YesNo `
                     -Prompt "Create a new client secret for Entra application '$DisplayName' ($($app.appId)) in tenant '$TenantId' now?" `
+                    -OperatorConfirmation `
                     -PromptGuidanceLines @(
                         'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
                         'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'

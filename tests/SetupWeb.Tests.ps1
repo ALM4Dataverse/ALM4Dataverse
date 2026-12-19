@@ -153,6 +153,56 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match 'display:\s*none'
         $css | Should -Match 'search-field'
         $css.Length | Should -BeGreaterThan 10000
+        $html | Should -Not -Match 'id="copilot-model-select"'
+        $html | Should -Match 'id="github-copilot-colour"'
+        $html | Should -Match 'url\(#github-copilot-colour\)'
+        $html | Should -Match 'for ALM4Dataverse'
+        $html | Should -Match 'id="copilot-env-dialog"'
+        $html | Should -Match 'ALM4DATAVERSE_BYOK_BASE_URL'
+        $html | Should -Match 'ALM4DATAVERSE_BYOK_API_KEY_COMMAND'
+        $js | Should -Match 'copilot-copilot-model'
+        $js | Should -Match 'copilot-byok-model'
+        $js | Should -Match 'Use your own model endpoint \(BYOK\)'
+        $js | Should -Match 'show-byok-env'
+        $js | Should -Match 'showModal'
+        $html | Should -Match 'AI answers can be wrong'
+        $js | Should -Match 'copilot-mcp-info'
+        $js | Should -Match 'copy-mcp-token'
+        $js | Should -Match 'mcpHttpUrl'
+        $js | Should -Match 'Use MCP'
+        $js | Should -Match 'No GitHub Copilot sign-in or BYOK is needed'
+        $js | Should -Match 'fileEdits'
+        $js | Should -Match 'confirmedFileEditPaths'
+        $js | Should -Match 'promptChoice'
+        $js | Should -Match 'planPromptChoice'
+        $js | Should -Match 'copilot-agent-bar'
+        $js | Should -Match 'stop-agent'
+        $js | Should -Match 'driveCopilotAgent'
+        $js | Should -Match 'agent-continue'
+        $js | Should -Match 'data-message-kind="action"'
+        $js | Should -Match 'copilot-action-label'
+        $css | Should -Match '\.copilot-msg\.action'
+        $css | Should -Match '\.copilot-msg\.warning'
+        $css | Should -Match '\.copilot-msg\.error'
+        $js | Should -Match 'reads repository files'
+        $js | Should -Match 'repository file edits for your approval'
+        $js | Should -Match 'Read existing repository text files when needed'
+        $js | Should -Match 'Plans a new or existing setup end to end'
+        $js | Should -Match 'screen choices and repository file edits'
+        $html | Should -Not -Match 'Your repository cannot turn'
+        $js | Should -Not -Match 'Answers are AI-generated'
+        $js | Should -Match 'data-copilot-action="use-byok"'
+        $html | Should -Match 'id="icon-model"'
+        $js | Should -Match 'copilot-model-picker'
+        $js | Should -Match 'copilotModelPickerHtml'
+        $html | Should -Not -Match '<label for="copilot-copilot-model">|>Model</label>'
+        $css | Should -Match '\.copilot-byok-card'
+        $css | Should -Match '\.copilot-byok-fields'
+        $css | Should -Match '\.copilot-model-picker'
+        $css | Should -Match '\.copilot-subtitle'
+        $css | Should -Match '\.copilot-env-dialog'
+        $css | Should -Match '\.copilot-fab-subtitle'
+        $html | Should -Not -Match 'paperclip|Paperclip'
         $js.Length | Should -BeGreaterThan 10000
     }
 
@@ -263,9 +313,224 @@ Describe 'Loopback setup web server' {
         }
     }
 
+    It 'publishes immediate-action confirmation prompts as operator-only choices' {
+        Mock Read-SetupWebPromptAction { [pscustomobject]@{ action = 'no' } }
+        Mock Publish-SetupWebPrompt {
+            param($Prompt)
+            $script:capturedOperatorPrompt = $Prompt
+            return 'prompt-operator-confirmation'
+        }
+        try {
+            $result = Read-SetupWebYesNo -Prompt 'Create repository now?' -DefaultNo -OperatorConfirmation
+            $result | Should -BeFalse
+            $script:capturedOperatorPrompt.operatorConfirmation | Should -BeTrue
+            $script:capturedOperatorPrompt.kind | Should -Be 'yesno'
+        }
+        finally {
+            Remove-Variable -Name capturedOperatorPrompt -Scope Script -ErrorAction SilentlyContinue
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
     It 'returns not found for unknown assets and method errors for wrong verbs' {
         { Invoke-WebRequest -Uri "$script:baseUrl/missing.txt" -UseBasicParsing } | Should -Throw '*404*'
         { Invoke-WebRequest -Uri "$script:baseUrl/api/state?token=$($script:webHost.Token)" -Method Post -Body '{}' -UseBasicParsing } | Should -Throw '*405*'
+    }
+
+    It 'serves the repository root only to the MCP bridge token and tracks the configured root' {
+        $previousRoot = Get-SetupCopilotRepositoryRoot
+        $repository = (Resolve-Path -LiteralPath 'setup').Path
+        Set-SetupCopilotRepositoryRoot -Path $repository
+        $script:webHost.Server.SetCopilotRepositoryBridgeToken('bridge-test')
+        try {
+            $uri = "$script:baseUrl/api/copilot/repository-root?token=$($script:webHost.Token)"
+            { Invoke-WebRequest -Uri $uri -Method Post -UseBasicParsing } | Should -Throw '*403*'
+            { Invoke-WebRequest -Uri $uri -Method Post -Headers @{ 'X-Copilot-Bridge-Token' = 'wrong' } -UseBasicParsing } | Should -Throw '*403*'
+            { Invoke-WebRequest -Uri "$script:baseUrl/api/copilot/repository-root?token=wrong" -Method Post -Headers @{ 'X-Copilot-Bridge-Token' = 'bridge-test' } -UseBasicParsing } | Should -Throw '*403*'
+            { Invoke-WebRequest -Uri $uri -UseBasicParsing } | Should -Throw '*405*'
+            $result = Invoke-RestMethod -Uri $uri -Method Post -Headers @{ 'X-Copilot-Bridge-Token' = 'bridge-test' }
+            $result.root | Should -Be $repository
+        }
+        finally {
+            Set-SetupCopilotRepositoryRoot -Path $previousRoot
+            $script:webHost.Server.SetCopilotRepositoryBridgeToken('')
+        }
+    }
+
+    It 'pauses an active agent at an operator-only confirmation and resumes after the answer' {
+        Mock Get-SetupCopilotPreference {
+            [pscustomobject]@{
+                Enabled        = $true
+                McpEnabled     = $false
+                ConsentVersion = 1
+                UpdatedAt      = $null
+                ModelSource    = ''
+                CopilotModel   = ''
+                Byok           = $null
+            }
+        }
+        $savedUiState = $script:SetupCopilotUiState
+        $savedPrompt = $script:SetupWebPrompt
+        $savedBusy = $script:SetupWebBusy
+        $savedFinished = $script:SetupWebFinished
+        $savedResumeFlag = $script:SetupCopilotAgentResumeAfterPrompt
+        $savedConfirmations = @($script:SetupCopilotOperatorConfirmations)
+        $savedPendingConfirmations = @{}
+        foreach ($confirmationKey in @($script:SetupCopilotOperatorConfirmationPrompts.Keys)) {
+            $savedPendingConfirmations[$confirmationKey] = $script:SetupCopilotOperatorConfirmationPrompts[$confirmationKey]
+        }
+        $script:SetupCopilotOperatorConfirmations = @()
+        $script:SetupCopilotOperatorConfirmationPrompts = @{}
+        try {
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -AgentActive $true -AgentWaiting $true -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            $script:SetupWebFinished = $false
+            $script:SetupWebPrompt = [ordered]@{ id = 'confirm-immediate'; kind = 'yesno'; title = 'Create repository now?' }
+            Set-SetupCopilotPromptContext -Prompt ([ordered]@{
+                    id                   = 'confirm-immediate'
+                    kind                 = 'yesno'
+                    title                = 'Create repository now?'
+                    operatorConfirmation = $true
+                    defaultYes           = $true
+                })
+            Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'agent-continue' })
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeTrue
+            $state.agentPaused | Should -BeTrue
+            $state.agentWaiting | Should -BeFalse
+            $state.agentPausedReason | Should -Match 'immediate action'
+
+            Mock Read-SetupWebAction { [pscustomobject]@{ id = 'confirm-immediate'; action = 'no' } }
+            $answer = Read-SetupWebPromptAction -PromptId 'confirm-immediate'
+            $answer.action | Should -Be 'no'
+            $script:SetupCopilotAgentResumeAfterPrompt | Should -BeTrue
+            $wakeBefore = [int](Get-SetupCopilotUiState).agentWakeId
+            Complete-SetupWebPrompt -Message 'Continuing...'
+            $state = Get-SetupCopilotUiState
+            $state.agentWaiting | Should -BeTrue
+            $state.agentPaused | Should -BeFalse
+            $state.agentPausedReason | Should -Be ''
+            $state.agentWakeId | Should -BeGreaterThan $wakeBefore
+
+            Set-SetupCopilotContext -Surface 'Setup: Next screen' -Context ([ordered]@{ title = 'Next screen' }) -Actions @()
+            $confirmations = @($script:SetupCopilotContext.context.operatorConfirmations)
+            $confirmations.Count | Should -Be 1
+            $confirmations[0].prompt | Should -Be 'Create repository now?'
+            $confirmations[0].kind | Should -Be 'yesno'
+            $confirmations[0].confirmationType | Should -Be 'immediate-action'
+            $confirmations[0].response | Should -Be 'No'
+
+            Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'stop-agent' })
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeFalse
+            $state.agentWaiting | Should -BeFalse
+            $state.agentPaused | Should -BeFalse
+            $state.messages[-1].text | Should -Match 'Agent stopped by operator'
+            $state.messages[-1].kind | Should -Be 'warning'
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            Clear-SetupCopilotPromptChoiceState
+            $script:SetupCopilotAgentResumeAfterPrompt = $savedResumeFlag
+            $script:SetupWebPrompt = $savedPrompt
+            $script:SetupWebBusy = $savedBusy
+            $script:SetupWebFinished = $savedFinished
+            $script:SetupCopilotOperatorConfirmations = $savedConfirmations
+            $script:SetupCopilotOperatorConfirmationPrompts = $savedPendingConfirmations
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
+    It 'logs and continues an active agent after a dashboard plan executes' {
+        $savedUiState = $script:SetupCopilotUiState
+        $savedPrompt = $script:SetupWebPrompt
+        $savedBusy = $script:SetupWebBusy
+        $savedFinished = $script:SetupWebFinished
+        $script:dashboardAgentReads = 0
+        $script:dashboardAgentPayloads = [System.Collections.Generic.List[object]]::new()
+        try {
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            $script:SetupWebFinished = $false
+            Mock Read-SetupWebPromptAction {
+                $script:dashboardAgentReads++
+                if ($script:dashboardAgentReads -eq 1) {
+                    $exportAction = @($script:SetupCopilotContext.actions | Where-Object Kind -eq 'export' | Select-Object -First 1)[0]
+                    $plan = ConvertTo-SetupCopilotPlan -Proposal ([pscustomobject]@{
+                            summary = 'Start an export'
+                            steps   = @([pscustomobject]@{ actionId = $exportAction.Id; reason = 'User asked for an export.' })
+                        }) -Actions @($script:SetupCopilotContext.actions)
+                    return [pscustomobject]@{
+                        action               = 'copilot'
+                        operation            = 'execute'
+                        planToken            = $plan.id
+                        steps                = @([pscustomobject]@{ actionId = $exportAction.Id })
+                        confirmedRiskStepIds = @()
+                        confirmedFileEditPaths = @()
+                    }
+                }
+                return [pscustomobject]@{ action = 'dashboard'; operation = 'return' }
+            }
+            Invoke-SetupDashboardWeb -Title 'Agent dashboard' -Refresh { Get-SetupDashboardDemoSnapshot } -ActionHandler {
+                param($payload)
+                $script:dashboardAgentPayloads.Add($payload)
+            }
+            $script:dashboardAgentPayloads.Count | Should -Be 1
+            $script:dashboardAgentPayloads[0].operation | Should -Be 'export'
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeTrue
+            $state.agentWaiting | Should -BeTrue
+            $state.agentPaused | Should -BeFalse
+            @($state.messages | Where-Object { $_.text -match 'Agent action: Start EXPORT' }).Count | Should -BeGreaterThan 0
+            @($state.messages | Where-Object { $_.text -match 'Agent action: Start EXPORT' })[0].kind | Should -Be 'action'
+            $state.lastPlan.status | Should -Be 'completed'
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebPrompt = $savedPrompt
+            $script:SetupWebBusy = $savedBusy
+            $script:SetupWebFinished = $savedFinished
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
+    It 'returns the approved assistant screen choice through the active prompt wait' {
+        Set-SetupCopilotPromptContext -Prompt ([ordered]@{
+                id    = 'prompt-choice-test'
+                kind  = 'menu'
+                title = 'New or existing repository'
+                items = @(
+                    [ordered]@{ label = 'Set up a new application repository'; dimmed = $false }
+                    [ordered]@{ label = 'Configure an existing repository'; dimmed = $false }
+                )
+            })
+        $plan = ConvertTo-SetupCopilotPlan -Proposal ([pscustomobject]@{
+                summary       = 'Configure existing repository'
+                promptChoices = @([pscustomobject]@{ reason = 'Repository already exists.'; value = 'Configure an existing repository' })
+            }) -Actions @()
+        $script:queuedPromptAction = [pscustomobject]@{
+            action     = 'copilot'
+            operation  = 'execute'
+            planToken  = $plan.id
+            steps      = @()
+            confirmedRiskStepIds = @()
+            confirmedFileEditPaths = @()
+        }
+        Mock Read-SetupWebAction { return $script:queuedPromptAction }
+        try {
+            $choiceAction = Read-SetupWebPromptAction -PromptId 'prompt-choice-test'
+            $choiceAction.action | Should -Be 'choose'
+            $choiceAction.value | Should -Be '1'
+            $choiceAction.id | Should -Be 'prompt-choice-test'
+            (Get-SetupCopilotUiState).lastPlan.status | Should -Be 'completed'
+        }
+        finally {
+            Clear-SetupCopilotPromptChoiceState
+            $script:queuedPromptAction = $null
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
     }
 
     It 'stops cleanly and wakes a waiting action reader' {
@@ -1400,6 +1665,199 @@ Describe 'Browser setup wizard' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'cancel' })
         Invoke-SetupWebWizard -Title 'Unavailable entry' -Steps $steps -ApplyAction { 'applied' } -ReturnToCaller | Should -BeNullOrEmpty
         $script:unavailableEntryRuns | Should -Be 0
+    }
+
+    It 'publishes nested wizard entries as assistant jump actions when their parents are enabled' {
+        $script:nestedBoardActions0 = $null
+        $script:nestedBoardActions1 = $null
+        $script:nestedSetup0 = $null
+        $script:nestedSetup1 = $null
+        Set-SetupCopilotSetupMode -Mode 'modify'
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Branches'
+                Help = 'Choose branches and environments.'
+                SubItems = {
+                    [pscustomobject]@{ Label = 'main'; Depth = 1; Target = 'main-target' }
+                    [pscustomobject]@{ Label = 'Dev-main'; Depth = 2; Target = 'dev-target' }
+                }
+                Action = {
+                    $script:nestedBoardActions0 = @($script:SetupCopilotContext.actions)
+                    $script:nestedSetup0 = $script:SetupCopilotContext.context.setup
+                }
+            }
+            [pscustomobject]@{
+                Name = 'Configure environment'
+                SubItems = {
+                    [pscustomobject]@{ Label = 'PROD'; Depth = 1; Target = 'prod-target' }
+                }
+                Action = {
+                    $script:nestedBoardActions1 = @($script:SetupCopilotContext.actions)
+                    $script:nestedSetup1 = $script:SetupCopilotContext.context.setup
+                }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        Invoke-SetupWebWizard -Title 'Nested actions' -Steps $steps -RequireSequentialSteps -ApplyAction { 'applied' } | Should -Be 'applied'
+        Set-SetupCopilotSetupMode -Mode ''
+
+        $firstEntries = @($script:nestedBoardActions0 | Where-Object Kind -eq 'setup.open-entry')
+        $firstEntries.Count | Should -Be 2
+        $firstEntries[0].Payload.operation | Should -Be 'selectEntry'
+        $firstEntries[0].Payload.index | Should -Be 0
+        $firstEntries[0].Payload.entryId | Should -Be '0:0'
+        $firstEntries[1].Payload.entryId | Should -Be '0:1'
+        @($script:nestedBoardActions0 | Where-Object Kind -eq 'setup.open-step').Count | Should -Be 1
+
+        $secondEntries = @($script:nestedBoardActions1 | Where-Object Kind -eq 'setup.open-entry')
+        @($secondEntries | Where-Object { $_.Payload.index -eq 1 -and $_.Payload.entryId -eq '1:0' }).Count | Should -Be 1
+
+        $script:nestedSetup0.mode | Should -Be 'modify'
+        $script:nestedSetup0.activeStep | Should -Be 'Branches'
+        $script:nestedSetup0.activeStepIndex | Should -Be 0
+        @($script:nestedSetup0.steps).Count | Should -Be 2
+        $script:nestedSetup0.steps[0].name | Should -Be 'Branches'
+        $script:nestedSetup0.steps[0].help | Should -Be 'Choose branches and environments.'
+        @($script:nestedSetup0.steps[0].subItems).Count | Should -Be 2
+        $script:nestedSetup0.steps[0].subItems[0].label | Should -Be 'main'
+        $script:nestedSetup0.steps[1].blocked | Should -BeTrue
+        $script:nestedSetup0.steps[1].available | Should -BeFalse
+        $script:nestedSetup0.sequential | Should -BeTrue
+        $script:nestedSetup1.activeStep | Should -Be 'Configure environment'
+        $script:nestedSetup1.activeStepIndex | Should -Be 1
+        $script:nestedSetup1.steps[0].complete | Should -BeTrue
+    }
+
+    It 'updates the assistant setup overview with manual progress, summaries and warnings' {
+        $savedOverview = $script:SetupCopilotSetupOverview
+        $script:manualStepSummary = 'Not configured'
+        $script:manualOverviewCaptures = [System.Collections.Generic.List[object]]::new()
+        try {
+            Mock Read-SetupWebAction {
+                $script:manualOverviewCaptures.Add($script:SetupCopilotContext.context.setup)
+                if ($script:manualOverviewCaptures.Count -eq 1) {
+                    return [pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 }
+                }
+                return [pscustomobject]@{ action = 'wizard'; operation = 'apply' }
+            }
+            $steps = @(
+                [pscustomobject]@{
+                    Name = 'Configure HR branch'
+                    Help = 'Configure the HR branch manually.'
+                    Summary = { $script:manualStepSummary }
+                    Warning = { if ($script:manualStepSummary -eq 'Not configured') { 'Warning: HR branch needs configuration.' } else { '' } }
+                    Action = { $script:manualStepSummary = 'Configured branch main with DEV and PROD' }
+                }
+            )
+            Invoke-SetupWebWizard -Title 'Manual tracking' -Steps $steps -ApplyAction { 'applied' } | Should -Be 'applied'
+
+            $script:manualOverviewCaptures.Count | Should -Be 2
+            $before = $script:manualOverviewCaptures[0]
+            $before.steps[0].summary | Should -Be 'Not configured'
+            $before.steps[0].status | Should -Be 'warning'
+            $before.steps[0].statusLabel | Should -Be 'Warning'
+            $before.steps[0].warning | Should -Match 'HR branch needs configuration'
+            $before.steps[0].complete | Should -BeFalse
+            $before.progress.completed | Should -Be 0
+            $before.canApply | Should -BeFalse
+
+            $after = $script:manualOverviewCaptures[1]
+            $after.steps[0].summary | Should -Be 'Configured branch main with DEV and PROD'
+            $after.steps[0].status | Should -Be 'complete'
+            $after.steps[0].statusLabel | Should -Be 'Complete'
+            $after.steps[0].warning | Should -Be ''
+            $after.steps[0].complete | Should -BeTrue
+            $after.progress.completed | Should -Be 1
+            $after.canApply | Should -BeTrue
+        }
+        finally {
+            $script:SetupCopilotSetupOverview = $savedOverview
+        }
+    }
+
+    It 'runs a board plan for an active agent, logs the action and marks continuation ready' {
+        $savedUiState = $script:SetupCopilotUiState
+        $script:copilotWizardApplyRuns = 0
+        try {
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            Mock Read-SetupWebAction {
+                $applyAction = @($script:SetupCopilotContext.actions | Where-Object Kind -eq 'setup.apply' | Select-Object -First 1)
+                if ($applyAction.Count -eq 0) { throw 'The apply action was not registered.' }
+                $actionId = [string]$applyAction[0].Id
+                $plan = ConvertTo-SetupCopilotPlan -Proposal ([pscustomobject]@{
+                        summary = 'Apply the reviewed setup changes'
+                        steps   = @([pscustomobject]@{ actionId = $actionId; reason = 'User asked to complete setup.' })
+                    }) -Actions @($script:SetupCopilotContext.actions)
+                return [pscustomobject]@{
+                    action               = 'copilot'
+                    operation            = 'execute'
+                    planToken            = $plan.id
+                    steps                = @([pscustomobject]@{ actionId = $actionId })
+                    confirmedRiskStepIds = @($actionId)
+                    confirmedFileEditPaths = @()
+                }
+            }
+            $steps = @([pscustomobject]@{ Name = 'Configure'; IsComplete = $true; Action = {} })
+            $result = Invoke-SetupWebWizard -Title 'Agent board' -Steps $steps -PreviewAction {} -ApplyAction {
+                $script:copilotWizardApplyRuns++
+                'agent-applied'
+            }
+            $result | Should -Be 'agent-applied'
+            $script:copilotWizardApplyRuns | Should -Be 1
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeTrue
+            $state.agentWaiting | Should -BeTrue
+            $state.agentPaused | Should -BeFalse
+            $state.lastPlan.status | Should -Be 'completed'
+            @($state.messages | Where-Object { $_.text -match 'Agent action: Apply changes' }).Count | Should -BeGreaterThan 0
+            @($state.messages | Where-Object { $_.text -match 'Agent action: Apply changes' })[0].kind | Should -Be 'action'
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
+    It 'stops the active agent when a board plan fails validation' {
+        $savedUiState = $script:SetupCopilotUiState
+        $script:copilotWizardReads = 0
+        try {
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -AgentActive $true -AgentWaiting $true -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            Mock Read-SetupWebAction {
+                $script:copilotWizardReads++
+                if ($script:copilotWizardReads -eq 1) {
+                    return [pscustomobject]@{
+                        action               = 'copilot'
+                        operation            = 'execute'
+                        planToken            = 'missing-plan'
+                        steps                = @()
+                        confirmedRiskStepIds = @()
+                        confirmedFileEditPaths = @()
+                    }
+                }
+                return [pscustomobject]@{ action = 'wizard'; operation = 'cancelAction' }
+            }
+            $steps = @([pscustomobject]@{ Name = 'Configure'; IsComplete = $true; Action = {} })
+            Invoke-SetupWebWizard -Title 'Agent board failure' -Steps $steps -ApplyAction { 'unused' } | Should -BeNullOrEmpty
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeFalse
+            $state.agentWaiting | Should -BeFalse
+            $state.agentPaused | Should -BeFalse
+            $state.lastPlan.status | Should -Be 'failed'
+            $state.lastPlan.message | Should -Match 'no longer available'
+            @($state.messages | Where-Object { $_.text -match 'The plan stopped' }).Count | Should -BeGreaterThan 0
+            @($state.messages | Where-Object { $_.text -match 'The plan stopped' })[0].kind | Should -Be 'error'
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
     }
 
     It 'invalidates later steps when their input signature changes' {

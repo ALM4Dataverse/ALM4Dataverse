@@ -962,7 +962,10 @@ function Select-MultipleFromMenu {
 
 function Read-YesNo {
     # Returns a boolean with Yes as the default unless DefaultNo; Escape navigates
-    # back and the status bar is cleared on prompt failure.
+    # back and the status bar is cleared on prompt failure. OperatorConfirmation marks
+    # browser prompts that the assistant must not answer; console prompts are always
+    # answered by the operator.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OperatorConfirmation', Justification = 'Compatibility parameter used by the browser override; the console prompt is always answered by the operator.')]
     [CmdletBinding()]
     [OutputType([bool])]
     param(
@@ -970,7 +973,8 @@ function Read-YesNo {
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
-        [Parameter()][switch]$DefaultNo
+        [Parameter()][switch]$DefaultNo,
+        [Parameter()][switch]$OperatorConfirmation
     )
 
     Initialize-SpectreConsole
@@ -1043,7 +1047,7 @@ function Read-SetupApplyConfirmation {
         }
     }
 
-    return Read-YesNo -Prompt $Prompt -PromptGuidanceLines $guidance.ToArray() -DefaultNo
+    return Read-YesNo -Prompt $Prompt -PromptGuidanceLines $guidance.ToArray() -DefaultNo -OperatorConfirmation
 }
 
 function ConvertFrom-GitRefToBranchName {

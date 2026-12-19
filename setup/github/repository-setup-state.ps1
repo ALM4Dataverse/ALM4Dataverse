@@ -426,6 +426,7 @@ function Initialize-GitHubPullRequestCreationPolicy {
 
     if (-not (Read-YesNo `
                 -Prompt "Allow GitHub Actions to create and approve pull requests in '$Owner/$Repo' now?" `
+                -OperatorConfirmation `
                 -PromptGuidanceLines @(
                     'This immediately changes the repository Actions permission before Preview.',
                     'The existing default workflow-token permissions are preserved; the new setting also allows Actions to approve pull-request reviews.',

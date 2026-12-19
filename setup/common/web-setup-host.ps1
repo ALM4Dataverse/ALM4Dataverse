@@ -1,4 +1,4 @@
-# Shared library: dot-sourced after the common setup sources. The console flow stays
+﻿# Shared library: dot-sourced after the common setup sources. The console flow stays
 # in charge of setup decisions; web mode swaps the presentation and input helpers at
 # runtime, so both front ends execute the same provisioning code.
 function Get-SetupWebServerType {
@@ -58,6 +58,8 @@ namespace ALM4Dataverse
         private string stateJson = "{}";
         private long stateVersion;
         private string deviceCode = "";
+        private string copilotRepositoryRoot = "";
+        private string copilotRepositoryBridgeToken = "";
         private DateTime lastRequestUtc = DateTime.MinValue;
         private bool rootTokenRedirect;
         private string heartbeatPath = "";
@@ -145,6 +147,22 @@ namespace ALM4Dataverse
             lock (syncRoot)
             {
                 heartbeatPath = path ?? "";
+            }
+        }
+
+        public void SetCopilotRepositoryRoot(string value)
+        {
+            lock (syncRoot)
+            {
+                copilotRepositoryRoot = value ?? "";
+            }
+        }
+
+        public void SetCopilotRepositoryBridgeToken(string value)
+        {
+            lock (syncRoot)
+            {
+                copilotRepositoryBridgeToken = value ?? "";
             }
         }
 
@@ -456,6 +474,37 @@ namespace ALM4Dataverse
                 return;
             }
 
+            if (string.Equals(path, "/api/copilot/repository-root", StringComparison.OrdinalIgnoreCase))
+            {
+                if (method != "POST")
+                {
+                    WriteResponse(stream, 405, "Method Not Allowed", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Use POST."));
+                    return;
+                }
+                if (!IsAuthorized(GetProvidedToken(target, headers)))
+                {
+                    WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid setup token."));
+                    return;
+                }
+                string bridgeToken;
+                string repositoryRoot;
+                lock (syncRoot)
+                {
+                    bridgeToken = copilotRepositoryBridgeToken;
+                    repositoryRoot = copilotRepositoryRoot;
+                }
+                string providedBridgeToken = "";
+                headers.TryGetValue("X-Copilot-Bridge-Token", out providedBridgeToken);
+                if (!TokensEqual(providedBridgeToken, bridgeToken))
+                {
+                    WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid bridge token."));
+                    return;
+                }
+                string payload = "{\"root\":\"" + EscapeJsonString(repositoryRoot) + "\"}";
+                WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(payload));
+                return;
+            }
+
             if (string.Equals(path, "/api/heartbeat", StringComparison.OrdinalIgnoreCase))
             {
                 if (!IsAuthorized(GetProvidedToken(target, headers)))
@@ -672,6 +721,23 @@ namespace ALM4Dataverse
             }
             return expectedToken.Length > 0 &&
                 string.Equals(providedToken, expectedToken, StringComparison.Ordinal);
+        }
+
+        private static bool TokensEqual(string provided, string expected)
+        {
+            if (string.IsNullOrEmpty(provided) || string.IsNullOrEmpty(expected))
+            {
+                return false;
+            }
+            byte[] left = Encoding.UTF8.GetBytes(provided);
+            byte[] right = Encoding.UTF8.GetBytes(expected);
+            int difference = left.Length ^ right.Length;
+            int length = Math.Min(left.Length, right.Length);
+            for (int index = 0; index < length; index++)
+            {
+                difference |= left[index] ^ right[index];
+            }
+            return difference == 0;
         }
 
         private static string GetProvidedToken(Uri target, Dictionary<string, string> headers)
@@ -1429,6 +1495,9 @@ function Initialize-SetupWebHost {
 
     $token = [guid]::NewGuid().ToString('N')
     $server.SetToken($token)
+    if (Get-Command Get-SetupCopilotRepositoryRoot -ErrorAction SilentlyContinue) {
+        $server.SetCopilotRepositoryRoot((Get-SetupCopilotRepositoryRoot))
+    }
     if ($forwardedBrowser) {
         $server.SetRootTokenRedirect($true)
     }
@@ -1551,6 +1620,12 @@ function Close-SetupWebHost {
     [CmdletBinding()]
     param()
 
+    if (Get-Command Stop-SetupCopilotMcpHttpServer -CommandType Function -ErrorAction SilentlyContinue) {
+        Stop-SetupCopilotMcpHttpServer
+    }
+    if (Get-Command Stop-SetupCopilotSidecar -CommandType Function -ErrorAction SilentlyContinue) {
+        Stop-SetupCopilotSidecar
+    }
     $webHost = Get-SetupWebHost
     if ($null -ne $webHost) {
         if (-not [bool]$webHost.NoLauncherHandshake) {
@@ -1774,6 +1849,8 @@ function Get-SetupWebStatePayload {
         wizard   = (Get-Variable -Name 'SetupWebWizard' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
         activity = $activityItems
         finished = [bool](Get-Variable -Name 'SetupWebFinished' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        copilot  = (Get-SetupCopilotUiState)
+        assistant = (Get-SetupCopilotAssistantBridgeState)
     }
 }
 
@@ -1828,6 +1905,7 @@ function Publish-SetupWebBusy {
 
     $script:SetupWebPrompt = $null
     $script:SetupWebBusy = $Message
+    if (Get-Command Clear-SetupCopilotPromptChoiceState -ErrorAction SilentlyContinue) { Clear-SetupCopilotPromptChoiceState }
     Publish-SetupWebState -Force
 }
 
@@ -1876,16 +1954,52 @@ function Read-SetupWebAction {
     }
 
     $timeoutMilliseconds = if ($TimeoutSeconds -lt 0) { -1 } else { $TimeoutSeconds * 1000 }
-    $rawAction = $webHost.Server.WaitForAction($timeoutMilliseconds)
-    if ([string]::IsNullOrWhiteSpace($rawAction)) {
-        return $null
-    }
+    $expiresAt = if ($TimeoutSeconds -gt 0) { [DateTime]::UtcNow.AddSeconds($TimeoutSeconds) } else { [DateTime]::MaxValue }
+    while ($true) {
+        $remaining = $timeoutMilliseconds
+        if ($TimeoutSeconds -gt 0) {
+            $remaining = [Math]::Max(0, [int][Math]::Ceiling(($expiresAt - [DateTime]::UtcNow).TotalMilliseconds))
+        }
+        $waitMilliseconds = $remaining
+        if ($script:SetupCopilotDeviceFlowPending) {
+            $waitMilliseconds = if ($remaining -lt 0) { 250 } else { [Math]::Min($remaining, 250) }
+        }
+        $rawAction = $webHost.Server.WaitForAction($waitMilliseconds)
+        if ([string]::IsNullOrWhiteSpace($rawAction)) {
+            if ($script:SetupCopilotDeviceFlowPending) {
+                Update-SetupCopilotDeviceFlow
+                if ($TimeoutSeconds -eq 0 -or [DateTime]::UtcNow -ge $expiresAt) {
+                    return $null
+                }
+                continue
+            }
+            return $null
+        }
 
-    try {
-        return ($rawAction | ConvertFrom-Json)
-    }
-    catch {
-        throw "Could not read the browser setup action. $($_.Exception.Message)"
+        try {
+            $action = $rawAction | ConvertFrom-Json
+        }
+        catch {
+            throw "Could not read the browser setup action. $($_.Exception.Message)"
+        }
+
+        $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')
+        $operation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+        if ($actionName -eq 'copilot' -and $operation -ne 'execute') {
+            try {
+                Invoke-SetupCopilotUiAction -Action $action
+            }
+            catch {
+                Set-SetupCopilotUiState -Status 'error' -Notice $_.Exception.Message
+                Publish-SetupWebState -Force
+            }
+            if ($TimeoutSeconds -eq 0 -or [DateTime]::UtcNow -ge $expiresAt) {
+                return $null
+            }
+            continue
+        }
+
+        return $action
     }
 }
 
@@ -1894,8 +2008,10 @@ function Read-SetupWebPromptAction {
     .SYNOPSIS
         Reads an action whose id matches the active prompt.
     .DESCRIPTION
-        Stale actions from an earlier prompt are discarded. A null result means the
-        host stopped, so setup is cancelled rather than left waiting forever.
+        Stale actions from an earlier prompt are discarded. An approved assistant plan
+        for the active prompt is validated and converted to the normal prompt action
+        here before the prompt reader processes it. A null result means the host
+        stopped, so setup is cancelled rather than left waiting forever.
     .PARAMETER PromptId
         Active prompt identifier.
     #>
@@ -1911,11 +2027,83 @@ function Read-SetupWebPromptAction {
             throw ([System.OperationCanceledException]::new('The setup window stopped before a response was received.'))
         }
 
+        $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')
+        $operation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+        if ($actionName -eq 'copilot' -and $operation -eq 'execute' -and $null -ne $script:SetupCopilotActivePromptChoiceState) {
+            $capturedChoice = [pscustomobject]@{ Payload = $null }
+            try {
+                $completedChoiceSteps = @(Invoke-SetupCopilotApprovedPlan `
+                        -Plan $action `
+                        -Actions @() `
+                        -ExecuteAction {
+                            param($payload)
+                            if ($null -ne $capturedChoice.Payload) {
+                                throw 'A setup screen can accept one assistant choice at a time.'
+                            }
+                            $capturedChoice.Payload = $payload
+                        } `
+                        -ExecutedPlanTokens $script:SetupCopilotPromptPlanTokens)
+                $completedTitles = @($completedChoiceSteps | ForEach-Object { [string]$_.Title }) -join '; '
+                $agentActive = [bool]$script:SetupCopilotUiState.agentActive
+                if ($agentActive) {
+                    Add-SetupCopilotMessage -Role 'assistant' -Text ('Agent action: ' + $completedTitles + '.') -Kind 'action'
+                }
+                else {
+                    Add-SetupCopilotMessage -Role 'assistant' -Text ('Completed the approved plan: ' + $completedTitles + '.') -Kind 'action'
+                }
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{
+                        id      = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'planToken')
+                        status  = 'completed'
+                        message = $completedTitles
+                    })
+                if ($agentActive) {
+                    Set-SetupCopilotAgentContinuationReady
+                }
+            }
+            catch {
+                $choiceMessage = $_.Exception.Message
+                Add-SetupCopilotMessage -Role 'assistant' -Text ('The plan stopped. ' + $choiceMessage) -Kind 'error'
+                Stop-SetupCopilotAgentRun
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{
+                        id      = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'planToken')
+                        status  = 'failed'
+                        message = $choiceMessage
+                    })
+                Publish-SetupWebState -Force
+                continue
+            }
+            Publish-SetupWebState -Force
+            if ($null -ne $capturedChoice.Payload) {
+                return $capturedChoice.Payload
+            }
+            continue
+        }
+
         $actionId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'id')
         if (-not [string]::IsNullOrWhiteSpace($actionId) -and $actionId -ne $PromptId) {
             continue
         }
 
+        $choiceState = $script:SetupCopilotActivePromptChoiceState
+        if ($actionName -ne 'copilot' -and $null -ne $choiceState -and [bool]$choiceState.OperatorOnly) {
+            $confirmationAnswer = switch ($actionName) {
+                'yes' { 'Yes' }
+                'no' { 'No' }
+                'back' { 'Back' }
+                'cancel' { 'Cancelled' }
+                default { '' }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($confirmationAnswer)) {
+                Add-SetupCopilotOperatorConfirmationResult -PromptId $PromptId -Response $confirmationAnswer
+            }
+        }
+        if ($actionName -ne 'copilot' -and $actionName -notin @('back', 'cancel') -and $null -ne $choiceState -and
+            ([bool]$choiceState.OperatorOnly -or [string]$choiceState.Kind -eq 'secret')) {
+            $uiState = Get-SetupCopilotUiState
+            if ([bool]$uiState.agentActive) {
+                $script:SetupCopilotAgentResumeAfterPrompt = $true
+            }
+        }
         return $action
     }
 }
@@ -2031,6 +2219,9 @@ function Publish-SetupWebPrompt {
     $script:SetupWebPrompt = $Prompt
     $script:SetupWebBusy = $null
     $script:SetupWebFinished = $false
+    if ([string](Get-OptionalObjectPropertyValue -InputObject $Prompt -PropertyName 'kind') -ne 'dashboard') {
+        Set-SetupCopilotPromptContext -Prompt $Prompt
+    }
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
     Publish-SetupWebState -Force
     return [string]$Prompt['id']
@@ -2045,6 +2236,9 @@ function Invoke-SetupDashboardWeb {
     )
 
     $actionError = $null
+    $copilotActions = @()
+    $copilotSessionKey = [guid]::NewGuid().ToString('n')
+    $executedCopilotPlanTokens = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     while ($true) {
         $snapshot = & $Refresh
         if ($null -eq $snapshot) {
@@ -2059,15 +2253,65 @@ function Invoke-SetupDashboardWeb {
             [ordered]@{ id = 'return'; label = 'Return to setup'; kind = 'ghost'; enabled = $true }
         )
         $promptId = Publish-SetupWebPrompt -Prompt $prompt
+        $copilotActions = @(New-SetupCopilotDashboardAction -Snapshot $snapshot -SessionKey $copilotSessionKey)
+        $dashboardGuidance = @(Get-OptionalObjectPropertyValue -InputObject $prompt -PropertyName 'guidance' | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+        $dashboardHelpUrl = [string](Get-OptionalObjectPropertyValue -InputObject $prompt -PropertyName 'helpUrl')
+        $dashboardHelpHint = if (-not [string]::IsNullOrWhiteSpace($dashboardHelpUrl)) { 'Offer this setup guide link (the same page F1 opens in setup) when the user needs more help: ' + $dashboardHelpUrl } else { '' }
+        Set-SetupCopilotContext -Surface 'Project dashboard' -Context ([ordered]@{
+                dashboard = $snapshot
+                guidance  = @($dashboardGuidance)
+                helpUrl   = $dashboardHelpUrl
+                helpHint  = $dashboardHelpHint
+                error     = $actionError
+            }) -Actions $copilotActions
+        Publish-SetupWebState -Force
         $action = Read-SetupWebPromptAction -PromptId $promptId
         if ($null -eq $action -or [string]$action.operation -eq 'return') {
             return
         }
-        if ([string]$action.operation -eq 'refresh') {
+        $actionAction = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')
+        $actionOperation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+        if ($actionAction -eq 'copilot' -and $actionOperation -eq 'execute') {
+            try {
+                Set-SetupCopilotUiState -Status 'busy' -Notice 'Running the approved plan…'
+                Publish-SetupWebState -Force
+                $completedSteps = @(Invoke-SetupCopilotApprovedPlan `
+                        -Plan $action `
+                        -Actions $copilotActions `
+                        -ExecuteAction $ActionHandler `
+                        -ExecutedPlanTokens $executedCopilotPlanTokens)
+                $titles = @($completedSteps | ForEach-Object { [string]$_.Title }) -join '; '
+                $agentActive = [bool]$script:SetupCopilotUiState.agentActive
+                if ($agentActive) {
+                    Add-SetupCopilotMessage -Role 'assistant' -Text ("Agent action: " + $titles + ". No other action was started.") -Kind 'action'
+                }
+                else {
+                    Add-SetupCopilotMessage -Role 'assistant' -Text ("Completed the approved plan: " + $titles + ". No other action was started.") -Kind 'action'
+                }
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'completed'; message = $titles })
+                if ($agentActive) {
+                    Set-SetupCopilotAgentContinuationReady
+                }
+                $actionError = $null
+            }
+            catch {
+                if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                    throw
+                }
+                $message = $_.Exception.Message
+                Add-SetupCopilotMessage -Role 'assistant' -Text ("The plan stopped. " + $message) -Kind 'error'
+                Stop-SetupCopilotAgentRun
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'failed'; message = $message })
+                $actionError = $message
+            }
+            Publish-SetupWebState -Force
+            continue
+        }
+        if ($actionOperation -eq 'refresh') {
             $actionError = $null
             continue
         }
-        if ($null -ne $ActionHandler -and [string]$action.operation -ne 'refresh') {
+        if ($null -ne $ActionHandler -and $actionOperation -ne 'refresh') {
             try {
                 & $ActionHandler $action
                 $actionError = $null
@@ -2190,6 +2434,8 @@ function Complete-SetupWebPrompt {
 
     $script:SetupWebPrompt = $null
     $script:SetupWebBusy = $Message
+    if (Get-Command Clear-SetupCopilotPromptChoiceState -ErrorAction SilentlyContinue) { Clear-SetupCopilotPromptChoiceState }
+    if (Get-Command Resume-SetupCopilotAgentAfterOperator -ErrorAction SilentlyContinue) { Resume-SetupCopilotAgentAfterOperator }
     Publish-SetupWebState -Force
 }
 
@@ -2211,6 +2457,7 @@ function Write-SetupWebSection {
     $script:SetupWebPendingBlocks = @()
     $script:SetupWebPendingGuidance = $null
     $script:SetupWebBusy = "Working on $Message..."
+    if (Get-Command Clear-SetupCopilotPromptChoiceState -ErrorAction SilentlyContinue) { Clear-SetupCopilotPromptChoiceState }
     Add-SetupWebActivity -Text $Message -Tone 'info'
 
     if (($GuidanceLines -and @($GuidanceLines).Count -gt 0) -or -not [string]::IsNullOrWhiteSpace($GuidanceDocRelativePath)) {
@@ -2819,7 +3066,8 @@ function Read-SetupWebYesNo {
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
-        [Parameter()][switch]$DefaultNo
+        [Parameter()][switch]$DefaultNo,
+        [Parameter()][switch]$OperatorConfirmation
     )
 
     Write-SetupWebPromptFrame `
@@ -2832,6 +3080,7 @@ function Read-SetupWebYesNo {
     $navigation = Get-SetupWebPromptNavigation
     $promptState = Get-SetupWebPromptBase -Kind 'yesno' -Title $Prompt -AllowBack:$navigation.AllowBack -CancelLabel $navigation.CancelLabel
     $promptState['defaultYes'] = (-not $DefaultNo.IsPresent)
+    $promptState['operatorConfirmation'] = [bool]$OperatorConfirmation
     $promptStateId = Publish-SetupWebPrompt -Prompt $promptState
 
     while ($true) {
@@ -3825,6 +4074,193 @@ function Write-SetupWebWizardApplyFailure {
     Write-SetupWebWizardFailure -Context "Apply failed: $OperationName" -ErrorRecord $ErrorRecord
 }
 
+function Set-SetupCopilotWizardOverview {
+    <#
+    .SYNOPSIS
+        Stores the full guided-setup overview exposed to the assistant on every screen.
+    .DESCRIPTION
+        Summarizes complete steps, completion/lock state, nested items and preview/apply
+        readiness without including secret values or executable targets. The assistant
+        can use it to stay oriented across the whole new or modify setup while each
+        individual screen still supplies its own choices.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores the current in-memory setup overview for assistant context.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Steps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][bool[]]$CompletedSteps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][bool[]]$LockedSteps,
+        [Parameter()][int]$FurthestStepIndex = -1,
+        [Parameter()][int]$ActiveStepIndex = -1,
+        [Parameter()][switch]$RequireSequentialSteps,
+        [Parameter()][bool]$PreviewReady = $false,
+        [Parameter()][bool]$CanPreview = $false,
+        [Parameter()][bool]$CanApply = $false,
+        [Parameter()][switch]$ReturnToCaller
+    )
+
+    $stepItems = [System.Collections.Generic.List[object]]::new()
+    $remainingSteps = [System.Collections.Generic.List[string]]::new()
+    $completedCount = 0
+    for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
+        $step = $Steps[$stepIndex]
+        $stepProperties = @($step.PSObject.Properties.Name)
+        $helpText = ''
+        if ($stepProperties -contains 'Help' -and $step.Help) {
+            $helpValue = $step.Help
+            if ($helpValue -is [scriptblock]) { $helpValue = & $helpValue }
+            $helpText = ([string]$helpValue -replace '\s+', ' ').Trim()
+        }
+        $subItems = [System.Collections.Generic.List[object]]::new()
+        if ($stepProperties -contains 'SubItems' -and $null -ne $step.SubItems) {
+            try {
+                $subItemsValue = $step.SubItems
+                $entries = if ($subItemsValue -is [scriptblock]) { @(& $subItemsValue) } else { @($subItemsValue) }
+                foreach ($entry in $entries) {
+                    if ($null -eq $entry) { continue }
+                    $entryLabel = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'Label')
+                    $entryDepth = [int](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'Depth')
+                    if ([string]::IsNullOrWhiteSpace($entryLabel) -or $entryDepth -lt 1) { continue }
+                    $subItems.Add([ordered]@{ label = $entryLabel; depth = $entryDepth })
+                }
+            }
+            catch {
+                Write-Verbose "Could not describe nested setup entries for the assistant: $($_.Exception.Message)"
+            }
+        }
+        $isOptional = $stepProperties -contains 'IsOptional' -and [bool]$step.IsOptional
+        $complete = $stepIndex -lt $CompletedSteps.Count -and [bool]$CompletedSteps[$stepIndex]
+        $lockedAfterCompletion = $stepProperties -contains 'LockAfterCompletion' -and [bool]$step.LockAfterCompletion -and $complete
+        $locked = ($stepIndex -lt $LockedSteps.Count -and [bool]$LockedSteps[$stepIndex]) -or $lockedAfterCompletion
+        $blocked = [bool]$RequireSequentialSteps -and $stepIndex -gt ($FurthestStepIndex + 1)
+        $summaryText = ''
+        if ($subItems.Count -eq 0 -and $stepProperties -contains 'Summary' -and $null -ne $step.Summary) {
+            try {
+                $summaryValue = $step.Summary
+                if ($summaryValue -is [scriptblock]) { $summaryValue = @(& $summaryValue) -join ', ' }
+                elseif ($summaryValue -is [array]) { $summaryValue = $summaryValue -join ', ' }
+                if (-not [string]::IsNullOrWhiteSpace([string]$summaryValue)) {
+                    $summaryText = ([string]$summaryValue -replace '\s+', ' ').Trim()
+                }
+            }
+            catch {
+                Write-Verbose "Could not describe setup step summary for the assistant: $($_.Exception.Message)"
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($summaryText)) {
+            $summaryText = if ($subItems.Count -gt 0) { '' } elseif ($complete) { if ($isOptional) { 'Configured' } else { 'Complete' } } else { 'Not configured' }
+        }
+        $warningText = ''
+        if ($stepProperties -contains 'Warning' -and $step.Warning) {
+            try {
+                $warningValue = $step.Warning
+                if ($warningValue -is [scriptblock]) { $warningValue = & $warningValue }
+                $warningText = @(
+                    foreach ($warningItem in @($warningValue)) {
+                        $normalizedWarning = ([string]$warningItem -replace '\s+', ' ').Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($normalizedWarning)) { $normalizedWarning }
+                    }
+                ) -join ' '
+            }
+            catch {
+                Write-Verbose "Could not describe setup step warning for the assistant: $($_.Exception.Message)"
+            }
+        }
+        $showComplete = $complete -and -not $isOptional
+        $isCurrent = ($stepIndex -eq $ActiveStepIndex) -and -not $isOptional
+        $status = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+            'warning'
+        }
+        elseif ($locked -or $blocked) {
+            'blocked'
+        }
+        elseif ($showComplete) {
+            'complete'
+        }
+        elseif ($isCurrent) {
+            'active'
+        }
+        else {
+            'pending'
+        }
+        $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+            if ($warningText -match '^Recommended') { 'Recommended' } else { 'Warning' }
+        }
+        elseif ($locked) {
+            'Locked'
+        }
+        elseif ($blocked) {
+            'Earlier steps first'
+        }
+        elseif ($showComplete) {
+            'Complete'
+        }
+        elseif ($isCurrent) {
+            'Next'
+        }
+        elseif ($isOptional) {
+            ''
+        }
+        else {
+            'Not started'
+        }
+        if ($complete) {
+            $completedCount++
+        }
+        elseif (-not $isOptional) {
+            $remainingSteps.Add([string]$step.Name)
+        }
+        $stepItems.Add([ordered]@{
+                name        = [string]$step.Name
+                help        = $helpText
+                summary     = $summaryText
+                status      = $status
+                statusLabel = $statusLabel
+                warning     = $warningText
+                complete    = $complete
+                locked      = $locked
+                blocked     = $blocked
+                available   = (-not $locked -and -not $blocked)
+                optional    = $isOptional
+                current     = $isCurrent
+                subItems    = @($subItems.ToArray())
+            })
+    }
+    $activeStepName = if ($ActiveStepIndex -ge 0 -and $ActiveStepIndex -lt $Steps.Count) { [string]$Steps[$ActiveStepIndex].Name } else { '' }
+    $mode = if ($ReturnToCaller) { 'nested' } else { [string]$script:SetupCopilotSetupMode }
+    if ([string]::IsNullOrWhiteSpace($mode)) {
+        $repositoryRoot = Get-SetupCopilotRepositoryRoot
+        if (-not [string]::IsNullOrWhiteSpace($repositoryRoot) -and (Test-Path -LiteralPath (Join-Path $repositoryRoot 'alm-config.psd1') -PathType Leaf)) { $mode = 'modify' }
+        elseif (-not [string]::IsNullOrWhiteSpace($repositoryRoot)) { $mode = 'new' }
+        else { $mode = 'setup' }
+    }
+    $overview = [ordered]@{
+        mode                     = $mode
+        title                    = $Title
+        activeStepIndex          = $ActiveStepIndex
+        activeStep               = $activeStepName
+        steps                    = @($stepItems.ToArray())
+        progress                 = [ordered]@{
+            completed      = $completedCount
+            total          = $Steps.Count
+            remainingSteps = @($remainingSteps.ToArray())
+        }
+        sequential               = [bool]$RequireSequentialSteps
+        previewReady             = [bool]$PreviewReady
+        canPreview               = [bool]$CanPreview
+        canApply                 = [bool]$CanApply
+        returnToCaller           = [bool]$ReturnToCaller
+        hasExistingConfiguration = (-not [string]::IsNullOrWhiteSpace((Get-SetupCopilotRepositoryRoot)) -and (Test-Path -LiteralPath (Join-Path (Get-SetupCopilotRepositoryRoot) 'alm-config.psd1') -PathType Leaf))
+    }
+    $webHost = Get-SetupWebHost
+    if ($null -ne $webHost) {
+        $provider = [string](Get-OptionalObjectPropertyValue -InputObject $webHost -PropertyName 'Provider')
+        if (-not [string]::IsNullOrWhiteSpace($provider)) { $overview['provider'] = $provider }
+    }
+    $script:SetupCopilotSetupOverview = $overview
+}
+
 function Invoke-SetupWebWizard {
     <#
     .SYNOPSIS
@@ -3832,7 +4268,9 @@ function Invoke-SetupWebWizard {
     .DESCRIPTION
         With ApplyAction, renders a step board of clickable cards instead of a menu.
         Every step remains directly reachable when it is available; locked and blocked
-        cards explain their prerequisite in a notice. IsComplete and IsLocked may be
+        cards explain their prerequisite in a notice. The whole wizard publishes a
+        setup overview for assistant context on every screen.
+        IsComplete and IsLocked may be
         scriptblocks and are refreshed when step actions change setup state. Completion, input signatures,
         sequential constraints, preview, apply failure recovery, exit confirmation and
         nested return semantics match the console wizard. Without ApplyAction the
@@ -3886,6 +4324,7 @@ function Invoke-SetupWebWizard {
         return
     }
 
+    $previousCopilotSetupOverview = $script:SetupCopilotSetupOverview
     $stepNames = @($Steps | ForEach-Object { [string]$_.Name })
     $requireSequential = $IsNewRepository -or $RequireSequentialSteps
     $script:SetupWebPrompt = $null
@@ -3932,6 +4371,14 @@ function Invoke-SetupWebWizard {
                     -CurrentStepIndex $currentStepIndex `
                     -HelpDocRelativePath $stepHelpDoc `
                     -HelpRef $stepHelpRef
+                Set-SetupCopilotWizardOverview `
+                    -Title $Title `
+                    -Steps $Steps `
+                    -CompletedSteps $completedSteps `
+                    -LockedSteps $lockedSteps `
+                    -FurthestStepIndex $furthestStepIndex `
+                    -ActiveStepIndex $currentStepIndex `
+                    -RequireSequentialSteps:$requireSequential
                 try {
                     & $Steps[$currentStepIndex].Action | Out-Null
                     $completedSteps[$currentStepIndex] = $true
@@ -3958,6 +4405,7 @@ function Invoke-SetupWebWizard {
         finally {
             $script:SetupWebWizard = $null
             Clear-SetupWizardContext
+            $script:SetupCopilotSetupOverview = $previousCopilotSetupOverview
             Publish-SetupWebState -Force
         }
         return
@@ -4011,6 +4459,8 @@ function Invoke-SetupWebWizard {
 
     $notice = $null
     $noticeTone = 'info'
+    $wizardCopilotSessionKey = [guid]::NewGuid().ToString('n')
+    $executedWizardCopilotPlanTokens = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     try {
         while ($true) {
             Sync-SetupWizardStepState `
@@ -4100,6 +4550,111 @@ function Invoke-SetupWebWizard {
                 }
             }
 
+            $copilotActions = @()
+            $catalog = [System.Collections.Generic.List[object]]::new()
+            # The catalogue is ready before opt-in so enabling the assistant or MCP
+            # access does not require re-entering the screen to discover actions.
+            $stateFingerprint = $wizardCopilotSessionKey + '|' + [bool]$previewCompleted + '|' + [Math]::Max($furthestStepIndex, -1) + '|' + (($completedSteps | ForEach-Object { [bool]$_ }) -join ',') + '|' + (($lockedSteps | ForEach-Object { [bool]$_ }) -join ',')
+            foreach ($boardAction in $actions) {
+                $boardActionId = [string](Get-OptionalObjectPropertyValue -InputObject $boardAction -PropertyName 'id')
+                if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $boardAction -PropertyName 'enabled')) { continue }
+                if ($boardActionId -notin @('preview', 'apply')) { continue }
+                $label = [string](Get-OptionalObjectPropertyValue -InputObject $boardAction -PropertyName 'label')
+                $isApply = $boardActionId -eq 'apply'
+                $id = ('setup-' + $boardActionId + '-' + (Get-SetupCopilotActionHash -Value ($stateFingerprint + '|' + $boardActionId)))
+                $catalog.Add([pscustomobject]@{
+                        Id                   = $id
+                        Kind                 = ('setup.' + $boardActionId)
+                        Title                = $label
+                        Summary              = if ($isApply) { 'Applies the reviewed setup changes using the normal setup flow.' } else { 'Runs the read-only preview of the current setup selections.' }
+                        Risk                 = if ($isApply) { 'high' } else { 'normal' }
+                        RequiresConfirmation = $isApply
+                        Payload              = [ordered]@{ operation = $boardActionId }
+                    })
+            }
+            for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
+                $stepProps = @($Steps[$stepIndex].PSObject.Properties.Name)
+                $lockedAfterCompletion = ($stepProps -contains 'LockAfterCompletion' -and [bool]$Steps[$stepIndex].LockAfterCompletion -and $completedSteps[$stepIndex])
+                if ($lockedSteps[$stepIndex] -or $lockedAfterCompletion) { continue }
+                if ($requireSequential -and $stepIndex -gt ($furthestStepIndex + 1)) { continue }
+                $stepName = [string]$stepNames[$stepIndex]
+                $id = ('setup-step-' + (Get-SetupCopilotActionHash -Value ($stateFingerprint + '|step|' + $stepIndex)))
+                $catalog.Add([pscustomobject]@{
+                        Id                   = $id
+                        Kind                 = 'setup.open-step'
+                        Title                = "Open $stepName"
+                        Summary              = "Opens the normal setup screen for $stepName. It does not apply changes on its own."
+                        Risk                 = 'normal'
+                        RequiresConfirmation = $false
+                        Payload              = [ordered]@{ operation = 'selectStep'; index = $stepIndex }
+                    })
+                if ($stepProps -contains 'SubItems') {
+                    $subItemsValue = $Steps[$stepIndex].SubItems
+                    $subItems = if ($subItemsValue -is [scriptblock]) { @(& $subItemsValue) } elseif ($null -ne $subItemsValue) { @($subItemsValue) } else { @() }
+                    $depthStack = [System.Collections.Generic.List[int]]::new()
+                    for ($subIndex = 0; $subIndex -lt $subItems.Count; $subIndex++) {
+                        $subItem = $subItems[$subIndex]
+                        if ($null -eq $subItem) { continue }
+                        $subProps = @($subItem.PSObject.Properties.Name)
+                        if ($subProps -notcontains 'Label' -or $subProps -notcontains 'Depth' -or $subProps -notcontains 'Target') { continue }
+                        $subLabel = [string]$subItem.Label
+                        $subDepth = [int]$subItem.Depth
+                        if ([string]::IsNullOrWhiteSpace($subLabel) -or $subDepth -lt 1 -or $null -eq $subItem.Target) { continue }
+                        if ($subDepth -gt ($depthStack.Count + 1)) { continue }
+                        while ($depthStack.Count -ge $subDepth) { $depthStack.RemoveAt($depthStack.Count - 1) }
+                        $depthStack.Add($subDepth)
+                        $entryId = '{0}:{1}' -f $stepIndex, $subIndex
+                        $entryActionId = ('setup-entry-' + (Get-SetupCopilotActionHash -Value ($stateFingerprint + '|entry|' + $stepIndex + '|' + $entryId + '|' + $subLabel)))
+                        $catalog.Add([pscustomobject]@{
+                                Id                   = $entryActionId
+                                Kind                 = 'setup.open-entry'
+                                Title                = "Open $stepName`: $subLabel"
+                                Summary              = "Opens '$subLabel' in $stepName. It does not apply changes on its own."
+                                Risk                 = 'normal'
+                                RequiresConfirmation = $false
+                                Payload              = [ordered]@{ operation = 'selectEntry'; index = $stepIndex; entryId = $entryId }
+                            })
+                    }
+                }
+            }
+            $copilotActions = $catalog.ToArray()
+            $boardHelpUrl = Get-SetupPromptHelpUrl -DocRelativePath $HelpDocRelativePath -Ref $HelpRef
+            $stepHelpItems = @(
+                for ($helpIndex = 0; $helpIndex -lt $Steps.Count; $helpIndex++) {
+                    $stepHelpProps = @($Steps[$helpIndex].PSObject.Properties.Name)
+                    $stepHelpText = ''
+                    if ($stepHelpProps -contains 'Help' -and $Steps[$helpIndex].Help) {
+                        $stepHelpValue = $Steps[$helpIndex].Help
+                        if ($stepHelpValue -is [scriptblock]) { $stepHelpValue = & $stepHelpValue }
+                        $stepHelpText = ([string]$stepHelpValue -replace '\s+', ' ').Trim()
+                    }
+                    [ordered]@{ name = [string]$stepNames[$helpIndex]; help = $stepHelpText; complete = [bool]$completedSteps[$helpIndex] }
+                }
+            )
+            Set-SetupCopilotWizardOverview `
+                -Title $Title `
+                -Steps $Steps `
+                -CompletedSteps $completedSteps `
+                -LockedSteps $lockedSteps `
+                -FurthestStepIndex $furthestStepIndex `
+                -ActiveStepIndex $(if ($currentStepIndex -lt $Steps.Count) { $currentStepIndex } else { -1 }) `
+                -RequireSequentialSteps:$requireSequential `
+                -PreviewReady:$previewCompleted `
+                -CanPreview:([bool]$PreviewAction -and $allStepsCompleted) `
+                -CanApply:$applyReady `
+                -ReturnToCaller:$ReturnToCaller
+            Set-SetupCopilotContext -Surface 'Guided setup' -Context ([ordered]@{
+                    title          = $Title
+                    steps          = @($stepNames)
+                    stepHelp       = @($stepHelpItems)
+                    completed      = @($completedSteps)
+                    previewReady   = [bool]$previewCompleted
+                    availableBoard = @($actions | ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'label') })
+                    notice         = [string]$notice
+                    noticeTone     = [string]$noticeTone
+                    helpUrl        = $boardHelpUrl
+                    helpHint       = if (-not [string]::IsNullOrWhiteSpace($boardHelpUrl)) { 'Offer this setup guide link (the same page F1 opens in setup) when the user needs more help: ' + $boardHelpUrl } else { '' }
+                }) -Actions $copilotActions
             $script:SetupWebWizard = Get-SetupWebWizardView `
                 -Title $Title `
                 -Steps $Steps `
@@ -4134,6 +4689,54 @@ function Invoke-SetupWebWizard {
                 throw 'Setup cancelled before changes were applied.'
             }
 
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action') -eq 'copilot' -and
+                [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation') -eq 'execute') {
+                $deferredCopilotAction = [pscustomobject]@{ Payload = $null }
+                try {
+                    $completedPlanSteps = @(Invoke-SetupCopilotApprovedPlan `
+                            -Plan $action `
+                            -Actions $copilotActions `
+                            -ExecuteAction {
+                                param($payload)
+                                if ($null -ne $deferredCopilotAction.Payload) {
+                                    throw 'A setup plan can start one board action at a time. Prepare a separate plan for the next action.'
+                                }
+                                $deferredCopilotAction.Payload = $payload
+                            } `
+                            -ExecutedPlanTokens $executedWizardCopilotPlanTokens)
+                }
+                catch {
+                    $wizardPlanMessage = 'The approved plan stopped: ' + $_.Exception.Message
+                    $notice = $wizardPlanMessage
+                    $noticeTone = 'error'
+                    Add-SetupCopilotMessage -Role 'assistant' -Text ('The plan stopped. ' + $_.Exception.Message) -Kind 'error'
+                    Stop-SetupCopilotAgentRun
+                    Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'failed'; message = $_.Exception.Message })
+                    Publish-SetupWebState -Force
+                    continue
+                }
+                if ($null -eq $deferredCopilotAction.Payload) {
+                    $fileStepTitles = @($completedPlanSteps | ForEach-Object { [string]$_.Title }) -join '; '
+                    $agentActive = [bool]$script:SetupCopilotUiState.agentActive
+                    if ($agentActive) { Add-SetupCopilotMessage -Role 'assistant' -Text ('Agent action: ' + $fileStepTitles + '.') -Kind 'action' } else { Add-SetupCopilotMessage -Role 'assistant' -Text ('Approved plan step accepted: ' + $fileStepTitles + '.') -Kind 'action' }
+                    Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'completed'; message = $fileStepTitles })
+                    if ($agentActive) { Set-SetupCopilotAgentContinuationReady }
+                    Publish-SetupWebState -Force
+                    continue
+                }
+                $stepTitles = @($completedPlanSteps | ForEach-Object { [string]$_.Title }) -join '; '
+                $agentActive = [bool]$script:SetupCopilotUiState.agentActive
+                if ($agentActive) { Add-SetupCopilotMessage -Role 'assistant' -Text ('Agent action: ' + $stepTitles + '.') -Kind 'action' } else { Add-SetupCopilotMessage -Role 'assistant' -Text ('Approved plan step accepted: ' + $stepTitles + '.') -Kind 'action' }
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'completed'; message = $stepTitles })
+                if ($agentActive) { Set-SetupCopilotAgentContinuationReady }
+                Publish-SetupWebState -Force
+                $action = [pscustomobject]@{
+                    action    = 'wizard'
+                    operation = [string]$deferredCopilotAction.Payload.operation
+                    index     = [int](Get-OptionalObjectPropertyValue -InputObject $deferredCopilotAction.Payload -PropertyName 'index')
+                    entryId   = [string](Get-OptionalObjectPropertyValue -InputObject $deferredCopilotAction.Payload -PropertyName 'entryId')
+                }
+            }
             if ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action') -ne 'wizard') {
                 continue
             }
@@ -4185,6 +4788,18 @@ function Invoke-SetupWebWizard {
                         -CurrentStepIndex $selectedStepIndex `
                         -HelpDocRelativePath $stepHelpDoc `
                         -HelpRef $stepHelpRef
+                    Set-SetupCopilotWizardOverview `
+                        -Title $Title `
+                        -Steps $Steps `
+                        -CompletedSteps $completedSteps `
+                        -LockedSteps $lockedSteps `
+                        -FurthestStepIndex $furthestStepIndex `
+                        -ActiveStepIndex $selectedStepIndex `
+                        -RequireSequentialSteps:$requireSequential `
+                        -PreviewReady:$false `
+                        -CanPreview:$false `
+                        -CanApply:$false `
+                        -ReturnToCaller:$ReturnToCaller
                     $script:SetupWebPrompt = $null
                     $script:SetupWebBusy = "Opening $($stepNames[$selectedStepIndex])..."
                     Publish-SetupWebState -Force
@@ -4291,6 +4906,18 @@ function Invoke-SetupWebWizard {
                         -CurrentStepIndex $selectedStepIndex `
                         -HelpDocRelativePath $stepHelpDoc `
                         -HelpRef $stepHelpRef
+                    Set-SetupCopilotWizardOverview `
+                        -Title $Title `
+                        -Steps $Steps `
+                        -CompletedSteps $completedSteps `
+                        -LockedSteps $lockedSteps `
+                        -FurthestStepIndex $furthestStepIndex `
+                        -ActiveStepIndex $selectedStepIndex `
+                        -RequireSequentialSteps:$requireSequential `
+                        -PreviewReady:$false `
+                        -CanPreview:$false `
+                        -CanApply:$false `
+                        -ReturnToCaller:$ReturnToCaller
                     $script:SetupWebPrompt = $null
                     $script:SetupWebBusy = "Opening $($stepNames[$selectedStepIndex])..."
                     Publish-SetupWebState -Force
@@ -4473,7 +5100,8 @@ function Invoke-SetupWebWizard {
                                 'Your current setup selections will not be applied.',
                                 'Resources created during earlier setup prerequisites are not rolled back.'
                             ) `
-                            -DefaultNo
+                            -DefaultNo `
+                            -OperatorConfirmation
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
@@ -4495,6 +5123,7 @@ function Invoke-SetupWebWizard {
     finally {
         $script:SetupWebWizard = $null
         Clear-SetupWizardContext
+        $script:SetupCopilotSetupOverview = $previousCopilotSetupOverview
         Publish-SetupWebState -Force
     }
 }
@@ -5086,6 +5715,7 @@ function Show-SetupWebCompletionScreen {
     $script:SetupWebPrompt = $prompt
     $script:SetupWebBusy = $null
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
+    if (Get-Command Stop-SetupCopilotAgentRun -ErrorAction SilentlyContinue) { Stop-SetupCopilotAgentRun }
     Register-SetupLauncherTerminalState -Finished -Result (Get-SetupLauncherCompletionResult)
     Add-SetupWebActivity -Text $Heading -Tone 'success'
     Publish-SetupWebState -Force
@@ -5177,6 +5807,7 @@ function Show-SetupWebStopScreen {
     $script:SetupWebPrompt = $prompt
     $script:SetupWebBusy = $null
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
+    if (Get-Command Stop-SetupCopilotAgentRun -ErrorAction SilentlyContinue) { Stop-SetupCopilotAgentRun }
     $launcherStopState = Get-SetupLauncherStopState
     Register-SetupLauncherTerminalState -Cancelled:$launcherStopState.Cancelled -ErrorMessage $launcherStopState.Error
     Add-SetupWebActivity -Text $Title -Tone 'warn'

@@ -540,6 +540,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             'FastForward' {
                 $effectiveStrategy = if (Read-YesNo `
                         -Prompt "Updates are available from upstream (fast-forward). Update '$RepositoryFullName'?" `
+                        -OperatorConfirmation `
                         -PromptGuidanceLines @(
                             "This pushes the shared workflow repository to ref '$Reference' during setup.",
                             'The update remains if setup is later stopped.'
@@ -603,6 +604,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         }
         if (-not (Read-YesNo `
                     -Prompt $operationDescription `
+                    -OperatorConfirmation `
                     -PromptGuidanceLines @(
                         $warning,
                         'The operation is not rolled back if setup later fails or is stopped.'
@@ -869,6 +871,7 @@ function Confirm-GitHubSharedWorkflowBackup {
 
     return [bool](Read-YesNo `
             -Prompt "Create a backup branch before rewriting shared workflow repository '$RepositoryFullName'?" `
+            -OperatorConfirmation `
             -PromptGuidanceLines @(
                 "The backup will be created on '$RepositoryFullName' from branch '$DefaultBranch' when you apply changes.",
                 "It preserves only the shared repository's current history before the '$UpdateStrategy' operation.",
@@ -1074,6 +1077,7 @@ function Initialize-GitHubSharedWorkflowFork {
         $creationLabel = if ($creationModeSelection -eq 0) { 'public fork' } else { 'private repository' }
         $confirmCreation = Read-YesNo `
             -Prompt "Create $creationLabel '$selectedSharedRepositoryFullName' now?" `
+            -OperatorConfirmation `
             -PromptGuidanceLines @(
                 'Creating the shared workflow repository is an immediate write; it is not deferred until Apply.',
                 'Choose No to return to the repository selection menu without creating anything.'
@@ -1227,6 +1231,7 @@ function New-GitHubRepositoryInteractive {
     $visibilityName = $visibilityFlag.TrimStart('-')
     if (-not (Read-YesNo `
                 -Prompt "Create GitHub repository '$repoFullName' now?" `
+                -OperatorConfirmation `
                 -PromptGuidanceLines @(
                     "Visibility: $visibilityName.",
                     'Repository creation happens immediately, before preview. If setup is later stopped, the repository remains.'

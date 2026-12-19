@@ -80,6 +80,7 @@ function New-AzDoProject {
 
     if (-not (Read-YesNo `
                 -Prompt "Create Azure DevOps project '$ProjectName' in '$Organization' now?" `
+                -OperatorConfirmation `
                 -PromptGuidanceLines @(
                     "Process template: $selectedProcessName.",
                     'Project creation happens immediately, before preview. If setup is later stopped, the project remains.'

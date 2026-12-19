@@ -169,6 +169,18 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'copilot-assistant'
+            Provider = 'common'
+            BodyName = 'setup-mode-choice'
+            ExpectedText = 'Configure an existing repository'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickSelector = '#copilot-fab' }
+            )
+            WebWaitText = 'Choose how to use AI help'
+        },
+        [pscustomobject]@{
             Name = 'cloud-selection'
             Provider = 'common'
             ExpectedText = 'Select the cloud for Power Platform and Dataverse'

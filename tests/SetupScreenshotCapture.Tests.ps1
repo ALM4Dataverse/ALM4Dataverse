@@ -229,6 +229,10 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be 'Use current shared workflow repository: example-org/ALM4Dataverse'
         ($scenes | Where-Object Name -eq 'setup-mode-choice').ExpectedText |
             Should -Be 'Configure an existing repository'
+        ($scenes | Where-Object Name -eq 'copilot-assistant').BodyName |
+            Should -Be 'setup-mode-choice'
+        ($scenes | Where-Object Name -eq 'copilot-assistant').WebWaitText |
+            Should -Be 'Choose how to use AI help'
         ($scenes | Where-Object Name -eq 'azdo-project-selection').ExpectedText |
             Should -Be 'Example project'
         ($scenes | Where-Object Name -eq 'assets-and-hooks-step').ExpectedText |

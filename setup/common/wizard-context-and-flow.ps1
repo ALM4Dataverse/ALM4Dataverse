@@ -1079,7 +1079,8 @@ function Invoke-SetupWizard {
                                 'Your current setup selections will not be applied.',
                                 'Resources created during earlier setup prerequisites are not rolled back.'
                             ) `
-                            -DefaultNo
+                            -DefaultNo `
+                            -OperatorConfirmation
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {

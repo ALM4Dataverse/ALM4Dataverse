@@ -319,6 +319,7 @@ function Select-AzDoMainRepository {
 
         if (-not (Read-YesNo `
                     -Prompt "Create Azure Repos repository '$ProjectName/$newRepoName' now?" `
+                    -OperatorConfirmation `
                     -PromptGuidanceLines @(
                         'Repository creation happens immediately, before preview.',
                         'The reviewed setup files will be published only after preview and final confirmation.'
@@ -588,6 +589,7 @@ function Select-AzDoSharedRepository {
 
         $confirmCreation = Read-YesNo `
             -Prompt "Create shared repository '$newRepoName' in project '$ProjectName' now?" `
+            -OperatorConfirmation `
             -PromptGuidanceLines @(
                 'Creating the shared repository is an immediate write; it is not deferred until Apply.',
                 'Choose No to enter a different repository name.'

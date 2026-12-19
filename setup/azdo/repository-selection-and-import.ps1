@@ -546,6 +546,7 @@ function Invoke-AzDoSharedRepositorySync {
                 $PromptForStrategy -and
                 -not (Read-YesNo `
                         -Prompt "Seed Azure DevOps shared repository '$RepositoryName' from '$Reference' now?" `
+                        -OperatorConfirmation `
                         -PromptGuidanceLines @(
                             'This immediately pushes the shared workflow history before setup preview.',
                             'The seeded history remains if setup is later stopped.'
@@ -596,6 +597,7 @@ function Invoke-AzDoSharedRepositorySync {
                     'FastForward' {
                         $effectiveStrategy = if (Read-YesNo `
                                 -Prompt "Updates are available from the shared repo (fast-forward). Update '$RepositoryName'?" `
+                                -OperatorConfirmation `
                                 -PromptGuidanceLines @(
                                     "This immediately pushes the shared repository to ref '$Reference' before setup preview.",
                                     'The update remains if setup is later stopped.'
@@ -663,6 +665,7 @@ function Invoke-AzDoSharedRepositorySync {
                 }
                 if (-not (Read-YesNo `
                             -Prompt $operationDescription `
+                            -OperatorConfirmation `
                             -PromptGuidanceLines @(
                                 $warning,
                                 'The operation is not rolled back if setup later fails or is stopped.'
@@ -685,6 +688,7 @@ function Invoke-AzDoSharedRepositorySync {
                 }
                 $createBackup = Read-YesNo `
                     -Prompt "Create a backup branch before rewriting shared repository '$RepositoryName'?" `
+                    -OperatorConfirmation `
                     -PromptGuidanceLines @(
                         "The backup will be created on '$RepositoryName' from branch '$backupTargetBranch'.",
                         "It preserves only the shared repository's current history before the '$effectiveStrategy' operation.",
@@ -1182,6 +1186,7 @@ function Initialize-AzDoProjectAndRepository {
                 else {
                     if (-not (Read-YesNo `
                                 -Prompt "Extension '$requiredExtension' not found. Install it now?" `
+                                -OperatorConfirmation `
                                 -PromptGuidanceLines @(
                                     "This installs Azure DevOps extension '$requiredExtension' in organization '$orgName' immediately, before preview.",
                                     'The extension remains installed if setup is later stopped.'

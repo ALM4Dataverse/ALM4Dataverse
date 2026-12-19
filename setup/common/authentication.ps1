@@ -1696,7 +1696,7 @@ function Read-SetupEntraIdClientSecret {
 
         if ($secret -match '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') {
             Write-Warning 'The Client Secret looks like a GUID. You should enter the Secret VALUE, not the Secret ID.'
-            if (Read-YesNo -Prompt 'Are you sure this is the Secret Value?' -DefaultNo) {
+            if (Read-YesNo -Prompt 'Are you sure this is the Secret Value?' -DefaultNo -OperatorConfirmation) {
                 return $secret
             }
             continue

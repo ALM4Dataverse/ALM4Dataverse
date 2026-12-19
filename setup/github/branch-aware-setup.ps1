@@ -64,6 +64,9 @@ function Invoke-GitHubBranchAwareSetup {
     )
 
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
+    if (Get-Command Set-SetupCopilotRepositoryRoot -ErrorAction SilentlyContinue) {
+        Set-SetupCopilotRepositoryRoot -Path $CloneRoot
+    }
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
     $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault

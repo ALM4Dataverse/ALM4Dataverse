@@ -421,7 +421,7 @@ function Invoke-SetupDashboardConsole {
                 if ($null -eq $commitChoice) { continue }
                 $parameter = [string](Get-OptionalObjectPropertyValue -InputObject $commits[[int]$commitChoice] -PropertyName 'Id')
             }
-            if (-not (Read-YesNo -Prompt "Run ${selected}?" -DefaultNo)) { continue }
+            if (-not (Read-YesNo -Prompt "Run ${selected}?" -DefaultNo -OperatorConfirmation)) { continue }
             try {
                 & $ActionHandler ([pscustomobject]@{
                         operation = $operation

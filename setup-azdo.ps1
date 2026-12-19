@@ -623,6 +623,9 @@ else {
 
     $script:existingSetupMode = $setupModeChoice -eq 1
 }
+if (Get-Command Set-SetupCopilotSetupMode -ErrorAction SilentlyContinue) {
+    Set-SetupCopilotSetupMode -Mode $(if ($script:existingSetupMode) { 'modify' } else { 'new' })
+}
 
 #region Azure DevOps Setup
 
@@ -838,6 +841,9 @@ $selectedProject = $initialization.SelectedProject
 $mainRepo = $initialization.MainRepo
 $mainRepoWorkingTree = $initialization.MainRepoWorkingTree
 $mainRepoWorkingRoot = $initialization.MainRepoWorkingRoot
+if (Get-Command Set-SetupCopilotRepositoryRoot -ErrorAction SilentlyContinue) {
+    Set-SetupCopilotRepositoryRoot -Path $mainRepoWorkingRoot
+}
 $azDevOpsAccessToken = $initialization.AzDevOpsAccessToken
 $sharedRepoName = $initialization.SharedRepoName
 $sharedRepositoryRef = $initialization.SharedRepositoryRef

@@ -71,6 +71,9 @@ function Invoke-AzDoBranchAwareSetup {
             CopyRoot = $CopyRoot
         }
     }
+    if (Get-Command Set-SetupCopilotRepositoryRoot -ErrorAction SilentlyContinue) {
+        Set-SetupCopilotRepositoryRoot -Path $MainRepoWorkingRoot
+    }
     if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Name'))) {
         $SharedRepositoryState['Name'] = $SharedRepositoryName
     }

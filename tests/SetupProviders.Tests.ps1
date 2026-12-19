@@ -1933,6 +1933,79 @@ Describe 'GitHub setup authentication and application repository context' {
     }
 }
 
+Describe 'Azure DevOps project creation' {
+    BeforeAll {
+        $script:ALM4DataverseRef = 'stable'
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
+        $definition = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'New-AzDoProject'
+            }, $false)
+        Set-Item -Path 'Function:New-AzDoProject' -Value $definition.Body.GetScriptBlock()
+        function Get-VSTeamProcess { }
+        function Add-VSTeamProject {
+            param($ProjectName, $ProcessTemplate, $Visibility)
+            $null = $ProjectName
+            $null = $ProcessTemplate
+            $null = $Visibility
+        }
+    }
+
+    BeforeEach {
+        Mock Write-Section {}
+        Mock Write-Host {}
+        Mock Invoke-WithSpectreStatus { & $ScriptBlock }
+        Mock Get-VSTeamProcess {
+            @(
+                [pscustomobject]@{ name = 'Scrum'; id = 'process-scrum' }
+                [pscustomobject]@{ name = 'Agile'; id = 'process-agile' }
+            )
+        }
+        Mock Select-FromMenu { 1 }
+        Mock Read-YesNo { $true }
+        Mock Add-VSTeamProject { [pscustomobject]@{ name = $ProjectName; id = 'new-project-id' } }
+    }
+
+    It 'creates a project after the operator confirmation and selected process template' {
+        $project = New-AzDoProject -Organization 'example-org' -ProjectName ' Example project ' -Visibility 'private'
+
+        $project.name | Should -Be 'Example project'
+        $project.id | Should -Be 'new-project-id'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $OperatorConfirmation -and $DefaultNo -and $Prompt -match "Create Azure DevOps project 'Example project' in 'example-org' now\?"
+        }
+        Should -Invoke Add-VSTeamProject -Times 1 -Exactly -ParameterFilter {
+            $ProjectName -eq 'Example project' -and $ProcessTemplate -eq 'Scrum' -and $Visibility -eq 'private'
+        }
+    }
+
+    It 'keeps the default Agile process when the process menu is cancelled' {
+        Mock Select-FromMenu { $null }
+
+        $project = New-AzDoProject -Organization 'example-org' -ProjectName 'Example project'
+
+        $project.name | Should -Be 'Example project'
+        Should -Invoke Add-VSTeamProject -Times 1 -Exactly -ParameterFilter { $ProcessTemplate -eq 'Agile' }
+    }
+
+    It 'rejects an unconfirmed project before calling the service' {
+        Mock Read-YesNo { $false }
+
+        { New-AzDoProject -Organization 'example-org' -ProjectName 'Example project' } |
+            Should -Throw '*was not confirmed*'
+        Should -Invoke Add-VSTeamProject -Times 0 -Exactly
+    }
+
+    It 'rejects empty project names and an organization with no process templates' {
+        { New-AzDoProject -Organization 'example-org' -ProjectName '   ' } | Should -Throw '*cannot be empty*'
+        Mock Get-VSTeamProcess { @() }
+        { New-AzDoProject -Organization 'example-org' -ProjectName 'Example project' } |
+            Should -Throw '*Unable to list Azure DevOps processes*'
+        Should -Invoke Add-VSTeamProject -Times 0 -Exactly
+    }
+}
+
 Describe 'Azure DevOps organization selection' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'

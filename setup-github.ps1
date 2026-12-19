@@ -708,6 +708,9 @@ else {
     }
     $script:existingSetupMode = $setupModeChoice -eq 1
 }
+if (Get-Command Set-SetupCopilotSetupMode -ErrorAction SilentlyContinue) {
+    Set-SetupCopilotSetupMode -Mode $(if ($script:existingSetupMode) { 'modify' } else { 'new' })
+}
 
 $authenticationStepName = if ($ApplyConfig) { 'Authenticate with GitHub' } else { 'Authenticate with GitHub and Azure' }
 $startupSteps = @(
@@ -782,6 +785,9 @@ $repoId = $script:githubRepositoryContext.RepoId
 $useImmutableWifSubject = $script:githubRepositoryContext.UseImmutableWifSubject
 $defaultBranch = $script:githubRepositoryContext.DefaultBranch
 $cloneRoot = $script:githubRepositoryContext.CloneRoot
+if (Get-Command Set-SetupCopilotRepositoryRoot -ErrorAction SilentlyContinue) {
+    Set-SetupCopilotRepositoryRoot -Path $cloneRoot
+}
 $existingSetupState = $script:githubRepositoryContext.ExistingSetupState
 $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
 
