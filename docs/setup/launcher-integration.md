@@ -1,7 +1,10 @@
 # Launcher integration
 
-ALM4Dataverse setup can run from a launcher such as the
-[Power Platform ToolBox ALM4Dataverse Setup tool](https://github.com/alm4dataverse/alm4dataverse-toolboxplugins).
+ALM4Dataverse setup can run from a launcher such as
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+in XrmToolBox. The Power Platform ToolBox version of the same tool is coming soon while waiting
+for marketplace approval; until it is approved, users can
+[sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
 The launcher starts the released setup script and attaches to the browser wizard, so the operator
 does not copy a tokenized URL or leave the launcher to complete setup.
 
@@ -129,4 +132,5 @@ origin. The wizard keeps working unchanged in a normal browser tab.
 ```
 
 Read `<working folder>/.alm4dataverse/setup-host.json`, wait for `url`, and embed it in a browser
-control. The Power Platform ToolBox tool uses exactly this flow and is the reference implementation.
+control. The XrmToolBox and Power Platform ToolBox versions of ALM4Dataverse Setup and Dashboard
+use exactly this flow and are the reference implementation.

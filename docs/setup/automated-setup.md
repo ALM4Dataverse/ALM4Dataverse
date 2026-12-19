@@ -36,7 +36,8 @@ Setup needs network access to your provider and Microsoft services.
 
 | Where you run setup | What you need |
 | --- | --- |
-| Windows | Windows PowerShell 5.1 or PowerShell 7. |
+| Windows in XrmToolBox | [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library, XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime. |
+| Windows in PowerShell | Windows PowerShell 5.1 or PowerShell 7. |
 | Linux | PowerShell 7 and Git. |
 | [Azure Cloud Shell](https://shell.azure.com) | Nothing to install; choose PowerShell. |
 | Dev Container | Open the provided container and read the device code shown in the terminal. |
@@ -65,7 +66,27 @@ Setup needs network access to your provider and Microsoft services.
 
 ## Run Setup
 
-Download and review the released script for your provider, then run it in PowerShell:
+### In XrmToolBox (Recommended on Windows)
+
+Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from the XrmToolBox Tool Library, then open it from the XrmToolBox **Tools** tab. You do
+not need to connect to Dataverse first. Choose an existing folder, an existing GitHub or
+Azure DevOps repository, or a new repository, then follow the same [guided setup
+steps](#guided-setup) inside XrmToolBox.
+
+Each tool version uses the matching ALM4Dataverse release and its setup script. From the
+same tool you can choose **Dashboard** beside a saved target or **Open dashboard** for a
+selected folder or repository to open the [project dashboard](project-dashboard.md).
+
+**Power Platform ToolBox Desktop is coming soon.** The same **ALM4Dataverse Setup and
+Dashboard** tool has been submitted to the Power Platform ToolBox marketplace and is
+waiting for approval. Until it is approved, you can
+[sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
+
+### With the Released PowerShell Script
+
+On Linux, in Azure Cloud Shell or a Dev Container, or when you prefer the command line,
+download and review the released script for your provider, then run it in PowerShell:
 
 **GitHub Actions**
 
@@ -117,14 +138,17 @@ version does not support.
 
 ### Project dashboard (PREVIEW)
 
-**PREVIEW:** Open the dashboard from the setup menu after signing in and selecting an
-application repository, or run `.\setup-github.ps1 -Dashboard` or
-`.\setup-azdo.ps1 -Dashboard` directly for a read-only view. It shows each configured
-branch's commits, environments, running jobs, deployment results, pending approvals and
-release coverage. You can start EXPORT and IMPORT, approve pending deployments and start
-a read-only environment comparison; results may be incomplete or incorrect. See
-[Project Dashboard (PREVIEW)](project-dashboard.md) for the full walkthrough, actions
-and screenshots.
+**PREVIEW:** Open the dashboard in
+[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
+from XrmToolBox: choose **Dashboard** beside a saved target, or **Open dashboard** when
+an existing folder or repository is selected. You can also open it from the setup menu
+after signing in and selecting an application repository, or run
+`.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard` directly for a read-only
+view. It shows each configured branch's commits, environments, running jobs, deployment
+results, pending approvals and release coverage. You can start EXPORT and IMPORT, approve
+pending deployments and start a read-only environment comparison; results may be
+incomplete or incorrect. See [Project Dashboard (PREVIEW)](project-dashboard.md) for the
+full walkthrough, actions and screenshots.
 
 ### Run in Azure Cloud Shell
 

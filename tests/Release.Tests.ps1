@@ -70,6 +70,10 @@ Describe 'Release packaging' {
         $workflow.Contains("name: 'alm4d-cli.zip'") | Should -BeTrue
         $workflow | Should -Not -Match '\.wsb|WSB'
         $workflow | Should -Match 'https://alm4dataverse\.github\.io/\$\{TAG_NAME\}/getting-started/quickstart-github/'
+        $workflow.Contains('ALM4Dataverse Setup and Dashboard in XrmToolBox (Recommended)') | Should -BeTrue
+        $workflow.Contains('https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/') | Should -BeTrue
+        $workflow.Contains('https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/') | Should -BeTrue
+        $workflow | Should -Match 'Power Platform ToolBox marketplace approval'
         $universalBomTrim = "TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray())"
         $workflow.Contains($universalBomTrim) | Should -BeTrue
         $workflow | Should -Not -Match 'TrimStart\(\[char\]0xFEFF\)'
