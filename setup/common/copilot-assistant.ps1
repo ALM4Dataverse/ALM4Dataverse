@@ -930,7 +930,7 @@ function Initialize-SetupCopilotSidecarHandshake {
     # the runtime could not start.
     [CmdletBinding()]
     [OutputType([bool])]
-    param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
+    param([Parameter(Mandatory)][object]$Process)
 
     $deadline = [DateTime]::UtcNow.AddSeconds(75)
     while ($true) {
@@ -989,8 +989,7 @@ function Invoke-SetupCopilotSidecarConfigure {
     if (-not [string]::IsNullOrWhiteSpace($repositoryRoot)) {
         $config.repositoryRoot = $repositoryRoot
     }
-    $process.StandardInput.WriteLine((ConvertTo-Json -InputObject $config -Depth 32 -Compress))
-    $process.StandardInput.Flush()
+    Write-SetupCopilotSidecarObject -Transport $process -Message $config
     return $true
 }
 
@@ -1016,8 +1015,7 @@ function Invoke-SetupCopilotSidecarChat {
         $process = $script:SetupCopilotSidecarProcess
         $requestId = [guid]::NewGuid().ToString('n')
         $request = [ordered]@{ type = 'chat'; requestId = $requestId; message = $Message }
-        $process.StandardInput.WriteLine((ConvertTo-Json -InputObject $request -Depth 12 -Compress))
-        $process.StandardInput.Flush()
+        Write-SetupCopilotSidecarObject -Transport $process -Message $request
         $deadline = [DateTime]::UtcNow.AddMinutes(4)
         while ($true) {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The Copilot assistant did not answer in time.' }
@@ -1064,8 +1062,7 @@ function Update-SetupCopilotModelList {
     try {
         $requestId = [guid]::NewGuid().ToString('n')
         $request = [ordered]@{ type = 'models'; requestId = $requestId }
-        $process.StandardInput.WriteLine((ConvertTo-Json -InputObject $request -Depth 8 -Compress))
-        $process.StandardInput.Flush()
+        Write-SetupCopilotSidecarObject -Transport $process -Message $request
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         while ([DateTime]::UtcNow -lt $deadline) {
             $remaining = [int][Math]::Max(1000, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
@@ -1516,7 +1513,7 @@ function Invoke-SetupCopilotUiAction {
         }
         'enable-mcp' {
             try {
-                $mcpRuntime = Get-SetupCopilotMcpRuntime -Install
+                $mcpRuntime = Get-SetupCopilotMcpRuntime
                 Set-SetupCopilotMcpPreference -Enabled $true
                 $script:SetupCopilotMcpInfo = $mcpRuntime
                 $script:SetupCopilotMcpHttpError = ''
@@ -1637,26 +1634,6 @@ function Invoke-SetupCopilotUiAction {
             if ($message.Length -gt 8000) { $message = $message.Substring(0, 8000) }
             Invoke-SetupCopilotChatTurn -Message $message
         }
-    }
-}
-
-function Test-SetupCopilotNodeVersion {
-    <#
-    .SYNOPSIS
-        Returns whether a Node.js executable satisfies the assisted runtime minimum.
-    #>
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][string]$NodePath)
-
-    try {
-        $versionText = (& $NodePath --version 2>$null | Select-Object -First 1)
-        if ($versionText -notmatch '^v(\d+)\.(\d+)\.(\d+)') { return $false }
-        $major = [int]$Matches[1]; $minor = [int]$Matches[2]
-        return ($major -gt 22 -or ($major -eq 22 -and $minor -ge 12) -or ($major -eq 20 -and $minor -ge 19))
-    }
-    catch {
-        return $false
     }
 }
 

@@ -1,6 +1,7 @@
-﻿# Runtime bootstrap and JSON-lines process management for the optional Copilot sidecar.
-# Node.js and the pinned SDK are installed only after the operator opts in. Existing
-# Node/npm used by a workspace are never modified.
+# Runtime bootstrap and JSON-lines transport management for the optional Copilot
+# sidecar. The pinned C# helper sources and NuGet assemblies are prepared only after
+# the operator opts in. Node.js/npm are not used, and no helper binary is embedded:
+# Roslyn compiles the source into the per-user cache on first use.
 
 $script:SetupCopilotSidecarProcess = $null
 $script:SetupCopilotSidecarStatus = $null
@@ -15,10 +16,55 @@ $script:SetupCopilotMcpHttpProcess = $null
 $script:SetupCopilotMcpHttpUrl = ''
 $script:SetupCopilotMcpHttpToken = ''
 $script:SetupCopilotMcpHttpError = ''
+$script:SetupCopilotDownloadNoticeAt = [DateTime]::MinValue
 
-function Get-SetupCopilotNodeTarget {
-    # Maps the current host to the pinned Node.js archive. Unsupported platforms are
-    # reported explicitly so the browser can leave ordinary setup available.
+function Get-SetupCopilotSourceRoot {
+    # Locates the repository source setup folder for development and tests.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    if ($script:SetupRepositoryRoot) { return (Join-Path $script:SetupRepositoryRoot 'setup') }
+    return (Split-Path -Parent $PSScriptRoot)
+}
+
+function Get-SetupCopilotPowerShellPath {
+    # Returns a usable child PowerShell executable, or an empty string when the host
+    # has no PowerShell executable and must run the helper in-process. A plugin host
+    # whose own binary is not PowerShell prefers an installed PowerShell 7 instead.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $processPath = ''
+    try { $processPath = [string][System.Environment]::ProcessPath } catch { Write-Verbose 'ProcessPath is unavailable on this PowerShell host.' }
+    if (-not [string]::IsNullOrWhiteSpace($processPath) -and (Test-Path -LiteralPath $processPath -PathType Leaf)) {
+        $leaf = [System.IO.Path]::GetFileNameWithoutExtension($processPath)
+        if ($leaf -ieq 'pwsh') {
+            return $processPath
+        }
+        if ($leaf -ieq 'powershell') {
+            $pwshCommand = Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $pwshCommand -and -not [string]::IsNullOrWhiteSpace([string]$pwshCommand.Source) -and (Test-Path -LiteralPath ([string]$pwshCommand.Source) -PathType Leaf)) {
+                return [string]$pwshCommand.Source
+            }
+            return $processPath
+        }
+    }
+    $command = Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $command -and -not [string]::IsNullOrWhiteSpace([string]$command.Source) -and (Test-Path -LiteralPath ([string]$command.Source) -PathType Leaf)) {
+        return [string]$command.Source
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PSHOME)) {
+        $name = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
+        $candidate = Join-Path $PSHOME $name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return ''
+}
+
+function Get-SetupCopilotNativeRuntimeTarget {
+    # Maps the current host to the pinned .NET Copilot runtime archive and platform folder.
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
@@ -36,240 +82,522 @@ function Get-SetupCopilotNodeTarget {
         else { 'linux-x64' }
     }
 
-    $version = '22.14.0'
+    $version = '1.0.129'
     $artifacts = @{
-        'win-x64'    = @{ File = "node-v$version-win-x64.zip"; Hash = '55b639295920b219bb2acbcfa00f90393a2789095b7323f79475c9f34795f217'; Kind = 'zip' }
-        'linux-x64'  = @{ File = "node-v$version-linux-x64.tar.xz"; Hash = '69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec'; Kind = 'tarxz' }
-        'linux-arm64' = @{ File = "node-v$version-linux-arm64.tar.xz"; Hash = '08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050'; Kind = 'tarxz' }
-        'darwin-x64' = @{ File = "node-v$version-darwin-x64.tar.gz"; Hash = '6698587713ab565a94a360e091df9f6d91c8fadda6d00f0cf6526e9b40bed250'; Kind = 'targz' }
-        'darwin-arm64' = @{ File = "node-v$version-darwin-arm64.tar.gz"; Hash = 'e9404633bc02a5162c5c573b1e2490f5fb44648345d64a958b17e325729a5e42'; Kind = 'targz' }
+        'win-x64'     = @{ Platform = 'win32-x64';   Hash = '0e787c593bed9f1b25281f23ed5fa6f41a746a9270ab7ddcc0436cd5164775a0'; Wrapper = 'copilot-runtime.exe' }
+        'win-arm64'   = @{ Platform = 'win32-arm64'; Hash = 'ce7771f57ed6b332ddc5d7bed939bf834aac9cbc610ba9a32c11ebef865aa287'; Wrapper = 'copilot-runtime.exe' }
+        'linux-x64'   = @{ Platform = 'linux-x64';   Hash = '1024a7b2e52576173bb07773a19078d38500110f46d72ec6b167de18020f9e03'; Wrapper = 'copilot-runtime' }
+        'linux-arm64' = @{ Platform = 'linux-arm64'; Hash = '26510b318f3d260f31f11140ad18b2d6e9f8819e369793cca3c25d1f52c53b58'; Wrapper = 'copilot-runtime' }
+        'darwin-x64'  = @{ Platform = 'darwin-x64';  Hash = '70bbfcd457d91de1ec67417743c6c2f05d4d807f81c8dd944d674cd7333d92bf'; Wrapper = 'copilot-runtime' }
+        'darwin-arm64'= @{ Platform = 'darwin-arm64';Hash = '15b6fb2f3eb38460221dd00d6df40bf6ae4f2f05222039192127a0a698293d97'; Wrapper = 'copilot-runtime' }
     }
     if (-not $artifacts.ContainsKey($rid)) {
         throw "The Copilot assistant is not published for this platform ($rid)."
     }
     $artifact = $artifacts[$rid]
+    $fileName = "github-copilot-$version-$($artifact.Platform).tgz"
     return [ordered]@{
-        Version  = $version
-        Rid      = $rid
-        FileName = $artifact.File
-        Sha256   = $artifact.Hash
-        Kind     = $artifact.Kind
-        Url      = "https://nodejs.org/dist/v$version/$($artifact.File)"
+        Version         = $version
+        Rid             = $rid
+        Platform        = $artifact.Platform
+        FileName        = $fileName
+        Sha256          = $artifact.Hash
+        WrapperName     = $artifact.Wrapper
+        Url             = "https://github.com/github/copilot-cli/releases/download/v$version/$fileName"
     }
 }
 
 function Get-SetupCopilotPackageRoot {
-    # Location of the extracted embedded sidecar source and installed pinned SDK.
+    # Location of the materialized .NET sidecar helper source, managed assemblies,
+    # compile references and native runtime.
     [CmdletBinding()]
     [OutputType([string])]
     param()
     $runtimeRoot = Join-Path (Get-SetupCopilotHomePath) 'runtime'
-    return (Join-Path $runtimeRoot 'sidecar-1.0.0-sdk-2.0.16')
+    return (Join-Path $runtimeRoot 'helper-sidecar-1.0.0-sdk-2.0.16')
 }
 
-function Get-SetupCopilotNodeInstallPath {
+function Get-SetupCopilotMcpPackageRoot {
+    # Location of the materialized loopback HTTP MCP bridge helper source.
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Rid)
-    return (Join-Path (Join-Path (Get-SetupCopilotHomePath) 'runtime') "node-v$Version-$Rid")
-}
-
-function Find-SetupCopilotNodeExecutable {
-    # Returns the cached or system Node executable when it meets the SDK minimum.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$NodeDirectory)
-
-    $names = if ($IsWindows -or $env:OS -eq 'Windows_NT') { @('node.exe') } else { @('bin/node', 'node') }
-    foreach ($name in $names) {
-        $candidate = Join-Path $NodeDirectory $name
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-    }
-    return $null
-}
-
-function Install-SetupCopilotNodeRuntime {
-    <#
-    .SYNOPSIS
-        Downloads and verifies the pinned Node.js runtime into the per-user cache.
-    .PARAMETER Target
-        Archive description from Get-SetupCopilotNodeTarget.
-    .OUTPUTS
-        System.String path to node or node.exe.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][System.Collections.IDictionary]$Target)
-
-    $installPath = Get-SetupCopilotNodeInstallPath -Version $Target.Version -Rid $Target.Rid
-    $existing = Find-SetupCopilotNodeExecutable -NodeDirectory $installPath
-    if ($existing -and (Test-SetupCopilotNodeVersion -NodePath $existing)) { return $existing }
-
+    param()
     $runtimeRoot = Join-Path (Get-SetupCopilotHomePath) 'runtime'
-    [void][System.IO.Directory]::CreateDirectory($runtimeRoot)
-    $archivePath = Join-Path $runtimeRoot ($Target.FileName + '.download')
+    return (Join-Path $runtimeRoot 'helper-mcp-1.0.0')
+}
+
+function Get-SetupCopilotManagedPackages {
+    # Returns the pinned NuGet packages, their SHA-256 hashes and extraction layout.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the full list of pinned package records.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param()
+    return @(
+        [ordered]@{ Id = 'Microsoft.Copilot.SDK'; Version = '2.0.16'; Sha256 = 'c22b85d825ce1677e84b0551dac5201b91509b0ea85f232d3e30a69fbd9a1f50' }
+        [ordered]@{ Id = 'Microsoft.Bcl.AsyncInterfaces'; Version = '11.0.1'; Sha256 = 'eaebdaca59cdc565d8ad4e2d883e1b959c309c155bc6c2bd5e9e19bc3868006d' }
+        [ordered]@{ Id = 'Microsoft.Extensions.AI.Abstractions'; Version = '10.11.0'; Sha256 = '87e1367f89d8a4957ff281df09703c860a93786830930fb2ba1f5d0af3ad2245' }
+        [ordered]@{ Id = 'Microsoft.Extensions.DependencyInjection.Abstractions'; Version = '10.0.15'; Sha256 = '0192135c4c8cf40f6287c64e482e0d0c0e5ee2893ae1624e79f91c034e7b06e2' }
+        [ordered]@{ Id = 'Microsoft.Extensions.Logging.Abstractions'; Version = '10.0.15'; Sha256 = 'e4f897f294eaf318276f6e5d16fbd5b9fc5465d9b088007416beef94062f098b' }
+        [ordered]@{ Id = 'System.Buffers'; Version = '4.6.1'; Sha256 = 'b00451e91d016fbec091ad1e361f3a7015e1d91d4047f7e48a74455b2a673d79' }
+        [ordered]@{ Id = 'System.Collections.Immutable'; Version = '11.0.1'; Sha256 = 'f18898058e0e40fd0d634eb5908f2419878785db22a505a5e9216f8d9045a479' }
+        [ordered]@{ Id = 'System.ComponentModel.Annotations'; Version = '5.0.0'; Sha256 = 'd29493d541e0a5e13ac49ad87f947e53b0302251f7ad50b74a982e8a523f3008' }
+        [ordered]@{ Id = 'System.Diagnostics.DiagnosticSource'; Version = '10.0.15'; Sha256 = 'ddd06230fbf45922e10d133c74b1f5e9465d44f2f11d9df5f9a3fdd1686f8587' }
+        [ordered]@{ Id = 'System.IO.Pipelines'; Version = '10.0.16'; Sha256 = '8dde2b09afda3d8f30f1dd5057109e9137f2cf575639d9c968ee3391a78237b3' }
+        [ordered]@{ Id = 'System.Memory'; Version = '4.6.3'; Sha256 = '26078aeb758c9ae985e8bf851f973026061da6a5eb4837204d0c2d2204c72955' }
+        [ordered]@{ Id = 'System.Numerics.Vectors'; Version = '4.6.1'; Sha256 = '2bc500a86dcb02f2032d6d877f9e2d6e9e4a79080e57239b4198679d4031f2c7' }
+        [ordered]@{ Id = 'System.Runtime.CompilerServices.Unsafe'; Version = '6.1.2'; Sha256 = '5f6a7f53af3465f92beb6da873ebe0e496206c313313b98badee4355a6b25937' }
+        [ordered]@{ Id = 'System.Text.Encodings.Web'; Version = '10.0.16'; Sha256 = 'fe42ab593dd56a97ccca21b9d9cf7d372387ffcab1eb790222d83ca95f62a553' }
+        [ordered]@{ Id = 'System.Text.Json'; Version = '10.0.16'; Sha256 = '017dfc648fb2acd4d3d0e9e650a43725fdbedf2cd3cef9ce07da4246a9eee5ed' }
+        [ordered]@{ Id = 'System.Threading.Channels'; Version = '11.0.1'; Sha256 = '2c27e1380655762d1a4e86c7e2b253d5a39c4eefe2b26bbd84641819ee3b3a36' }
+        [ordered]@{ Id = 'System.Threading.Tasks.Extensions'; Version = '4.6.3'; Sha256 = '1abc92c7517a021ead7e79d0b7f3c70be75bce0fac7cfe3b38e157d32245ff1a' }
+        [ordered]@{ Id = 'NETStandard.Library'; Version = '2.0.3'; Sha256 = '3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba'; SubPath = 'build/netstandard2.0/ref'; Destination = 'compile-refs' }
+    )
+}
+
+function Get-SetupCopilotSha256String {
+    # Computes a lowercase SHA-256 digest for a UTF-8 string without writing temp files.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
-        $progress = $ProgressPreference
-        $ProgressPreference = 'SilentlyContinue'
-        try {
-            Invoke-WebRequest -Uri $Target.Url -OutFile $archivePath -UseBasicParsing -TimeoutSec 300
-        }
-        finally {
-            $ProgressPreference = $progress
-        }
-        $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actual -ne $Target.Sha256.ToLowerInvariant()) {
-            throw "The Node.js download for the Copilot assistant failed its SHA-256 check. Expected $($Target.Sha256) but found $actual."
-        }
-        if (Test-Path -LiteralPath $installPath) { Remove-Item -LiteralPath $installPath -Recurse -Force }
-        [void][System.IO.Directory]::CreateDirectory($installPath)
-        switch ($Target.Kind) {
-            'zip' { Expand-Archive -LiteralPath $archivePath -DestinationPath $installPath -Force }
-            'tarxz' {
-                & tar -xJf $archivePath -C $installPath
-                if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Node.js archive.' }
-            }
-            'targz' {
-                & tar -xzf $archivePath -C $installPath
-                if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Node.js archive.' }
-            }
-        }
-        $extracted = @(Get-ChildItem -LiteralPath $installPath -Directory | Select-Object -First 1)
-        if ($extracted.Count -eq 0) { throw 'The Node.js archive did not contain its runtime directory.' }
-        $expectedNested = Join-Path $extracted[0].FullName ($Target.FileName -replace '\.(zip|tar\.xz|tar\.gz)$', '')
-        if (Test-Path -LiteralPath $expectedNested -PathType Container) {
-            Get-ChildItem -LiteralPath $expectedNested -Force | Move-Item -Destination $installPath -Force
-            Remove-Item -LiteralPath $extracted[0].FullName -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        elseif ($extracted[0].FullName -ne $installPath) {
-            Get-ChildItem -LiteralPath $extracted[0].FullName -Force | Move-Item -Destination $installPath -Force
-            Remove-Item -LiteralPath $extracted[0].FullName -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        $node = Find-SetupCopilotNodeExecutable -NodeDirectory $installPath
-        if (-not $node) { throw 'Node.js was extracted but node was not found.' }
-        if (-not (Test-SetupCopilotNodeVersion -NodePath $node)) { throw 'The installed Node.js does not meet the assistant runtime requirement.' }
-        return $node
+        return ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-', '').ToLowerInvariant()
     }
     finally {
-        if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue }
+        $sha.Dispose()
     }
 }
 
-function Get-SetupCopilotNpmCliPath {
-    # Locates npm's JavaScript entry point next to a Node.js executable.
+function Get-SetupCopilotPackageFileContent {
+    # Returns the embedded helper source text for released scripts, falling back to
+    # the repository checkout only when the package function is unavailable. The
+    # embedded copy is preferred so repository content cannot replace helper source.
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$NodePath)
+    param([Parameter(Mandatory)][string]$Name)
 
-    $nodeDirectory = [System.IO.Path]::GetDirectoryName($NodePath)
-    $candidates = @(
-        (Join-Path $nodeDirectory 'node_modules/npm/bin/npm-cli.js'),
-        (Join-Path $nodeDirectory 'lib/node_modules/npm/bin/npm-cli.js'),
-        (Join-Path ([System.IO.Path]::GetDirectoryName($nodeDirectory)) 'lib/node_modules/npm/bin/npm-cli.js')
-    )
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    if (Get-Command Get-SetupCopilotSidecarPackageFile -CommandType Function -ErrorAction SilentlyContinue) {
+        $embedded = Get-SetupCopilotSidecarPackageFile -Name $Name
+        if (-not [string]::IsNullOrEmpty($embedded)) { return [string]$embedded }
     }
-    return $null
+    $sourceRoot = Join-Path (Get-SetupCopilotSourceRoot) 'copilot'
+    $sourcePath = switch ($Name) {
+        'CopilotSidecarHelper.cs' { Join-Path $sourceRoot 'sidecar/CopilotSidecarHelper.cs' }
+        'CopilotMcpBridgeHelper.cs' { Join-Path $sourceRoot 'mcp/CopilotMcpBridgeHelper.cs' }
+        'loader.ps1' { Join-Path $sourceRoot 'loader.ps1' }
+        default { '' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($sourcePath) -and (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+        return [System.IO.File]::ReadAllText($sourcePath)
+    }
+    throw "The Copilot helper source '$Name' was not found. Use a released setup script or the repository checkout."
 }
 
-function Write-SetupCopilotSidecarSource {
-    # Materializes the embedded sidecar package without modifying the repository.
+function Write-SetupCopilotPackageSource {
+    # Materializes the helper C# source and loader into the per-user package cache.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PackageRoot)
 
-    $files = @('package.json', 'package-lock.json', 'sidecar.mjs', 'mcp-bridge.mjs')
-    foreach ($relative in $files) {
-        $destination = Join-Path $PackageRoot ($relative -replace '/', [System.IO.Path]::DirectorySeparatorChar)
-        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($destination))
-        $bytes = $null
-        if (Get-Command Get-SetupCopilotSidecarPackageFile -CommandType Function -ErrorAction SilentlyContinue) {
-            $base64 = Get-SetupCopilotSidecarPackageFile -Name $relative
-            if (-not [string]::IsNullOrWhiteSpace($base64)) { $bytes = [Convert]::FromBase64String($base64) }
-        }
-        if ($null -eq $bytes -or $bytes.Length -eq 0) {
-            $sourceRoot = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'setup/copilot' } else { $null }
-            if (-not $sourceRoot -or -not (Test-Path -LiteralPath (Join-Path $sourceRoot $relative) -PathType Leaf)) {
-                throw "The Copilot assistant package is missing '$relative'. Use a released setup script or run from a source checkout."
-            }
-            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $sourceRoot $relative))
-        }
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        try { $sourceHash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') } finally { $sha.Dispose() }
+    [void][System.IO.Directory]::CreateDirectory($PackageRoot)
+    foreach ($name in @('CopilotSidecarHelper.cs', 'CopilotMcpBridgeHelper.cs', 'loader.ps1')) {
+        $content = Get-SetupCopilotPackageFileContent -Name $name
+        $destination = Join-Path $PackageRoot $name
         $needsWrite = $true
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
-            $existingSha = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
-            $needsWrite = ($existingSha -ne $sourceHash)
+            $existing = [System.IO.File]::ReadAllText($destination)
+            $needsWrite = ($existing -cne $content)
         }
         if ($needsWrite) {
-            [System.IO.File]::WriteAllBytes($destination, $bytes)
+            [System.IO.File]::WriteAllText($destination, $content, [System.Text.UTF8Encoding]::new($false))
         }
     }
 }
 
-function Install-SetupCopilotSdk {
-    # Runs the bundled npm against the pinned lock file in the per-user cache.
+function Format-SetupCopilotDownloadSize {
+    # Formats a byte count for the browser download progress notice.
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$NodePath)
+    [OutputType([string])]
+    param([Parameter(Mandatory)][long]$Bytes)
 
-    $packageRoot = Get-SetupCopilotPackageRoot
-    [void][System.IO.Directory]::CreateDirectory($packageRoot)
-    Write-SetupCopilotSidecarSource -PackageRoot $packageRoot
-    $marker = Join-Path $packageRoot '.sdk-install.sha256'
-    $lockHash = (Get-FileHash -LiteralPath (Join-Path $packageRoot 'package-lock.json') -Algorithm SHA256).Hash
-    if ((Test-Path -LiteralPath $marker) -and (Test-Path -LiteralPath (Join-Path $packageRoot 'node_modules/@microsoft/copilot-sdk'))) {
-        $stored = (Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue).Trim()
-        if ($stored -eq $lockHash) { return (Join-Path $packageRoot 'sidecar.mjs') }
+    if ($Bytes -ge 1073741824) { return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0} GB', ($Bytes / 1073741824.0))) }
+    if ($Bytes -ge 1048576) { return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0} MB', ($Bytes / 1048576.0))) }
+    if ($Bytes -ge 1024) { return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0} KB', ($Bytes / 1024.0))) }
+    return "$Bytes B"
+}
+
+function Set-SetupCopilotDownloadNotice {
+    # Publishes download progress through the existing assistant busy notice without
+    # interrupting the synchronous action. Publishing is throttled to avoid flooding
+    # browser state updates while a large archive streams.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates the in-memory assistant busy notice during an operator-requested download.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [switch]$Force
+    )
+
+    if ($null -eq $script:SetupCopilotUiState) { return }
+    if (-not $script:SetupCopilotUiState.Contains('status') -or [string]$script:SetupCopilotUiState.status -ne 'busy') { return }
+    if (-not $script:SetupCopilotUiState.Contains('notice')) { return }
+    if (-not $Force -and [string]$script:SetupCopilotUiState.notice -eq $Message) { return }
+    $script:SetupCopilotUiState.notice = $Message
+    $now = [DateTime]::UtcNow
+    if (-not $Force -and ($now - $script:SetupCopilotDownloadNoticeAt).TotalMilliseconds -lt 200) { return }
+    $script:SetupCopilotDownloadNoticeAt = $now
+    if (Get-Command Publish-SetupWebState -CommandType Function -ErrorAction SilentlyContinue) {
+        try { Publish-SetupWebState -Force }
+        catch { Write-Verbose "Could not publish Copilot download progress: $($_.Exception.Message)" }
     }
+}
 
-    $npmCli = Get-SetupCopilotNpmCliPath -NodePath $NodePath
-    if (-not $npmCli) { throw 'npm was not found next to the Node.js runtime needed for the Copilot assistant.' }
-    Push-Location -LiteralPath $packageRoot
+function Invoke-SetupCopilotDownload {
+    # Streams one pinned download to disk and reports bounded transfer progress. The
+    # callback updates the assistant busy notice and browser state while bytes arrive.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][string]$OutFile,
+        [Parameter()][int]$TimeoutSeconds = 300,
+        [Parameter(Mandatory)][string]$Label
+    )
+
+    $request = [System.Net.HttpWebRequest]::Create($Uri)
+    $request.Method = 'GET'
+    $request.UserAgent = 'ALM4Dataverse-Setup'
+    $request.Timeout = [int][Math]::Max(1, $TimeoutSeconds) * 1000
+    $request.ReadWriteTimeout = [Math]::Min(([int][Math]::Max(1, $TimeoutSeconds) * 1000), 120000)
+    $response = $null
+    $network = $null
+    $file = $null
     try {
-        $output = @(& $NodePath $npmCli 'ci' '--omit=dev' '--ignore-scripts' '--no-audit' '--no-fund' 2>&1)
-        if ($LASTEXITCODE -ne 0) {
-            $tail = (@($output | Select-Object -Last 6) -join ' ')
-            throw "Could not install the pinned Copilot SDK. $tail"
+        $response = $request.GetResponse()
+        $totalBytes = [long]$response.ContentLength
+        $network = $response.GetResponseStream()
+        $parent = Split-Path -Parent $OutFile
+        if (-not [string]::IsNullOrWhiteSpace($parent)) { [void][System.IO.Directory]::CreateDirectory($parent) }
+        $file = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $buffer = New-Object byte[] 131072
+        $readBytes = [long]0
+        $lastReport = [DateTime]::MinValue
+        $labelText = $Label
+        $report = {
+            param([long]$Bytes, [long]$Total)
+            $percent = if ($Total -gt 0) { [int][Math]::Min(100, [Math]::Floor(($Bytes * 100.0) / $Total)) } else { -1 }
+            $detail = if ($Total -gt 0) {
+                '{0}% ({1} of {2})' -f $percent, (Format-SetupCopilotDownloadSize -Bytes $Bytes), (Format-SetupCopilotDownloadSize -Bytes $Total)
+            }
+            else {
+                Format-SetupCopilotDownloadSize -Bytes $Bytes
+            }
+            Set-SetupCopilotDownloadNotice -Message ("${labelText}: $detail")
         }
+        & $report 0 $totalBytes
+        while (($count = $network.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $file.Write($buffer, 0, $count)
+            $readBytes += $count
+            $now = [DateTime]::UtcNow
+            if ((($now - $lastReport).TotalMilliseconds -ge 250) -or ($totalBytes -gt 0 -and $readBytes -ge $totalBytes)) {
+                $lastReport = $now
+                & $report $readBytes $totalBytes
+            }
+        }
+        & $report $readBytes $totalBytes
+    }
+    catch {
+        if (Test-Path -LiteralPath $OutFile -PathType Leaf) {
+            try { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue } catch { Write-Verbose 'Could not remove a partial Copilot download.' }
+        }
+        throw
     }
     finally {
-        Pop-Location
+        if ($null -ne $file) { try { $file.Dispose() } catch { Write-Verbose 'Could not close the Copilot download file.' } }
+        if ($null -ne $network) { try { $network.Dispose() } catch { Write-Verbose 'Could not close the Copilot download stream.' } }
+        if ($null -ne $response) { try { $response.Close() } catch { Write-Verbose 'Could not close the Copilot download response.' } }
     }
-    [System.IO.File]::WriteAllText($marker, $lockHash, [System.Text.UTF8Encoding]::new($false))
-    $sidecar = Join-Path $packageRoot 'sidecar.mjs'
-    if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { throw 'The Copilot SDK was installed but the sidecar entry point is missing.' }
-    return $sidecar
+}
+
+function Install-SetupCopilotManagedSdk {
+    # Downloads, checks and extracts the pinned .NET SDK assemblies and the
+    # netstandard compile references beside the helper.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$PackageRoot)
+
+    [void][System.IO.Directory]::CreateDirectory($PackageRoot)
+    $packages = @(Get-SetupCopilotManagedPackages)
+    $pinText = (@($packages | ForEach-Object {
+                $packageSubPath = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'SubPath')
+                $packageDestination = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Destination')
+                "$($_.Id)|$($_.Version)|$($_.Sha256)|$packageSubPath|$packageDestination"
+            }) -join "`n")
+    $pinHash = Get-SetupCopilotSha256String -Text $pinText
+    $marker = Join-Path $PackageRoot '.managed-sdk.sha256'
+    if (Test-Path -LiteralPath $marker -PathType Leaf) {
+        $stored = (Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue).Trim()
+        if ($stored -eq $pinHash) { return $PackageRoot }
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $packageIndex = 0
+    foreach ($package in $packages) {
+        $packageIndex++
+        $lowerId = ([string]$package.Id).ToLowerInvariant()
+        $version = [string]$package.Version
+        $url = "https://api.nuget.org/v3-flatcontainer/$lowerId/$version/$lowerId.$version.nupkg"
+        $archive = Join-Path $PackageRoot ('.download-' + $lowerId + '.nupkg')
+        $extract = Join-Path $PackageRoot ('.extract-' + $lowerId + '-' + [guid]::NewGuid().ToString('n'))
+        $label = "Downloading Copilot dependencies ($packageIndex of $($packages.Count)): $($package.Id) $version"
+        Set-SetupCopilotDownloadNotice -Message "${label}..." -Force
+        try {
+            Invoke-SetupCopilotDownload -Uri $url -OutFile $archive -TimeoutSeconds 300 -Label $label
+            Set-SetupCopilotDownloadNotice -Message "Verifying and extracting $($package.Id) $version..." -Force
+            $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne ([string]$package.Sha256).ToLowerInvariant()) {
+                throw "The .NET package '$($package.Id)' failed its SHA-256 check. Expected $($package.Sha256) but found $actual."
+            }
+            [void][System.IO.Directory]::CreateDirectory($extract)
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $extract)
+            $packageSubPath = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'SubPath')
+            $subPath = if (-not [string]::IsNullOrWhiteSpace($packageSubPath)) { $packageSubPath } else { 'lib/netstandard2.0' }
+            $sourceDirectory = Join-Path $extract $subPath
+            $dlls = @(Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.dll' -File -ErrorAction SilentlyContinue)
+            if ($dlls.Count -eq 0) { throw "The .NET package '$($package.Id)' did not contain $subPath assemblies." }
+            $packageDestination = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'Destination')
+            $destinationDirectory = if (-not [string]::IsNullOrWhiteSpace($packageDestination)) {
+                $resolved = Join-Path $PackageRoot $packageDestination
+                [void][System.IO.Directory]::CreateDirectory($resolved)
+                $resolved
+            }
+            else {
+                $PackageRoot
+            }
+            foreach ($dll in $dlls) { Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $destinationDirectory $dll.Name) -Force }
+        }
+        finally {
+            if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    [System.IO.File]::WriteAllText($marker, $pinHash, [System.Text.UTF8Encoding]::new($false))
+    return $PackageRoot
+}
+
+function Install-SetupCopilotNativeRuntime {
+    # Downloads, checks and extracts the pinned Copilot native runtime for this platform.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$PackageRoot)
+
+    $target = Get-SetupCopilotNativeRuntimeTarget
+    $nativeRoot = Join-Path $PackageRoot 'native'
+    $platformRoot = Join-Path $nativeRoot ("prebuilds/$($target.Platform)")
+    $wrapper = Join-Path $platformRoot ([string]$target.WrapperName)
+    $runtimeNode = Join-Path $platformRoot 'runtime.node'
+    $marker = Join-Path $nativeRoot '.native-runtime.sha256'
+    if ((Test-Path -LiteralPath $wrapper -PathType Leaf) -and (Test-Path -LiteralPath $runtimeNode -PathType Leaf) -and (Test-Path -LiteralPath $marker -PathType Leaf)) {
+        $stored = (Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue).Trim()
+        if ($stored -eq [string]$target.Sha256) { return $wrapper }
+    }
+    if (Test-Path -LiteralPath $nativeRoot) { Remove-Item -LiteralPath $nativeRoot -Recurse -Force }
+    [void][System.IO.Directory]::CreateDirectory($nativeRoot)
+    $archive = Join-Path $nativeRoot ([string]$target.FileName + '.download')
+    try {
+        $label = "Downloading the Copilot native runtime $($target.Version) for $($target.Rid)"
+        Set-SetupCopilotDownloadNotice -Message "${label}..." -Force
+        Invoke-SetupCopilotDownload -Uri ([string]$target.Url) -OutFile $archive -TimeoutSeconds 600 -Label $label
+        Set-SetupCopilotDownloadNotice -Message 'Verifying and extracting the Copilot native runtime...' -Force
+        $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne ([string]$target.Sha256).ToLowerInvariant()) {
+            throw "The Copilot runtime download failed its SHA-256 check. Expected $($target.Sha256) but found $actual."
+        }
+        $tar = if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+            $systemTar = Join-Path $env:SystemRoot 'System32/tar.exe'
+            if (Test-Path -LiteralPath $systemTar -PathType Leaf) { $systemTar } else { 'tar' }
+        } else { 'tar' }
+        & $tar -xzf $archive --strip-components=1 '--exclude=*/prebuilds/*/copilot-voice' '--exclude=*/prebuilds/*/copilot-voice.*' '--exclude=*/prebuilds/*/copilot-voice-assets.*' '--exclude=*/prebuilds/*/copilot-node' '--exclude=*/prebuilds/*/copilot-node.exe' -C $nativeRoot
+        if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Copilot runtime archive.' }
+        if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf) -or -not (Test-Path -LiteralPath $runtimeNode -PathType Leaf)) {
+            throw 'The Copilot runtime archive was missing its native runtime files.'
+        }
+        [System.IO.File]::WriteAllText($marker, [string]$target.Sha256, [System.Text.UTF8Encoding]::new($false))
+        return $wrapper
+    }
+    finally {
+        if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Get-SetupCopilotRuntime {
     <#
     .SYNOPSIS
-        Returns the Node executable and sidecar entry point, installing them on first opt-in.
+        Returns the helper source paths, transport mode and runtime metadata, preparing
+        the pinned dependencies on first opt-in.
     .DESCRIPTION
-        ALM4DATAVERSE_COPILOT_NODE and ALM4DATAVERSE_COPILOT_SIDECAR override the paths for
-        deterministic tests and development. Normal users get a pinned Node.js archive
-        verified by SHA-256 and the SDK restored from the committed lock file.
+        ALM4DATAVERSE_COPILOT_SIDECAR points at C# helper source for deterministic
+        tests and development. ALM4DATAVERSE_COPILOT_DEPENDENCIES optionally supplies
+        dependency assemblies, and ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY can supply
+        netstandard compile references. Normal users get embedded helper source,
+        verified pinned NuGet assemblies, compile references and the pinned native
+        Copilot runtime; the source is compiled on first use by Roslyn.
     .OUTPUTS
-        OrderedDictionary with NodePath and SidecarPath.
+        OrderedDictionary with PowerShellPath, HostMode, HelperSource, LoaderPath,
+        CompiledDirectory, DependencyDirectory, ReferenceDirectory, DefineConstants
+        and RuntimePath.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
-    if ($env:ALM4DATAVERSE_COPILOT_NODE -and $env:ALM4DATAVERSE_COPILOT_SIDECAR) {
-        if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_NODE -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_NODE does not point to a file.' }
+    $powerShellPath = Get-SetupCopilotPowerShellPath
+    $hostMode = if ([string]::IsNullOrWhiteSpace($powerShellPath)) { 'in-process' } else { 'process' }
+
+    if ($env:ALM4DATAVERSE_COPILOT_SIDECAR) {
         if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_SIDECAR -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_SIDECAR does not point to a file.' }
-        return [ordered]@{ NodePath = $env:ALM4DATAVERSE_COPILOT_NODE; SidecarPath = $env:ALM4DATAVERSE_COPILOT_SIDECAR }
+        $loaderPath = if ($env:ALM4DATAVERSE_COPILOT_LOADER) {
+            if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_LOADER -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_LOADER does not point to a file.' }
+            $env:ALM4DATAVERSE_COPILOT_LOADER
+        }
+        else {
+            Join-Path (Get-SetupCopilotSourceRoot) 'copilot/loader.ps1'
+        }
+        if (-not (Test-Path -LiteralPath $loaderPath -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_LOADER does not point to a file.' }
+        $dependencyDirectory = ''
+        if ($env:ALM4DATAVERSE_COPILOT_DEPENDENCIES) {
+            if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_DEPENDENCIES -PathType Container)) { throw 'ALM4DATAVERSE_COPILOT_DEPENDENCIES does not point to a folder.' }
+            $dependencyDirectory = [string]$env:ALM4DATAVERSE_COPILOT_DEPENDENCIES
+        }
+        $referenceDirectory = ''
+        if ($env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY) {
+            if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY -PathType Container)) { throw 'ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY does not point to a folder.' }
+            $referenceDirectory = [string]$env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY
+        }
+        $defineConstants = if (-not [string]::IsNullOrWhiteSpace($dependencyDirectory)) { @('COPILOT_SDK') } else { @() }
+        return [ordered]@{
+            PowerShellPath      = $powerShellPath
+            HostMode            = $hostMode
+            HelperSource        = [string]$env:ALM4DATAVERSE_COPILOT_SIDECAR
+            LoaderPath          = $loaderPath
+            CompiledDirectory   = Join-Path (Join-Path (Get-SetupCopilotHomePath) 'runtime') 'helper-sidecar-compiled'
+            DependencyDirectory = $dependencyDirectory
+            ReferenceDirectory  = $referenceDirectory
+            DefineConstants     = $defineConstants
+            RuntimePath         = [string]$env:ALM4DATAVERSE_COPILOT_RUNTIME_PATH
+        }
     }
 
-    $target = Get-SetupCopilotNodeTarget
-    $installPath = Get-SetupCopilotNodeInstallPath -Version $target.Version -Rid $target.Rid
-    $node = Find-SetupCopilotNodeExecutable -NodeDirectory $installPath
-    if (-not $node -or -not (Test-SetupCopilotNodeVersion -NodePath $node)) {
-        $node = Install-SetupCopilotNodeRuntime -Target $target
+    $packageRoot = Get-SetupCopilotPackageRoot
+    [void][System.IO.Directory]::CreateDirectory($packageRoot)
+    Write-SetupCopilotPackageSource -PackageRoot $packageRoot
+    $null = Install-SetupCopilotManagedSdk -PackageRoot $packageRoot
+    $runtimePath = Install-SetupCopilotNativeRuntime -PackageRoot $packageRoot
+    return [ordered]@{
+        PowerShellPath      = $powerShellPath
+        HostMode            = $hostMode
+        HelperSource        = Join-Path $packageRoot 'CopilotSidecarHelper.cs'
+        LoaderPath          = Join-Path $packageRoot 'loader.ps1'
+        CompiledDirectory   = Join-Path $packageRoot 'compiled'
+        DependencyDirectory = $packageRoot
+        ReferenceDirectory  = Join-Path $packageRoot 'compile-refs'
+        DefineConstants     = @('COPILOT_SDK')
+        RuntimePath         = $runtimePath
     }
-    $sidecar = Install-SetupCopilotSdk -NodePath $node
-    return [ordered]@{ NodePath = $node; SidecarPath = $sidecar }
+}
+
+function New-SetupCopilotTransport {
+    # Creates a uniform transport wrapper for a child PowerShell process or an
+    # in-process helper runtime loaded in a collectible AssemblyLoadContext.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory transport wrapper without changing host state.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('process', 'in-process')][string]$Kind,
+        [AllowNull()][System.Diagnostics.Process]$Process = $null,
+        [AllowNull()][object]$Runtime = $null,
+        [AllowNull()][object]$LoadContext = $null,
+        [AllowNull()][object]$Assembly = $null,
+        [AllowEmptyString()][string]$HelperPath = '',
+        [bool]$RestoreCopilotCliPath = $false,
+        [AllowNull()][AllowEmptyString()][string]$PreviousCopilotCliPath = $null
+    )
+
+    $transport = [pscustomobject]@{
+        Kind                     = $Kind
+        Process                  = $Process
+        Runtime                  = $Runtime
+        LoadContext              = $LoadContext
+        Assembly                 = $Assembly
+        HelperPath               = $HelperPath
+        RestoreCopilotCliPath    = $RestoreCopilotCliPath
+        PreviousCopilotCliPath   = $PreviousCopilotCliPath
+    }
+    $transport | Add-Member -MemberType ScriptProperty -Name HasExited -Value {
+        if ($this.Kind -eq 'process') {
+            if ($null -eq $this.Process) { return $true }
+            try { return [bool]$this.Process.HasExited } catch { return $true }
+        }
+        if ($null -eq $this.Runtime) { return $true }
+        try { return (-not [bool]$this.Runtime.IsRunning) } catch { return $true }
+    }
+    return $transport
+}
+
+function Write-SetupCopilotSidecarLine {
+    # Sends one JSON-lines message to either transport kind.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Transport,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Line
+    )
+
+    if ($Transport -is [System.Diagnostics.Process]) {
+        $Transport.StandardInput.WriteLine($Line)
+        $Transport.StandardInput.Flush()
+        return
+    }
+    if ($Transport.Kind -eq 'process') {
+        if ($null -eq $Transport.Process) { throw 'The Copilot assistant stopped unexpectedly.' }
+        $Transport.Process.StandardInput.WriteLine($Line)
+        $Transport.Process.StandardInput.Flush()
+        return
+    }
+    if ($null -eq $Transport.Runtime) { throw 'The Copilot assistant stopped unexpectedly.' }
+    try {
+        $Transport.Runtime.WriteLine($Line)
+    }
+    catch {
+        throw $_.Exception.Message
+    }
+}
+
+function Write-SetupCopilotSidecarObject {
+    # Serializes one protocol object and sends it to the sidecar transport.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Transport,
+        [Parameter(Mandatory)][object]$Message
+    )
+
+    Write-SetupCopilotSidecarLine -Transport $Transport -Line (ConvertTo-Json -InputObject $Message -Depth 32 -Compress)
+}
+
+function Get-SetupCopilotTransportErrorText {
+    # Reads any captured stderr text or in-process runtime failure for diagnostics.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$Transport)
+
+    if ($Transport -is [System.Diagnostics.Process]) {
+        try { return [string]$Transport.StandardError.ReadToEnd() } catch { return '' }
+    }
+    if ($Transport.Kind -eq 'process') {
+        if ($null -eq $Transport.Process) { return '' }
+        try { return [string]$Transport.Process.StandardError.ReadToEnd() } catch { return '' }
+    }
+    if ($null -ne $Transport.Runtime) {
+        try { return [string]$Transport.Runtime.FailureMessage } catch { return '' }
+    }
+    return ''
 }
 
 function Invoke-SetupCopilotSidecarAuthRequest {
@@ -291,8 +619,7 @@ function Invoke-SetupCopilotSidecarAuthRequest {
     }
     $requestId = [guid]::NewGuid().ToString('n')
     $request = [ordered]@{ type = $Type; requestId = $requestId }
-    $process.StandardInput.WriteLine((ConvertTo-Json -InputObject $request -Depth 8 -Compress))
-    $process.StandardInput.Flush()
+    Write-SetupCopilotSidecarObject -Transport $process -Message $request
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     while ($true) {
         if ([DateTime]::UtcNow -ge $deadline) { throw 'The Copilot assistant did not answer the sign-in request in time.' }
@@ -410,9 +737,10 @@ function Stop-SetupCopilotDeviceFlow {
 function Stop-SetupCopilotSidecar {
     <#
     .SYNOPSIS
-        Closes the session sidecar, terminating the child if it does not exit promptly.
+        Closes the session sidecar, terminating a child process or stopping the
+        in-process runtime and releasing its collectible load context.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Closes the per-session child process during normal host cleanup.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Closes the per-session helper during normal host cleanup.')]
     [CmdletBinding()]
     param()
 
@@ -422,28 +750,158 @@ function Stop-SetupCopilotSidecar {
     $script:SetupCopilotSidecarNeedsHandshake = $false
     $script:SetupCopilotDeviceFlowPending = $false
     if ($null -eq $process) { return }
+
+    if ($process -is [System.Diagnostics.Process]) {
+        try {
+            if (-not $process.HasExited) {
+                try { $process.StandardInput.WriteLine('{"type":"shutdown"}'); $process.StandardInput.Flush() } catch { Write-Verbose 'The Copilot sidecar input was already closed.' }
+                if (-not $process.WaitForExit(1500)) { $process.Kill() }
+            }
+        }
+        catch { Write-Verbose 'The Copilot sidecar had already exited while closing.' }
+        finally {
+            try { $process.Dispose() } catch { Write-Verbose 'The Copilot sidecar process handle was already disposed.' }
+        }
+        return
+    }
+
+    if ($process.Kind -eq 'process') {
+        $child = $process.Process
+        if ($null -ne $child) {
+            try {
+                if (-not $child.HasExited) {
+                    try { $child.StandardInput.WriteLine('{"type":"shutdown"}'); $child.StandardInput.Flush() } catch { Write-Verbose 'The Copilot sidecar input was already closed.' }
+                    if (-not $child.WaitForExit(1500)) { $child.Kill() }
+                }
+            }
+            catch { Write-Verbose 'The Copilot sidecar had already exited while closing.' }
+            finally {
+                try { $child.Dispose() } catch { Write-Verbose 'The Copilot sidecar process handle was already disposed.' }
+            }
+            $process.Process = $null
+        }
+        return
+    }
+
+    $runtimeObject = $process.Runtime
     try {
-        if (-not $process.HasExited) {
-            try { $process.StandardInput.WriteLine('{\"type\":\"shutdown\"}'); $process.StandardInput.Flush() } catch { Write-Verbose 'The Copilot sidecar input was already closed.' }
-            if (-not $process.WaitForExit(1500)) { $process.Kill() }
+        if ($null -ne $runtimeObject) {
+            try { $runtimeObject.Stop() } catch { Write-Verbose 'The in-process Copilot helper had already stopped.' }
+            try { $runtimeObject.Dispose() } catch { Write-Verbose 'The in-process Copilot helper dispose did not complete.' }
         }
     }
-    catch { Write-Verbose 'The Copilot sidecar had already exited while closing.' }
     finally {
-        try { $process.Dispose() } catch { Write-Verbose 'The Copilot sidecar process handle was already disposed.' }
+        if ($process.RestoreCopilotCliPath) {
+            try { [System.Environment]::SetEnvironmentVariable('COPILOT_CLI_PATH', $process.PreviousCopilotCliPath) } catch { Write-Verbose 'Could not restore COPILOT_CLI_PATH after stopping the in-process Copilot helper.' }
+        }
+        $process.Runtime = $null
+        $process.Assembly = $null
+        $loadContext = $process.LoadContext
+        $process.LoadContext = $null
+        if ($null -ne $loadContext) {
+            try { $loadContext.Unload() } catch { Write-Verbose 'The collectible Copilot helper load context could not be unloaded immediately.' }
+        }
+        [GC]::Collect()
+    }
+}
+
+function Get-SetupCopilotLoaderArguments {
+    # Builds the loader command line for a helper entry point in the child PowerShell runtime.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the list of command-line arguments for the helper loader.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Runtime,
+        [Parameter(Mandatory)][string]$EntryType,
+        [Parameter(Mandatory)][string]$EntryMethod
+    )
+
+    $quote = { param($value) '"' + ([string]$value).Replace('"', '\"') + '"' }
+    $arguments = [System.Collections.Generic.List[string]]::new()
+    foreach ($item in @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (& $quote ([string]$Runtime.LoaderPath)), '-HelperSource', (& $quote ([string]$Runtime.HelperSource)), '-EntryType', (& $quote $EntryType), '-EntryMethod', (& $quote $EntryMethod), '-CompiledDirectory', (& $quote ([string]$Runtime.CompiledDirectory)))) {
+        $arguments.Add($item)
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Runtime.DependencyDirectory)) {
+        $arguments.Add('-DependencyDirectory')
+        $arguments.Add((& $quote ([string]$Runtime.DependencyDirectory)))
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Runtime.ReferenceDirectory)) {
+        $arguments.Add('-ReferenceDirectory')
+        $arguments.Add((& $quote ([string]$Runtime.ReferenceDirectory)))
+    }
+    $defines = @($Runtime.DefineConstants | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if ($defines.Count -gt 0) {
+        $arguments.Add('-DefineConstants')
+        $arguments.Add((& $quote ($defines -join ',')))
+    }
+    return ($arguments -join ' ')
+}
+
+function Start-SetupCopilotSidecarInProcess {
+    # Loads the compiled sidecar helper inside the current PowerShell SDK host. This
+    # path is used only when no child PowerShell executable is available.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Starts the per-session helper on a background thread after operator opt-in.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Runtime)
+
+    $loaded = $null
+    $previousCliPath = $null
+    $restoreCliPath = $false
+    try {
+        . ([string]$Runtime.LoaderPath)
+        $loaded = Get-SetupCopilotLoaderAssembly -HelperSource ([string]$Runtime.HelperSource) -CompiledDirectory ([string]$Runtime.CompiledDirectory) -DependencyDirectory ([string]$Runtime.DependencyDirectory) -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) -DefineConstants @($Runtime.DefineConstants)
+        $runtimeType = $loaded.Assembly.GetType('Alm4Dataverse.Copilot.SidecarRuntime', $true)
+
+        $overrides = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $overrides['ALM4DATAVERSE_COPILOT_SOURCE'] = Get-SetupCopilotModelSource
+        $overrides['ALM4DATAVERSE_COPILOT_HOME'] = Get-SetupCopilotHomePath
+        $byokConfig = Get-SetupCopilotByokEffectiveConfig
+        $byokVariables = [ordered]@{
+            ALM4DATAVERSE_BYOK_BASE_URL          = [string]$byokConfig.BaseUrl
+            ALM4DATAVERSE_BYOK_MODEL             = [string]$byokConfig.Model
+            ALM4DATAVERSE_BYOK_API_KEY           = [string]$byokConfig.ApiKey
+            ALM4DATAVERSE_BYOK_API_KEY_COMMAND   = [string]$byokConfig.ApiKeyCommand
+            ALM4DATAVERSE_BYOK_TYPE              = [string]$byokConfig.Type
+            ALM4DATAVERSE_BYOK_PROVIDER          = [string]$byokConfig.Provider
+            ALM4DATAVERSE_BYOK_WIRE_API          = [string]$byokConfig.WireApi
+            ALM4DATAVERSE_BYOK_AZURE_API_VERSION = [string]$byokConfig.AzureApiVersion
+        }
+        foreach ($variable in $byokVariables.Keys) {
+            $overrides[$variable] = [string]$byokVariables[$variable]
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace([string]$Runtime.RuntimePath)) {
+            $previousCliPath = [System.Environment]::GetEnvironmentVariable('COPILOT_CLI_PATH')
+            [System.Environment]::SetEnvironmentVariable('COPILOT_CLI_PATH', [string]$Runtime.RuntimePath)
+            $restoreCliPath = $true
+        }
+
+        $runtimeObject = [System.Activator]::CreateInstance($runtimeType, [object[]]@(,$overrides))
+        $runtimeObject.Start()
+        return (New-SetupCopilotTransport -Kind 'in-process' -Runtime $runtimeObject -LoadContext $loaded.LoadContext -Assembly $loaded.Assembly -HelperPath $loaded.HelperPath -RestoreCopilotCliPath $restoreCliPath -PreviousCopilotCliPath $previousCliPath)
+    }
+    catch {
+        if ($restoreCliPath) {
+            try { [System.Environment]::SetEnvironmentVariable('COPILOT_CLI_PATH', $previousCliPath) } catch { Write-Verbose 'Could not restore COPILOT_CLI_PATH after a helper start failure.' }
+        }
+        if ($null -ne $loaded -and $null -ne $loaded.LoadContext) {
+            try { $loaded.LoadContext.Unload() } catch { Write-Verbose 'The failed helper load context could not be unloaded.' }
+        }
+        throw
     }
 }
 
 function Start-SetupCopilotSidecar {
     <#
     .SYNOPSIS
-        Starts the optional sidecar when it is not already running.
+        Starts the optional sidecar helper when it is not already running.
     .OUTPUTS
-        System.Diagnostics.Process for the running sidecar.
+        Transport wrapper for the running sidecar process or in-process runtime.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Starts the per-session sidecar process after operator opt-in.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Starts the per-session helper after operator opt-in.')]
     [CmdletBinding()]
-    [OutputType([System.Diagnostics.Process])]
+    [OutputType([object])]
     param()
 
     $existing = $script:SetupCopilotSidecarProcess
@@ -451,16 +909,28 @@ function Start-SetupCopilotSidecar {
     Stop-SetupCopilotSidecar
     $runtime = Get-SetupCopilotRuntime
 
+    if ([string]$runtime.HostMode -eq 'in-process') {
+        $transport = Start-SetupCopilotSidecarInProcess -Runtime $runtime
+        $script:SetupCopilotSidecarProcess = $transport
+        $script:SetupCopilotSidecarStatus = $null
+        $script:SetupCopilotSidecarNeedsHandshake = $true
+        return $transport
+    }
+
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = [string]$runtime.NodePath
-    $startInfo.Arguments = '"' + ([string]$runtime.SidecarPath).Replace('"', '\"') + '"'
+    $startInfo.FileName = [string]$runtime.PowerShellPath
+    $startInfo.Arguments = Get-SetupCopilotLoaderArguments -Runtime $runtime -EntryType 'Alm4Dataverse.Copilot.SidecarProgram' -EntryMethod 'RunSidecar'
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
     $startInfo.WorkingDirectory = [System.IO.Path]::GetTempPath()
+    if (-not [string]::IsNullOrWhiteSpace([string]$runtime.RuntimePath)) {
+        $startInfo.EnvironmentVariables['COPILOT_CLI_PATH'] = [string]$runtime.RuntimePath
+    }
     $startInfo.EnvironmentVariables['ALM4DATAVERSE_COPILOT_SOURCE'] = Get-SetupCopilotModelSource
+    $startInfo.EnvironmentVariables['ALM4DATAVERSE_COPILOT_HELPER_ARGS'] = '[]'
     if ((Get-SetupCopilotModelSource) -eq 'byok') {
         $byokConfig = Get-SetupCopilotByokEffectiveConfig
         $byokVariables = [ordered]@{
@@ -485,34 +955,68 @@ function Start-SetupCopilotSidecar {
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
     [void]$process.Start()
-    $script:SetupCopilotSidecarProcess = $process
+    $transport = New-SetupCopilotTransport -Kind 'process' -Process $process -HelperPath ([string]$runtime.HelperSource)
+    $script:SetupCopilotSidecarProcess = $transport
     $script:SetupCopilotSidecarStatus = $null
     $script:SetupCopilotSidecarNeedsHandshake = $true
-    return $process
+    return $transport
 }
 
 function Read-SetupCopilotSidecarMessage {
     # Reads one JSON-lines message from the sidecar with a bounded wait.
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
+        [Parameter(Mandatory)][object]$Process,
         [Parameter(Mandatory)][int]$TimeoutMilliseconds
     )
 
-    if ($Process.HasExited) {
-        $stderr = ''
-        try { $stderr = $Process.StandardError.ReadToEnd() } catch { Write-Verbose 'Could not read the Copilot sidecar error output.' }
-        throw "The Copilot assistant stopped unexpectedly. $($stderr.Trim())"
+    $childProcess = $null
+    if ($Process -is [System.Diagnostics.Process]) {
+        $childProcess = $Process
     }
-    $task = $Process.StandardOutput.ReadLineAsync()
-    if (-not $task.Wait($TimeoutMilliseconds)) {
-        throw 'The Copilot assistant took too long to respond.'
+    elseif ($Process.Kind -eq 'process') {
+        $childProcess = $Process.Process
     }
-    $line = $task.Result
+    if ($null -ne $childProcess) {
+        if ($childProcess.HasExited) {
+            $stderr = ''
+            try { $stderr = $childProcess.StandardError.ReadToEnd() } catch { Write-Verbose 'Could not read the Copilot sidecar error output.' }
+            throw "The Copilot assistant stopped unexpectedly. $($stderr.Trim())"
+        }
+        $task = $childProcess.StandardOutput.ReadLineAsync()
+        if (-not $task.Wait($TimeoutMilliseconds)) {
+            throw 'The Copilot assistant took too long to respond.'
+        }
+        $line = $task.Result
+        if ($null -eq $line) {
+            $stderr = ''
+            try { $stderr = $childProcess.StandardError.ReadToEnd() } catch { Write-Verbose 'Could not read the Copilot sidecar error output.' }
+            throw "The Copilot assistant stopped unexpectedly. $($stderr.Trim())"
+        }
+        if ([string]::IsNullOrWhiteSpace($line)) { return $null }
+        return ($line | ConvertFrom-Json)
+    }
+
+    $runtimeObject = $Process.Runtime
+    if ($null -eq $runtimeObject) { throw 'The Copilot assistant stopped unexpectedly.' }
+    try {
+        $line = $runtimeObject.ReadLine($TimeoutMilliseconds)
+    }
+    catch {
+        throw $_.Exception.GetBaseException().Message
+    }
     if ($null -eq $line) {
-        $stderr = ''
-        try { $stderr = $Process.StandardError.ReadToEnd() } catch { Write-Verbose 'Could not read the Copilot sidecar error output.' }
-        throw "The Copilot assistant stopped unexpectedly. $($stderr.Trim())"
+        $running = $false
+        try { $running = [bool]$runtimeObject.IsRunning } catch { $running = $false }
+        if (-not $running) {
+            $failure = ''
+            try { $failure = [string]$runtimeObject.FailureMessage } catch { $failure = '' }
+            if (-not [string]::IsNullOrWhiteSpace($failure)) {
+                throw ('The Copilot assistant stopped unexpectedly. ' + $failure)
+            }
+            throw 'The Copilot assistant stopped unexpectedly.'
+        }
+        return $null
     }
     if ([string]::IsNullOrWhiteSpace($line)) { return $null }
     return ($line | ConvertFrom-Json)
@@ -638,77 +1142,121 @@ function Get-SetupCopilotMcpHandshakePath {
     return (Join-Path $workingDirectory 'setup-host.json')
 }
 
-function Get-SetupCopilotMcpCachedNode {
-    # Returns an already-installed Node executable without downloading anything.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param()
-
-    foreach ($variable in @('ALM4DATAVERSE_COPILOT_MCP_NODE', 'ALM4DATAVERSE_COPILOT_NODE')) {
-        $override = [Environment]::GetEnvironmentVariable($variable)
-        if ($override -and (Test-Path -LiteralPath $override -PathType Leaf) -and (Test-SetupCopilotNodeVersion -NodePath $override)) {
-            return $override
-        }
-    }
-    $target = Get-SetupCopilotNodeTarget
-    $installPath = Get-SetupCopilotNodeInstallPath -Version $target.Version -Rid $target.Rid
-    $cached = Find-SetupCopilotNodeExecutable -NodeDirectory $installPath
-    if ($cached -and (Test-SetupCopilotNodeVersion -NodePath $cached)) { return $cached }
-    return $null
-}
-
 function Get-SetupCopilotMcpRuntime {
     <#
     .SYNOPSIS
-        Prepares the pinned Node.js runtime and loopback HTTP MCP bridge for the operator's own assistant.
+        Prepares the loopback HTTP MCP bridge helper for the operator's own assistant.
     .DESCRIPTION
-        Does not install the Copilot SDK. The bridge is a dependency-free Node script that
-        talks only to the existing authenticated setup host handshake.
+        Does not install the Copilot SDK, compile references or native runtime. The
+        bridge is a self-contained C# helper that talks only to the existing
+        authenticated setup host handshake; its source is compiled on first start.
     .OUTPUTS
-        OrderedDictionary with NodePath, BridgePath and HandshakePath.
+        OrderedDictionary with PowerShellPath, HostMode, HelperSource, LoaderPath,
+        CompiledDirectory, DependencyDirectory, ReferenceDirectory, DefineConstants
+        and HandshakePath.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([switch]$Install)
+    param()
+
+    $powerShellPath = Get-SetupCopilotPowerShellPath
+    $hostMode = if ([string]::IsNullOrWhiteSpace($powerShellPath)) { 'in-process' } else { 'process' }
 
     if ($env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE) {
         if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE -PathType Leaf)) {
             throw 'ALM4DATAVERSE_COPILOT_MCP_BRIDGE does not point to a file.'
         }
-        $nodePath = Get-SetupCopilotMcpCachedNode
-        if (-not $nodePath) { throw 'ALM4DATAVERSE_COPILOT_MCP_NODE or ALM4DATAVERSE_COPILOT_NODE must point to Node.js when overriding the MCP bridge.' }
-        $handshakePath = Get-SetupCopilotMcpHandshakePath
+        $loaderPath = if ($env:ALM4DATAVERSE_COPILOT_MCP_LOADER) {
+            if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_MCP_LOADER -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_MCP_LOADER does not point to a file.' }
+            $env:ALM4DATAVERSE_COPILOT_MCP_LOADER
+        }
+        elseif ($env:ALM4DATAVERSE_COPILOT_LOADER) {
+            if (-not (Test-Path -LiteralPath $env:ALM4DATAVERSE_COPILOT_LOADER -PathType Leaf)) { throw 'ALM4DATAVERSE_COPILOT_LOADER does not point to a file.' }
+            $env:ALM4DATAVERSE_COPILOT_LOADER
+        }
+        else {
+            Join-Path (Get-SetupCopilotSourceRoot) 'copilot/loader.ps1'
+        }
+        if (-not (Test-Path -LiteralPath $loaderPath -PathType Leaf)) { throw 'The MCP bridge loader is missing.' }
         return [ordered]@{
-            NodePath = $nodePath; BridgePath = $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE; HandshakePath = $handshakePath
+            PowerShellPath      = $powerShellPath
+            HostMode            = $hostMode
+            HelperSource        = [string]$env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE
+            LoaderPath          = $loaderPath
+            CompiledDirectory   = Join-Path (Join-Path (Get-SetupCopilotHomePath) 'runtime') 'helper-mcp-compiled'
+            DependencyDirectory = ''
+            ReferenceDirectory  = ''
+            DefineConstants     = @()
+            HandshakePath       = Get-SetupCopilotMcpHandshakePath
         }
     }
 
-    $packageRoot = Get-SetupCopilotPackageRoot
+    $packageRoot = Get-SetupCopilotMcpPackageRoot
     [void][System.IO.Directory]::CreateDirectory($packageRoot)
-    Write-SetupCopilotSidecarSource -PackageRoot $packageRoot
-    $bridgePath = Join-Path $packageRoot 'mcp-bridge.mjs'
-    $nodePath = Get-SetupCopilotMcpCachedNode
-    if (-not $nodePath) {
-        if (-not $Install) {
-            $nodePath = ''
-        }
-        else {
-            $target = Get-SetupCopilotNodeTarget
-            $nodePath = Install-SetupCopilotNodeRuntime -Target $target
-        }
-    }
-    $handshakePath = Get-SetupCopilotMcpHandshakePath
+    Write-SetupCopilotPackageSource -PackageRoot $packageRoot
     return [ordered]@{
-        NodePath      = $nodePath
-        BridgePath    = $bridgePath
-        HandshakePath = $handshakePath
+        PowerShellPath      = $powerShellPath
+        HostMode            = $hostMode
+        HelperSource        = Join-Path $packageRoot 'CopilotMcpBridgeHelper.cs'
+        LoaderPath          = Join-Path $packageRoot 'loader.ps1'
+        CompiledDirectory   = Join-Path $packageRoot 'compiled'
+        DependencyDirectory = ''
+        ReferenceDirectory  = ''
+        DefineConstants     = @()
+        HandshakePath       = Get-SetupCopilotMcpHandshakePath
+    }
+}
+
+function Start-SetupCopilotMcpHttpInProcess {
+    # Loads and starts the MCP bridge runtime inside the current PowerShell SDK host.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Starts the per-session loopback MCP helper on a background thread after operator opt-in.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Runtime,
+        [Parameter(Mandatory)][string]$HandshakePath,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][string]$BridgeToken
+    )
+
+    $loaded = $null
+    try {
+        . ([string]$Runtime.LoaderPath)
+        $loaded = Get-SetupCopilotLoaderAssembly -HelperSource ([string]$Runtime.HelperSource) -CompiledDirectory ([string]$Runtime.CompiledDirectory) -DependencyDirectory ([string]$Runtime.DependencyDirectory) -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) -DefineConstants @()
+        $runtimeType = $loaded.Assembly.GetType('Alm4Dataverse.Copilot.McpBridgeEntry+McpBridgeRuntime', $true)
+        $runtimeObject = [System.Activator]::CreateInstance($runtimeType)
+        $startMethod = $runtimeType.GetMethod('Start', [Type[]]@([string[]], [string], [string]))
+        if ($null -eq $startMethod) { throw 'The MCP bridge start method is unavailable.' }
+        $invokeArguments = [object[]]::new(3)
+        $invokeArguments[0] = [string[]]@('--handshake', $HandshakePath, '--port', '0')
+        $invokeArguments[1] = $Token
+        $invokeArguments[2] = $BridgeToken
+        try {
+            $null = $startMethod.Invoke($runtimeObject, $invokeArguments)
+        }
+        catch {
+            $failure = $_.Exception
+            while ($failure -is [System.Reflection.TargetInvocationException] -and $null -ne $failure.InnerException) {
+                $failure = $failure.InnerException
+            }
+            throw $failure.Message
+        }
+        $port = [int]$runtimeType.GetProperty('Port').GetValue($runtimeObject)
+        $transport = New-SetupCopilotTransport -Kind 'in-process' -Runtime $runtimeObject -LoadContext $loaded.LoadContext -Assembly $loaded.Assembly -HelperPath $loaded.HelperPath
+        return [pscustomobject]@{ Transport = $transport; Port = $port }
+    }
+    catch {
+        if ($null -ne $loaded -and $null -ne $loaded.LoadContext) {
+            try { $loaded.LoadContext.Unload() } catch { Write-Verbose 'The failed MCP helper load context could not be unloaded.' }
+        }
+        throw
     }
 }
 
 function Stop-SetupCopilotMcpHttpServer {
     <#
     .SYNOPSIS
-        Stops the optional loopback HTTP MCP bridge process.
+        Stops the optional loopback HTTP MCP bridge process or in-process runtime.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stops the per-session HTTP MCP bridge during normal host cleanup.')]
     [CmdletBinding()]
@@ -727,14 +1275,53 @@ function Stop-SetupCopilotMcpHttpServer {
     $script:SetupCopilotMcpHttpUrl = ''
     $script:SetupCopilotMcpHttpToken = ''
     if ($null -eq $process) { return }
+
+    if ($process -is [System.Diagnostics.Process]) {
+        try {
+            if (-not $process.HasExited) {
+                try { $process.Kill() } catch { Write-Verbose 'The HTTP MCP bridge had already stopped.' }
+                try { [void]$process.WaitForExit(1500) } catch { Write-Verbose 'The HTTP MCP bridge did not report exit.' }
+            }
+        }
+        finally {
+            try { $process.Dispose() } catch { Write-Verbose 'The HTTP MCP bridge process handle was already disposed.' }
+        }
+        return
+    }
+
+    if ($process.Kind -eq 'process') {
+        $child = $process.Process
+        if ($null -ne $child) {
+            try {
+                if (-not $child.HasExited) {
+                    try { $child.Kill() } catch { Write-Verbose 'The HTTP MCP bridge had already stopped.' }
+                    try { [void]$child.WaitForExit(1500) } catch { Write-Verbose 'The HTTP MCP bridge did not report exit.' }
+                }
+            }
+            finally {
+                try { $child.Dispose() } catch { Write-Verbose 'The HTTP MCP bridge process handle was already disposed.' }
+                $process.Process = $null
+            }
+        }
+        return
+    }
+
+    $runtimeObject = $process.Runtime
     try {
-        if (-not $process.HasExited) {
-            try { $process.Kill() } catch { Write-Verbose 'The HTTP MCP bridge had already stopped.' }
-            try { [void]$process.WaitForExit(1500) } catch { Write-Verbose 'The HTTP MCP bridge did not report exit.' }
+        if ($null -ne $runtimeObject) {
+            try { $runtimeObject.Stop() } catch { Write-Verbose 'The in-process HTTP MCP bridge had already stopped.' }
+            try { $runtimeObject.Dispose() } catch { Write-Verbose 'The in-process HTTP MCP bridge dispose did not complete.' }
         }
     }
     finally {
-        try { $process.Dispose() } catch { Write-Verbose 'The HTTP MCP bridge process handle was already disposed.' }
+        $process.Runtime = $null
+        $process.Assembly = $null
+        $loadContext = $process.LoadContext
+        $process.LoadContext = $null
+        if ($null -ne $loadContext) {
+            try { $loadContext.Unload() } catch { Write-Verbose 'The collectible MCP helper load context could not be unloaded immediately.' }
+        }
+        [GC]::Collect()
     }
 }
 
@@ -743,9 +1330,9 @@ function Start-SetupCopilotMcpHttpServer {
     .SYNOPSIS
         Starts a loopback-only Streamable HTTP MCP endpoint for the current setup session.
     .DESCRIPTION
-        Uses the existing MCP bridge script with a loopback-only HTTP endpoint. The
-        endpoint requires a per-session bearer token and is stopped when MCP access
-        or setup closes.
+        Runs the self-contained C# MCP bridge helper in a child PowerShell process when
+        one is available, or in-process inside a PowerShell 7 SDK host. The endpoint
+        requires a per-session bearer token and is stopped when MCP access or setup closes.
     .OUTPUTS
         OrderedDictionary with Url, Token and Port.
     #>
@@ -755,51 +1342,78 @@ function Start-SetupCopilotMcpHttpServer {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Runtime)
 
     Stop-SetupCopilotMcpHttpServer
-    $nodePath = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'NodePath')
-    $bridgePath = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'BridgePath')
+    $hostMode = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'HostMode')
+    $powerShellPath = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'PowerShellPath')
+    $helperSource = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'HelperSource')
+    $loaderPath = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'LoaderPath')
+    $compiledDirectory = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'CompiledDirectory')
     $handshakePath = [string](Get-OptionalObjectPropertyValue -InputObject $Runtime -PropertyName 'HandshakePath')
-    if ([string]::IsNullOrWhiteSpace($nodePath) -or [string]::IsNullOrWhiteSpace($bridgePath) -or [string]::IsNullOrWhiteSpace($handshakePath)) {
+    if ([string]::IsNullOrWhiteSpace($hostMode)) {
+        $hostMode = if ([string]::IsNullOrWhiteSpace($powerShellPath)) { 'in-process' } else { 'process' }
+    }
+    if ([string]::IsNullOrWhiteSpace($helperSource) -or [string]::IsNullOrWhiteSpace($loaderPath) -or
+        [string]::IsNullOrWhiteSpace($compiledDirectory) -or [string]::IsNullOrWhiteSpace($handshakePath)) {
         throw 'The MCP bridge connection details are incomplete.'
+    }
+    if ($hostMode -eq 'process' -and [string]::IsNullOrWhiteSpace($powerShellPath)) {
+        throw 'The MCP bridge child PowerShell executable is unavailable.'
     }
 
     $token = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     $bridgeToken = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
-    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = $nodePath
-    $startInfo.Arguments = '"' + $bridgePath.Replace('"', '\"') + '" --handshake "' + $handshakePath.Replace('"', '\"') + '" --port 0'
-    $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $startInfo.RedirectStandardInput = $false
-    $startInfo.EnvironmentVariables['ALM4DATAVERSE_MCP_HTTP_TOKEN'] = $token
-    $startInfo.EnvironmentVariables['ALM4DATAVERSE_MCP_BRIDGE_TOKEN'] = $bridgeToken
-    $process = [System.Diagnostics.Process]::new()
-    $process.StartInfo = $startInfo
-    try {
-        [void]$process.Start()
+    $port = 0
+    if ($hostMode -eq 'in-process') {
+        $started = Start-SetupCopilotMcpHttpInProcess -Runtime $Runtime -HandshakePath $handshakePath -Token $token -BridgeToken $bridgeToken
+        $script:SetupCopilotMcpHttpProcess = $started.Transport
+        $script:SetupCopilotMcpHttpToken = $token
+        $port = [int]$started.Port
     }
-    catch {
-        $process.Dispose()
-        throw "The HTTP MCP bridge could not start. $($_.Exception.Message)"
+    else {
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+        $startInfo.FileName = $powerShellPath
+        $startInfo.Arguments = Get-SetupCopilotLoaderArguments -Runtime $Runtime -EntryType 'Alm4Dataverse.Copilot.McpBridgeEntry' -EntryMethod 'RunMcpBridge'
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $startInfo.RedirectStandardInput = $false
+        $startInfo.EnvironmentVariables['ALM4DATAVERSE_MCP_HTTP_TOKEN'] = $token
+        $startInfo.EnvironmentVariables['ALM4DATAVERSE_MCP_BRIDGE_TOKEN'] = $bridgeToken
+        $startInfo.EnvironmentVariables['ALM4DATAVERSE_COPILOT_HELPER_ARGS'] = (ConvertTo-Json -InputObject @('--handshake', $handshakePath, '--port', '0') -Compress)
+        $process = [System.Diagnostics.Process]::new()
+        $process.StartInfo = $startInfo
+        try {
+            [void]$process.Start()
+        }
+        catch {
+            $process.Dispose()
+            throw "The HTTP MCP bridge could not start. $($_.Exception.Message)"
+        }
+        $transport = New-SetupCopilotTransport -Kind 'process' -Process $process -HelperPath $helperSource
+        $script:SetupCopilotMcpHttpProcess = $transport
+        $script:SetupCopilotMcpHttpToken = $token
+        $task = $process.StandardOutput.ReadLineAsync()
+        if (-not $task.Wait(15000)) {
+            Stop-SetupCopilotMcpHttpServer
+            throw 'The HTTP MCP bridge did not become ready in time.'
+        }
+        $line = $task.Result
+        if ($null -eq $line -or $line -notmatch '^MCP_HTTP_READY\s+(\d+)$') {
+            $stderr = ''
+            try {
+                try { [void]$process.WaitForExit(250) } catch { Write-Verbose 'The HTTP MCP bridge did not report exit before error handling.' }
+                if ($process.HasExited) { $stderr = $process.StandardError.ReadToEnd() }
+            }
+            catch { Write-Verbose 'Could not read the HTTP MCP bridge error output.' }
+            Stop-SetupCopilotMcpHttpServer
+            $detail = if ([string]::IsNullOrWhiteSpace($stderr)) { '' } else { ' ' + $stderr.Trim() }
+            throw "The HTTP MCP bridge could not start.$detail"
+        }
+        $port = [int]$Matches[1]
     }
-    $script:SetupCopilotMcpHttpProcess = $process
-    $script:SetupCopilotMcpHttpToken = $token
-    $task = $process.StandardOutput.ReadLineAsync()
-    if (-not $task.Wait(15000)) {
-        Stop-SetupCopilotMcpHttpServer
-        throw 'The HTTP MCP bridge did not become ready in time.'
-    }
-    $line = $task.Result
-    if ($null -eq $line -or $line -notmatch '^MCP_HTTP_READY\s+(\d+)$') {
-        $stderr = ''
-        try { if ($process.HasExited) { $stderr = $process.StandardError.ReadToEnd() } } catch { Write-Verbose 'Could not read the HTTP MCP bridge error output.' }
-        Stop-SetupCopilotMcpHttpServer
-        $detail = if ([string]::IsNullOrWhiteSpace($stderr)) { '' } else { ' ' + $stderr.Trim() }
-        throw "The HTTP MCP bridge could not start.$detail"
-    }
-    $port = [int]$Matches[1]
+
     $url = 'http://127.0.0.1:' + $port + '/mcp'
+    $script:SetupCopilotMcpHttpUrl = $url
     if (Get-Command Get-SetupWebHost -ErrorAction SilentlyContinue) {
         $webHost = Get-SetupWebHost
         $server = if ($null -ne $webHost) { Get-OptionalObjectPropertyValue -InputObject $webHost -PropertyName 'Server' } else { $null }
@@ -816,10 +1430,8 @@ function Start-SetupCopilotMcpHttpServer {
             }
         }
     }
-    $script:SetupCopilotMcpHttpUrl = $url
     return [ordered]@{ Url = $url; Token = $token; Port = $port }
 }
-
 function Set-SetupCopilotSidecarStatus {
     # Records the latest sidecar authentication status for the UI and next request.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Records in-memory sidecar authentication status.')]

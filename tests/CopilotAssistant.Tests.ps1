@@ -1,16 +1,18 @@
-﻿BeforeAll {
+BeforeAll {
     $script:repoRoot = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
     $script:tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('copilot-assistant-' + [guid]::NewGuid().ToString('n'))
     [void][System.IO.Directory]::CreateDirectory($script:tempRoot)
     $script:originalHome = $env:ALM4DATAVERSE_COPILOT_HOME
-    $script:originalNode = $env:ALM4DATAVERSE_COPILOT_NODE
     $script:originalSidecar = $env:ALM4DATAVERSE_COPILOT_SIDECAR
+    $script:originalLoader = $env:ALM4DATAVERSE_COPILOT_LOADER
+    $script:originalDependencies = $env:ALM4DATAVERSE_COPILOT_DEPENDENCIES
+    $script:originalReferenceDirectory = $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY
     $script:originalFake = $env:COPILOT_SIDECAR_FAKE
     $script:originalFakeAuth = $env:COPILOT_SIDECAR_FAKE_AUTH
     $script:originalDisabled = $env:ALM4DATAVERSE_COPILOT_DISABLED
     $script:originalMcpBridge = $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE
-    $script:originalMcpNode = $env:ALM4DATAVERSE_COPILOT_MCP_NODE
+    $script:originalMcpLoader = $env:ALM4DATAVERSE_COPILOT_MCP_LOADER
     $env:ALM4DATAVERSE_COPILOT_HOME = $script:tempRoot
 }
 
@@ -18,13 +20,15 @@ AfterAll {
     Stop-SetupCopilotMcpHttpServer
     Stop-SetupCopilotSidecar
     $env:ALM4DATAVERSE_COPILOT_HOME = $script:originalHome
-    $env:ALM4DATAVERSE_COPILOT_NODE = $script:originalNode
     $env:ALM4DATAVERSE_COPILOT_SIDECAR = $script:originalSidecar
+    $env:ALM4DATAVERSE_COPILOT_LOADER = $script:originalLoader
+    $env:ALM4DATAVERSE_COPILOT_DEPENDENCIES = $script:originalDependencies
+    $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY = $script:originalReferenceDirectory
     $env:COPILOT_SIDECAR_FAKE = $script:originalFake
     $env:COPILOT_SIDECAR_FAKE_AUTH = $script:originalFakeAuth
     $env:ALM4DATAVERSE_COPILOT_DISABLED = $script:originalDisabled
     $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = $script:originalMcpBridge
-    $env:ALM4DATAVERSE_COPILOT_MCP_NODE = $script:originalMcpNode
+    $env:ALM4DATAVERSE_COPILOT_MCP_LOADER = $script:originalMcpLoader
     Remove-Item -LiteralPath $script:tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
@@ -58,10 +62,12 @@ BeforeEach {
     $env:ALM4DATAVERSE_COPILOT_DISABLED = $null
     $env:COPILOT_SIDECAR_FAKE = '1'
     $env:COPILOT_SIDECAR_FAKE_AUTH = $null
-    $env:ALM4DATAVERSE_COPILOT_NODE = (Get-Command node -ErrorAction Stop).Source
-    $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:repoRoot 'setup/copilot/sidecar.mjs'
-    $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = Join-Path $script:repoRoot 'setup/copilot/mcp-bridge.mjs'
-    $env:ALM4DATAVERSE_COPILOT_MCP_NODE = $env:ALM4DATAVERSE_COPILOT_NODE
+    $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:repoRoot 'setup/copilot/sidecar/CopilotSidecarHelper.cs'
+    $env:ALM4DATAVERSE_COPILOT_LOADER = Join-Path $script:repoRoot 'setup/copilot/loader.ps1'
+    $env:ALM4DATAVERSE_COPILOT_DEPENDENCIES = $null
+    $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY = $null
+    $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = Join-Path $script:repoRoot 'setup/copilot/mcp/CopilotMcpBridgeHelper.cs'
+    $env:ALM4DATAVERSE_COPILOT_MCP_LOADER = $null
     $copilotHome = Join-Path $script:tempRoot ([guid]::NewGuid().ToString('n'))
     $env:ALM4DATAVERSE_COPILOT_HOME = $copilotHome
 }
@@ -872,7 +878,7 @@ Describe 'Copilot assistant actions with the fake sidecar' {
     }
 
     It 'reports the unavailable runtime without hiding normal setup' {
-        $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:tempRoot 'missing.mjs'
+        $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:tempRoot 'missing.dll'
         Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'enable' })
         $state = Get-SetupCopilotUiState
         $state.status | Should -Be 'unavailable'
@@ -889,32 +895,42 @@ Describe 'Copilot assistant actions with the fake sidecar' {
 }
 
 Describe 'Copilot runtime helpers' {
-    It 'maps supported Node targets and rejects unknown platforms within the returned contract' {
-        $target = Get-SetupCopilotNodeTarget
-        $target.Version | Should -Be '22.14.0'
+    It 'maps the pinned Copilot native runtime and lists pinned managed packages' {
+        $target = Get-SetupCopilotNativeRuntimeTarget
+        $target.Version | Should -Be '1.0.129'
         $target.Sha256 | Should -Match '^[a-f0-9]{64}$'
-        $target.Url | Should -Match '^https://nodejs.org/dist/v22\.14\.0/node-v22\.14\.0-'
-        $target.Kind | Should -BeIn @('zip', 'tarxz', 'targz')
+        $target.Url | Should -Match '^https://github\.com/github/copilot-cli/releases/download/v1\.0\.129/github-copilot-1\.0\.129-'
+        $target.Platform | Should -Match '^(win32|linux|darwin)-(x64|arm64)$'
+        $target.WrapperName | Should -Match '^copilot-runtime(\.exe)?$'
+
+        $packages = @(Get-SetupCopilotManagedPackages)
+        $packages.Count | Should -Be 18
+        $sdk = @($packages | Where-Object Id -eq 'Microsoft.Copilot.SDK')
+        $sdk.Count | Should -Be 1
+        $sdk[0].Version | Should -Be '2.0.16'
+        $sdk[0].Sha256 | Should -Match '^[a-f0-9]{64}$'
+        $compileRefs = @($packages | Where-Object Id -eq 'NETStandard.Library')
+        $compileRefs.Count | Should -Be 1
+        $compileRefs[0].Destination | Should -Be 'compile-refs'
+        (Get-SetupCopilotPackageRoot) | Should -Match 'helper-sidecar-1\.0\.0-sdk-2\.0\.16$'
+        (Get-SetupCopilotMcpPackageRoot) | Should -Match 'helper-mcp-1\.0\.0$'
+        (Get-SetupCopilotSha256String -Text 'abc') | Should -Be 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
     }
 
-    It 'checks Node versions and locates npm and cached executables' {
-        $node = (Get-Command node).Source
-        (Test-SetupCopilotNodeVersion -NodePath $node) | Should -BeTrue
-        (Test-SetupCopilotNodeVersion -NodePath (Join-Path $script:tempRoot 'missing-node')) | Should -BeFalse
-        (Get-SetupCopilotNpmCliPath -NodePath $node) | Should -Not -BeNullOrEmpty
-        (Get-SetupCopilotNpmCliPath -NodePath (Join-Path $script:tempRoot 'nothing/node')) | Should -BeNullOrEmpty
-        (Get-SetupCopilotNodeInstallPath -Version '22.14.0' -Rid 'linux-x64') | Should -Match 'node-v22\.14\.0-linux-x64$'
-        (Get-SetupCopilotPackageRoot) | Should -Match 'sidecar-1\.0\.0-sdk-2\.0\.16$'
-    }
-
-    It 'materializes embedded sidecar files that match the source package' {
+    It 'materializes embedded helper source text that matches the source package' {
         $package = Join-Path $script:tempRoot ('package-' + [guid]::NewGuid().ToString('n'))
-        Write-SetupCopilotSidecarSource -PackageRoot $package
-        foreach ($file in @('package.json', 'package-lock.json', 'sidecar.mjs', 'mcp-bridge.mjs')) {
-            $embedded = [Convert]::FromBase64String((Get-SetupCopilotSidecarPackageFile -Name $file))
-            $actual = [System.IO.File]::ReadAllBytes((Join-Path $package $file))
-            $actual.Length | Should -Be $embedded.Length
-            [Convert]::ToBase64String($actual) | Should -Be ([Convert]::ToBase64String($embedded))
+        Write-SetupCopilotPackageSource -PackageRoot $package
+        foreach ($file in @('CopilotSidecarHelper.cs', 'CopilotMcpBridgeHelper.cs', 'loader.ps1')) {
+            $embedded = Get-SetupCopilotSidecarPackageFile -Name $file
+            $sourcePath = switch ($file) {
+                'CopilotSidecarHelper.cs' { Join-Path $script:repoRoot 'setup/copilot/sidecar/CopilotSidecarHelper.cs' }
+                'CopilotMcpBridgeHelper.cs' { Join-Path $script:repoRoot 'setup/copilot/mcp/CopilotMcpBridgeHelper.cs' }
+                default { Join-Path $script:repoRoot 'setup/copilot/loader.ps1' }
+            }
+            $sourceText = ([System.IO.File]::ReadAllText($sourcePath) -replace "`r`n", "`n")
+            ($embedded -replace "`r`n", "`n") | Should -Be $sourceText
+            $actual = ([System.IO.File]::ReadAllText((Join-Path $package $file)) -replace "`r`n", "`n")
+            $actual | Should -Be $sourceText
         }
         (Get-SetupCopilotSidecarPackageFile -Name 'not-there') | Should -Be ''
     }
@@ -936,89 +952,171 @@ Describe 'Copilot runtime helpers' {
 }
 
 Describe 'Copilot runtime installation and MCP setup' {
-    It 'downloads, verifies and extracts a pinned Node archive and rejects a bad hash' {
-        $sourceNode = (Get-Command node -ErrorAction Stop).Source
-        $folderName = 'node-v22.14.0-win-x64'
-        $stage = Join-Path $script:tempRoot ($folderName + '-' + [guid]::NewGuid().ToString('n'))
-        $inner = if ($IsWindows -or $env:OS -eq 'Windows_NT') { Join-Path $stage 'node.exe' } else { Join-Path $stage 'bin/node' }
-        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($inner))
-        Copy-Item -LiteralPath $sourceNode -Destination $inner -Force
-        $zip = Join-Path $script:tempRoot ('fake-node-' + [guid]::NewGuid().ToString('n') + '.zip')
-        Compress-Archive -Path $stage -DestinationPath $zip -Force
-        $script:nodeFixtureZip = $zip
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        $target = [ordered]@{ Version = '22.14.0'; Rid = ('test-' + [guid]::NewGuid().ToString('n')); FileName = 'fake-node.zip'; Sha256 = $hash; Kind = 'zip'; Url = 'https://example.invalid/fake-node.zip' }
-        Mock Invoke-WebRequest { Copy-Item -LiteralPath $script:nodeFixtureZip -Destination $OutFile -Force }
+    It 'downloads, verifies and extracts pinned managed packages and rejects a bad hash' {
+        $fixtureRoot = Join-Path $script:tempRoot ('managed-fixture-' + [guid]::NewGuid().ToString('n'))
+        $libDirectory = Join-Path $fixtureRoot 'lib/netstandard2.0'
+        [void][System.IO.Directory]::CreateDirectory($libDirectory)
+        Set-Content -LiteralPath (Join-Path $libDirectory 'Fixture.dll') -Value 'fixture assembly'
+        $archive = Join-Path $script:tempRoot ('fixture-' + [guid]::NewGuid().ToString('n') + '.zip')
+        Compress-Archive -Path (Join-Path $fixtureRoot '*') -DestinationPath $archive -Force
+        $script:managedFixtureArchive = $archive
+        $script:managedFixtureSha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        Mock Get-SetupCopilotManagedPackages {
+            @([ordered]@{ Id = 'Fixture.Package'; Version = '1.0.0'; Sha256 = $script:managedFixtureSha })
+        }
+        Mock Invoke-SetupCopilotDownload { Copy-Item -LiteralPath $script:managedFixtureArchive -Destination $OutFile -Force }
+        Mock Set-SetupCopilotDownloadNotice { }
 
-        $node = Install-SetupCopilotNodeRuntime -Target $target
-        Test-SetupCopilotNodeVersion -NodePath $node | Should -BeTrue
-        Test-Path -LiteralPath $node | Should -BeTrue
+        $packageRoot = Join-Path $script:tempRoot ('managed-' + [guid]::NewGuid().ToString('n'))
+        Install-SetupCopilotManagedSdk -PackageRoot $packageRoot | Should -Be $packageRoot
+        Test-Path -LiteralPath (Join-Path $packageRoot 'Fixture.dll') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $packageRoot '.managed-sdk.sha256') | Should -BeTrue
+        Should -Invoke Set-SetupCopilotDownloadNotice -ParameterFilter { $Message -eq 'Downloading Copilot dependencies (1 of 1): Fixture.Package 1.0.0...' } -Times 1 -Exactly
+        Should -Invoke Set-SetupCopilotDownloadNotice -ParameterFilter { $Message -eq 'Verifying and extracting Fixture.Package 1.0.0...' } -Times 1 -Exactly
+        (Install-SetupCopilotManagedSdk -PackageRoot $packageRoot) | Should -Be $packageRoot
 
-        $bad = [ordered]@{ Version = '22.14.0'; Rid = ('bad-' + [guid]::NewGuid().ToString('n')); FileName = 'fake-node.zip'; Sha256 = ('0' * 64); Kind = 'zip'; Url = 'https://example.invalid/fake-node.zip' }
-        { Install-SetupCopilotNodeRuntime -Target $bad } | Should -Throw '*SHA-256*'
+        $script:managedFixtureSha = ('0' * 64)
+        $badRoot = Join-Path $script:tempRoot ('managed-bad-' + [guid]::NewGuid().ToString('n'))
+        { Install-SetupCopilotManagedSdk -PackageRoot $badRoot } | Should -Throw '*SHA-256*'
     }
 
-    It 'restores the pinned SDK through npm and reports installation failure' {
-        $fakeRoot = Join-Path $script:tempRoot ('fake-node-' + [guid]::NewGuid().ToString('n'))
-        $npmCli = Join-Path $fakeRoot 'node_modules/npm/bin/npm-cli.js'
-        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($npmCli))
-        Set-Content -LiteralPath $npmCli -Value '// fake npm'
-        if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-            $fakeNode = Join-Path $fakeRoot 'fake-node.cmd'
-            Set-Content -LiteralPath $fakeNode -Value '@exit /b 0'
+    It 'downloads, verifies and extracts the pinned native runtime archive and rejects a bad hash' {
+        if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
+            Set-ItResult -Skipped -Because 'tar is not available on PATH.'
+            return
         }
-        else {
-            $fakeNode = Join-Path $fakeRoot 'fake-node'
-            Set-Content -LiteralPath $fakeNode -Value "#!/bin/sh`nexit 0"
-            & chmod '+x' $fakeNode
+        $stage = Join-Path $script:tempRoot ('runtime-fixture-' + [guid]::NewGuid().ToString('n'))
+        $platformRoot = Join-Path $stage 'fixture/prebuilds/test-platform'
+        [void][System.IO.Directory]::CreateDirectory($platformRoot)
+        Set-Content -LiteralPath (Join-Path $platformRoot 'copilot-runtime') -Value 'fixture runtime'
+        Set-Content -LiteralPath (Join-Path $platformRoot 'runtime.node') -Value 'fixture native'
+        $archive = Join-Path $script:tempRoot ('runtime-' + [guid]::NewGuid().ToString('n') + '.tgz')
+        Push-Location -LiteralPath $stage
+        try { & tar -czf $archive 'fixture' } finally { Pop-Location }
+        $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $script:nativeFixtureArchive = $archive
+        $script:nativeFixtureTarget = [ordered]@{
+            Version = 'test'; Rid = 'test'; Platform = 'test-platform'; FileName = 'fixture.tgz'; Sha256 = $hash
+            WrapperName = 'copilot-runtime'; Url = 'https://example.invalid/fixture.tgz'
         }
-        $sidecar = Install-SetupCopilotSdk -NodePath $fakeNode
-        $sidecar | Should -Match 'sidecar\.mjs$'
-        Test-Path -LiteralPath $sidecar | Should -BeTrue
-        (Install-SetupCopilotSdk -NodePath $fakeNode) | Should -Be $sidecar
+        Mock Get-SetupCopilotNativeRuntimeTarget { $script:nativeFixtureTarget }
+        Mock Invoke-SetupCopilotDownload { Copy-Item -LiteralPath $script:nativeFixtureArchive -Destination $OutFile -Force }
+        Mock Set-SetupCopilotDownloadNotice { }
 
-        Remove-Item -LiteralPath (Join-Path (Get-SetupCopilotPackageRoot) '.sdk-install.sha256') -Force
-        if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-            Set-Content -LiteralPath $fakeNode -Value '@exit /b 1'
+        $packageRoot = Join-Path $script:tempRoot ('native-' + [guid]::NewGuid().ToString('n'))
+        $wrapper = Install-SetupCopilotNativeRuntime -PackageRoot $packageRoot
+        $wrapper | Should -Match 'prebuilds[/\\]test-platform[/\\]copilot-runtime$'
+        Test-Path -LiteralPath $wrapper | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path (Split-Path -Parent $wrapper) 'runtime.node') | Should -BeTrue
+        Should -Invoke Set-SetupCopilotDownloadNotice -ParameterFilter { $Message -eq 'Downloading the Copilot native runtime test for test...' } -Times 1 -Exactly
+        Should -Invoke Set-SetupCopilotDownloadNotice -ParameterFilter { $Message -eq 'Verifying and extracting the Copilot native runtime...' } -Times 1 -Exactly
+        (Install-SetupCopilotNativeRuntime -PackageRoot $packageRoot) | Should -Be $wrapper
+
+        $script:nativeFixtureTarget.Sha256 = ('0' * 64)
+        $badRoot = Join-Path $script:tempRoot ('native-bad-' + [guid]::NewGuid().ToString('n'))
+        { Install-SetupCopilotNativeRuntime -PackageRoot $badRoot } | Should -Throw '*SHA-256*'
+    }
+
+    It 'publishes throttled download progress through the assistant busy notice' {
+        Mock Publish-SetupWebState { }
+        $script:SetupCopilotUiState = $null
+        $script:SetupCopilotDownloadNoticeAt = [DateTime]::MinValue
+        Set-SetupCopilotUiState -Status 'busy' -Notice 'Preparing the pinned assistant runtime.'
+        $message = 'Downloading Copilot dependencies (1 of 18): Microsoft.Copilot.SDK 2.0.16: 45% (12.6 MB of 28.1 MB)'
+        Set-SetupCopilotDownloadNotice -Message $message -Force
+        (Get-SetupCopilotUiState).notice | Should -Be $message
+        Should -Invoke Publish-SetupWebState -Times 1 -Exactly
+        Set-SetupCopilotDownloadNotice -Message 'Downloading Copilot dependencies (1 of 18): Microsoft.Copilot.SDK 2.0.16: 60%'
+        (Get-SetupCopilotUiState).notice | Should -Match '60%'
+        Should -Invoke Publish-SetupWebState -Times 1 -Exactly
+        (Format-SetupCopilotDownloadSize -Bytes 1048576) | Should -Be '1.0 MB'
+        (Format-SetupCopilotDownloadSize -Bytes 512) | Should -Be '512 B'
+    }
+
+    It 'does not download runtime dependencies before the assistant is started' {
+        $savedSidecar = $env:ALM4DATAVERSE_COPILOT_SIDECAR
+        $savedLoader = $env:ALM4DATAVERSE_COPILOT_LOADER
+        $savedReferenceDirectory = $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY
+        try {
+            $env:ALM4DATAVERSE_COPILOT_SIDECAR = $null
+            $env:ALM4DATAVERSE_COPILOT_LOADER = $null
+            $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY = $null
+            Mock Install-SetupCopilotManagedSdk { throw 'The dependency download must wait for the first assistant use.' }
+            Mock Install-SetupCopilotNativeRuntime { throw 'The native runtime download must wait for the first assistant use.' }
+            (Get-SetupCopilotPreference).Enabled | Should -BeFalse
+            $state = Get-SetupCopilotUiState
+            $state.status | Should -Be 'off'
+            Should -Invoke Install-SetupCopilotManagedSdk -Times 0 -Exactly
+            Should -Invoke Install-SetupCopilotNativeRuntime -Times 0 -Exactly
         }
-        else {
-            Set-Content -LiteralPath $fakeNode -Value "#!/bin/sh`necho npm-failed 1>&2`nexit 1"
+        finally {
+            $env:ALM4DATAVERSE_COPILOT_SIDECAR = $savedSidecar
+            $env:ALM4DATAVERSE_COPILOT_LOADER = $savedLoader
+            $env:ALM4DATAVERSE_COPILOT_REFERENCE_DIRECTORY = $savedReferenceDirectory
         }
-        { Install-SetupCopilotSdk -NodePath $fakeNode } | Should -Throw '*Could not install*'
+    }
+
+    It 'runs the sidecar and MCP bridge in-process without a PowerShell executable' {
+        Mock Get-SetupCopilotPowerShellPath { '' }
+        $transport = Start-SetupCopilotSidecar
+        $mcpTransport = $null
+        try {
+            $transport.Kind | Should -Be 'in-process'
+            $transport.HasExited | Should -BeFalse
+            $authenticated = Initialize-SetupCopilotSidecarHandshake -Process $transport
+            $script:SetupCopilotSidecarNeedsHandshake = $false
+            $authenticated | Should -BeTrue
+            Set-SetupCopilotContext -Surface 'In-process test' -Context @{} -Actions @()
+            (Invoke-SetupCopilotSidecarConfigure) | Should -BeTrue
+            $reply = Invoke-SetupCopilotSidecarChat -Message 'hello'
+            $reply.Success | Should -BeTrue
+            $reply.Text | Should -Be 'Fake reply: hello'
+
+            $mcpRuntime = Get-SetupCopilotMcpRuntime
+            $mcpRuntime.HostMode | Should -Be 'in-process'
+            $server = Start-SetupCopilotMcpHttpServer -Runtime $mcpRuntime
+            $mcpTransport = $script:SetupCopilotMcpHttpProcess
+            $mcpTransport.Kind | Should -Be 'in-process'
+            $server.Url | Should -Match '^http://127\.0\.0\.1:\d+/mcp$'
+            $body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+            $response = Invoke-WebRequest -Uri $server.Url -Method Post -ContentType 'application/json' -Headers @{ Authorization = 'Bearer ' + $server.Token } -Body $body -UseBasicParsing -SkipHttpErrorCheck
+            $response.StatusCode | Should -Be 200
+            (($response.Content | ConvertFrom-Json).result.serverInfo.name) | Should -Be 'alm4dataverse-setup'
+        }
+        finally {
+            Stop-SetupCopilotMcpHttpServer
+            Stop-SetupCopilotSidecar
+        }
+        $transport.HasExited | Should -BeTrue
+        $mcpTransport.HasExited | Should -BeTrue
     }
 
     It 'prepares the MCP bridge without installing the Copilot SDK' {
         $savedBridge = $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE
-        $savedNode = $env:ALM4DATAVERSE_COPILOT_MCP_NODE
+        $savedLoader = $env:ALM4DATAVERSE_COPILOT_MCP_LOADER
         try {
             $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = $null
-            $env:ALM4DATAVERSE_COPILOT_MCP_NODE = $null
-            Mock Get-SetupCopilotMcpCachedNode { $null }
-            Mock Install-SetupCopilotNodeRuntime { Join-Path $TestDrive 'node.exe' }
-            $runtime = Get-SetupCopilotMcpRuntime -Install
-            $runtime.NodePath | Should -Not -BeNullOrEmpty
-            $runtime.BridgePath | Should -Match 'mcp-bridge\.mjs$'
-            Test-Path -LiteralPath $runtime.BridgePath | Should -BeTrue
+            $env:ALM4DATAVERSE_COPILOT_MCP_LOADER = $null
+            $runtime = Get-SetupCopilotMcpRuntime
+            $runtime.PowerShellPath | Should -Not -BeNullOrEmpty
+            $runtime.HelperSource | Should -Match 'CopilotMcpBridgeHelper\.cs$'
+            Test-Path -LiteralPath $runtime.HelperSource | Should -BeTrue
+            Test-Path -LiteralPath $runtime.LoaderPath | Should -BeTrue
             $runtime.HandshakePath | Should -Match 'setup-host\.json$'
 
-            $connection = Get-SetupCopilotMcpRuntime
-            $connection.BridgePath | Should -Match 'mcp-bridge\.mjs'
-            $connection.HandshakePath | Should -Match 'setup-host\.json$'
-
-            $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = Join-Path $TestDrive 'missing-bridge.mjs'
-            $env:ALM4DATAVERSE_COPILOT_MCP_NODE = (Get-Command node).Source
-            { Get-SetupCopilotMcpRuntime -Install } | Should -Throw '*does not point to a file*'
+            $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = Join-Path $TestDrive 'missing-bridge.dll'
+            { Get-SetupCopilotMcpRuntime } | Should -Throw '*does not point to a file*'
         }
         finally {
             $env:ALM4DATAVERSE_COPILOT_MCP_BRIDGE = $savedBridge
-            $env:ALM4DATAVERSE_COPILOT_MCP_NODE = $savedNode
+            $env:ALM4DATAVERSE_COPILOT_MCP_LOADER = $savedLoader
         }
     }
 
     It 'reports a sidecar process that has already exited and validates runtime overrides' {
         $info = [System.Diagnostics.ProcessStartInfo]::new()
-        $info.FileName = (Get-Command node -ErrorAction Stop).Source
-        $info.Arguments = '-e "process.exit(1)"'
+        $info.FileName = Get-SetupCopilotPowerShellPath
+        $info.Arguments = '-NoLogo -NoProfile -NonInteractive -Command "exit 1"'
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
         $process = [System.Diagnostics.Process]::Start($info)
@@ -1029,19 +1127,20 @@ Describe 'Copilot runtime installation and MCP setup' {
         finally {
             $process.Dispose()
         }
-        $savedNode = $env:ALM4DATAVERSE_COPILOT_NODE
         $savedSidecar = $env:ALM4DATAVERSE_COPILOT_SIDECAR
+        $savedLoader = $env:ALM4DATAVERSE_COPILOT_LOADER
         try {
-            $env:ALM4DATAVERSE_COPILOT_NODE = Join-Path $TestDrive 'missing-node'
-            $env:ALM4DATAVERSE_COPILOT_SIDECAR = (Resolve-Path (Join-Path $script:repoRoot 'setup/copilot/sidecar.mjs')).Path
+            $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $TestDrive 'missing-helper.dll'
+            { Get-SetupCopilotRuntime } | Should -Throw '*does not point to a file*'
+            $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:repoRoot 'setup/copilot/sidecar/CopilotSidecarHelper.cs'
+            $env:ALM4DATAVERSE_COPILOT_LOADER = Join-Path $TestDrive 'missing-loader.ps1'
             { Get-SetupCopilotRuntime } | Should -Throw '*does not point to a file*'
         }
         finally {
-            $env:ALM4DATAVERSE_COPILOT_NODE = $savedNode
             $env:ALM4DATAVERSE_COPILOT_SIDECAR = $savedSidecar
+            $env:ALM4DATAVERSE_COPILOT_LOADER = $savedLoader
         }
     }
-
     It 'describes operator-local BYOK configuration without exposing its credential' {
         $saved = @{
             Base = $env:ALM4DATAVERSE_BYOK_BASE_URL

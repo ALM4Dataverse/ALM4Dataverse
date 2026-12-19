@@ -159,7 +159,10 @@ screen, or choose **Use MCP** to connect your own AI assistant through a local H
 endpoint without GitHub Copilot sign-in or BYOK setup. GitHub Copilot is off by default
 and uses an existing GitHub Copilot or GitHub CLI sign-in on the computer. When none
 exists, setup starts GitHub device-code sign-in and lets you enter your own model
-endpoint (BYOK) on the sign-in screen. MCP plans always wait for operator approval in
+endpoint (BYOK) on the sign-in screen. Nothing is downloaded until you choose to turn on
+the built-in assistant; the panel then shows progress while the pinned packages and
+runtime download, and **Use MCP** never downloads them. MCP plans always wait for
+operator approval in
 setup. With GitHub Copilot, ordinary low-risk screen choices can run automatically as
 an agent; high-risk steps and file edits ask for approval and their own confirmation
 again. The assistant can use the whole-setup overview to orient a new or existing

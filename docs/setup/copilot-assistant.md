@@ -19,9 +19,9 @@ Choose the way you want an agent to help before turning anything on:
 
 | Option | Choose it when | Needs | Runs low-risk setup steps automatically? | Plan approval and limits |
 | --- | --- | --- | --- | --- |
-| **GitHub Copilot** in the assistant panel | You want in-browser help explaining the current screen or dashboard and guiding low-risk setup steps. | A GitHub Copilot or GitHub CLI sign-in, or GitHub device-code sign-in, plus the pinned runtime downloaded on first opt-in. | Yes. After you give it an objective, ordinary low-risk screen choices run automatically. | High-risk steps and repository file edits wait for **Approve plan** and their own confirmation. Operator-only confirmations and secrets are always answered by you. Use **Stop** to end agent control after the current operation. |
-| **BYOK endpoint** in the assistant panel | You want the same in-browser panel with your own model endpoint, without a GitHub Copilot sign-in or subscription. | A supported HTTP or HTTPS model endpoint, model name, optional API key and provider type (`openai`, `azure`, `anthropic` or `google`), entered in the panel or with `ALM4DATAVERSE_BYOK_*` variables. | Yes, with the same auto-run and **Stop** behavior as GitHub Copilot. | The same plan approval and step confirmations as GitHub Copilot. The model must support tool calling. Non-secret choices are remembered per user; the API key is protected by the operating system when saved. |
-| **Use MCP** with your own AI assistant | Your own MCP-capable assistant should read the current setup context and propose plans while setup is open. | The pinned runtime plus the loopback endpoint URL and per-session bearer token shown in the panel. No GitHub Copilot sign-in or BYOK setup is needed. | No. MCP has no tool to run or approve actions. | Every plan appears in setup for you to approve or dismiss, and each high-risk step or file edit is confirmed again. The endpoint and token are valid only for the open setup session. |
+| **GitHub Copilot** in the assistant panel | You want in-browser help explaining the current screen or dashboard and guiding low-risk setup steps. | A GitHub Copilot or GitHub CLI sign-in, or GitHub device-code sign-in, plus the helper compiled on this computer and pinned NuGet packages, compile references and native runtime downloaded the first time you turn it on. | Yes. After you give it an objective, ordinary low-risk screen choices run automatically. | High-risk steps and repository file edits wait for **Approve plan** and their own confirmation. Operator-only confirmations and secrets are always answered by you. Use **Stop** to end agent control after the current operation. |
+| **BYOK endpoint** in the assistant panel | You want the same in-browser panel with your own model endpoint, without a GitHub Copilot sign-in or subscription. | The helper compiled on this computer, pinned NuGet packages, compile references and native runtime downloaded the first time you use BYOK, and a supported HTTP or HTTPS model endpoint, model name, optional API key and provider type (`openai`, `azure`, `anthropic` or `google`), entered in the panel or with `ALM4DATAVERSE_BYOK_*` variables. | Yes, with the same auto-run and **Stop** behavior as GitHub Copilot. | The same plan approval and step confirmations as GitHub Copilot. The model must support tool calling. Non-secret choices are remembered per user; the API key is protected by the operating system when saved. |
+| **Use MCP** with your own AI assistant | Your own MCP-capable assistant should read the current setup context and propose plans while setup is open. | The helper compiled on this computer; MCP downloads no packages or runtime. It also needs the loopback endpoint URL and per-session bearer token shown in the panel. No GitHub Copilot sign-in or BYOK setup is needed. | No. MCP has no tool to run or approve actions. | Every plan appears in setup for you to approve or dismiss, and each high-risk step or file edit is confirmed again. The endpoint and token are valid only for the open setup session. |
 | **`alm4d` CLI** with a coding agent | You need unattended configuration changes, plans, day-2 operations or scripts outside the guided wizard. | PowerShell 7.2 or newer, Git, provider authentication and explicit target selectors. Structured output uses `--output json` or `--ndjson`. | The calling agent chooses and runs each command; the CLI does not run a built-in chat loop. | Mutations plan first and require confirmation or `--yes`. Use change sets and review the plan before applying. See [Using the CLI from agents](../cli/agents.md). |
 
 The rest of this page covers the in-browser assistant and MCP bridge. For the CLI
@@ -34,22 +34,49 @@ setup works normally with no runtime download or model connection.
 Choose **GitHub Copilot** in the bottom-right corner of browser setup. Review the consent
 text, then choose one of two options:
 
-- **Turn on GitHub Copilot** installs a pinned runtime under `~/.alm4dataverse/copilot` and uses
-  an existing GitHub Copilot sign-in on the computer. The Copilot SDK also accepts an
-  existing GitHub CLI sign-in. When none exists, setup starts GitHub device-code
-  sign-in. Setup never reads or stores the token itself.
+- **Turn on GitHub Copilot** prepares the helper under `~/.alm4dataverse/copilot`
+  and uses an existing GitHub Copilot sign-in on the computer. The Copilot SDK also
+  accepts an existing GitHub CLI sign-in. When none exists, setup starts GitHub
+  device-code sign-in. Setup never reads or stores the token itself.
 - **Use MCP** starts a local HTTP MCP endpoint for your own AI assistant. It needs no
   GitHub Copilot sign-in or BYOK setup, makes the same safe context and action catalog
   available through the local bridge, and does not enable the built-in assistant.
 
-You do not need to install Node.js first. On first use of either option, setup
-downloads a pinned Node.js 22.14.0 runtime, verifies its SHA-256 hash, extracts it into
-the current user's cache and restores the pinned Copilot SDK from the committed lock
-file. That first opt-in therefore needs access to `nodejs.org` and the npm registry, and
-no administrator rights. If the download or install fails, the assistant or MCP panel
-reports the error as unavailable and the rest of setup continues normally. A system
-Node.js installation is used only by the explicit development/test overrides
-`ALM4DATAVERSE_COPILOT_NODE` and `ALM4DATAVERSE_COPILOT_SIDECAR`.
+You do not need Node.js, the .NET SDK or administrator rights. Setup embeds the helper
+C# source text, not a compiled binary, and compiles it with the Roslyn compiler that
+ships with PowerShell 7 or the embedded PowerShell 7 SDK host. Nothing is downloaded
+when setup starts, when you open the assistant panel, or while you review the options.
+The large downloads begin only when you first ask the built-in assistant to start, for
+example when you choose **Turn on GitHub Copilot** or **Use BYOK**. Setup then:
+
+1. writes the helper source into the current user's cache under
+   `~/.alm4dataverse/copilot`;
+2. downloads the pinned .NET SDK assemblies, their dependencies and the netstandard
+   compile references from `api.nuget.org`, and the pinned Copilot native runtime from
+   its GitHub release; the panel shows the current package or runtime, percentage and
+   bytes as each file streams, then the verification and extraction step;
+3. verifies the pinned SHA-256 hashes and extracts the files under
+   `~/.alm4dataverse/copilot`; and
+4. compiles the helper source into that cache on first use.
+
+That first opt-in therefore needs access to `api.nuget.org` and `github.com` (plus
+`tar`, included on Windows 10/11, Linux and macOS). MCP access compiles only the
+self-contained MCP helper source and downloads no packages or runtime. If the download,
+install or compile fails, the assistant panel reports the error as unavailable, lists
+the failed step and the rest of setup continues normally. Later starts reuse the
+verified cache without downloading again.
+
+The helper runs in a child PowerShell process when a PowerShell 7 executable is
+available. The XrmToolBox and Power Platform ToolBox launchers can also run without a
+PowerShell installation because they host the PowerShell 7 SDK directly: in that case
+setup compiles and runs the helper in-process on a background thread in an isolated
+load context, with the same approval, confirmation history and **Stop** behavior.
+Embedded in-process hosting has less crash isolation than a child process because the
+SDK and native runtime share the launcher process. If the host uses a Windows
+PowerShell 5.1 engine or has no Roslyn compiler, the optional assistant reports
+unavailable and the rest of setup works normally. Development and tests can override the
+helper source with `ALM4DATAVERSE_COPILOT_SIDECAR`, `ALM4DATAVERSE_COPILOT_LOADER` and
+`ALM4DATAVERSE_COPILOT_DEPENDENCIES`; no system Node.js is used.
 
 If no existing Copilot sign-in is found, setup starts GitHub **device-code sign-in**:
 open the shown GitHub sign-in page, enter the one-time code, and the panel moves to
@@ -94,7 +121,7 @@ GitHub Copilot sign-in:
 | --- | --- | --- |
 | `ALM4DATAVERSE_BYOK_BASE_URL` | Yes | Model endpoint URL, for example `https://my-model.example/v1`. |
 | `ALM4DATAVERSE_BYOK_MODEL` | Yes | Model or deployment name sent to that endpoint. |
-| `ALM4DATAVERSE_BYOK_API_KEY` | Provider-dependent | Key kept only in host and sidecar process memory; never written to setup state or logs. |
+| `ALM4DATAVERSE_BYOK_API_KEY` | Provider-dependent | Key kept only in host and helper memory; never written to setup state or logs. |
 | `ALM4DATAVERSE_BYOK_API_KEY_COMMAND` | Optional | Command run before a request to obtain a fresh key. |
 | `ALM4DATAVERSE_BYOK_TYPE` | Optional | `openai` (default), `azure`, `anthropic` or `google`. Use `azure` for Azure OpenAI hosts. |
 | `ALM4DATAVERSE_BYOK_PROVIDER` | Optional | Local provider name used in the session, default `byok`. |
@@ -104,7 +131,7 @@ GitHub Copilot sign-in:
 BYOK does not require a GitHub Copilot subscription and does not read GitHub
 credentials. The model must support tool calling for plan proposals. The consent
 panel identifies BYOK by model and host without displaying the key. The SDK marks its
-multi-provider BYOK configuration as experimental, so keep the sidecar package pinned.
+multi-provider BYOK configuration as experimental, so keep the helper package pinned.
 
 ### Remembered choices
 
@@ -171,7 +198,7 @@ If the current state changes, action identifiers no
 longer match the catalog and a screen choice no longer matches the active prompt; the
 plan is rejected without running.
 
-Messages are kept for the setup session only. The sidecar's only tools are the
+Messages are kept for the setup session only. The helper's only tools are the
 read-only repository file reader and `propose_plan`, which records a proposed plan. It
 never receives general shell, web, write-file, MCP or memory tools, and it cannot edit
 files directly.
@@ -285,10 +312,11 @@ context.
 The panel is part of the existing loopback setup page, so XrmToolBox and Power Platform
 ToolBox need no launcher integration for it. Device-code sign-in opens the GitHub
 verification page only after the operator chooses to open it; setup never handles the
-token. The sidecar and the loopback HTTP MCP bridge use the current user's cache. Setup
-stops both child processes when setup closes; turning MCP access off stops the HTTP
-endpoint immediately. The endpoint URL and token are valid only for the current setup
-session.
+token. The helper and the loopback HTTP MCP bridge use the current user's cache. Setup
+stops both helpers when setup closes: a child helper process is shut down or killed,
+while an in-process helper runtime is stopped and its isolated load context unloaded.
+Turning MCP access off stops the HTTP endpoint immediately. The endpoint URL and token
+are valid only for the current setup session.
 
 ## Troubleshooting
 
@@ -316,10 +344,19 @@ session.
   button or press Enter. A quota, subscription or provider error appears in the chat;
   check the account or endpoint, switch to another model, or use BYOK instead of
   retrying the same request unchanged.
-- **Runtime download fails:** check access to `nodejs.org` and the npm registry, and
-  write access to the current user's cache under `~/.alm4dataverse/copilot`. Setup
-  verifies the pinned Node.js SHA-256 and restores the SDK from the committed lock
-  file. The panel reports the error as unavailable and setup continues normally.
+- **Runtime download fails:** check access to `api.nuget.org` and the GitHub release
+  downloads for `github-copilot-1.0.129-<platform>.tgz`, that `tar` is on PATH, and
+  write access to the current user's cache under `~/.alm4dataverse/copilot`. The panel
+  shows which package or runtime is downloading and the transfer progress, so a failed
+  step identifies where the connection stopped. Setup verifies the pinned SHA-256
+  hashes of every package and the native runtime. If MCP alone is enough, **Use MCP**
+  needs none of those downloads. The panel reports the error as unavailable and setup
+  continues normally.
+- **Helper cannot compile:** the built-in assistant needs PowerShell 7 with Roslyn or
+  an embedded PowerShell 7 SDK host. On Windows PowerShell 5.1, install PowerShell 7
+  or open setup from the XrmToolBox or Power Platform ToolBox launcher. If the launcher
+  itself uses a Windows PowerShell 5.1 engine, the optional assistant reports
+  unavailable while normal setup continues.
 - **Plan stopped:** the screen state changed or a registered step failed. Read the
   message in the panel, refresh the screen, and prepare a new plan.
 - **Agent stopped:** choose **Stop** to end agent control after the current operation
