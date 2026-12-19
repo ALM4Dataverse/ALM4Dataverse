@@ -393,11 +393,9 @@ Describe 'Infrastructure packaging' {
             Set-Content -LiteralPath (Join-Path $env:ALM_PACKAGING_TEST_SOURCE 'infra/app/late.tfvars') -Value 'fixture'
         }
         Mock Copy-Item {
-            if ($Destination -match '[\\/]alm$') {
-                throw 'stop after data copy'
-            }
             [System.IO.File]::Copy($LiteralPath, $Destination, $true)
         }
+        Mock Copy-AlmSharedRuntime { throw 'stop after data copy' }
         try {
             $expectedError = if ($FailurePoint -eq 'validation') { '*Terraform module*failed validation*' } else { '*stop after data copy*' }
             { & $script:buildFile -SourceDirectory $script:source -ArtifactStagingDirectory $script:stage } | Should -Throw $expectedError

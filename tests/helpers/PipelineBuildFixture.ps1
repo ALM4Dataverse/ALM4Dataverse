@@ -71,7 +71,7 @@ hooks = @{}
         finally { $archive.Dispose() }
     }
     Mock Register-AlmSolutionContent {}
-    Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
+    Mock Copy-AlmSharedRuntime { New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null }
     Mock Copy-Item { Invoke-PesterRealCommand -Name Copy-Item -Parameters $PesterBoundParameters }
     Mock Get-Module {
         if ($env:ALM_BUILD_TEST_REQUIRE_PACK_COMMAND -eq 'true' -and $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED -ne 'true') {

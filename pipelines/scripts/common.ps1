@@ -3549,6 +3549,204 @@ function Copy-ClassicPowerPagesSiteContent {
     }
 }
 
+function Copy-AlmSharedRuntime {
+    <#
+    .SYNOPSIS
+        Copies the shared ALM4Dataverse tree into a BUILD artifact without Git metadata or ignored files.
+    .DESCRIPTION
+        When SourcePath is the root of a Git working tree, copies the files reported by
+        `git ls-files --cached --others --exclude-standard` from the working tree. That
+        preserves local edits and untracked non-ignored files while excluding `.git`,
+        ignored files and internal Git directories. When SourcePath has no `.git` entry,
+        as in a GitHub action checkout extracted from an archive, copies the tree
+        recursively except entries named `.git`; that checkout already contains only
+        files from the action ref, because ignore rules cannot be evaluated without Git.
+        Top-level documentation, setup, test, tooling and repository-maintenance paths
+        are omitted from both modes. Shared `[alm]` hooks and their supporting files must
+        live outside those maintainer-only paths, for example under `custom-hooks/`.
+        Linked or reparse paths fail instead of being followed out of the checkout.
+        DestinationPath must be new and separate from SourcePath. Missing Git, a failed
+        Git query or a non-root Git checkout directory throws instead of falling back
+        to a copy that could include ignored files.
+    .PARAMETER SourcePath
+        Shared ALM4Dataverse working tree root.
+    .PARAMETER DestinationPath
+        New artifact directory to create, normally `<artifacts>/alm`.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourcePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$DestinationPath
+    )
+
+    # Resolve relative arguments against the PowerShell location, not the process working directory.
+    $source = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SourcePath))
+    $destination = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DestinationPath))
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+        throw "Shared runtime source directory does not exist: '$source'."
+    }
+    if ($destination.Equals($source, $comparison) -or
+        $destination.StartsWith($source.TrimEnd($separator) + $separator, $comparison) -or
+        $source.StartsWith($destination.TrimEnd($separator) + $separator, $comparison)) {
+        throw 'Shared runtime source and destination directories must be separate.'
+    }
+    if (Test-Path -LiteralPath $destination) {
+        throw "Shared runtime destination already exists: '$destination'."
+    }
+
+    $excludedTopLevelEntries = @(
+        '.devcontainer'
+        '.github'
+        '.gitignore'
+        'AGENTS.md'
+        'cli'
+        'CONTRIBUTING.md'
+        'README.md'
+        'SECURITY.md'
+        'copy-to-your-repo'
+        'docs'
+        'icon.png'
+        'logo.png'
+        'logo.svg'
+        'prepare-release.ps1'
+        'scripts'
+        'setup'
+        'setup-azdo.ps1'
+        'setup-github.ps1'
+        'tests'
+        'tools'
+    )
+
+    $sourceRootItem = Get-Item -LiteralPath $source -Force
+    if (($sourceRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Shared runtime contains a linked or reparse path '$source'."
+    }
+
+    if (Test-Path -LiteralPath (Join-Path $source '.git')) {
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $git) {
+            throw "Git is required to copy the shared runtime from Git checkout '$source'."
+        }
+        $utf8 = [System.Text.UTF8Encoding]::new($false)
+        function Invoke-SharedRuntimeGit {
+            param([string[]]$Arguments)
+
+            $startInfo = [System.Diagnostics.ProcessStartInfo]::new([string]$git.Source)
+            $startInfo.UseShellExecute = $false
+            $startInfo.RedirectStandardOutput = $true
+            $startInfo.RedirectStandardError = $true
+            $startInfo.StandardOutputEncoding = $utf8
+            $startInfo.StandardErrorEncoding = $utf8
+            foreach ($argument in $Arguments) {
+                $startInfo.ArgumentList.Add($argument)
+            }
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo = $startInfo
+            try {
+                $null = $process.Start()
+                $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+                $stderrTask = $process.StandardError.ReadToEndAsync()
+                $process.WaitForExit()
+                $output = $stdoutTask.GetAwaiter().GetResult()
+                $null = $stderrTask.GetAwaiter().GetResult()
+                return [pscustomobject]@{
+                    ExitCode = $process.ExitCode
+                    Output   = $output
+                }
+            }
+            finally {
+                $process.Dispose()
+            }
+        }
+
+        $insideResult = Invoke-SharedRuntimeGit -Arguments @('-C', $source, 'rev-parse', '--is-inside-work-tree')
+        if ($insideResult.ExitCode -ne 0 -or ([string]$insideResult.Output).Trim() -ne 'true') {
+            throw "Could not resolve the Git work tree root for shared runtime '$source'."
+        }
+        $prefixResult = Invoke-SharedRuntimeGit -Arguments @('-C', $source, 'rev-parse', '--show-prefix')
+        if ($prefixResult.ExitCode -ne 0 -or -not [string]::IsNullOrEmpty(([string]$prefixResult.Output).Trim())) {
+            throw "Shared runtime source '$source' must be the root of its Git work tree."
+        }
+
+        $listResult = Invoke-SharedRuntimeGit -Arguments @('-C', $source, '-c', 'core.quotepath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
+        if ($listResult.ExitCode -ne 0) {
+            throw "Could not enumerate shared runtime files from '$source'."
+        }
+        $relativePaths = @(([string]$listResult.Output) -split "`0" | Where-Object { -not [string]::IsNullOrEmpty($_) })
+        $directoryComparer = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
+        $validatedDirectories = [System.Collections.Generic.HashSet[string]]::new($directoryComparer)
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        foreach ($relativePath in $relativePaths) {
+            $segments = $relativePath -split '[/\\]'
+            if (@($segments | Where-Object { $_ -ieq '.git' }).Count -gt 0 -or
+                $excludedTopLevelEntries -contains $segments[0]) {
+                continue
+            }
+            $relativeSourcePath = $relativePath -replace '/', $separator
+            $sourceFile = Join-Path $source $relativeSourcePath
+            $fileItem = Get-Item -LiteralPath $sourceFile -Force -ErrorAction SilentlyContinue
+            if ($null -eq $fileItem) {
+                continue
+            }
+            $directoryPath = $source
+            for ($index = 0; $index -lt $segments.Count - 1; $index++) {
+                $directoryPath = Join-Path $directoryPath $segments[$index]
+                if (-not $validatedDirectories.Contains($directoryPath)) {
+                    $directoryItem = Get-Item -LiteralPath $directoryPath -Force
+                    if (($directoryItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        throw "Shared runtime contains a linked or reparse path '$directoryPath'."
+                    }
+                    $null = $validatedDirectories.Add($directoryPath)
+                }
+            }
+            if (($fileItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Shared runtime contains a linked or reparse path '$sourceFile'."
+            }
+            if ($fileItem.PSIsContainer) {
+                continue
+            }
+            $destinationFile = Join-Path $destination $relativeSourcePath
+            $destinationDirectory = Split-Path -Parent $destinationFile
+            if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+                New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $sourceFile -Destination $destinationFile -Force
+        }
+        return
+    }
+
+    # GitHub action checkouts are archive extracts without .git; they already omit
+    # ignored and untracked files, but still need .git-named entries filtered out.
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    $pendingDirectories = [System.Collections.Generic.Stack[object]]::new()
+    $pendingDirectories.Push([pscustomobject]@{ Source = $source; Destination = $destination; IsRoot = $true })
+    while ($pendingDirectories.Count -gt 0) {
+        $current = $pendingDirectories.Pop()
+        foreach ($child in @(Get-ChildItem -LiteralPath $current.Source -Force)) {
+            if ($child.Name -ieq '.git' -or
+                ($current.IsRoot -and $excludedTopLevelEntries -contains $child.Name)) {
+                continue
+            }
+            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Shared runtime contains a linked or reparse path '$($child.FullName)'."
+            }
+            $target = Join-Path $current.Destination $child.Name
+            if ($child.PSIsContainer) {
+                New-Item -ItemType Directory -Path $target -Force | Out-Null
+                $pendingDirectories.Push([pscustomobject]@{ Source = $child.FullName; Destination = $target; IsRoot = $false })
+            }
+            else {
+                Copy-Item -LiteralPath $child.FullName -Destination $target -Force
+            }
+        }
+    }
+}
+
 function Invoke-PacPagesCommand {
     <#
     .SYNOPSIS

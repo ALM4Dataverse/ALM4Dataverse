@@ -46,9 +46,13 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   `pipelines/templates/steps/validate-shared-template-version.yml` and
   `.github/actions/common/validate-caller-version.ps1` together. The tests enforce
   that all three literals agree; see [shared template version](docs/maintainers.md#shared-template-version).
-- Builds snapshot `pipelines/scripts` and `alm-config-defaults.psd1` into the artifact.
-  Deployment code must work with what the artifact contains and fail with a rebuild
-  instruction when a newer helper is missing.
+- Builds snapshot the shared runtime (`pipelines/scripts`, `alm-config-defaults.psd1`
+  and any non-excluded shared files) into the artifact, excluding `.git`, Git-ignored
+  files in Git checkouts and maintainer-only paths. When adding a top-level file or
+  folder, decide whether deployment, validation, analysis or shared `[alm]` hooks need
+  it; if not, add it to the exclusion list in `Copy-AlmSharedRuntime` and cover it in
+  tests. Deployment code must work with what the artifact contains and fail with a
+  rebuild instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
 - **Configuration format changes require guided setup and CLI exposure.** A new,

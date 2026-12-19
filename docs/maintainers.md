@@ -50,6 +50,24 @@ link to the documentation for the matching release tag.
 > the example in [the deployment guide](usage/deploying.md) from the current report
 > generator verbatim and update the focused tests.
 
+## Shared Runtime Artifact Contents
+
+BUILD copies the shared working tree into the artifact's `alm` directory with
+`Copy-AlmSharedRuntime`. It excludes `.git` and top-level maintainer-only entries:
+`.devcontainer`, `.github`, `.gitignore`, `AGENTS.md`, `cli`, `CONTRIBUTING.md`,
+`README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`, `icon.png`, `logo.png`,
+`logo.svg`, `prepare-release.ps1`, `scripts`, `setup`, `setup-azdo.ps1`,
+`setup-github.ps1`, `tests` and `tools`. Git checkouts also exclude files ignored by
+Git; non-Git GitHub action archives already contain only tracked files. `LICENSE`,
+`alm-config-defaults.psd1`, `pipelines` and other shared folders remain packaged.
+Linked or reparse paths fail instead of being followed.
+
+When adding a top-level file or folder, decide whether deployment, BUILD validation,
+environment analysis or shared `[alm]` hooks need it in the artifact. If not, add it to
+the exclusion list in `pipelines/scripts/common.ps1` and update the focused tests and
+documentation. Keep shared `[alm]` hook scripts and their supporting files outside the
+excluded maintainer-only paths.
+
 ## Configuration Format Changes
 
 `alm-config.psd1` is part of the application-facing configuration, not only a runtime

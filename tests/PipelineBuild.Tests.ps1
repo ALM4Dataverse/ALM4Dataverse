@@ -255,6 +255,7 @@ Describe 'Build artifacts and solution-check helpers' {
         Should -Invoke Compress-DataverseSolutionFile -Times 1 -Exactly -ParameterFilter { $PackageType -eq 'Both' }
         Should -Invoke Register-AlmSolutionContent -Times 1 -Exactly -ParameterFilter { $SolutionName -eq 'Example' -and $Version.ToString() -eq '1.0.0.0' -and $Fingerprint -match '^[0-9a-f]{64}$' }
         Should -Invoke ForEach-Object -Times 1 -Exactly -ParameterFilter { $null -ne $Parallel -and $ThrottleLimit -eq 2 }
+        Should -Invoke Copy-AlmSharedRuntime -Times 1 -Exactly
         Test-Path (Join-Path $script:artifactDirectory 'data/example.txt') | Should -BeTrue
         Test-Path (Join-Path $script:artifactDirectory 'alm-config.psd1') | Should -BeTrue
         $lock = Get-Content (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -401,6 +402,7 @@ Describe 'Build artifacts and solution-check helpers' {
             Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'hooks/record.ps1') | Should -BeTrue
             Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'sharepoint/core/site.xml') | Should -BeTrue
             Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'alm-config.psd1') | Should -BeTrue
+            Should -Invoke Copy-AlmSharedRuntime -Times 1 -Exactly
             Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
         }
         finally {
