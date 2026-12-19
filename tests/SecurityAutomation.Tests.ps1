@@ -20,6 +20,7 @@ Describe 'Repository security automation' {
             '/setup-*'
             '/setup/'
             '/pipelines/scripts/'
+            '/scripts/'
         )) {
             $ownersByPattern.ContainsKey($requiredPattern) | Should -BeTrue -Because "CODEOWNERS must cover $requiredPattern"
             $ownersByPattern[$requiredPattern] | Should -Match '^@[A-Za-z0-9-]+/[A-Za-z0-9._-]+$'
@@ -48,12 +49,25 @@ Describe 'Repository security automation' {
         Test-Path -LiteralPath $configPath -PathType Leaf | Should -BeTrue
         $config = Get-Content -LiteralPath $configPath -Raw
         $config | Should -Match '(?ms)^\[extend\]\s+useDefault\s*=\s*true'
-        $config | Should -Match 'fake\|dummy\|placeholder\|sample'
-        $config | Should -Match 'secret\|token\|password\|key\|credential'
+        $allowlistBlocks = @([regex]::Matches($config, '(?ms)^\[\[allowlists\]\]\s*(.*?)(?=^\[\[allowlists\]\]|\z)') |
+            ForEach-Object { $_.Groups[1].Value })
+        $allowlistBlocks.Count | Should -Be 2
+        $placeholderBlocks = @($allowlistBlocks | Where-Object { $_ -match 'fake\|dummy\|placeholder\|sample' })
+        $placeholderBlocks.Count | Should -Be 1
+        $placeholderBlock = $placeholderBlocks[0]
+        $placeholderBlock | Should -Match 'secret\|token\|password\|key\|credential'
+        $placeholderBlock | Should -Not -Match 'regexTarget\s*=\s*"line"'
+        $placeholderBlock.Contains("'''(?i)^(?:fake|dummy|placeholder|sample)") | Should -BeTrue
+        $placeholderBlock.Contains('(?:[-_][a-z0-9]+)*$''') | Should -BeTrue
         $config.Contains('Invoke-Alm4dCli -Arguments') | Should -BeTrue
         $config | Should -Not -Match '(?m)^\s*paths\s*='
         $config.Contains("path = '''^tests/CliOperations\.Tests\.ps1$'''") | Should -BeTrue
+        $config.Contains("'''^\s*") | Should -BeTrue
+        $config.Contains('$auth') | Should -BeTrue
+        $config.Contains('Invoke-Alm4dCli -Arguments') | Should -BeTrue
+        $config.Contains('-StateDir \$StateDir\s*$') | Should -BeTrue
         ([regex]::Matches($config, '(?m)^\s*path\s*=')).Count | Should -Be 1
+        ([regex]::Matches($config, 'regexTarget\s*=\s*"line"')).Count | Should -Be 1
     }
 
     It 'keeps Dependabot on manifest ecosystems and documents every dependency surface' {
@@ -69,6 +83,9 @@ Describe 'Repository security automation' {
             'Screenshot-capture NuGet packages'
             'Screenshot-capture Playwright npm tooling'
             'Bootstrap downloads'
+            'scripts/powershell-validation.psd1'
+            'gitleaks 8.30.1'
+            'Validation and Copilot workflow toolchains'
             '`pip` installer'
             'Dockerfile'
         )) {
@@ -76,7 +93,7 @@ Describe 'Repository security automation' {
         }
     }
 
-    It 'pins the devcontainer base image by digest and PowerShell feature by exact version' {
+    It 'pins the devcontainer base image by digest and keeps feature artifacts digest-locked' {
         $devContainerPath = Join-Path $script:repoRoot '.devcontainer/devcontainer.json'
         $options = [System.Text.Json.JsonDocumentOptions]::new()
         $options.CommentHandling = [System.Text.Json.JsonCommentHandling]::Skip
@@ -84,7 +101,7 @@ Describe 'Repository security automation' {
         $document = [System.Text.Json.JsonDocument]::Parse((Get-Content -LiteralPath $devContainerPath -Raw), $options)
         try {
             $image = $document.RootElement.GetProperty('image').GetString()
-            $powerShellVersion = $document.RootElement.GetProperty('features').
+            $powerShellRuntime = $document.RootElement.GetProperty('features').
                 GetProperty('ghcr.io/devcontainers/features/powershell:2').
                 GetProperty('version').GetString()
         }
@@ -93,8 +110,11 @@ Describe 'Repository security automation' {
         }
 
         $image | Should -Match '^mcr\.microsoft\.com/devcontainers/base:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
-        $powerShellVersion | Should -Match '^\d+\.\d+\.\d+$'
+        $powerShellRuntime | Should -Match '^(?:latest|stable|lts|preview|none|\d+\.\d+(?:\.\d+)?)$'
         $lock = Get-Content -LiteralPath (Join-Path $script:repoRoot '.devcontainer/devcontainer-lock.json') -Raw | ConvertFrom-Json
-        $lock.features.'ghcr.io/devcontainers/features/powershell:2'.version | Should -Be $powerShellVersion
+        $powerShellFeature = $lock.features.'ghcr.io/devcontainers/features/powershell:2'
+        $powerShellFeature.resolved | Should -Match '^ghcr\.io/devcontainers/features/powershell@sha256:[0-9a-f]{64}$'
+        $powerShellFeature.integrity | Should -Match '^sha256:[0-9a-f]{64}$'
+        $powerShellFeature.version | Should -Match '^\d+\.\d+\.\d+$'
     }
 }

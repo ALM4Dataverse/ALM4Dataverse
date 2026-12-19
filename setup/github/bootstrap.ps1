@@ -4,9 +4,10 @@ function Install-PortableGitHubCli {
         Returns the bin directory of the GitHub CLI used by setup.
     .DESCRIPTION
         Uses gh from PATH on non-Windows systems, where setup cannot install system
-        packages. On Windows, reuses a cached gh.exe only when its version marker
-        matches the pinned release, otherwise downloads the architecture-specific
-        pinned release, verifies its SHA-256 digest before extraction and replaces
+        packages. On Windows, reuses a cached gh.exe only when its version and
+        architecture marker matches the pinned release, otherwise downloads the
+        architecture-specific pinned release, verifies its SHA-256 digest before
+        extraction and replaces
         the installation directory. Throws for a missing non-Windows gh, unsupported
         Windows architectures, checksum mismatches or download/extraction failures.
         The Windows archive and any rejected download are removed in finally; the
@@ -44,8 +45,11 @@ function Install-PortableGitHubCli {
     $ghBinDir = Join-Path $installDir 'bin'
     $ghExe = Join-Path $ghBinDir 'gh.exe'
     $versionMarker = Join-Path $installDir '.alm4dataverse-version'
+    # Architecture belongs in the marker because each Windows architecture has its
+    # own pinned archive and digest, even when the release version is the same.
+    $cacheMarkerVersion = "$($ghInfo.Version)-$architecture"
     if ((Test-Path -LiteralPath $ghExe -PathType Leaf) -and
-        (Test-BootstrapCacheVersion -MarkerPath $versionMarker -ExpectedVersion $ghInfo.Version)) {
+        (Test-BootstrapCacheVersion -MarkerPath $versionMarker -ExpectedVersion $cacheMarkerVersion)) {
         Write-Host "GitHub CLI already available at: $ghExe"
         return $ghBinDir
     }
@@ -75,7 +79,7 @@ function Install-PortableGitHubCli {
             throw "GitHub CLI was extracted but gh.exe was not found at the expected location: $ghExe"
         }
 
-        Write-BootstrapCacheVersion -MarkerPath $versionMarker -Version $ghInfo.Version
+        Write-BootstrapCacheVersion -MarkerPath $versionMarker -Version $cacheMarkerVersion
 
         Write-Host "GitHub CLI downloaded to: $ghExe"
         return $ghBinDir

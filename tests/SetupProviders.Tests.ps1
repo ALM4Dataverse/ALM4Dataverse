@@ -147,6 +147,32 @@ Describe 'Azure DevOps Git bootstrap' {
         Should -Invoke Invoke-WebRequest -Times 0 -Exactly
     }
 
+    It 'replaces a portable Windows Git cache whose version marker differs from the pin' {
+        $destination = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $destination | Out-Null
+        $gitDirectory = Join-Path $destination 'Git'
+        $expectedGitBinDirectory = Join-Path $gitDirectory 'bin'
+        New-Item -ItemType Directory -Path $expectedGitBinDirectory -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $expectedGitBinDirectory 'git.exe') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $gitDirectory '.alm4dataverse-version') -Value '0.0.0-old' -NoNewline
+        Mock Invoke-WebRequest {
+            Set-Content -LiteralPath $OutFile -Value 'installer'
+        }
+        Mock Get-FileHash { [pscustomobject]@{ Hash = $script:portableGitInfo.Sha256 } }
+        Mock Start-Process {
+            $gitBinDirectory = Join-Path (Join-Path (Split-Path -Parent $FilePath) 'Git') 'bin'
+            New-Item -ItemType Directory -Path $gitBinDirectory -Force | Out-Null
+            New-Item -ItemType File -Path (Join-Path $gitBinDirectory 'git.exe') -Force | Out-Null
+            [pscustomobject]@{ ExitCode = 0 }
+        }
+
+        $gitBinDirectory = Install-PortableGit -Destination $destination -Platform ([System.PlatformID]::Win32NT)
+
+        $gitBinDirectory | Should -Be $expectedGitBinDirectory
+        (Get-Content -LiteralPath (Join-Path $gitDirectory '.alm4dataverse-version') -Raw) | Should -Be $script:portableGitInfo.Version
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+    }
+
     It 'replaces a portable Windows Git cache without the current version marker' {
         $destination = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $destination | Out-Null
@@ -203,9 +229,14 @@ Describe 'Azure DevOps Git bootstrap' {
         Should -Invoke Start-Process -Times 1 -Exactly
     }
 
-    It 'rejects a Windows Git installer whose SHA-256 digest differs from the pin' {
+    It 'rejects a Windows Git installer whose SHA-256 digest differs from the pin and preserves an existing cache' {
         $destination = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $destination | Out-Null
+        $gitDirectory = Join-Path $destination 'Git'
+        $gitBinDirectory = Join-Path $gitDirectory 'bin'
+        New-Item -ItemType Directory -Path $gitBinDirectory -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $gitBinDirectory 'git.exe') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $gitDirectory '.alm4dataverse-version') -Value '0.0.0-old' -NoNewline
         Mock Invoke-WebRequest {
             Set-Content -LiteralPath $OutFile -Value 'tampered-installer'
         }
@@ -217,6 +248,8 @@ Describe 'Azure DevOps Git bootstrap' {
         Should -Invoke Get-FileHash -Times 1 -Exactly
         Should -Invoke Start-Process -Times 0 -Exactly
         Test-Path (Join-Path $destination 'PortableGit.exe') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $gitBinDirectory 'git.exe') -PathType Leaf | Should -BeTrue
+        (Get-Content -LiteralPath (Join-Path $gitDirectory '.alm4dataverse-version') -Raw) | Should -Be '0.0.0-old'
     }
 
     It 'reports a missing Windows Git installer after download' {
@@ -297,12 +330,37 @@ Describe 'GitHub CLI bootstrap' {
         New-Item -ItemType Directory -Path $expectedBinDirectory -Force | Out-Null
         New-Item -ItemType File -Path (Join-Path $expectedBinDirectory 'gh.exe') -Force | Out-Null
         $expectedInfo = Get-GitHubCliBootstrapInfo -Architecture 'amd64'
-        Set-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Value $expectedInfo.Version -NoNewline
+        Set-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Value "$($expectedInfo.Version)-amd64" -NoNewline
         Mock Invoke-WebRequest { throw 'Unexpected GitHub CLI archive download.' }
 
         Install-PortableGitHubCli -Destination $destination -Platform ([System.PlatformID]::Win32NT) |
             Should -Be $expectedBinDirectory
         Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'replaces a cached GitHub CLI executable whose marker records another architecture' {
+        $destination = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $destination | Out-Null
+        $installDirectory = Join-Path $destination 'GitHubCLI'
+        $expectedBinDirectory = Join-Path $installDirectory 'bin'
+        New-Item -ItemType Directory -Path $expectedBinDirectory -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $expectedBinDirectory 'gh.exe') -Force | Out-Null
+        $expectedInfo = Get-GitHubCliBootstrapInfo -Architecture 'amd64'
+        Set-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Value "$($expectedInfo.Version)-arm64" -NoNewline
+        Mock Invoke-WebRequest {
+            Set-Content -LiteralPath $OutFile -Value 'archive'
+        }
+        Mock Get-FileHash { [pscustomobject]@{ Hash = $expectedInfo.Sha256 } }
+        Mock Expand-SetupConsoleArchive {
+            $binDirectory = Join-Path $DestinationPath 'bin'
+            New-Item -ItemType Directory -Path $binDirectory -Force | Out-Null
+            New-Item -ItemType File -Path (Join-Path $binDirectory 'gh.exe') -Force | Out-Null
+        }
+
+        Install-PortableGitHubCli -Destination $destination -Platform ([System.PlatformID]::Win32NT) |
+            Should -Be $expectedBinDirectory
+        (Get-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Raw) | Should -Be "$($expectedInfo.Version)-amd64"
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
     }
 
     It 'downloads the pinned GitHub CLI archive for <Architecture> and removes it after extraction' -ForEach @(
@@ -336,7 +394,7 @@ Describe 'GitHub CLI bootstrap' {
         $script:ghDownloadUri | Should -Be $expectedInfo.Url
         $script:ghDownloadUri | Should -Match "/releases/download/v2\.108\.0/gh_2\.108\.0_windows_$Architecture\.zip$"
         Test-Path (Join-Path $destination 'GitHubCLI.zip') | Should -BeFalse
-        (Get-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Raw) | Should -Be $expectedInfo.Version
+        (Get-Content -LiteralPath (Join-Path $installDirectory '.alm4dataverse-version') -Raw) | Should -Be "$($expectedInfo.Version)-$Architecture"
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly
         Should -Invoke Get-FileHash -Times 1 -Exactly

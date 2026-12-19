@@ -7,8 +7,10 @@ from the XrmToolBox Tool Library; see [Automated Setup](automated-setup.md#in-xr
 If you have reviewed and trust a specific release, you can download and run its setup
 script in one command instead of saving the script first. Choose that release tag and
 replace `vX.Y.Z` in the commands below. These commands fetch the script from the pinned
-tag and run it immediately, so only use them after reviewing the release or its source
-code; a moving latest-release URL is intentionally not used because it can change.
+tag and run it immediately without a separate checksum check, so only use them after
+reviewing the release or its source code; download and verify the asset against
+`SHA256SUMS` first if you need that assurance. A moving latest-release URL is
+intentionally not used because it can change.
 
 <details>
 <summary>GitHub Actions</summary>

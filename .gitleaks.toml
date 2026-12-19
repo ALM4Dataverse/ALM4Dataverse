@@ -8,9 +8,10 @@ useDefault = true
 
 [[allowlists]]
 description = "Documented placeholder credential values used in tests and examples"
-regexTarget = "line"
+# Check the detected secret value itself, not the whole line, so a placeholder-like
+# variable name cannot suppress a real credential on the same line.
 regexes = [
-  '''(?i)\b(?:fake|dummy|placeholder|sample)[-_]?(?:client[-_])?(?:secret|token|password|key|credential)(?:[-_][a-z0-9]+)*\b''',
+  '''(?i)^(?:fake|dummy|placeholder|sample)[-_]?(?:client[-_])?(?:secret|token|password|key|credential)(?:[-_][a-z0-9]+)*$''',
 ]
 
 [[allowlists]]
@@ -18,5 +19,5 @@ description = "CLI operations test stores the mocked CLI response in a local var
 path = '''^tests/CliOperations\.Tests\.ps1$'''
 regexTarget = "line"
 regexes = [
-  '''\$auth = Invoke-Alm4dCli -Arguments @\(''',
+  '''^\s*\$auth = Invoke-Alm4dCli -Arguments @\('auth', 'status', '--output', 'json'\) -StateDir \$StateDir\s*$''',
 ]

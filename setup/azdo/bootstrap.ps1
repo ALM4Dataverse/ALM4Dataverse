@@ -39,10 +39,6 @@ function Install-PortableGit {
         return $gitBinDir
     }
 
-    if (Test-Path -LiteralPath $gitDir) {
-        Remove-Item -LiteralPath $gitDir -Recurse -Force
-    }
-
     Write-Host "Downloading portable Git $($gitInfo.Version)..." -ForegroundColor Yellow
     $gitInstaller = Join-Path $Destination "PortableGit.exe"
 
@@ -65,6 +61,11 @@ function Install-PortableGit {
 
         Assert-BootstrapDownloadHash -Path $gitInstaller -ExpectedSha256 $gitInfo.Sha256 -Label "Portable Git $($gitInfo.Version)"
 
+        # Replace a stale cache only after the replacement download is verified, so
+        # a transient download or checksum failure leaves any existing installation.
+        if (Test-Path -LiteralPath $gitDir) {
+            Remove-Item -LiteralPath $gitDir -Recurse -Force
+        }
         Write-Host "Extracting portable Git to $gitDir..." -ForegroundColor Yellow
         New-DirectoryIfMissing -Path $gitDir
 

@@ -311,14 +311,16 @@ for suite organization, coverage gates and saved reports.
 ## Dev Container
 
 The optional [Dev Container](../.devcontainer/devcontainer.json) provides PowerShell, Git
-and the screenshot dependencies. Its base image is pinned by digest and its PowerShell
-feature uses the exact version recorded in the lock file; Dependabot updates both through
-the `devcontainers` ecosystem. The `fonts-noto-mono` package comes from the Ubuntu
-archive at container creation and is intentionally not version-pinned. The container is
-not a security boundary, so it disables SELinux confinement to keep the bind-mounted
-workspace readable on enforcing hosts such as Fedora. Rebuild an existing container after
-changing these options or its forwarded ports; an attached container keeps the mounts,
-security options and port forwarding it was created with.
+and the screenshot dependencies. Its base image is pinned by digest, and its feature
+artifacts are digest-locked in the lock file; Dependabot updates both through the
+`devcontainers` ecosystem. The PowerShell feature's `version` option selects the
+supported PowerShell runtime channel (`stable`), not the feature artifact version. The
+`fonts-noto-mono` package comes from the Ubuntu archive at container creation and is
+intentionally not version-pinned. The container is not a security boundary, so it
+disables SELinux confinement to keep the bind-mounted workspace readable on enforcing
+hosts such as Fedora. Rebuild an existing container after changing these options or its
+forwarded ports; an attached container keeps the mounts, security options and port
+forwarding it was created with.
 
 The container has no browser or display. The browser setup detects the development
 container, uses the port that `devcontainer.json` forwards, and prints where to open it
@@ -407,9 +409,10 @@ with the latest stable release selected by default.
 The Repository Validation workflow runs a pinned gitleaks secret scan job on pull
 requests, pushes and version tags. The [gitleaks configuration](../.gitleaks.toml) extends
 the upstream default rules and allowlists only documented placeholder credential values
-and one known non-secret CLI test assignment. It intentionally has no path-wide exception
-for tests or docs, so a secret added there still fails CI. Update the allowlist only with
-a narrow placeholder pattern or a reviewed false-positive line.
+(matched against the detected secret value, not identifier names) and one known
+non-secret CLI test assignment anchored to the exact test line. It intentionally has no
+path-wide exception for tests or docs, so a secret added there still fails CI. Update the
+allowlist only with a narrow placeholder pattern or a reviewed false-positive line.
 
 To verify detection locally, run the same pinned gitleaks version with the repository
 configuration:
@@ -426,7 +429,8 @@ real credential for the check.
 
 [CODEOWNERS](../.github/CODEOWNERS) requires maintainer review for privileged automation:
 `.github/workflows/`, `.github/actions/`, `.github/scripts/`, setup entrypoints and
-`setup/`, `pipelines/scripts/`, release preparation and the security configuration files.
+`setup/`, `pipelines/scripts/`, validation tooling under `scripts/`, release preparation
+and the security configuration files.
 For a fork, update the owner handle to a team or user that exists in that repository.
 GitHub only requests CODEOWNER review when the repository's branch protection or ruleset
 enables it.
@@ -466,7 +470,9 @@ pin is not added without an update path and owner.
 | Surface | Where pinned | Update path | Exclusion or review note |
 | --- | --- | --- | --- |
 | GitHub Actions | Workflow and composite action `uses:` references | Dependabot `github-actions` | Follow [GitHub Actions pinning](#github-actions-pinning) and confirm the commit and version comment when merging a Dependabot PR. |
-| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; features use exact lock versions. |
+| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; feature artifacts are digest-locked. The PowerShell feature `version` remains a supported runtime selector. |
+| Validation PowerShell modules | `scripts/powershell-validation.psd1` | Manual | Pester, PSScriptAnalyzer and powershell-yaml are exact-pinned in the policy file and installed by Repository Validation. They are Gallery modules without a repository manifest. |
+| Validation and Copilot workflow toolchains | `.github/workflows/validation.yml` and `.github/workflows/copilot-setup-steps.yml` | Manual | Pinned gitleaks 8.30.1 (checksum-verified), actionlint v1.7.12, Azure Pipelines language service 0.9.2 and schema commit, plus Go 1.24.x, Node 22.x and .NET 10.x runtime lines. Update deliberately and verify workflow validation behavior. |
 | PowerShell modules | `scriptDependencies` in `alm-config-defaults.psd1` | Update Script Dependencies workflow | The custom updater checks PowerShell Gallery and opens dependency PRs. |
 | PAC CLI | `pacCliVersion` in `alm-config-defaults.psd1` | Manual | Intentionally excluded from the PowerShell updater because it is a NuGet-delivered tool, not a Gallery module. Update it deliberately and test installer/cache/lock behavior. |
 | Runtime infrastructure and package pins | `azureCliVersion`, `bicepCliVersion`, `terraformCliVersion`, `nodeVersion`, `fabricCliVersion`, `cmrCliVersion`, `cmrNodeVersion` and `nugetDependencies` in `alm-config-defaults.psd1` | Manual | Pinned versions are checked during tool installation and recorded in `scriptDependencies.lock.json`. The `pip` installer is used only for the configured Azure CLI wheel; there is no separate requirements manifest. |
@@ -623,8 +629,8 @@ Releasing is a deliberate remote operation:
 
 1. Review the intended source commit, docs, compatibility changes, local checks, and non-production hosted/Dataverse test results. If [upgrade notes](usage/upgrade-notes.md) has an `Unreleased` heading, rename it to the new version and keep only breaking changes that require action.
 2. Create and push the intended version tag through the maintainer's authorized release process.
-3. The workflow calls Repository Validation for that commit and will not prepare assets, move `stable`, or publish if validation fails.
-4. It prepares standalone setup scripts plus `SHA256SUMS`, force-moves `stable` to that version commit, creates or updates a non-draft/non-prerelease GitHub Release, generates setup links/notes, and uploads or replaces the setup scripts, CLI archive and checksum file.
+3. The workflow calls Repository Validation for that commit and will not prepare assets, publish or move `stable` if validation fails.
+4. It prepares standalone setup scripts plus `SHA256SUMS`, creates or updates a non-draft/non-prerelease GitHub Release, generates setup links/notes, uploads or replaces the setup scripts, CLI archive and checksum file, then force-moves `stable` to that version commit only after publication succeeds.
 5. Verify the version Release, assets (including matching SHA256SUMS), `stable` ref, and onboarding links. Communicate required caller/configuration changes.
 
 The workflow requires `contents: write` and permission to move `stable`. Bootstrap

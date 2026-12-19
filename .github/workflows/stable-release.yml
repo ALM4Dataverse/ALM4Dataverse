@@ -38,10 +38,10 @@ jobs:
         run: |
           TAG_NAME="${{ steps.get_tag.outputs.TAG_NAME }}"
           UPSTREAM_REPO="https://github.com/${{ github.repository }}.git"
-          
+
           # Generate setup scripts pinned to this release tag.
           pwsh -File prepare-release.ps1 -TagName "$TAG_NAME" -OutputDir release -UpstreamRepo "$UPSTREAM_REPO"
-          
+
           {
             echo "SETUP_AZDO_FILE=release/setup-azdo.ps1"
             echo "SETUP_GITHUB_FILE=release/setup-github.ps1"
@@ -49,51 +49,39 @@ jobs:
             echo "CHECKSUMS_FILE=release/SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Update stable tag
-        # Unlike immutable version tags, stable is an intentionally moving pointer.
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          
-          # Create or update the stable tag to point to the current commit
-          git tag -f stable
-          git push -f origin stable
-          
-          echo "Updated stable tag to point to ${{ steps.get_tag.outputs.TAG_NAME }}"
-
       - name: Generate release notes body
         id: release_notes
         run: |
           TAG_NAME="${{ steps.get_tag.outputs.TAG_NAME }}"
-          
+
           # Create release notes with the primary XrmToolBox route, script commands and links
           cat << EOF > release_notes.md
           ## Getting Started
-          
+
           ### ALM4Dataverse Setup and Dashboard in XrmToolBox (Recommended)
 
           Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library on Windows to run guided setup for GitHub Actions or Azure DevOps and open the project dashboard. You do not need to connect to Dataverse first. The tool needs XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime.
 
           **Power Platform ToolBox Desktop (coming soon):** The same tool is waiting for Power Platform ToolBox marketplace approval. Until it is approved, [sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
 
-          Verify the downloaded assets against [SHA256SUMS](https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/SHA256SUMS) before running a setup script.
+          The one-line commands below download and run the tag-pinned script directly. To verify a downloaded asset first, compare its SHA-256 hash with [SHA256SUMS](https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/SHA256SUMS).
 
           ### Azure DevOps - Automated Setup
-          
+
           Run this command in Windows PowerShell to set up ALM4Dataverse with Azure DevOps:
-          
+
           \`\`\`powershell
           iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-azdo.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
           \`\`\`
-          
+
           ### GitHub Actions - Automated Setup
-          
+
           Run this command in Windows PowerShell to set up ALM4Dataverse with GitHub Actions:
-          
+
           \`\`\`powershell
           iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-github.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
           \`\`\`
-          
+
           📚 **Documentation:**
           - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
           - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
@@ -102,7 +90,7 @@ jobs:
           - [Azure DevOps Manual Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/azdo-manual-setup/) - Step-by-step manual configuration
           - [Documentation Home](https://alm4dataverse.github.io/${TAG_NAME}/) - Overview and documentation for this version
           EOF
-          
+
           echo "RELEASE_NOTES_FILE=release_notes.md" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
@@ -113,7 +101,7 @@ jobs:
             const tagName = '${{ steps.get_tag.outputs.TAG_NAME }}';
             const releaseNotesFile = '${{ steps.release_notes.outputs.RELEASE_NOTES_FILE }}';
             const customNotes = fs.readFileSync(releaseNotesFile, 'utf8');
-            
+
             // Generated notes are optional enrichment; the authored setup instructions
             // remain the release body when GitHub cannot generate comparison notes.
             let generatedNotes = '';
@@ -127,12 +115,12 @@ jobs:
             } catch (error) {
               console.warn('Could not generate release notes automatically:', error.message);
             }
-            
+
             // Combine custom notes with generated notes
             const body = generatedNotes 
               ? customNotes + '\n\n' + generatedNotes
               : customNotes;
-            
+
             // Preserve the current retry behavior: any lookup/update failure enters
             // creation, whose errors propagate. This catch is not limited to 404.
             let releaseId;
@@ -143,7 +131,7 @@ jobs:
                 repo: context.repo.repo,
                 tag: tagName,
               });
-              
+
               // Update existing release
               await github.rest.repos.updateRelease({
                 owner: context.repo.owner,
@@ -151,7 +139,7 @@ jobs:
                 release_id: existingRelease.id,
                 body: body,
               });
-              
+
               releaseId = existingRelease.id;
               console.log('Updated existing release');
             } catch (error) {
@@ -165,11 +153,11 @@ jobs:
                 draft: false,
                 prerelease: false,
               });
-              
+
               releaseId = newRelease.id;
               console.log('Created new release');
             }
-            
+
             // Upload the generated setup scripts.
             const setupFiles = [
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
@@ -219,3 +207,17 @@ jobs:
               });
               console.log(`Uploaded ${assetName} as release asset`);
             }
+
+      - name: Update stable tag
+        # Unlike immutable version tags, stable is an intentionally moving pointer.
+        # Move it only after the release assets are published so it never points to
+        # a release with incomplete setup or checksum assets.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Create or update the stable tag to point to the current commit
+          git tag -f stable
+          git push -f origin stable
+
+          echo "Updated stable tag to point to ${{ steps.get_tag.outputs.TAG_NAME }}"

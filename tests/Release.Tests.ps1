@@ -88,7 +88,9 @@ Describe 'Release packaging' {
         $workflow | Should -Match '(?ms)^  validate:\s+uses: \./\.github/workflows/validation\.yml'
         $workflow | Should -Match '(?ms)^  create-stable-release:\s+needs: validate'
         $workflow | Should -Not -Match 'does not wait on Repository Validation'
-        $workflow | Should -Match 'Verify the downloaded assets against \[SHA256SUMS\]'
+        $workflow | Should -Match 'compare its SHA-256 hash with \[SHA256SUMS\]'
+        $workflow.IndexOf('name: Create GitHub Release') | Should -BeLessThan $workflow.IndexOf('name: Update stable tag')
+        $workflow.IndexOf('Uploaded ${assetName} as release asset') | Should -BeLessThan $workflow.IndexOf('git tag -f stable')
         $workflow | Should -Not -Match '\.wsb|WSB'
         $workflow | Should -Match 'https://alm4dataverse\.github\.io/\$\{TAG_NAME\}/getting-started/quickstart-github/'
         $workflow.Contains('ALM4Dataverse Setup and Dashboard in XrmToolBox (Recommended)') | Should -BeTrue
@@ -106,8 +108,14 @@ Describe 'Release packaging' {
         $paths = @(
             'setup-azdo.ps1'
             'setup-github.ps1'
+            'README.md'
+            'AGENTS.md'
+            'CONTRIBUTING.md'
+            'SECURITY.md'
             '.github/workflows/stable-release.yml'
         ) + @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs') -Filter '*.md' -Recurse | ForEach-Object {
+            [System.IO.Path]::GetRelativePath($repoRoot, $_.FullName).Replace('\', '/')
+        }) + @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'copy-to-your-repo') -Filter '*.md' -Recurse | ForEach-Object {
             [System.IO.Path]::GetRelativePath($repoRoot, $_.FullName).Replace('\', '/')
         })
         foreach ($relativePath in $paths) {
@@ -122,7 +130,14 @@ Describe 'Release packaging' {
         )
         foreach ($relativePath in $tagPinnedDocs) {
             $content = Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw
-            $content | Should -Match 'releases/download/\$releaseTag/setup-(?:github|azdo)\.ps1'
+            $content | Should -Match 'releases/download/\$releaseTag'
+            $content | Should -Match 'setup-(?:github|azdo)\.ps1'
+            $content | Should -Match 'SHA256SUMS'
+        }
+        foreach ($relativePath in @('docs/setup/automated-setup.md', 'docs/getting-started/quickstart-github.md', 'docs/getting-started/quickstart-azdo.md')) {
+            $content = Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw
+            $content | Should -Match 'Get-FileHash'
+            $content | Should -Match 'SHA256SUMS verification failed'
         }
     }
 }

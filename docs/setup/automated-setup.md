@@ -88,14 +88,21 @@ waiting for approval. Until it is approved, you can
 On Linux, in Azure Cloud Shell or a Dev Container, or when you prefer the command line,
 download and review the released script for your provider, then run it in PowerShell.
 Choose a reviewed release tag and replace `vX.Y.Z`; the download URL is pinned to that
-tag instead of a moving latest release. Each release also publishes `SHA256SUMS` so you
-can check the downloaded asset.
+tag instead of a moving latest release. The examples also verify the download against
+the release's `SHA256SUMS` file before running it.
 
 **GitHub Actions**
 
 ```powershell
 $releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
-Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-github.ps1" -OutFile './setup-github.ps1'
+$assetName = 'setup-github.ps1'
+$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
+Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
+Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
+$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
+if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
+    throw "SHA256SUMS verification failed for $assetName."
+}
 .\setup-github.ps1
 ```
 
@@ -103,7 +110,14 @@ Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/downl
 
 ```powershell
 $releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
-Invoke-WebRequest "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-azdo.ps1" -OutFile './setup-azdo.ps1'
+$assetName = 'setup-azdo.ps1'
+$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
+Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
+Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
+$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
+if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
+    throw "SHA256SUMS verification failed for $assetName."
+}
 .\setup-azdo.ps1
 ```
 

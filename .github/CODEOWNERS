@@ -10,4 +10,5 @@
 /setup-* @alm4dataverse/maintainers
 /setup/ @alm4dataverse/maintainers
 /pipelines/scripts/ @alm4dataverse/maintainers
+/scripts/ @alm4dataverse/maintainers
 /prepare-release.ps1 @alm4dataverse/maintainers
