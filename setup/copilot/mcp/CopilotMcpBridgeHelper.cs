@@ -386,7 +386,7 @@ private const string SystemMessage =
 
         private static readonly object Tools = BuildTools();
 
-        private static HttpResult Request(string handshakePath, string pathname, string method = "GET", Dictionary<string, object?>? body = null, Dictionary<string, string>? extraHeaders = null, int timeoutMilliseconds = 10000)
+        private static HttpResult Request(string handshakePath, string pathname, string method = "GET", Dictionary<string, object?>? body = null, Dictionary<string, string>? extraHeaders = null, int timeoutMilliseconds = 10000, CancellationToken cancellationToken = default(CancellationToken))
         {
             var connection = ReadConnection(handshakePath);
             string url = connection.BaseUrl.TrimEnd('/') + "/" + pathname.TrimStart('/');
@@ -407,7 +407,11 @@ private const string SystemMessage =
                 HttpResponseMessage response;
                 try
                 {
-                    response = client.SendAsync(request).GetAwaiter().GetResult();
+                    response = client.SendAsync(request, cancellationToken).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -417,6 +421,7 @@ private const string SystemMessage =
                 {
                     string text;
                     try { text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult(); }
+                    catch (OperationCanceledException) { throw; }
                     catch { text = ""; }
                     if (!response.IsSuccessStatusCode)
                     {
@@ -506,9 +511,9 @@ private const string SystemMessage =
             return new Dictionary<string, object?>();
         }
 
-        private static StateResult GetState(string handshakePath)
+        private static StateResult GetState(string handshakePath, CancellationToken cancellationToken = default(CancellationToken))
         {
-            string text = Request(handshakePath, "api/state").Text;
+            string text = Request(handshakePath, "api/state", cancellationToken: cancellationToken).Text;
             Dictionary<string, object?> payload;
             try { payload = (Dictionary<string, object?>)MiniJson.Parse(text)!; }
             catch { throw new HostError("ALM4Dataverse setup returned an invalid state response."); }
@@ -553,12 +558,12 @@ private const string SystemMessage =
             return result;
         }
 
-        private static Dictionary<string, object?> CallTool(string handshakePath, string name, object? rawArgs, string bridgeToken)
+        private static Dictionary<string, object?> CallTool(string handshakePath, string name, object? rawArgs, string bridgeToken, CancellationToken cancellationToken = default(CancellationToken))
         {
             var args = rawArgs as Dictionary<string, object?> ?? new Dictionary<string, object?>();
             if (name == "get_setup_context")
             {
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 var assistant = RequireAssistant(state.State);
                 object? surface = assistant.ContainsKey("surface") ? assistant["surface"] : null;
                 object? context = assistant.ContainsKey("context") && assistant["context"] != null ? assistant["context"] : new Dictionary<string, object?>();
@@ -577,7 +582,7 @@ private const string SystemMessage =
             }
             if (name == "list_actions")
             {
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 var assistant = RequireAssistant(state.State);
                 object? actions = assistant.ContainsKey("actions") && assistant["actions"] is List<object?> ? assistant["actions"] : new List<object?>();
                 return TextResult(Pretty(actions), new Dictionary<string, object?> { ["actions"] = actions });
@@ -588,9 +593,10 @@ private const string SystemMessage =
                 object? file;
                 try
                 {
-                    file = ReadRepositoryFile(handshakePath, pathValue, bridgeToken);
+                    file = ReadRepositoryFile(handshakePath, pathValue, bridgeToken, cancellationToken);
                 }
                 catch (HostError) { throw; }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception error) { throw new HostError(error.Message); }
                 return TextResult(Pretty(file), file);
             }
@@ -669,7 +675,7 @@ private const string SystemMessage =
                     }
                     promptChoices.Add(new Dictionary<string, object?> { ["reason"] = reason.Trim(), ["value"] = value });
                 }
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 var assistant = RequireAssistant(state.State);
                 var copilot = GetMap(state.State, "copilot");
                 if (copilot.ContainsKey("plan") && copilot["plan"] != null)
@@ -677,21 +683,29 @@ private const string SystemMessage =
                     throw new HostError("Setup already has a plan waiting for user approval. Resolve that plan before proposing another.");
                 }
                 string requestId = Guid.NewGuid().ToString();
+                // The host processes queued actions only when the setup thread is free. Expire
+                // the proposal before this tool stops waiting so a late queued action cannot
+                // create a plan after the MCP client has already been told the request failed.
+                const int ProposalExpirySeconds = 9;
+                const int ProposalTimeoutSeconds = 10;
+                DateTime expiresAtUtc = DateTime.UtcNow.AddSeconds(ProposalExpirySeconds);
                 Request(handshakePath, "api/action", "POST", new Dictionary<string, object?>
                 {
                     ["action"] = "copilot",
                     ["operation"] = "propose-external",
                     ["requestId"] = requestId,
+                    ["expiresAt"] = expiresAtUtc.ToString("o", CultureInfo.InvariantCulture),
                     ["summary"] = summary,
                     ["steps"] = steps,
                     ["fileEdits"] = fileEdits,
                     ["promptChoices"] = promptChoices
-                });
-                DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                }, cancellationToken: cancellationToken);
+                DateTime deadline = expiresAtUtc.AddSeconds(ProposalTimeoutSeconds - ProposalExpirySeconds);
                 Dictionary<string, object?>? result = null;
                 while (DateTime.UtcNow < deadline)
                 {
-                    var current = GetState(handshakePath);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var current = GetState(handshakePath, cancellationToken);
                     var currentCopilot = GetMap(current.State, "copilot");
                     Dictionary<string, object?>? mcpResult = null;
                     object? mcpValue;
@@ -704,11 +718,14 @@ private const string SystemMessage =
                         result = mcpResult;
                         break;
                     }
-                    Thread.Sleep(100);
+                    if (cancellationToken.WaitHandle.WaitOne(100))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
                 }
                 if (result == null)
                 {
-                    throw new HostError("Setup did not acknowledge the plan. It may still be busy; check the setup page.");
+                    throw new HostError("Setup did not acknowledge the plan before the proposal expired. Wait for the current setup step to finish, then propose it again.");
                 }
                 if ((result.ContainsKey("status") ? result["status"] as string : null) == "error")
                 {
@@ -725,7 +742,7 @@ private const string SystemMessage =
                 {
                     throw new HostError("get_plan_status needs a planId.");
                 }
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 RequireAssistant(state.State);
                 var copilot = GetMap(state.State, "copilot");
                 var plan = copilot.ContainsKey("plan") ? copilot["plan"] as Dictionary<string, object?> : null;
@@ -750,6 +767,21 @@ private const string SystemMessage =
             throw new HostError("Unknown tool '" + name + "'.");
         }
 
+        private static bool IsReservedRepositoryPart(string part)
+        {
+            if (string.IsNullOrWhiteSpace(part) || part == "." || part == "..")
+            {
+                return true;
+            }
+            // Windows ignores trailing dots and spaces, which can alias reserved names.
+            if (Path.DirectorySeparatorChar == '\\' && (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+            return string.Equals(part, ".git", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(part, ".alm4dataverse", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static string NormalizeRepositoryRelativePath(object? value)
         {
             string? text = value as string;
@@ -760,32 +792,65 @@ private const string SystemMessage =
             string normalized = text!.Trim().Replace('\\', '/');
             while (normalized.StartsWith("./", StringComparison.Ordinal)) { normalized = normalized.Substring(2); }
             if (normalized.Length == 0 || normalized.StartsWith("/", StringComparison.Ordinal) ||
+                (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':') ||
                 normalized.IndexOf('\0') >= 0 || normalized.Length > 400)
             {
                 throw new HostError("The repository path is invalid.");
             }
             string[] parts = normalized.Split('/');
-            if (parts.Any(part => part.Length == 0 || part == "." || part == ".." || part == ".git" || part == ".alm4dataverse"))
+            if (parts.Any(IsReservedRepositoryPart))
             {
                 throw new HostError("The repository path must stay inside the repository and cannot use reserved folders.");
             }
             return string.Join("/", parts);
         }
 
-        private static object ReadRepositoryFile(string handshakePath, string? pathValue, string bridgeToken)
+        private static void EnsureNoRepositoryReparsePoints(string rootFull, string candidate)
+        {
+            string relative = candidate.Substring(Math.Min(rootFull.Length, candidate.Length)).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string current = rootFull;
+            foreach (string part in relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(current);
+                }
+                catch (FileNotFoundException)
+                {
+                    break;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    break;
+                }
+                catch (Exception)
+                {
+                    throw new HostError("The repository path must stay inside the repository.");
+                }
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new HostError("The repository path cannot traverse a symbolic link or junction.");
+                }
+            }
+        }
+
+        private static object ReadRepositoryFile(string handshakePath, string? pathValue, string bridgeToken, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (string.IsNullOrEmpty(bridgeToken))
             {
                 throw new HostError("Repository files are not available on this screen.");
             }
-            var state = GetState(handshakePath);
+            var state = GetState(handshakePath, cancellationToken);
             RequireAssistant(state.State);
             string responseText;
             try
             {
                 responseText = Request(handshakePath, "api/copilot/repository-root", "POST", null,
-                    new Dictionary<string, string> { ["X-Copilot-Bridge-Token"] = bridgeToken }).Text;
+                    new Dictionary<string, string> { ["X-Copilot-Bridge-Token"] = bridgeToken }, cancellationToken: cancellationToken).Text;
             }
+            catch (OperationCanceledException) { throw; }
             catch
             {
                 throw new HostError("Repository files are not available on this screen.");
@@ -814,10 +879,12 @@ private const string SystemMessage =
             }
             string candidate = Path.GetFullPath(Path.Combine(fullRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
             string prefix = fullRoot + Path.DirectorySeparatorChar;
-            if (!string.Equals(candidate, fullRoot, StringComparison.Ordinal) && !candidate.StartsWith(prefix, StringComparison.Ordinal))
+            StringComparison comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!string.Equals(candidate, fullRoot, comparison) && !candidate.StartsWith(prefix, comparison))
             {
                 throw new HostError("The repository path must stay inside the repository.");
             }
+            EnsureNoRepositoryReparsePoints(fullRoot, candidate);
             if (!File.Exists(candidate))
             {
                 throw new HostError("Repository file not found: " + relativePath);
@@ -839,7 +906,7 @@ private const string SystemMessage =
             };
         }
 
-        private static Dictionary<string, object?> ReadResource(string handshakePath, string uri)
+        private static Dictionary<string, object?> ReadResource(string handshakePath, string uri, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (uri == "alm4dataverse://instructions")
             {
@@ -847,7 +914,7 @@ private const string SystemMessage =
             }
             if (uri == "alm4dataverse://context")
             {
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 var assistant = RequireAssistant(state.State);
                 object? surface = assistant.ContainsKey("surface") ? assistant["surface"] : null;
                 object? context = assistant.ContainsKey("context") && assistant["context"] != null ? assistant["context"] : new Dictionary<string, object?>();
@@ -860,7 +927,7 @@ private const string SystemMessage =
             }
             if (uri == "alm4dataverse://actions")
             {
-                var state = GetState(handshakePath);
+                var state = GetState(handshakePath, cancellationToken);
                 var assistant = RequireAssistant(state.State);
                 object? actions = assistant.ContainsKey("actions") && assistant["actions"] is List<object?> ? assistant["actions"] : new List<object?>();
                 return new Dictionary<string, object?> { ["uri"] = uri, ["mimeType"] = "application/json", ["text"] = Pretty(actions) };
@@ -872,16 +939,19 @@ private const string SystemMessage =
         {
             private readonly string handshakePath;
             private readonly string bridgeToken;
+            private readonly CancellationToken cancellationToken;
             private bool initialized;
 
-            public McpHandler(string handshakePath, string bridgeToken)
+            public McpHandler(string handshakePath, string bridgeToken, CancellationToken cancellationToken = default(CancellationToken))
             {
                 this.handshakePath = handshakePath;
                 this.bridgeToken = bridgeToken;
+                this.cancellationToken = cancellationToken;
             }
 
             public Dictionary<string, object?>? Handle(Dictionary<string, object?> message)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 object? jsonrpc;
                 if (!message.TryGetValue("jsonrpc", out jsonrpc) || (jsonrpc as string) != "2.0")
                 {
@@ -942,7 +1012,11 @@ private const string SystemMessage =
                         object? args = parameters.ContainsKey("arguments") ? parameters["arguments"] : new Dictionary<string, object?>();
                         try
                         {
-                            return reply(CallTool(handshakePath, name, args, bridgeToken));
+                            return reply(CallTool(handshakePath, name, args, bridgeToken, cancellationToken));
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
                         }
                         catch (Exception error)
                         {
@@ -987,7 +1061,7 @@ private const string SystemMessage =
                     if (method == "resources/read")
                     {
                         string uri = parameters.ContainsKey("uri") && parameters["uri"] != null ? Convert.ToString(parameters["uri"], CultureInfo.InvariantCulture) ?? "" : "";
-                        return reply(new Dictionary<string, object?> { ["contents"] = new object[] { ReadResource(handshakePath, uri) } });
+                        return reply(new Dictionary<string, object?> { ["contents"] = new object[] { ReadResource(handshakePath, uri, cancellationToken) } });
                     }
                     if (method == "prompts/list")
                     {
@@ -1006,7 +1080,7 @@ private const string SystemMessage =
                     }
                     if (method == "prompts/get")
                     {
-                        var context = ReadResource(handshakePath, "alm4dataverse://context");
+                        var context = ReadResource(handshakePath, "alm4dataverse://context", cancellationToken);
                         return reply(new Dictionary<string, object?>
                         {
                             ["description"] = "ALM4Dataverse setup assistant prompt",
@@ -1026,6 +1100,10 @@ private const string SystemMessage =
                         });
                     }
                     return fail(-32601, "Method not found: " + method);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (Exception error)
                 {
@@ -1087,7 +1165,89 @@ private const string SystemMessage =
             WriteResponse(stream, status, reason, MiniJson.Serialize(payload), "application/json; charset=utf-8", allow, authenticate);
         }
 
-        internal static void HandleConnection(TcpClient tcpClient, string handshakePath, string token, McpHandler handler)
+        private static byte[]? ReadChunkedBody(Stream stream, byte[] prefix, int prefixOffset, int limit, out bool tooLarge)
+        {
+            tooLarge = false;
+            int prefixIndex = prefixOffset;
+            Func<int> readByte = () =>
+            {
+                if (prefixIndex < prefix.Length) { return prefix[prefixIndex++]; }
+                return stream.ReadByte();
+            };
+            var body = new MemoryStream();
+            try
+            {
+                while (true)
+                {
+                    var sizeLine = new StringBuilder();
+                    while (true)
+                    {
+                        int b = readByte();
+                        if (b < 0) { return null; }
+                        if (b == 13)
+                        {
+                            if (readByte() != 10) { return null; }
+                            break;
+                        }
+                        if (b == 10) { return null; }
+                        sizeLine.Append((char)b);
+                        if (sizeLine.Length > 128) { return null; }
+                    }
+                    string sizeText = sizeLine.ToString();
+                    int semicolon = sizeText.IndexOf(';');
+                    if (semicolon >= 0) { sizeText = sizeText.Substring(0, semicolon); }
+                    sizeText = sizeText.Trim();
+                    if (sizeText.Length == 0) { return null; }
+                    int chunkSize;
+                    if (!int.TryParse(sizeText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out chunkSize) || chunkSize < 0)
+                    {
+                        return null;
+                    }
+                    if (chunkSize == 0)
+                    {
+                        int trailerBytes = 0;
+                        while (true)
+                        {
+                            var trailer = new StringBuilder();
+                            while (true)
+                            {
+                                int b = readByte();
+                                if (b < 0) { return null; }
+                                if (b == 13)
+                                {
+                                    if (readByte() != 10) { return null; }
+                                    break;
+                                }
+                                if (b == 10) { return null; }
+                                trailer.Append((char)b);
+                                trailerBytes++;
+                                if (trailer.Length > 8192 || trailerBytes > 65536) { return null; }
+                            }
+                            if (trailer.Length == 0) { break; }
+                        }
+                        return body.ToArray();
+                    }
+                    if ((long)body.Length + chunkSize > limit)
+                    {
+                        tooLarge = true;
+                        return null;
+                    }
+                    for (int i = 0; i < chunkSize; i++)
+                    {
+                        int b = readByte();
+                        if (b < 0) { return null; }
+                        body.WriteByte((byte)b);
+                    }
+                    if (readByte() != 13 || readByte() != 10) { return null; }
+                }
+            }
+            finally
+            {
+                body.Dispose();
+            }
+        }
+
+        internal static void HandleConnection(TcpClient tcpClient, string handshakePath, string token, McpHandler handler, CancellationToken cancellationToken = default(CancellationToken))
         {
             using (tcpClient)
             using (NetworkStream stream = tcpClient.GetStream())
@@ -1105,13 +1265,27 @@ private const string SystemMessage =
                 var buffer = new MemoryStream();
                 byte[] chunk = new byte[4096];
                 int headerEnd = -1;
-                while (headerEnd < 0 && buffer.Length < 65536)
+                while (headerEnd < 0)
                 {
-                    int read = stream.Read(chunk, 0, chunk.Length);
+                    if (buffer.Length >= 65536)
+                    {
+                        SendJson(stream, 431, "Request Header Fields Too Large", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Request headers are too large." }
+                        });
+                        return;
+                    }
+                    if (cancellationToken.IsCancellationRequested) { return; }
+                    int readSize = Math.Min(chunk.Length, 65536 - (int)buffer.Length);
+                    int read = stream.Read(chunk, 0, readSize);
                     if (read <= 0) { return; }
+                    int previousLength = (int)buffer.Length;
                     buffer.Write(chunk, 0, read);
-                    byte[] data = buffer.ToArray();
-                    for (int i = 0; i + 3 < data.Length; i++)
+                    byte[] data = buffer.GetBuffer();
+                    int scanStart = Math.Max(0, previousLength - 3);
+                    int scanEnd = (int)buffer.Length - 4;
+                    for (int i = scanStart; i <= scanEnd; i++)
                     {
                         if (data[i] == 13 && data[i + 1] == 10 && data[i + 2] == 13 && data[i + 3] == 10)
                         {
@@ -1120,12 +1294,19 @@ private const string SystemMessage =
                         }
                     }
                 }
-                if (headerEnd < 0) { return; }
                 byte[] all = buffer.ToArray();
                 string headerText = Encoding.ASCII.GetString(all, 0, headerEnd);
                 string[] lines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.None);
-                string[] requestLine = lines[0].Split(' ');
-                if (requestLine.Length < 3) { return; }
+                string[] requestLine = lines[0].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (requestLine.Length < 3)
+                {
+                    SendJson(stream, 400, "Bad Request", new Dictionary<string, object?>
+                    {
+                        ["jsonrpc"] = "2.0", ["id"] = null,
+                        ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Invalid Request" }
+                    });
+                    return;
+                }
                 string method = requestLine[0];
                 string target = requestLine[1];
                 string path = target.Split('?')[0];
@@ -1176,32 +1357,111 @@ private const string SystemMessage =
                     }, null, "Bearer");
                     return;
                 }
-                int contentLength = 0;
-                string lengthHeader;
-                if (headers.TryGetValue("Content-Length", out lengthHeader))
+                string transferEncodingHeader;
+                bool hasTransferEncoding = headers.TryGetValue("Transfer-Encoding", out transferEncodingHeader) && !string.IsNullOrWhiteSpace(transferEncodingHeader);
+                if (hasTransferEncoding && !string.Equals(transferEncodingHeader.Trim(), "chunked", StringComparison.OrdinalIgnoreCase))
                 {
-                    int.TryParse(lengthHeader, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength);
-                }
-                if (contentLength > HttpBodyLimit)
-                {
-                    SendJson(stream, 413, "Payload Too Large", new Dictionary<string, object?>
+                    SendJson(stream, 501, "Not Implemented", new Dictionary<string, object?>
                     {
                         ["jsonrpc"] = "2.0", ["id"] = null,
-                        ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Request body is too large." }
+                        ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Unsupported Transfer-Encoding header." }
                     });
                     return;
                 }
-                byte[] bodyBytes = new byte[contentLength];
-                int already = Math.Min(all.Length - (headerEnd + 4), contentLength);
-                if (already > 0) { Buffer.BlockCopy(all, headerEnd + 4, bodyBytes, 0, already); }
-                int offset = already;
-                while (offset < contentLength)
+                bool hasContentLength = headers.ContainsKey("Content-Length");
+                if (hasTransferEncoding && hasContentLength)
                 {
-                    int read = stream.Read(bodyBytes, offset, contentLength - offset);
-                    if (read <= 0) { break; }
-                    offset += read;
+                    SendJson(stream, 400, "Bad Request", new Dictionary<string, object?>
+                    {
+                        ["jsonrpc"] = "2.0", ["id"] = null,
+                        ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Use either Content-Length or chunked Transfer-Encoding, not both." }
+                    });
+                    return;
                 }
-                string bodyText = Encoding.UTF8.GetString(bodyBytes, 0, offset);
+                if (!hasTransferEncoding && !hasContentLength)
+                {
+                    SendJson(stream, 411, "Length Required", new Dictionary<string, object?>
+                    {
+                        ["jsonrpc"] = "2.0", ["id"] = null,
+                        ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Content-Length or chunked Transfer-Encoding is required." }
+                    });
+                    return;
+                }
+                byte[]? bodyBytes = null;
+                if (hasTransferEncoding)
+                {
+                    bool tooLarge;
+                    try
+                    {
+                        bodyBytes = ReadChunkedBody(stream, all, headerEnd + 4, HttpBodyLimit, out tooLarge);
+                    }
+                    catch (IOException)
+                    {
+                        return;
+                    }
+                    if (tooLarge)
+                    {
+                        SendJson(stream, 413, "Payload Too Large", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Request body is too large." }
+                        });
+                        return;
+                    }
+                    if (bodyBytes == null)
+                    {
+                        SendJson(stream, 400, "Bad Request", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Invalid chunked request body." }
+                        });
+                        return;
+                    }
+                }
+                else
+                {
+                    string lengthHeader;
+                    headers.TryGetValue("Content-Length", out lengthHeader);
+                    int contentLength;
+                    if (!int.TryParse((lengthHeader ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out contentLength) || contentLength <= 0)
+                    {
+                        SendJson(stream, 400, "Bad Request", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Content-Length must be a positive integer." }
+                        });
+                        return;
+                    }
+                    if (contentLength > HttpBodyLimit)
+                    {
+                        SendJson(stream, 413, "Payload Too Large", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Request body is too large." }
+                        });
+                        return;
+                    }
+                    bodyBytes = new byte[contentLength];
+                    int already = Math.Min(all.Length - (headerEnd + 4), contentLength);
+                    if (already > 0) { Buffer.BlockCopy(all, headerEnd + 4, bodyBytes, 0, already); }
+                    int offset = already;
+                    while (offset < contentLength)
+                    {
+                        int read = stream.Read(bodyBytes, offset, contentLength - offset);
+                        if (read <= 0) { break; }
+                        offset += read;
+                    }
+                    if (offset < contentLength)
+                    {
+                        SendJson(stream, 400, "Bad Request", new Dictionary<string, object?>
+                        {
+                            ["jsonrpc"] = "2.0", ["id"] = null,
+                            ["error"] = new Dictionary<string, object?> { ["code"] = -32600, ["message"] = "Incomplete request body." }
+                        });
+                        return;
+                    }
+                }
+                string bodyText = Encoding.UTF8.GetString(bodyBytes ?? new byte[0]);
                 object? parsedBody;
                 try { parsedBody = MiniJson.Parse(bodyText); }
                 catch
@@ -1235,8 +1495,13 @@ private const string SystemMessage =
                     }
                     WriteResponse(stream, 200, "OK", MiniJson.Serialize(reply));
                 }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
                 catch
                 {
+                    if (cancellationToken.IsCancellationRequested) { return; }
                     object? id = message.ContainsKey("id") ? message["id"] : null;
                     SendJson(stream, 500, "Internal Server Error", new Dictionary<string, object?>
                     {
@@ -1312,9 +1577,12 @@ private const string SystemMessage =
 
         public sealed class McpBridgeRuntime : IDisposable
         {
+            private readonly object clientLock = new object();
             private TcpListener? listener;
             private Thread? thread;
             private McpHandler? handler;
+            private TcpClient? activeClient;
+            private CancellationTokenSource? stopSource;
             private string handshakePath = "";
             private string token = "";
             private volatile bool running;
@@ -1355,30 +1623,55 @@ private const string SystemMessage =
                 }
                 listener = bound;
                 Port = ((IPEndPoint)bound.LocalEndpoint).Port;
-                handler = new McpHandler(handshakePath, bridgeToken ?? "");
+                var tokenSource = new CancellationTokenSource();
+                stopSource = tokenSource;
+                handler = new McpHandler(handshakePath, bridgeToken ?? "", tokenSource.Token);
                 running = true;
-                thread = new Thread(AcceptLoop);
+                thread = new Thread(() => AcceptLoop(tokenSource.Token));
                 thread.IsBackground = true;
                 thread.Name = "Alm4dCopilotMcp";
                 thread.Start();
             }
 
-            private void AcceptLoop()
+            private void AcceptLoop(CancellationToken cancellationToken)
             {
                 try
                 {
-                    while (running && listener != null)
+                    while (running && !cancellationToken.IsCancellationRequested)
                     {
+                        TcpListener? currentListener = listener;
+                        if (currentListener == null) { break; }
                         TcpClient client;
-                        try { client = listener.AcceptTcpClient(); }
-                        catch { break; }
+                        try { client = currentListener.AcceptTcpClient(); }
+                        catch
+                        {
+                            if (!running || cancellationToken.IsCancellationRequested) { break; }
+                            Thread.Sleep(25);
+                            continue;
+                        }
+                        if (!running || cancellationToken.IsCancellationRequested)
+                        {
+                            try { client.Close(); } catch { }
+                            break;
+                        }
+                        lock (clientLock) { activeClient = client; }
                         try
                         {
-                            HandleConnection(client, handshakePath, token, handler!);
+                            HandleConnection(client, handshakePath, token, handler!, cancellationToken);
+                        }
+                        catch (OperationCanceledException)
+                        {
                         }
                         catch
                         {
                             try { client.Close(); } catch { }
+                        }
+                        finally
+                        {
+                            lock (clientLock)
+                            {
+                                if (ReferenceEquals(activeClient, client)) { activeClient = null; }
+                            }
                         }
                     }
                 }
@@ -1404,13 +1697,39 @@ private const string SystemMessage =
             public void Stop()
             {
                 running = false;
-                try { if (listener != null) { listener.Stop(); } } catch { }
-                var current = thread;
-                if (current != null && current.IsAlive)
+                var source = stopSource;
+                if (source != null)
                 {
-                    try { current.Join(1500); } catch { }
+                    try { source.Cancel(); } catch { }
+                }
+                TcpClient? active;
+                lock (clientLock)
+                {
+                    active = activeClient;
+                    activeClient = null;
+                }
+                if (active != null)
+                {
+                    try { active.Close(); } catch { }
+                }
+                var currentListener = listener;
+                listener = null;
+                if (currentListener != null)
+                {
+                    try { currentListener.Stop(); } catch { }
+                }
+                var current = thread;
+                if (current != null && current.IsAlive && current != Thread.CurrentThread)
+                {
+                    try { current.Join(5000); } catch { }
                 }
                 thread = null;
+                handler = null;
+                if ((current == null || !current.IsAlive) && source != null)
+                {
+                    try { source.Dispose(); } catch { }
+                    if (ReferenceEquals(stopSource, source)) { stopSource = null; }
+                }
             }
 
             public void Dispose()

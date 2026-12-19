@@ -146,6 +146,49 @@ Describe 'Copilot .NET MCP bridge helper' {
             $names | Should -Contain 'read_repository_file'
             $names | Should -Contain 'propose_plan'
             $names | Should -Contain 'get_plan_status'
+
+            $sendRaw = {
+                param([string]$RequestText)
+                $client = [System.Net.Sockets.TcpClient]::new()
+                try {
+                    $client.ReceiveTimeout = 5000
+                    $client.SendTimeout = 5000
+                    $client.Connect('127.0.0.1', $port)
+                    $stream = $client.GetStream()
+                    $bytes = [System.Text.Encoding]::UTF8.GetBytes($RequestText)
+                    $stream.Write($bytes, 0, $bytes.Length)
+                    $stream.Flush()
+                    $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8)
+                    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+                }
+                finally { $client.Dispose() }
+            }
+            $commonHead = "Host: 127.0.0.1:$port`r`nAuthorization: Bearer test-mcp-token`r`nConnection: close`r`n"
+            $json = '{"jsonrpc":"2.0","id":7,"method":"ping"}'
+            $split = [int]($json.Length / 2)
+            $chunk1 = $json.Substring(0, $split)
+            $chunk2 = $json.Substring($split)
+            $chunkedBody = $chunk1.Length.ToString('x') + "`r`n" + $chunk1 + "`r`n" + $chunk2.Length.ToString('x') + "`r`n" + $chunk2 + "`r`n0`r`n`r`n"
+            $chunkedResponse = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Transfer-Encoding: chunked`r`n`r`n" + $chunkedBody)
+            $chunkedResponse | Should -Match '^HTTP/1\.1 200'
+            $chunkedResponse | Should -Match '"id":7'
+
+            $negativeLength = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Content-Length: -1`r`n`r`n{}")
+            $negativeLength | Should -Match '^HTTP/1\.1 400'
+            $invalidLength = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Content-Length: nope`r`n`r`n{}")
+            $invalidLength | Should -Match '^HTTP/1\.1 400'
+            $zeroLength = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Content-Length: 0`r`n`r`n")
+            $zeroLength | Should -Match '^HTTP/1\.1 400'
+            $missingLength = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "`r`n{}")
+            $missingLength | Should -Match '^HTTP/1\.1 411'
+            $unsupportedEncoding = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Transfer-Encoding: gzip`r`n`r`n{}")
+            $unsupportedEncoding | Should -Match '^HTTP/1\.1 501'
+            $bothLengths = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Content-Length: 2`r`nTransfer-Encoding: chunked`r`n`r`n{}")
+            $bothLengths | Should -Match '^HTTP/1\.1 400'
+            $tooLarge = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Content-Length: 2000000`r`n`r`n")
+            $tooLarge | Should -Match '^HTTP/1\.1 413'
+            $badChunked = & $sendRaw ("POST /mcp HTTP/1.1`r`n" + $commonHead + "Transfer-Encoding: chunked`r`n`r`nzz`r`n`r`n")
+            $badChunked | Should -Match '^HTTP/1\.1 400'
         }
         finally {
             if (-not $process.HasExited) { try { $process.Kill() } catch { Write-Verbose 'The MCP bridge child had already stopped.' } }
@@ -253,5 +296,98 @@ public static class ProbeHelper
         Set-Content -LiteralPath $emptySource -Value ' '
         { Compile-SetupCopilotLoaderHelper -SourcePath $emptySource -CompiledDirectory $compiledDirectory } | Should -Throw '*is empty*'
         { Compile-SetupCopilotLoaderHelper -SourcePath $source -CompiledDirectory $compiledDirectory -ReferenceDirectory (Join-Path $TestDrive 'missing-refs') } | Should -Throw '*reference folder was not found*'
+    }
+}
+
+Describe 'Copilot helper repository containment' {
+    BeforeAll {
+        . $script:loaderPath
+        $script:containmentRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('copilot-containment-' + [guid]::NewGuid().ToString('n'))
+        [void][System.IO.Directory]::CreateDirectory($script:containmentRoot)
+        $script:containmentCompiled = Join-Path $script:containmentRoot 'compiled'
+        $script:sidecarLoaded = Get-SetupCopilotLoaderAssembly -HelperSource $script:sidecarPath -CompiledDirectory $script:containmentCompiled
+        $script:mcpLoaded = Get-SetupCopilotLoaderAssembly -HelperSource $script:mcpPath -CompiledDirectory $script:containmentCompiled
+    }
+
+    AfterAll {
+        $sidecarContext = $script:sidecarLoaded.LoadContext
+        $mcpContext = $script:mcpLoaded.LoadContext
+        $script:sidecarLoaded = $null
+        $script:mcpLoaded = $null
+        if ($null -ne $sidecarContext) { try { $sidecarContext.Unload() } catch { Write-Verbose 'Sidecar containment load context was already unloaded.' } }
+        if ($null -ne $mcpContext) { try { $mcpContext.Unload() } catch { Write-Verbose 'MCP containment load context was already unloaded.' } }
+        $sidecarContext = $null
+        $mcpContext = $null
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        Remove-Item -LiteralPath $script:containmentRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'rejects reserved repository folders case-insensitively in both helpers' {
+        $sidecarType = $script:sidecarLoaded.Assembly.GetType('Alm4Dataverse.Copilot.CopilotProtocol', $true)
+        $sidecarNormalize = $sidecarType.GetMethod('NormalizeRepositoryRelativePath', [System.Reflection.BindingFlags]'Public,Static')
+        $mcpType = $script:mcpLoaded.Assembly.GetType('Alm4Dataverse.Copilot.McpBridgeEntry', $true)
+        $mcpNormalize = $mcpType.GetMethod('NormalizeRepositoryRelativePath', [System.Reflection.BindingFlags]'NonPublic,Static')
+
+        $rejected = @('.GIT/config', '.Alm4Dataverse/state.json')
+        if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+            $rejected += @('.git./config', '.alm4dataverse /state.json', 'hooks./pre-deploy.ps1')
+        }
+        foreach ($case in $rejected) {
+            { $sidecarNormalize.Invoke($null, [object[]]@($case)) } | Should -Throw '*reserved folders*'
+            { $mcpNormalize.Invoke($null, [object[]]@($case)) } | Should -Throw '*reserved folders*'
+        }
+        $sidecarNormalize.Invoke($null, [object[]]@('hooks/pre-deploy.ps1')) | Should -Be 'hooks/pre-deploy.ps1'
+        $mcpNormalize.Invoke($null, [object[]]@('hooks/pre-deploy.ps1')) | Should -Be 'hooks/pre-deploy.ps1'
+    }
+
+    It 'rejects repository links in both helper containment checks' {
+        $repo = Join-Path $script:containmentRoot ('repo-' + [guid]::NewGuid().ToString('n'))
+        $outside = Join-Path $script:containmentRoot ('outside-' + [guid]::NewGuid().ToString('n'))
+        [void][System.IO.Directory]::CreateDirectory($repo)
+        [void][System.IO.Directory]::CreateDirectory($outside)
+        Set-Content -LiteralPath (Join-Path $outside 'secret.txt') -Value 'outside secret' -Encoding utf8
+        $useWindowsLinks = ($IsWindows -or $env:OS -eq 'Windows_NT')
+        $linkPath = Join-Path $repo 'linked'
+        $linkCreated = $false
+        try {
+            if ($useWindowsLinks) {
+                & cmd.exe /d /c mklink /J "$linkPath" "$outside" | Out-Null
+                $linkCreated = Test-Path -LiteralPath $linkPath
+            }
+            else {
+                [void][System.IO.Directory]::CreateSymbolicLink($linkPath, $outside)
+                $linkCreated = Test-Path -LiteralPath $linkPath
+            }
+            $linkCreated | Should -BeTrue
+
+            $sidecarType = $script:sidecarLoaded.Assembly.GetType('Alm4Dataverse.Copilot.CopilotProtocol', $true)
+            $sidecarContained = $sidecarType.GetMethod('NormalizeRepositoryPathContained', [System.Reflection.BindingFlags]'Public,Static')
+            $sidecarArguments = [object[]]::new(2)
+            $sidecarArguments[0] = [string]$repo
+            $sidecarArguments[1] = [string]'linked/secret.txt'
+            { $sidecarContained.Invoke($null, $sidecarArguments) } | Should -Throw '*symbolic link or junction*'
+
+            $mcpType = $script:mcpLoaded.Assembly.GetType('Alm4Dataverse.Copilot.McpBridgeEntry', $true)
+            $mcpReparse = $mcpType.GetMethod('EnsureNoRepositoryReparsePoints', [System.Reflection.BindingFlags]'NonPublic,Static')
+            $rootFull = [System.IO.Path]::GetFullPath($repo).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+            $candidate = [System.IO.Path]::GetFullPath((Join-Path $rootFull 'linked/secret.txt'))
+            $mcpArguments = [object[]]::new(2)
+            $mcpArguments[0] = [string]$rootFull
+            $mcpArguments[1] = [string]$candidate
+            { $mcpReparse.Invoke($null, $mcpArguments) } | Should -Throw '*symbolic link or junction*'
+        }
+        finally {
+            if ($linkCreated) {
+                try {
+                    if ($useWindowsLinks) { & cmd.exe /d /c rmdir "$linkPath" | Out-Null }
+                    else { [System.IO.Directory]::Delete($linkPath) }
+                }
+                catch { Write-Verbose 'Could not remove the repository containment junction.' }
+            }
+            Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }

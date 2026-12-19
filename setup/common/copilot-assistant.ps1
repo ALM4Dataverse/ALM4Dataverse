@@ -90,8 +90,34 @@ function Get-SetupCopilotRepositoryRoot {
     return [string]$script:SetupCopilotRepositoryRoot
 }
 
+function Test-SetupCopilotRepositoryPathHasReparsePoint {
+    # Checks existing components below the repository root for links or junctions.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RootFull,
+        [Parameter(Mandatory)][string]$FullPath
+    )
+
+    $rootFull = $RootFull.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    if (-not $FullPath.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $relative = $FullPath.Substring($rootFull.Length).TrimStart([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $current = $rootFull
+    foreach ($part in @($relative.Split([char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar), [System.StringSplitOptions]::RemoveEmptyEntries))) {
+        $current = Join-Path $current $part
+        try {
+            $attributes = [System.IO.File]::GetAttributes($current)
+        }
+        catch [System.IO.FileNotFoundException] { break }
+        catch [System.IO.DirectoryNotFoundException] { break }
+        catch { return $true }
+        if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $true }
+    }
+    return $false
+}
+
 function Get-SetupCopilotRepositoryFileList {
-    # Lists repository-relative file paths while skipping internal and dependency folders.
+    # Lists repository-relative file paths while skipping internal, dependency and linked folders.
     [CmdletBinding()]
     [OutputType([object[]])]
     param([Parameter()][string]$Root = (Get-SetupCopilotRepositoryRoot))
@@ -109,6 +135,14 @@ function Get-SetupCopilotRepositoryFileList {
             foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($directory)) {
                 $name = [System.IO.Path]::GetFileName($entry)
                 if ($skipNames.Contains($name)) { continue }
+                try {
+                    $attributes = [System.IO.File]::GetAttributes($entry)
+                }
+                catch {
+                    Write-Verbose "Skipping an unreadable repository entry: $($_.Exception.Message)"
+                    continue
+                }
+                if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
                 if ([System.IO.Directory]::Exists($entry)) {
                     $pending.Push($entry)
                 }
@@ -144,13 +178,20 @@ function Resolve-SetupCopilotRepositoryPath {
         throw "The repository path is invalid: '$RelativePath'."
     }
     $parts = @($normalized.Split('/'))
-    if ($parts.Count -eq 0 -or @($parts | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_ -eq '.' -or $_ -eq '..' -or $_ -eq '.git' -or $_ -eq '.alm4dataverse' }).Count -gt 0) {
+    $isWindowsHost = ($IsWindows -or $env:OS -eq 'Windows_NT')
+    if ($parts.Count -eq 0 -or @($parts | Where-Object {
+                [string]::IsNullOrWhiteSpace($_) -or $_ -eq '.' -or $_ -eq '..' -or $_ -ieq '.git' -or $_ -ieq '.alm4dataverse' -or
+                ($isWindowsHost -and $_ -match '[\. ]$')
+            }).Count -gt 0) {
         throw "The repository path must stay inside the repository: '$RelativePath'."
     }
     $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
     $fullPath = [System.IO.Path]::GetFullPath((Join-Path $rootFull ($parts -join [System.IO.Path]::DirectorySeparatorChar)))
     if (-not $fullPath.StartsWith($rootFull + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "The repository path must stay inside the repository: '$RelativePath'."
+    }
+    if (Test-SetupCopilotRepositoryPathHasReparsePoint -RootFull $rootFull -FullPath $fullPath) {
+        throw "The repository path cannot traverse a symbolic link or junction: '$RelativePath'."
     }
     return [ordered]@{ RelativePath = ($parts -join '/'); FullPath = $fullPath; Root = $rootFull }
 }
@@ -915,8 +956,16 @@ function Invoke-SetupCopilotApprovedPlan {
         $completed.Add([pscustomobject]@{ ActionId = 'prompt-choice'; Title = [string]$pendingPromptChoice.Title })
     }
     foreach ($edit in $validatedFileEdits) {
+        # Revalidate immediately before writing so a link swapped in after approval cannot escape the repository.
+        $resolvedWrite = Resolve-SetupCopilotRepositoryPath -RelativePath ([string]$edit.Path) -Root ([string]$edit.RepositoryRoot)
+        if ([string]$resolvedWrite.FullPath -ne [string]$edit.FullPath) {
+            throw "The repository file '$($edit.Path)' changed after the plan was prepared. Prepare a new plan."
+        }
         $parent = [System.IO.Path]::GetDirectoryName([string]$edit.FullPath)
         if (-not [string]::IsNullOrWhiteSpace($parent)) { [void][System.IO.Directory]::CreateDirectory($parent) }
+        if (Test-SetupCopilotRepositoryPathHasReparsePoint -RootFull ([string]$edit.RepositoryRoot) -FullPath ([string]$edit.FullPath)) {
+            throw "The repository path cannot traverse a symbolic link or junction: '$($edit.Path)'."
+        }
         [System.IO.File]::WriteAllText([string]$edit.FullPath, [string]$edit.Content, [System.Text.UTF8Encoding]::new($false))
         $title = if ([bool]$edit.Exists) { "Updated repository file $($edit.Path)" } else { "Created repository file $($edit.Path)" }
         $completed.Add([pscustomobject]@{ ActionId = ('file:' + [string]$edit.Path); Title = $title })
@@ -1378,11 +1427,12 @@ function Invoke-SetupCopilotUiAction {
                 return
             }
             $previousOverride = $script:SetupCopilotByokOverride
+            $persistedKey = [string](Get-OptionalObjectPropertyValue -InputObject $previousOverride -PropertyName 'ApiKey')
             $script:SetupCopilotByokOverride = [ordered]@{
                 BaseUrl         = [string]$effective.BaseUrl
                 Model           = $model
-                ApiKey          = [string]$effective.ApiKey
-                ApiKeyCommand   = [string]$effective.ApiKeyCommand
+                ApiKey          = $persistedKey
+                ApiKeyCommand   = ''
                 Type            = [string]$effective.Type
                 Provider        = [string]$effective.Provider
                 WireApi         = [string]$effective.WireApi
@@ -1417,6 +1467,8 @@ function Invoke-SetupCopilotUiAction {
             }
             $script:SetupCopilotByokDraft = [ordered]@{ BaseUrl = $draftBaseUrl; Model = $model; Type = $type }
             $previousSource = Get-SetupCopilotModelSource
+            $previousOverride = $script:SetupCopilotByokOverride
+            $previousPersistedKey = [string](Get-OptionalObjectPropertyValue -InputObject $previousOverride -PropertyName 'ApiKey')
             $startedByok = $false
             try {
                 $apiKey = ([string](Get-OptionalObjectPropertyValue -InputObject $Action -PropertyName 'apiKey')).Trim()
@@ -1429,10 +1481,11 @@ function Invoke-SetupCopilotUiAction {
                 if ([string]::IsNullOrWhiteSpace($model)) { throw 'Enter a model name for BYOK.' }
                 if ($apiKey.Length -gt 8192) { throw 'The BYOK API key is too long.' }
                 if ($type -notin @('openai', 'azure', 'anthropic', 'google')) { throw 'BYOK type must be openai, azure, anthropic, or google.' }
+                $effectiveApiKey = if (-not [string]::IsNullOrWhiteSpace($apiKey)) { $apiKey } else { $previousPersistedKey }
                 $script:SetupCopilotByokOverride = [ordered]@{
                     BaseUrl         = $baseUrl
                     Model           = $model
-                    ApiKey          = $apiKey
+                    ApiKey          = $effectiveApiKey
                     ApiKeyCommand   = ''
                     Type            = $type
                     Provider        = 'byok'
@@ -1440,8 +1493,8 @@ function Invoke-SetupCopilotUiAction {
                     AzureApiVersion = ''
                 }
                 $script:SetupCopilotModelSource = 'byok'
-                Stop-SetupCopilotSidecar
                 $startedByok = $true
+                Stop-SetupCopilotSidecar
                 $pref = Get-SetupCopilotPreference
                 if (-not $pref.Enabled) {
                     $script:SetupCopilotByokDraft = $null
@@ -1462,6 +1515,7 @@ function Invoke-SetupCopilotUiAction {
                 if ($startedByok) {
                     Stop-SetupCopilotSidecar
                     $script:SetupCopilotModelSource = $previousSource
+                    $script:SetupCopilotByokOverride = $previousOverride
                 }
                 Set-SetupCopilotUiState -Status 'needs-sign-in' -Notice $_.Exception.Message -RuntimeReady $false -ClearDeviceCode -ClearPlan
             }
@@ -1548,6 +1602,15 @@ function Invoke-SetupCopilotUiAction {
             if (-not (Get-SetupCopilotPreference).McpEnabled) {
                 & $setExternalError 'MCP access is not enabled in this setup session.'
                 return
+            }
+            $expiresAtRaw = [string](Get-OptionalObjectPropertyValue -InputObject $Action -PropertyName 'expiresAt')
+            if (-not [string]::IsNullOrWhiteSpace($expiresAtRaw)) {
+                $expiresAt = [DateTimeOffset]::MinValue
+                $parsedExpiresAt = [DateTimeOffset]::TryParse($expiresAtRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$expiresAt)
+                if (-not $parsedExpiresAt -or $expiresAt.UtcDateTime -le [DateTime]::UtcNow) {
+                    & $setExternalError 'The plan proposal expired before setup could show it. Wait for the current setup step to finish, then propose it again.'
+                    return
+                }
             }
             $null = Get-SetupCopilotUiState
             if ($script:SetupCopilotUiState.Contains('plan') -and $null -ne $script:SetupCopilotUiState.plan) {
@@ -1771,6 +1834,8 @@ function Get-SetupCopilotUiState {
     $state['byokModel'] = [string]$byokState.Model
     $state['byokType'] = [string]$byokState.Type
     $state['byokHasKey'] = [bool]$byokState.HasKey
+    $savedPreference = Get-SetupCopilotPreference
+    $state['byokKeyStored'] = ($null -ne $savedPreference.Byok -and -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $savedPreference.Byok -PropertyName 'ApiKey')))
     $draft = $script:SetupCopilotByokDraft
     $state['byokEntryBaseUrl'] = if ($null -ne $draft) { [string]$draft.BaseUrl } else { [string]$byokState.BaseUrl }
     $state['byokEntryModel'] = if ($null -ne $draft) { [string]$draft.Model } else { [string]$byokState.Model }
@@ -2356,6 +2421,8 @@ function Set-SetupCopilotContext {
     }
     $repositoryRoot = Get-SetupCopilotRepositoryRoot
     if (-not [string]::IsNullOrWhiteSpace($repositoryRoot)) {
+        # Attach repository paths after generic context sanitization so the complete,
+        # already-confined file listing is not cut off by the generic enumerable cap.
         $safeContext['repository'] = [ordered]@{
             files = @(Get-SetupCopilotRepositoryFileList -Root $repositoryRoot)
             note  = 'Use read_repository_file with a path from files to read complete existing content. Use propose_plan fileEdits to propose create or update changes.'

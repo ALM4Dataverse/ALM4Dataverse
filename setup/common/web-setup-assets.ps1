@@ -338,7 +338,7 @@ $script:SetupWebUiHtml = @'
   <button id="copilot-fab" class="copilot-fab" type="button" aria-controls="copilot-drawer" aria-expanded="false" hidden>
     <svg class="icon" aria-hidden="true"><use href="#icon-github-copilot"></use></svg>
     <span class="copilot-fab-label">GitHub Copilot<span class="copilot-fab-subtitle">for ALM4Dataverse</span></span>
-    <span class="copilot-preview-tag">Preview</span>
+    <span class="copilot-preview-tag">Experimental</span>
   </button>
   <aside id="copilot-drawer" class="copilot-drawer" aria-label="GitHub Copilot for ALM4Dataverse" aria-hidden="true">
     <header class="copilot-head">
@@ -366,7 +366,7 @@ $script:SetupWebUiHtml = @'
         </div>
         <button id="copilot-env-close" class="icon-button" type="button" aria-label="Close environment variables">Close</button>
       </div>
-      <p class="copilot-lead">Set these before starting setup to preselect BYOK. Values entered in the form are used only for this setup session and are never saved.</p>
+      <p class="copilot-lead">Set these before starting setup to preselect BYOK. Non-secret endpoint details and the model are remembered for the current user; a key entered in the panel is stored with operating-system user protection when available. Environment-provided keys and commands stay in memory only.</p>
       <div class="copilot-env-list">
         <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_BASE_URL</code><span>Required. Endpoint URL using http or https. Do not include credentials in the URL.</span></div>
         <div class="copilot-env-item"><code>ALM4DATAVERSE_BYOK_MODEL</code><span>Required. Model or deployment name sent to the endpoint.</span></div>
@@ -9387,12 +9387,12 @@ $script:SetupWebUiJavaScript = @'
     var typeOptions = types.map(function (entry) {
       return '<option value="' + entry[0] + '"' + (entry[0] === type ? ' selected' : '') + '>' + escapeHtml(entry[1]) + '</option>';
     }).join('');
-    var keyPlaceholder = state.byokHasKey
+    var keyPlaceholder = state.byokKeyStored
       ? 'Stored key is kept if left blank'
-      : 'Optional for local providers';
+      : (state.byokHasKey ? 'Using key from environment or session' : 'Optional for local providers');
     return '<div class="copilot-byok-card">' +
       '<strong>Use your own model endpoint (BYOK)</strong>' +
-      '<p>Connect directly without GitHub Copilot sign-in. Endpoint details stay in this setup session; the API key is kept in memory and never shown again.</p>' +
+      '<p>Connect directly without GitHub Copilot sign-in. Non-secret endpoint details and model are remembered for the current user; a key entered here is stored with operating-system user protection when available and never shown again. Environment-provided keys stay in memory only.</p>' +
       '<div class="copilot-byok-field"><label for="copilot-byok-base-url">Endpoint URL</label>' +
       '<input id="copilot-byok-base-url" type="url" value="' + escapeAttribute(baseUrl) + '" placeholder="https://your-endpoint.example/v1" autocomplete="off" spellcheck="false"></div>' +
       '<div class="copilot-byok-field"><label for="copilot-byok-model-input">Model</label>' +
@@ -9635,6 +9635,12 @@ $script:SetupWebUiJavaScript = @'
       renderCopilotPane(copilotState);
     });
     close.addEventListener('click', function () {
+      if (copilotState && copilotState.agentActive) {
+        copilotAgentLocalStopped = true;
+        copilotAgentAutoPlanId = '';
+        copilotAgentContinueWake = -1;
+        postCopilotAction({ operation: 'stop-agent' }, false, true);
+      }
       copilotOpen = false;
       copilotRenderKey = '';
       renderCopilotPane(copilotState);

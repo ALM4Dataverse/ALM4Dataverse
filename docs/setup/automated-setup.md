@@ -150,9 +150,9 @@ pending deployments and start a read-only environment comparison; results may be
 incomplete or incorrect. See [Project Dashboard (PREVIEW)](project-dashboard.md) for the
 full walkthrough, actions and screenshots.
 
-### Optional assistant and MCP access (PREVIEW)
+### Optional assistant and MCP access (EXPERIMENTAL)
 
-**PREVIEW:** In browser setup, the **GitHub Copilot** button opens an optional assistant
+**EXPERIMENTAL:** In browser setup, the **GitHub Copilot** button opens an optional assistant
 panel. The initial panel offers two choices: turn on GitHub Copilot to explain the
 current setup screen or dashboard and prepare plans from the actions registered on that
 screen, or choose **Use MCP** to connect your own AI assistant through a local HTTP MCP

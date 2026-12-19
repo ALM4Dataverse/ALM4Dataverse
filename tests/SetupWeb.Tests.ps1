@@ -157,9 +157,14 @@ Describe 'Embedded browser setup assets' {
         $html | Should -Match 'id="github-copilot-colour"'
         $html | Should -Match 'url\(#github-copilot-colour\)'
         $html | Should -Match 'for ALM4Dataverse'
+        $html | Should -Match '<span class="copilot-preview-tag">Experimental</span>'
         $html | Should -Match 'id="copilot-env-dialog"'
         $html | Should -Match 'ALM4DATAVERSE_BYOK_BASE_URL'
         $html | Should -Match 'ALM4DATAVERSE_BYOK_API_KEY_COMMAND'
+        $html | Should -Match 'Environment-provided keys and commands stay in memory only'
+        $js | Should -Match 'byokKeyStored'
+        $js | Should -Match 'Using key from environment or session'
+        $js | Should -Match 'Non-secret endpoint details and model are remembered'
         $js | Should -Match 'copilot-copilot-model'
         $js | Should -Match 'copilot-byok-model'
         $js | Should -Match 'Use your own model endpoint \(BYOK\)'
@@ -177,6 +182,7 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'planPromptChoice'
         $js | Should -Match 'copilot-agent-bar'
         $js | Should -Match 'stop-agent'
+        [regex]::IsMatch($js, "close\.addEventListener\('click',[\s\S]{0,500}postCopilotAction\(\{ operation: 'stop-agent' \}, false, true\)") | Should -BeTrue
         $js | Should -Match 'driveCopilotAgent'
         $js | Should -Match 'agent-continue'
         $js | Should -Match 'data-message-kind="action"'
@@ -442,6 +448,70 @@ Describe 'Loopback setup web server' {
         }
     }
 
+    It 'stops an active agent when the operator goes back or cancels a protected prompt' {
+        Mock Get-SetupCopilotPreference {
+            [pscustomobject]@{
+                Enabled        = $true
+                McpEnabled     = $false
+                ConsentVersion = 1
+                UpdatedAt      = $null
+                ModelSource    = ''
+                CopilotModel   = ''
+                Byok           = $null
+            }
+        }
+        $savedUiState = $script:SetupCopilotUiState
+        $savedPrompt = $script:SetupWebPrompt
+        $savedBusy = $script:SetupWebBusy
+        $savedFinished = $script:SetupWebFinished
+        $savedResumeFlag = $script:SetupCopilotAgentResumeAfterPrompt
+        $savedConfirmations = @($script:SetupCopilotOperatorConfirmations)
+        $savedPendingConfirmations = @{}
+        foreach ($confirmationKey in @($script:SetupCopilotOperatorConfirmationPrompts.Keys)) {
+            $savedPendingConfirmations[$confirmationKey] = $script:SetupCopilotOperatorConfirmationPrompts[$confirmationKey]
+        }
+        $script:SetupCopilotOperatorConfirmations = @()
+        $script:SetupCopilotOperatorConfirmationPrompts = @{}
+        $script:protectedPromptAction = $null
+        try {
+            foreach ($case in @(
+                    @{ Action = 'back'; Id = 'confirm-back'; Response = 'Back' }
+                    @{ Action = 'cancel'; Id = 'confirm-cancel'; Response = 'Cancelled' }
+                )) {
+                $null = Get-SetupCopilotUiState
+                Set-SetupCopilotUiState -Status 'ready' -Notice 'old notice' -ClearPlan -AgentActive $true -AgentWaiting $false -AgentPaused $true -AgentPausedReason 'Waiting for confirmation.' -AgentWakeId 0
+                $script:SetupWebFinished = $false
+                $script:SetupWebPrompt = [ordered]@{ id = $case.Id; kind = 'review'; title = 'Apply changes?'; confirmation = $true }
+                Set-SetupCopilotPromptContext -Prompt ([ordered]@{ id = $case.Id; kind = 'review'; title = 'Apply changes?'; confirmation = $true })
+                $script:protectedPromptAction = [pscustomobject]@{ id = $case.Id; action = $case.Action }
+                Mock Read-SetupWebAction { return $script:protectedPromptAction }
+                $answer = Read-SetupWebPromptAction -PromptId $case.Id
+                $answer.action | Should -Be $case.Action
+                $state = Get-SetupCopilotUiState
+                $state.agentActive | Should -BeFalse
+                $state.agentWaiting | Should -BeFalse
+                $state.agentPaused | Should -BeFalse
+                $state.plan | Should -BeNullOrEmpty
+                $state.notice | Should -Be ''
+                $state.messages[-1].kind | Should -Be 'warning'
+                $state.messages[-1].text | Should -Match ('answered ' + $case.Response)
+                @($script:SetupCopilotOperatorConfirmations | Where-Object { $_.response -eq $case.Response }).Count | Should -BeGreaterThan 0
+            }
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            Clear-SetupCopilotPromptChoiceState
+            $script:SetupCopilotAgentResumeAfterPrompt = $savedResumeFlag
+            $script:SetupWebPrompt = $savedPrompt
+            $script:SetupWebBusy = $savedBusy
+            $script:SetupWebFinished = $savedFinished
+            $script:SetupCopilotOperatorConfirmations = $savedConfirmations
+            $script:SetupCopilotOperatorConfirmationPrompts = $savedPendingConfirmations
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
     It 'logs and continues an active agent after a dashboard plan executes' {
         $savedUiState = $script:SetupCopilotUiState
         $savedPrompt = $script:SetupWebPrompt
@@ -544,6 +614,33 @@ Describe 'Loopback setup web server' {
         $shutdown.StatusCode | Should -Be 200
         $server.WaitForAction(100) | Should -BeNullOrEmpty
         $server.Dispose()
+    }
+
+    It 'stops device-code polling when the web host is no longer running' {
+        $serverType = Get-SetupWebServerType
+        $server = [System.Activator]::CreateInstance($serverType)
+        $server.SetToken('token')
+        $server.Start(0)
+        $savedHost = $script:SetupWebHost
+        $savedPending = $script:SetupCopilotDeviceFlowPending
+        $script:devicePollCount = 0
+        try {
+            $server.Stop()
+            $script:SetupWebHost = [pscustomobject]@{ Server = $server; Token = 'token'; Port = $server.Port }
+            $script:SetupCopilotDeviceFlowPending = $true
+            Mock Update-SetupCopilotDeviceFlow {
+                $script:devicePollCount++
+                throw 'Device-code polling continued after the web host stopped.'
+            }
+            $result = Read-SetupWebAction -TimeoutSeconds -1
+            $result | Should -BeNullOrEmpty
+            $script:devicePollCount | Should -Be 0
+        }
+        finally {
+            $script:SetupWebHost = $savedHost
+            $script:SetupCopilotDeviceFlowPending = $savedPending
+            $server.Dispose()
+        }
     }
 
     It 'launches the browser only when the platform launcher succeeds' {
@@ -1781,8 +1878,9 @@ Describe 'Browser setup wizard' {
         $savedUiState = $script:SetupCopilotUiState
         $script:copilotWizardApplyRuns = 0
         try {
+            $script:SetupCopilotUiState = $null
             $null = Get-SetupCopilotUiState
-            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -LastPlan $null -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
             Mock Read-SetupWebAction {
                 $applyAction = @($script:SetupCopilotContext.actions | Where-Object Kind -eq 'setup.apply' | Select-Object -First 1)
                 if ($applyAction.Count -eq 0) { throw 'The apply action was not registered.' }
@@ -1852,6 +1950,94 @@ Describe 'Browser setup wizard' {
             $state.lastPlan.message | Should -Match 'no longer available'
             @($state.messages | Where-Object { $_.text -match 'The plan stopped' }).Count | Should -BeGreaterThan 0
             @($state.messages | Where-Object { $_.text -match 'The plan stopped' })[0].kind | Should -Be 'error'
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
+    It 'marks a deferred board plan failed when apply confirmation is cancelled' {
+        $savedUiState = $script:SetupCopilotUiState
+        $script:cancelledBoardReads = 0
+        try {
+            $script:SetupCopilotUiState = $null
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -LastPlan $null -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            Mock Read-SetupWebAction {
+                $script:cancelledBoardReads++
+                if ($script:cancelledBoardReads -eq 1) {
+                    $applyAction = @($script:SetupCopilotContext.actions | Where-Object Kind -eq 'setup.apply' | Select-Object -First 1)
+                    if ($applyAction.Count -eq 0) { throw 'The apply action was not registered.' }
+                    $actionId = [string]$applyAction[0].Id
+                    $plan = ConvertTo-SetupCopilotPlan -Proposal ([pscustomobject]@{
+                            summary = 'Apply the reviewed setup changes'
+                            steps   = @([pscustomobject]@{ actionId = $actionId; reason = 'User asked to complete setup.' })
+                        }) -Actions @($script:SetupCopilotContext.actions)
+                    return [pscustomobject]@{
+                        action                 = 'copilot'
+                        operation              = 'execute'
+                        planToken              = $plan.id
+                        steps                  = @([pscustomobject]@{ actionId = $actionId })
+                        confirmedRiskStepIds   = @($actionId)
+                        confirmedFileEditPaths = @()
+                    }
+                }
+                return [pscustomobject]@{ action = 'wizard'; operation = 'cancel' }
+            }
+            $steps = @([pscustomobject]@{ Name = 'Configure'; IsComplete = $true; Action = {} })
+            $result = Invoke-SetupWebWizard -Title 'Agent board cancel' -Steps $steps -ApplyAction { throw 'Apply must not run.' } -ConfirmApplyAction { return $false } -ReturnToCaller
+            $result | Should -BeNullOrEmpty
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeFalse
+            $state.lastPlan.status | Should -Be 'failed'
+            $state.lastPlan.message | Should -Match 'Apply was cancelled'
+            @($state.messages | Where-Object { $_.text -match 'The plan stopped' }).Count | Should -BeGreaterThan 0
+        }
+        finally {
+            Stop-SetupCopilotAgentRun
+            $script:SetupCopilotUiState = $savedUiState
+            $script:SetupWebLastPublish = [datetime]::MinValue
+        }
+    }
+
+    It 'marks a deferred board plan failed when the selected step throws' {
+        $savedUiState = $script:SetupCopilotUiState
+        $script:failedBoardReads = 0
+        try {
+            $script:SetupCopilotUiState = $null
+            $null = Get-SetupCopilotUiState
+            Set-SetupCopilotUiState -Status 'ready' -Notice '' -ClearPlan -LastPlan $null -AgentActive $true -AgentWaiting $false -AgentPaused $false -AgentPausedReason '' -AgentWakeId 0
+            Mock Read-SetupWebAction {
+                $script:failedBoardReads++
+                if ($script:failedBoardReads -eq 1) {
+                    $stepAction = @($script:SetupCopilotContext.actions | Where-Object Kind -eq 'setup.open-step' | Select-Object -First 1)
+                    if ($stepAction.Count -eq 0) { throw 'The step action was not registered.' }
+                    $actionId = [string]$stepAction[0].Id
+                    $plan = ConvertTo-SetupCopilotPlan -Proposal ([pscustomobject]@{
+                            summary = 'Open the failing step'
+                            steps   = @([pscustomobject]@{ actionId = $actionId; reason = 'User asked to open it.' })
+                        }) -Actions @($script:SetupCopilotContext.actions)
+                    return [pscustomobject]@{
+                        action                 = 'copilot'
+                        operation              = 'execute'
+                        planToken              = $plan.id
+                        steps                  = @([pscustomobject]@{ actionId = $actionId })
+                        confirmedRiskStepIds   = @()
+                        confirmedFileEditPaths = @()
+                    }
+                }
+                return [pscustomobject]@{ action = 'wizard'; operation = 'cancel' }
+            }
+            $steps = @([pscustomobject]@{ Name = 'Broken step'; Action = { throw 'Step exploded' } })
+            $result = Invoke-SetupWebWizard -Title 'Agent board failure' -Steps $steps -ApplyAction { 'unused' } -ReturnToCaller
+            $result | Should -BeNullOrEmpty
+            $state = Get-SetupCopilotUiState
+            $state.agentActive | Should -BeFalse
+            $state.lastPlan.status | Should -Be 'failed'
+            $state.lastPlan.message | Should -Match 'Step exploded|Broken step'
+            @($state.messages | Where-Object { $_.text -match 'The plan stopped' }).Count | Should -BeGreaterThan 0
         }
         finally {
             Stop-SetupCopilotAgentRun

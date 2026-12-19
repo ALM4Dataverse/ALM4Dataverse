@@ -192,7 +192,7 @@ terminal-based setup, see [console setup](https://alm4dataverse.github.io/stable
 ### Reference
 
 - [ALM4Dataverse CLI](https://alm4dataverse.github.io/stable/cli/overview/): `alm4d` commands for setup, configuration, plans, operations and the dashboard, with an [agent guide](https://alm4dataverse.github.io/stable/cli/agents/) covering configuration, safe operation and troubleshooting.
-- [GitHub Copilot and MCP access (PREVIEW)](https://alm4dataverse.github.io/stable/setup/copilot-assistant/): the optional in-browser setup assistant, BYOK, the loopback MCP endpoint for your own assistant, and how they compare with the `alm4d` CLI.
+- [GitHub Copilot and MCP access (EXPERIMENTAL)](https://alm4dataverse.github.io/stable/setup/copilot-assistant/): the optional in-browser setup assistant, BYOK, the loopback MCP endpoint for your own assistant, and how they compare with the `alm4d` CLI.
 - [ALM configuration](https://alm4dataverse.github.io/stable/config/alm-config/): every application/default setting, merge behavior, hook context, checker, and timeout.
 - [Pipelines, actions, and scripts](https://alm4dataverse.github.io/stable/config/pipelines/): inputs, outputs, parameters, permissions, and direct PowerShell usage.
 - [Git tag catalog](https://alm4dataverse.github.io/stable/config/git-tags/): solution reservations, build identities, deployment pointers, gates, and cleanup metadata.
@@ -212,7 +212,7 @@ configuration. Agents working on this repository should start with the root
 
 Browser setup and the project dashboard also offer an optional assistant panel and a
 loopback MCP endpoint for your own assistant. Read
-[GitHub Copilot and MCP access (PREVIEW)](https://alm4dataverse.github.io/stable/setup/copilot-assistant/)
+[GitHub Copilot and MCP access (EXPERIMENTAL)](https://alm4dataverse.github.io/stable/setup/copilot-assistant/)
 to compare GitHub Copilot, BYOK, MCP and the `alm4d` CLI, or use the
 [agent guide](https://alm4dataverse.github.io/stable/cli/agents/) when a coding agent
 runs `alm4d` directly.

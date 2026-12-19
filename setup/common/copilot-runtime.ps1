@@ -241,9 +241,9 @@ function Set-SetupCopilotDownloadNotice {
     if (-not $script:SetupCopilotUiState.Contains('status') -or [string]$script:SetupCopilotUiState.status -ne 'busy') { return }
     if (-not $script:SetupCopilotUiState.Contains('notice')) { return }
     if (-not $Force -and [string]$script:SetupCopilotUiState.notice -eq $Message) { return }
-    $script:SetupCopilotUiState.notice = $Message
     $now = [DateTime]::UtcNow
     if (-not $Force -and ($now - $script:SetupCopilotDownloadNoticeAt).TotalMilliseconds -lt 200) { return }
+    $script:SetupCopilotUiState.notice = $Message
     $script:SetupCopilotDownloadNoticeAt = $now
     if (Get-Command Publish-SetupWebState -CommandType Function -ErrorAction SilentlyContinue) {
         try { Publish-SetupWebState -Force }
@@ -282,7 +282,7 @@ function Invoke-SetupCopilotDownload {
         $lastReport = [DateTime]::MinValue
         $labelText = $Label
         $report = {
-            param([long]$Bytes, [long]$Total)
+            param([long]$Bytes, [long]$Total, [switch]$Force)
             $percent = if ($Total -gt 0) { [int][Math]::Min(100, [Math]::Floor(($Bytes * 100.0) / $Total)) } else { -1 }
             $detail = if ($Total -gt 0) {
                 '{0}% ({1} of {2})' -f $percent, (Format-SetupCopilotDownloadSize -Bytes $Bytes), (Format-SetupCopilotDownloadSize -Bytes $Total)
@@ -290,7 +290,7 @@ function Invoke-SetupCopilotDownload {
             else {
                 Format-SetupCopilotDownloadSize -Bytes $Bytes
             }
-            Set-SetupCopilotDownloadNotice -Message ("${labelText}: $detail")
+            Set-SetupCopilotDownloadNotice -Message ("${labelText}: $detail") -Force:$Force
         }
         & $report 0 $totalBytes
         while (($count = $network.Read($buffer, 0, $buffer.Length)) -gt 0) {
@@ -302,7 +302,7 @@ function Invoke-SetupCopilotDownload {
                 & $report $readBytes $totalBytes
             }
         }
-        & $report $readBytes $totalBytes
+        & $report $readBytes $totalBytes -Force
     }
     catch {
         if (Test-Path -LiteralPath $OutFile -PathType Leaf) {
@@ -504,18 +504,248 @@ function Get-SetupCopilotRuntime {
     }
 }
 
+function Initialize-SetupCopilotHelperHostType {
+    # Compiles the small host-side bridge that owns a collectible helper runtime and
+    # never hands helper-defined types back to PowerShell script call sites.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Loads the fixed host bridge type used by the in-process helper fallback.')]
+    [CmdletBinding()]
+    param()
+
+    if ('Alm4DataverseCopilotHelperHost' -as [type]) { return }
+    Add-Type -Language CSharp -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+
+public sealed class Alm4DataverseCopilotHelperHost
+{
+    private object loadContext;
+    private Assembly assembly;
+    private object runtime;
+    private Type runtimeType;
+    private WeakReference contextReference;
+
+    public object LoadContext
+    {
+        get { return loadContext; }
+    }
+
+    public bool LoadContextAlive
+    {
+        get { return contextReference != null && contextReference.IsAlive; }
+    }
+
+    public bool IsRunning
+    {
+        get
+        {
+            if (runtime == null || runtimeType == null) { return false; }
+            try
+            {
+                PropertyInfo property = runtimeType.GetProperty("IsRunning", BindingFlags.Public | BindingFlags.Instance);
+                object value = property != null ? property.GetValue(runtime, null) : null;
+                return value is bool && (bool)value;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public string FailureMessage
+    {
+        get
+        {
+            if (runtime == null || runtimeType == null) { return ""; }
+            try
+            {
+                PropertyInfo property = runtimeType.GetProperty("FailureMessage", BindingFlags.Public | BindingFlags.Instance);
+                object value = property != null ? property.GetValue(runtime, null) : null;
+                return value == null ? "" : Convert.ToString(value);
+            }
+            catch
+            {
+                return "";
+            }
+        }
+    }
+
+    public int Port
+    {
+        get
+        {
+            if (runtime == null || runtimeType == null) { return 0; }
+            PropertyInfo property = runtimeType.GetProperty("Port", BindingFlags.Public | BindingFlags.Instance);
+            object value = property != null ? property.GetValue(runtime, null) : null;
+            return value is int ? (int)value : 0;
+        }
+    }
+
+    public void Load(string helperPath, string dependencyDirectory, string contextName)
+    {
+        string resolvedHelper = Path.GetFullPath(helperPath);
+        Type alcType = Type.GetType("System.Runtime.Loader.AssemblyLoadContext, System.Runtime.Loader", false);
+        if (alcType == null)
+        {
+            alcType = Type.GetType("System.Runtime.Loader.AssemblyLoadContext", false);
+        }
+        if (alcType == null)
+        {
+            assembly = Assembly.LoadFrom(resolvedHelper);
+            return;
+        }
+        ConstructorInfo constructor = alcType.GetConstructor(new Type[] { typeof(string), typeof(bool) });
+        MethodInfo loadFrom = alcType.GetMethod("LoadFromAssemblyPath", new Type[] { typeof(string) });
+        if (constructor == null || loadFrom == null)
+        {
+            throw new InvalidOperationException("The collectible helper load context is unavailable.");
+        }
+        object context = constructor.Invoke(new object[] { contextName, true });
+        try
+        {
+            if (!string.IsNullOrEmpty(dependencyDirectory) && Directory.Exists(dependencyDirectory))
+            {
+                foreach (string dependency in Directory.GetFiles(dependencyDirectory, "*.dll"))
+                {
+                    if (string.Equals(Path.GetFullPath(dependency), resolvedHelper, StringComparison.OrdinalIgnoreCase)) { continue; }
+                    try { loadFrom.Invoke(context, new object[] { dependency }); } catch { }
+                }
+            }
+            assembly = (Assembly)loadFrom.Invoke(context, new object[] { resolvedHelper });
+            loadContext = context;
+            contextReference = new WeakReference(context);
+        }
+        catch
+        {
+            try
+            {
+                MethodInfo unload = alcType.GetMethod("Unload", Type.EmptyTypes);
+                if (unload != null) { unload.Invoke(context, null); }
+            }
+            catch { }
+            throw;
+        }
+    }
+
+    public void StartSidecar(Dictionary<string, string> environment)
+    {
+        if (assembly == null) { throw new InvalidOperationException("The Copilot helper was not loaded."); }
+        Type type = assembly.GetType("Alm4Dataverse.Copilot.SidecarRuntime", true);
+        ConstructorInfo constructor = type.GetConstructor(new Type[] { typeof(Dictionary<string, string>) });
+        if (constructor == null) { throw new InvalidOperationException("The Copilot sidecar runtime could not be created."); }
+        runtimeType = type;
+        runtime = constructor.Invoke(new object[] { environment });
+        InvokeRuntime("Start", Type.EmptyTypes, null);
+    }
+
+    public void StartMcp(string[] args, string httpToken, string bridgeToken)
+    {
+        if (assembly == null) { throw new InvalidOperationException("The MCP helper was not loaded."); }
+        Type type = assembly.GetType("Alm4Dataverse.Copilot.McpBridgeEntry+McpBridgeRuntime", true);
+        runtimeType = type;
+        runtime = Activator.CreateInstance(type);
+        InvokeRuntime("Start", new Type[] { typeof(string[]), typeof(string), typeof(string) }, new object[] { args, httpToken, bridgeToken });
+    }
+
+    public void WriteLine(string line)
+    {
+        InvokeRuntime("WriteLine", new Type[] { typeof(string) }, new object[] { line });
+    }
+
+    public string ReadLine(int timeoutMilliseconds)
+    {
+        object result = InvokeRuntime("ReadLine", new Type[] { typeof(int) }, new object[] { timeoutMilliseconds });
+        return result == null ? null : Convert.ToString(result);
+    }
+
+    public void StopAndUnload()
+    {
+        object currentRuntime = runtime;
+        Type currentType = runtimeType;
+        runtime = null;
+        runtimeType = null;
+        assembly = null;
+        if (currentRuntime != null && currentType != null)
+        {
+            try
+            {
+                MethodInfo stop = currentType.GetMethod("Stop", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (stop != null) { stop.Invoke(currentRuntime, null); }
+            }
+            catch { }
+            try
+            {
+                MethodInfo dispose = currentType.GetMethod("Dispose", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (dispose != null) { dispose.Invoke(currentRuntime, null); }
+            }
+            catch { }
+        }
+        currentRuntime = null;
+        currentType = null;
+        object currentContext = loadContext;
+        loadContext = null;
+        if (currentContext != null)
+        {
+            try
+            {
+                MethodInfo unload = currentContext.GetType().GetMethod("Unload", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (unload != null) { unload.Invoke(currentContext, null); }
+            }
+            catch { }
+        }
+    }
+
+    private object InvokeRuntime(string methodName, Type[] parameterTypes, object[] arguments)
+    {
+        object currentRuntime = runtime;
+        Type currentType = runtimeType;
+        if (currentRuntime == null || currentType == null)
+        {
+            throw new InvalidOperationException("The Copilot assistant stopped unexpectedly.");
+        }
+        MethodInfo method = currentType.GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance, null, parameterTypes, null);
+        if (method == null)
+        {
+            throw new InvalidOperationException("The Copilot helper method is unavailable: " + methodName);
+        }
+        try
+        {
+            return method.Invoke(currentRuntime, arguments);
+        }
+        catch (TargetInvocationException error)
+        {
+            if (error.InnerException != null) { throw error.InnerException; }
+            throw;
+        }
+    }
+}
+'@
+}
+
+function New-SetupCopilotHelperHost {
+    # Creates a fresh host bridge and returns it as a PowerShell-friendly object.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory host bridge for the current setup session.')]
+    [CmdletBinding()]
+    [OutputType([object])]
+    param()
+
+    Initialize-SetupCopilotHelperHostType
+    return (New-Object -TypeName 'Alm4DataverseCopilotHelperHost')
+}
+
 function New-SetupCopilotTransport {
     # Creates a uniform transport wrapper for a child PowerShell process or an
-    # in-process helper runtime loaded in a collectible AssemblyLoadContext.
+    # in-process helper runtime owned by the host bridge in a collectible load context.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory transport wrapper without changing host state.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][ValidateSet('process', 'in-process')][string]$Kind,
         [AllowNull()][System.Diagnostics.Process]$Process = $null,
-        [AllowNull()][object]$Runtime = $null,
+        [AllowNull()][object]$HelperHost = $null,
         [AllowNull()][object]$LoadContext = $null,
-        [AllowNull()][object]$Assembly = $null,
         [AllowEmptyString()][string]$HelperPath = '',
         [bool]$RestoreCopilotCliPath = $false,
         [AllowNull()][AllowEmptyString()][string]$PreviousCopilotCliPath = $null
@@ -524,9 +754,9 @@ function New-SetupCopilotTransport {
     $transport = [pscustomobject]@{
         Kind                     = $Kind
         Process                  = $Process
-        Runtime                  = $Runtime
+        Host                     = $HelperHost
+        Runtime                  = $HelperHost
         LoadContext              = $LoadContext
-        Assembly                 = $Assembly
         HelperPath               = $HelperPath
         RestoreCopilotCliPath    = $RestoreCopilotCliPath
         PreviousCopilotCliPath   = $PreviousCopilotCliPath
@@ -536,8 +766,8 @@ function New-SetupCopilotTransport {
             if ($null -eq $this.Process) { return $true }
             try { return [bool]$this.Process.HasExited } catch { return $true }
         }
-        if ($null -eq $this.Runtime) { return $true }
-        try { return (-not [bool]$this.Runtime.IsRunning) } catch { return $true }
+        if ($null -eq $this.Host) { return $true }
+        try { return (-not [bool]$this.Host.IsRunning) } catch { return $true }
     }
     return $transport
 }
@@ -561,12 +791,12 @@ function Write-SetupCopilotSidecarLine {
         $Transport.Process.StandardInput.Flush()
         return
     }
-    if ($null -eq $Transport.Runtime) { throw 'The Copilot assistant stopped unexpectedly.' }
+    if ($null -eq $Transport.Host) { throw 'The Copilot assistant stopped unexpectedly.' }
     try {
-        $Transport.Runtime.WriteLine($Line)
+        $Transport.Host.WriteLine($Line)
     }
     catch {
-        throw $_.Exception.Message
+        throw $_.Exception.GetBaseException().Message
     }
 }
 
@@ -594,8 +824,8 @@ function Get-SetupCopilotTransportErrorText {
         if ($null -eq $Transport.Process) { return '' }
         try { return [string]$Transport.Process.StandardError.ReadToEnd() } catch { return '' }
     }
-    if ($null -ne $Transport.Runtime) {
-        try { return [string]$Transport.Runtime.FailureMessage } catch { return '' }
+    if ($null -ne $Transport.Host) {
+        try { return [string]$Transport.Host.FailureMessage } catch { return '' }
     }
     return ''
 }
@@ -783,24 +1013,27 @@ function Stop-SetupCopilotSidecar {
         return
     }
 
-    $runtimeObject = $process.Runtime
+    $helperHost = $process.Host
     try {
-        if ($null -ne $runtimeObject) {
-            try { $runtimeObject.Stop() } catch { Write-Verbose 'The in-process Copilot helper had already stopped.' }
-            try { $runtimeObject.Dispose() } catch { Write-Verbose 'The in-process Copilot helper dispose did not complete.' }
+        if ($null -ne $helperHost) {
+            try { $helperHost.StopAndUnload() } catch { Write-Verbose 'The in-process Copilot helper had already stopped.' }
         }
     }
     finally {
         if ($process.RestoreCopilotCliPath) {
             try { [System.Environment]::SetEnvironmentVariable('COPILOT_CLI_PATH', $process.PreviousCopilotCliPath) } catch { Write-Verbose 'Could not restore COPILOT_CLI_PATH after stopping the in-process Copilot helper.' }
         }
+        $process.Host = $null
         $process.Runtime = $null
-        $process.Assembly = $null
-        $loadContext = $process.LoadContext
         $process.LoadContext = $null
-        if ($null -ne $loadContext) {
-            try { $loadContext.Unload() } catch { Write-Verbose 'The collectible Copilot helper load context could not be unloaded immediately.' }
-        }
+        # Clear every local strong reference before collecting so the collectible
+        # load context can unload instead of being kept alive by this frame.
+        $helperHost = $null
+        $process = $null
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
         [GC]::Collect()
     }
 }
@@ -845,13 +1078,19 @@ function Start-SetupCopilotSidecarInProcess {
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Runtime)
 
-    $loaded = $null
+    $helperHost = $null
     $previousCliPath = $null
     $restoreCliPath = $false
     try {
         . ([string]$Runtime.LoaderPath)
-        $loaded = Get-SetupCopilotLoaderAssembly -HelperSource ([string]$Runtime.HelperSource) -CompiledDirectory ([string]$Runtime.CompiledDirectory) -DependencyDirectory ([string]$Runtime.DependencyDirectory) -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) -DefineConstants @($Runtime.DefineConstants)
-        $runtimeType = $loaded.Assembly.GetType('Alm4Dataverse.Copilot.SidecarRuntime', $true)
+        $compiledPath = Compile-SetupCopilotLoaderHelper `
+            -SourcePath ([string]$Runtime.HelperSource) `
+            -CompiledDirectory ([string]$Runtime.CompiledDirectory) `
+            -DependencyDirectory ([string]$Runtime.DependencyDirectory) `
+            -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) `
+            -DefineConstants @($Runtime.DefineConstants)
+        $helperHost = New-SetupCopilotHelperHost
+        $helperHost.Load($compiledPath, [string]$Runtime.DependencyDirectory, ('alm4d-copilot-' + [guid]::NewGuid().ToString('n')))
 
         $overrides = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $overrides['ALM4DATAVERSE_COPILOT_SOURCE'] = Get-SetupCopilotModelSource
@@ -877,16 +1116,18 @@ function Start-SetupCopilotSidecarInProcess {
             $restoreCliPath = $true
         }
 
-        $runtimeObject = [System.Activator]::CreateInstance($runtimeType, [object[]]@(,$overrides))
-        $runtimeObject.Start()
-        return (New-SetupCopilotTransport -Kind 'in-process' -Runtime $runtimeObject -LoadContext $loaded.LoadContext -Assembly $loaded.Assembly -HelperPath $loaded.HelperPath -RestoreCopilotCliPath $restoreCliPath -PreviousCopilotCliPath $previousCliPath)
+        $helperHost.StartSidecar($overrides)
+        $transport = New-SetupCopilotTransport -Kind 'in-process' -HelperHost $helperHost -LoadContext $helperHost.LoadContext -HelperPath ([string]$Runtime.HelperSource) -RestoreCopilotCliPath $restoreCliPath -PreviousCopilotCliPath $previousCliPath
+        $helperHost = $null
+        return $transport
     }
     catch {
         if ($restoreCliPath) {
             try { [System.Environment]::SetEnvironmentVariable('COPILOT_CLI_PATH', $previousCliPath) } catch { Write-Verbose 'Could not restore COPILOT_CLI_PATH after a helper start failure.' }
         }
-        if ($null -ne $loaded -and $null -ne $loaded.LoadContext) {
-            try { $loaded.LoadContext.Unload() } catch { Write-Verbose 'The failed helper load context could not be unloaded.' }
+        if ($null -ne $helperHost) {
+            try { $helperHost.StopAndUnload() } catch { Write-Verbose 'The failed helper host could not be unloaded.' }
+            $helperHost = $null
         }
         throw
     }
@@ -997,20 +1238,20 @@ function Read-SetupCopilotSidecarMessage {
         return ($line | ConvertFrom-Json)
     }
 
-    $runtimeObject = $Process.Runtime
-    if ($null -eq $runtimeObject) { throw 'The Copilot assistant stopped unexpectedly.' }
+    $helperHost = $Process.Host
+    if ($null -eq $helperHost) { throw 'The Copilot assistant stopped unexpectedly.' }
     try {
-        $line = $runtimeObject.ReadLine($TimeoutMilliseconds)
+        $line = $helperHost.ReadLine($TimeoutMilliseconds)
     }
     catch {
         throw $_.Exception.GetBaseException().Message
     }
     if ($null -eq $line) {
         $running = $false
-        try { $running = [bool]$runtimeObject.IsRunning } catch { $running = $false }
+        try { $running = [bool]$helperHost.IsRunning } catch { $running = $false }
         if (-not $running) {
             $failure = ''
-            try { $failure = [string]$runtimeObject.FailureMessage } catch { $failure = '' }
+            try { $failure = [string]$helperHost.FailureMessage } catch { $failure = '' }
             if (-not [string]::IsNullOrWhiteSpace($failure)) {
                 throw ('The Copilot assistant stopped unexpectedly. ' + $failure)
             }
@@ -1111,8 +1352,14 @@ function Get-SetupCopilotByokStatus {
     if (-not [string]::IsNullOrWhiteSpace($baseUrl)) {
         try {
             $uri = [uri]$baseUrl
-            $validUrl = ($uri.Scheme -in @('http', 'https')) -and -not [string]::IsNullOrWhiteSpace($uri.Host)
-            $hostName = $uri.Authority
+            if (-not [string]::IsNullOrWhiteSpace($uri.UserInfo)) {
+                # Never return or display credentials embedded in an environment endpoint URL.
+                $baseUrl = ''
+            }
+            else {
+                $validUrl = ($uri.Scheme -in @('http', 'https')) -and -not [string]::IsNullOrWhiteSpace($uri.Host)
+                $hostName = $uri.Authority
+            }
         }
         catch { $validUrl = $false }
     }
@@ -1219,35 +1466,27 @@ function Start-SetupCopilotMcpHttpInProcess {
         [Parameter(Mandatory)][string]$BridgeToken
     )
 
-    $loaded = $null
+    $helperHost = $null
     try {
         . ([string]$Runtime.LoaderPath)
-        $loaded = Get-SetupCopilotLoaderAssembly -HelperSource ([string]$Runtime.HelperSource) -CompiledDirectory ([string]$Runtime.CompiledDirectory) -DependencyDirectory ([string]$Runtime.DependencyDirectory) -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) -DefineConstants @()
-        $runtimeType = $loaded.Assembly.GetType('Alm4Dataverse.Copilot.McpBridgeEntry+McpBridgeRuntime', $true)
-        $runtimeObject = [System.Activator]::CreateInstance($runtimeType)
-        $startMethod = $runtimeType.GetMethod('Start', [Type[]]@([string[]], [string], [string]))
-        if ($null -eq $startMethod) { throw 'The MCP bridge start method is unavailable.' }
-        $invokeArguments = [object[]]::new(3)
-        $invokeArguments[0] = [string[]]@('--handshake', $HandshakePath, '--port', '0')
-        $invokeArguments[1] = $Token
-        $invokeArguments[2] = $BridgeToken
+        $compiledPath = Compile-SetupCopilotLoaderHelper -SourcePath ([string]$Runtime.HelperSource) -CompiledDirectory ([string]$Runtime.CompiledDirectory) -DependencyDirectory ([string]$Runtime.DependencyDirectory) -ReferenceDirectory ([string]$Runtime.ReferenceDirectory) -DefineConstants @()
+        $helperHost = New-SetupCopilotHelperHost
+        $helperHost.Load($compiledPath, [string]$Runtime.DependencyDirectory, ('alm4d-copilot-mcp-' + [guid]::NewGuid().ToString('n')))
         try {
-            $null = $startMethod.Invoke($runtimeObject, $invokeArguments)
+            $helperHost.StartMcp([string[]]@('--handshake', $HandshakePath, '--port', '0'), $Token, $BridgeToken)
         }
         catch {
-            $failure = $_.Exception
-            while ($failure -is [System.Reflection.TargetInvocationException] -and $null -ne $failure.InnerException) {
-                $failure = $failure.InnerException
-            }
-            throw $failure.Message
+            throw $_.Exception.GetBaseException().Message
         }
-        $port = [int]$runtimeType.GetProperty('Port').GetValue($runtimeObject)
-        $transport = New-SetupCopilotTransport -Kind 'in-process' -Runtime $runtimeObject -LoadContext $loaded.LoadContext -Assembly $loaded.Assembly -HelperPath $loaded.HelperPath
+        $port = [int]$helperHost.Port
+        $transport = New-SetupCopilotTransport -Kind 'in-process' -HelperHost $helperHost -LoadContext $helperHost.LoadContext -HelperPath ([string]$Runtime.HelperSource)
+        $helperHost = $null
         return [pscustomobject]@{ Transport = $transport; Port = $port }
     }
     catch {
-        if ($null -ne $loaded -and $null -ne $loaded.LoadContext) {
-            try { $loaded.LoadContext.Unload() } catch { Write-Verbose 'The failed MCP helper load context could not be unloaded.' }
+        if ($null -ne $helperHost) {
+            try { $helperHost.StopAndUnload() } catch { Write-Verbose 'The failed MCP helper host could not be unloaded.' }
+            $helperHost = $null
         }
         throw
     }
@@ -1306,22 +1545,43 @@ function Stop-SetupCopilotMcpHttpServer {
         return
     }
 
-    $runtimeObject = $process.Runtime
+    $helperHost = $process.Host
     try {
-        if ($null -ne $runtimeObject) {
-            try { $runtimeObject.Stop() } catch { Write-Verbose 'The in-process HTTP MCP bridge had already stopped.' }
-            try { $runtimeObject.Dispose() } catch { Write-Verbose 'The in-process HTTP MCP bridge dispose did not complete.' }
+        if ($null -ne $helperHost) {
+            try { $helperHost.StopAndUnload() } catch { Write-Verbose 'The in-process HTTP MCP bridge had already stopped.' }
         }
     }
     finally {
+        $process.Host = $null
         $process.Runtime = $null
-        $process.Assembly = $null
-        $loadContext = $process.LoadContext
         $process.LoadContext = $null
-        if ($null -ne $loadContext) {
-            try { $loadContext.Unload() } catch { Write-Verbose 'The collectible MCP helper load context could not be unloaded immediately.' }
-        }
+        # Clear every local strong reference before collecting so the collectible
+        # load context can unload instead of being kept alive by this frame.
+        $helperHost = $null
+        $process = $null
         [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+    }
+}
+
+function New-SetupCopilotToken {
+    # Creates a random hex bearer token using APIs available in Windows PowerShell 5.1 and PowerShell 7.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory bearer token for the current setup session.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $bytes = New-Object byte[] 32
+        $rng.GetBytes($bytes)
+        return ([System.BitConverter]::ToString($bytes).Replace('-', '')).ToLowerInvariant()
+    }
+    finally {
+        $rng.Dispose()
     }
 }
 
@@ -1359,8 +1619,8 @@ function Start-SetupCopilotMcpHttpServer {
         throw 'The MCP bridge child PowerShell executable is unavailable.'
     }
 
-    $token = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
-    $bridgeToken = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+    $token = New-SetupCopilotToken
+    $bridgeToken = New-SetupCopilotToken
     $port = 0
     if ($hostMode -eq 'in-process') {
         $started = Start-SetupCopilotMcpHttpInProcess -Runtime $Runtime -HandshakePath $handshakePath -Token $token -BridgeToken $bridgeToken

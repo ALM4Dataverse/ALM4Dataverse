@@ -1,4 +1,4 @@
-# GitHub Copilot and MCP access (PREVIEW)
+# GitHub Copilot and MCP access (EXPERIMENTAL)
 
 Guided setup and the project dashboard can show an optional assistant in a side panel. The UI calls it **GitHub Copilot for ALM4Dataverse**; it is powered by the GitHub Copilot SDK.
 It can explain the whole new or modify setup, guide the current screen choice, read
@@ -10,7 +10,7 @@ confirmations and secret inputs, and resume after you answer; **Stop** ends agen
 control at any time.
 
 > [!NOTE]
-> **PREVIEW:** The assistant is optional and off by default. The rest of setup works
+> **EXPERIMENTAL:** The assistant is optional and off by default. The rest of setup works
 > unchanged when it is off, unavailable, or blocked by policy.
 
 ## Compare the options
@@ -135,14 +135,17 @@ multi-provider BYOK configuration as experimental, so keep the helper package pi
 
 ### Remembered choices
 
-Setup remembers the model source, GitHub Copilot model choice, BYOK endpoint details
-and BYOK model for the current user in `~/.alm4dataverse/copilot/preference.json`.
-The API key entered in the panel is protected with the operating system user
-protection (DPAPI on Windows); it is never stored in plaintext. If operating system
-protection is unavailable, the key is not saved and must be entered again next time.
-Saved panel values take precedence over environment defaults, and blank saved fields
-still fall back to the environment variables above. GitHub sign-in is remembered by
-the Copilot SDK runtime so later setup sessions stay signed in.
+Setup remembers the non-secret model source, GitHub Copilot model choice, BYOK endpoint
+details and BYOK model for the current user in
+`~/.alm4dataverse/copilot/preference.json`. An API key entered in the panel is
+protected with the operating system user protection (DPAPI on Windows) and is never
+stored in plaintext. If operating system protection is unavailable, the key is not
+saved and must be entered again next time. An API key or key command provided through
+`ALM4DATAVERSE_BYOK_*` environment variables stays in memory only and is never written
+to the preference file, including when the BYOK model changes. Saved panel values take
+precedence over environment defaults, and blank saved fields still fall back to the
+environment variables above. GitHub sign-in is remembered by the Copilot SDK runtime
+so later setup sessions stay signed in.
 
 ## Use the built-in GitHub Copilot
 
@@ -222,9 +225,9 @@ Setup then drives a bounded agent loop while the panel is open:
   model is told what was shown and that you answered No, Back or Cancelled, and its
   instructions forbid automatically retrying the same action without addressing your
   choice.
-- Use **Stop** in the assistant panel to stop the agent after the current operation
-  finishes. Dismissing a plan or a validation or execution failure also stops the run.
-  The loop also stops after a bounded number of turns.
+- Use **Stop** in the assistant panel, or close the assistant panel, to stop the agent
+  after the current operation finishes. Dismissing a plan or a validation or execution
+  failure also stops the run. The loop also stops after a bounded number of turns.
 - Each completed agent action is logged in the chat transcript as `Agent action: ...`
   in the model-visible transcript, and rendered in the panel as a distinct compact
   action row with a check icon rather than assistant prose. Warnings such as an

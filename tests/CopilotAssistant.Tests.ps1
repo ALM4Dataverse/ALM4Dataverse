@@ -207,6 +207,33 @@ Describe 'External MCP assistant option' {
             Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+
+    It 'rejects an expired external proposal and accepts a fresh one' {
+        Set-SetupCopilotContext -Surface 'Test dashboard' -Context @{} -Actions @([pscustomobject]@{
+                Id = 'export-1'; Title = 'Start EXPORT'; Summary = 'Start export'; Risk = 'normal'; RequiresConfirmation = $false; Payload = @{ operation = 'export' }
+            })
+        Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'enable-mcp' })
+        $expired = [DateTime]::UtcNow.AddSeconds(-5).ToString('o')
+        Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{
+                operation = 'propose-external'; requestId = 'expired-1'; expiresAt = $expired; summary = 'Too late'
+                steps = @([pscustomobject]@{ actionId = 'export-1'; reason = 'User asked.' })
+            })
+        $state = Get-SetupCopilotUiState
+        $state.plan | Should -BeNullOrEmpty
+        $state.mcpResult.requestId | Should -Be 'expired-1'
+        $state.mcpResult.status | Should -Be 'error'
+        $state.mcpResult.message | Should -Match 'expired'
+
+        $fresh = [DateTime]::UtcNow.AddSeconds(30).ToString('o')
+        Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{
+                operation = 'propose-external'; requestId = 'fresh-1'; expiresAt = $fresh; summary = 'Fresh'
+                steps = @([pscustomobject]@{ actionId = 'export-1'; reason = 'User asked.' })
+            })
+        $state = Get-SetupCopilotUiState
+        $state.plan.steps.Count | Should -Be 1
+        $state.mcpResult.requestId | Should -Be 'fresh-1'
+        $state.mcpResult.status | Should -Be 'pending'
+    }
 }
 
 Describe 'Copilot context and actions' {
@@ -319,6 +346,64 @@ Describe 'Copilot context and actions' {
         finally {
             Set-SetupCopilotRepositoryRoot -Path ''
             Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'keeps more than two hundred repository files in context and rejects linked folders' {
+        $repo = Join-Path $script:tempRoot ('repo-large-' + [guid]::NewGuid().ToString('n'))
+        $outside = Join-Path $script:tempRoot ('outside-' + [guid]::NewGuid().ToString('n'))
+        [void][System.IO.Directory]::CreateDirectory($repo)
+        [void][System.IO.Directory]::CreateDirectory($outside)
+        Set-Content -LiteralPath (Join-Path $outside 'secret.txt') -Value 'outside secret' -Encoding utf8
+        $useWindowsLinks = ($IsWindows -or $env:OS -eq 'Windows_NT')
+        for ($index = 0; $index -lt 250; $index++) {
+            [System.IO.File]::WriteAllText((Join-Path $repo ('file-{0:D3}.txt' -f $index)), "file $index")
+        }
+        $linkPath = Join-Path $repo 'linked'
+        $linkCreated = $false
+        try {
+            if ($useWindowsLinks) {
+                & cmd.exe /d /c mklink /J "$linkPath" "$outside" | Out-Null
+                $linkCreated = (Test-Path -LiteralPath $linkPath)
+            }
+            else {
+                [void][System.IO.Directory]::CreateSymbolicLink($linkPath, $outside)
+                $linkCreated = (Test-Path -LiteralPath $linkPath)
+            }
+            $linkCreated | Should -BeTrue
+
+            $files = @(Get-SetupCopilotRepositoryFileList -Root $repo)
+            $files.Count | Should -Be 250
+            $files | Should -Contain 'file-000.txt'
+            $files | Should -Contain 'file-249.txt'
+            @($files | Where-Object { $_ -like 'linked/*' }).Count | Should -Be 0
+
+            Set-SetupCopilotRepositoryRoot -Path $repo
+            Set-SetupCopilotContext -Surface 'Test' -Context ([ordered]@{ title = 'Test' }) -Actions @()
+            $contextFiles = @($script:SetupCopilotContext.context.repository.files)
+            $contextFiles.Count | Should -Be 250
+            $contextFiles | Should -Contain 'file-249.txt'
+
+            { Resolve-SetupCopilotRepositoryPath -RelativePath 'linked/secret.txt' } | Should -Throw '*symbolic link or junction*'
+            { Resolve-SetupCopilotRepositoryPath -RelativePath 'linked/new.ps1' } | Should -Throw '*symbolic link or junction*'
+            { Resolve-SetupCopilotRepositoryPath -RelativePath '.GIT/config' } | Should -Throw '*inside the repository*'
+            { Resolve-SetupCopilotRepositoryPath -RelativePath '.Alm4Dataverse/state.json' } | Should -Throw '*inside the repository*'
+            if ($useWindowsLinks) {
+                { Resolve-SetupCopilotRepositoryPath -RelativePath '.git./config' } | Should -Throw '*inside the repository*'
+                { Resolve-SetupCopilotRepositoryPath -RelativePath 'hooks./pre-deploy.ps1' } | Should -Throw '*inside the repository*'
+            }
+        }
+        finally {
+            Set-SetupCopilotRepositoryRoot -Path ''
+            if ($linkCreated) {
+                try {
+                    if ($useWindowsLinks) { & cmd.exe /d /c rmdir "$linkPath" | Out-Null }
+                    else { [System.IO.Directory]::Delete($linkPath) }
+                }
+                catch { Write-Verbose 'Could not remove the repository test junction.' }
+            }
+            Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -877,6 +962,83 @@ Describe 'Copilot assistant actions with the fake sidecar' {
         }
     }
 
+    It 'does not persist environment-provided BYOK keys or key commands when the model changes' {
+        $saved = @{
+            Base = $env:ALM4DATAVERSE_BYOK_BASE_URL
+            Model = $env:ALM4DATAVERSE_BYOK_MODEL
+            Key = $env:ALM4DATAVERSE_BYOK_API_KEY
+            Command = $env:ALM4DATAVERSE_BYOK_API_KEY_COMMAND
+        }
+        try {
+            $env:ALM4DATAVERSE_BYOK_BASE_URL = 'http://127.0.0.1:9555/v1'
+            $env:ALM4DATAVERSE_BYOK_MODEL = 'environment-model'
+            $env:ALM4DATAVERSE_BYOK_API_KEY = 'environment-secret-not-for-output'
+            $env:ALM4DATAVERSE_BYOK_API_KEY_COMMAND = 'environment-key-command'
+            Set-SetupCopilotPreference -Enabled $true
+            (Get-SetupCopilotModelSource) | Should -Be 'byok'
+
+            Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'set-byok-model'; model = 'panel-model' })
+            $state = Get-SetupCopilotUiState
+            $state.byokModel | Should -Be 'panel-model'
+            $state.byokKeyStored | Should -BeFalse
+            [string]$script:SetupCopilotByokOverride.ApiKey | Should -Be ''
+            [string]$script:SetupCopilotByokOverride.ApiKeyCommand | Should -Be ''
+
+            $preferencePath = Join-Path $env:ALM4DATAVERSE_COPILOT_HOME 'preference.json'
+            $raw = Get-Content -LiteralPath $preferencePath -Raw
+            $raw | Should -Not -Match 'environment-secret-not-for-output|environment-key-command'
+            $savedPreference = $raw | ConvertFrom-Json
+            $savedPreference.byok.model | Should -Be 'panel-model'
+            [string]$savedPreference.byok.apiKeyProtected | Should -Be ''
+            $effective = Get-SetupCopilotByokEffectiveConfig
+            $effective.ApiKey | Should -Be 'environment-secret-not-for-output'
+            $effective.ApiKeyCommand | Should -Be 'environment-key-command'
+
+            Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{
+                    operation = 'use-byok'; baseUrl = 'http://127.0.0.1:9555/v1'; model = 'panel-model-2'; apiKey = ''; type = 'openai'
+                })
+            $raw = Get-Content -LiteralPath $preferencePath -Raw
+            $raw | Should -Not -Match 'environment-secret-not-for-output|environment-key-command'
+            [string](($raw | ConvertFrom-Json).byok.apiKeyProtected) | Should -Be ''
+            [string]$script:SetupCopilotByokOverride.ApiKey | Should -Be ''
+        }
+        finally {
+            $env:ALM4DATAVERSE_BYOK_BASE_URL = $saved.Base
+            $env:ALM4DATAVERSE_BYOK_MODEL = $saved.Model
+            $env:ALM4DATAVERSE_BYOK_API_KEY = $saved.Key
+            $env:ALM4DATAVERSE_BYOK_API_KEY_COMMAND = $saved.Command
+        }
+    }
+
+    It 'restores the previous BYOK endpoint when switching endpoints fails' {
+        $previous = [ordered]@{
+            BaseUrl = 'http://127.0.0.1:9555/v1'; Model = 'working-model'; ApiKey = 'panel-key-not-for-output'; ApiKeyCommand = ''
+            Type = 'openai'; Provider = 'byok'; WireApi = ''; AzureApiVersion = ''
+        }
+        $script:SetupCopilotByokOverride = $previous
+        $script:SetupCopilotModelSource = 'byok'
+        Set-SetupCopilotPreference -Enabled $true
+        Mock Test-SetupCopilotSidecarAuthentication { return $false }
+
+        Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{
+                operation = 'use-byok'; baseUrl = 'http://127.0.0.1:9666/v1'; model = 'broken-model'; apiKey = 'new-key-not-for-output'; type = 'openai'
+            })
+        $state = Get-SetupCopilotUiState
+        $state.status | Should -Be 'needs-sign-in'
+        $state.notice | Should -Match 'could not be started'
+        (Get-SetupCopilotModelSource) | Should -Be 'byok'
+        $script:SetupCopilotByokOverride.BaseUrl | Should -Be 'http://127.0.0.1:9555/v1'
+        $script:SetupCopilotByokOverride.Model | Should -Be 'working-model'
+        $script:SetupCopilotByokOverride.ApiKey | Should -Be 'panel-key-not-for-output'
+
+        Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'set-byok-model'; model = 'broken-model-2' })
+        $state = Get-SetupCopilotUiState
+        $state.notice | Should -Match 'Could not switch model'
+        $script:SetupCopilotByokOverride.BaseUrl | Should -Be 'http://127.0.0.1:9555/v1'
+        $script:SetupCopilotByokOverride.Model | Should -Be 'working-model'
+        $script:SetupCopilotByokOverride.ApiKey | Should -Be 'panel-key-not-for-output'
+    }
+
     It 'reports the unavailable runtime without hiding normal setup' {
         $env:ALM4DATAVERSE_COPILOT_SIDECAR = Join-Path $script:tempRoot 'missing.dll'
         Invoke-SetupCopilotUiAction -Action ([pscustomobject]@{ operation = 'enable' })
@@ -933,6 +1095,25 @@ Describe 'Copilot runtime helpers' {
             $actual | Should -Be $sourceText
         }
         (Get-SetupCopilotSidecarPackageFile -Name 'not-there') | Should -Be ''
+    }
+
+    It 'prefers the embedded helper package source over checkout files' {
+        Mock Get-SetupCopilotSidecarPackageFile {
+            param($Name)
+            if ($Name -eq 'CopilotSidecarHelper.cs') { return 'embedded-helper-source' }
+            return ''
+        }
+        (Get-SetupCopilotPackageFileContent -Name 'CopilotSidecarHelper.cs') | Should -Be 'embedded-helper-source'
+    }
+
+    It 'creates random MCP bearer tokens with Windows PowerShell 5.1 compatible APIs' {
+        $first = New-SetupCopilotToken
+        $second = New-SetupCopilotToken
+        $first | Should -Match '^[0-9a-f]{64}$'
+        $second | Should -Match '^[0-9a-f]{64}$'
+        $first | Should -Not -Be $second
+        $runtimeSource = Get-Content -LiteralPath (Join-Path $script:repoRoot 'setup/common/copilot-runtime.ps1') -Raw
+        $runtimeSource | Should -Not -Match '\[Convert\]::ToHexString|RandomNumberGenerator\]::GetBytes\(32\)'
     }
 
     It 'starts, configures, chats and stops the sidecar using existing authorization' {
@@ -1027,8 +1208,17 @@ Describe 'Copilot runtime installation and MCP setup' {
         (Get-SetupCopilotUiState).notice | Should -Be $message
         Should -Invoke Publish-SetupWebState -Times 1 -Exactly
         Set-SetupCopilotDownloadNotice -Message 'Downloading Copilot dependencies (1 of 18): Microsoft.Copilot.SDK 2.0.16: 60%'
-        (Get-SetupCopilotUiState).notice | Should -Match '60%'
+        (Get-SetupCopilotUiState).notice | Should -Be $message
         Should -Invoke Publish-SetupWebState -Times 1 -Exactly
+        $script:SetupCopilotDownloadNoticeAt = [DateTime]::UtcNow.AddSeconds(-1)
+        $throttledMessage = 'Downloading Copilot dependencies (1 of 18): Microsoft.Copilot.SDK 2.0.16: 60%'
+        Set-SetupCopilotDownloadNotice -Message $throttledMessage
+        (Get-SetupCopilotUiState).notice | Should -Be $throttledMessage
+        Should -Invoke Publish-SetupWebState -Times 2 -Exactly
+        $finalMessage = 'Downloading Copilot dependencies (1 of 18): Microsoft.Copilot.SDK 2.0.16: 100% (28.1 MB of 28.1 MB)'
+        Set-SetupCopilotDownloadNotice -Message $finalMessage -Force
+        (Get-SetupCopilotUiState).notice | Should -Be $finalMessage
+        Should -Invoke Publish-SetupWebState -Times 3 -Exactly
         (Format-SetupCopilotDownloadSize -Bytes 1048576) | Should -Be '1.0 MB'
         (Format-SetupCopilotDownloadSize -Bytes 512) | Should -Be '512 B'
     }
@@ -1056,10 +1246,17 @@ Describe 'Copilot runtime installation and MCP setup' {
         }
     }
 
-    It 'runs the sidecar and MCP bridge in-process without a PowerShell executable' {
+    It 'runs the sidecar and MCP bridge in-process without a PowerShell executable and unloads their load contexts' {
         Mock Get-SetupCopilotPowerShellPath { '' }
         $transport = Start-SetupCopilotSidecar
+        $sidecarLoadContext = $transport.LoadContext
+        $sidecarWeak = [WeakReference]::new($sidecarLoadContext)
+        $sidecarLoadContext = $null
         $mcpTransport = $null
+        $mcpWeak = $null
+        $mcpRuntime = $null
+        $server = $null
+        $response = $null
         try {
             $transport.Kind | Should -Be 'in-process'
             $transport.HasExited | Should -BeFalse
@@ -1077,6 +1274,9 @@ Describe 'Copilot runtime installation and MCP setup' {
             $server = Start-SetupCopilotMcpHttpServer -Runtime $mcpRuntime
             $mcpTransport = $script:SetupCopilotMcpHttpProcess
             $mcpTransport.Kind | Should -Be 'in-process'
+            $mcpLoadContext = $mcpTransport.LoadContext
+            $mcpWeak = [WeakReference]::new($mcpLoadContext)
+            $mcpLoadContext = $null
             $server.Url | Should -Match '^http://127\.0\.0\.1:\d+/mcp$'
             $body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
             $response = Invoke-WebRequest -Uri $server.Url -Method Post -ContentType 'application/json' -Headers @{ Authorization = 'Bearer ' + $server.Token } -Body $body -UseBasicParsing -SkipHttpErrorCheck
@@ -1089,6 +1289,19 @@ Describe 'Copilot runtime installation and MCP setup' {
         }
         $transport.HasExited | Should -BeTrue
         $mcpTransport.HasExited | Should -BeTrue
+        $transport = $null
+        $mcpTransport = $null
+        $reply = $null
+        $mcpRuntime = $null
+        $server = $null
+        $response = $null
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        $sidecarWeak.IsAlive | Should -BeFalse
+        $mcpWeak.IsAlive | Should -BeFalse
     }
 
     It 'prepares the MCP bridge without installing the Copilot SDK' {
@@ -1141,6 +1354,33 @@ Describe 'Copilot runtime installation and MCP setup' {
             $env:ALM4DATAVERSE_COPILOT_LOADER = $savedLoader
         }
     }
+    It 'omits credentials embedded in an environment BYOK URL from status and browser state' {
+        $saved = @{
+            Base = $env:ALM4DATAVERSE_BYOK_BASE_URL
+            Model = $env:ALM4DATAVERSE_BYOK_MODEL
+            Key = $env:ALM4DATAVERSE_BYOK_API_KEY
+        }
+        try {
+            $env:ALM4DATAVERSE_BYOK_BASE_URL = 'http://user:secret@127.0.0.1:9555/v1'
+            $env:ALM4DATAVERSE_BYOK_MODEL = 'fake-helpful-model'
+            $env:ALM4DATAVERSE_BYOK_API_KEY = 'test-secret-not-for-output'
+            $status = Get-SetupCopilotByokStatus
+            $status.Configured | Should -BeFalse
+            $status.BaseUrl | Should -Be ''
+            $status.Host | Should -Be ''
+            ($status | ConvertTo-Json) | Should -Not -Match 'user:secret|127\.0\.0\.1:9555'
+            $script:SetupCopilotUiState = $null
+            $ui = Get-SetupCopilotUiState
+            $ui.byok | Should -BeFalse
+            ($ui | ConvertTo-Json -Depth 8) | Should -Not -Match 'user:secret|127\.0\.0\.1:9555'
+        }
+        finally {
+            $env:ALM4DATAVERSE_BYOK_BASE_URL = $saved.Base
+            $env:ALM4DATAVERSE_BYOK_MODEL = $saved.Model
+            $env:ALM4DATAVERSE_BYOK_API_KEY = $saved.Key
+        }
+    }
+
     It 'describes operator-local BYOK configuration without exposing its credential' {
         $saved = @{
             Base = $env:ALM4DATAVERSE_BYOK_BASE_URL

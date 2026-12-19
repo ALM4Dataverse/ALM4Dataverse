@@ -1,7 +1,0 @@
-[
-  "You: Check for projects in GitHub to help with this demo dashboard.",
-  "GitHub Copilot: I checked the supplied setup context for project information. This fake BYOK endpoint did not call GitHub; it only answered from the context provided by setup.",
-  "You: Prepare a plan to export main.",
-  "GitHub Copilot: I prepared a plan for you to review in setup. Nothing has run.",
-  "GitHub Copilot: Completed the approved demo plan: Start EXPORT on main. This was a simulated dashboard action; no repository, pipeline, or environment was changed."
-]

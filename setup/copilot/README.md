@@ -215,8 +215,12 @@ closes.
 
 ## Development and tests
 
-Source checkouts use the `.cs` files directly. Released setup scripts use the
-embedded source text from `setup/common/copilot-sidecar-package.ps1`.
+The embedded source text in `setup/common/copilot-sidecar-package.ps1` is used by
+default at runtime, including source checkouts, so repository content cannot replace
+helper source. Rebuild that embedded package file after editing the `.cs` or
+`loader.ps1` files; tests compare its text with these sources. Released setup scripts
+use the same embedded text. Explicit development and test path overrides below
+replace the package source.
 Development and tests can override paths with:
 
 | Variable | Purpose |

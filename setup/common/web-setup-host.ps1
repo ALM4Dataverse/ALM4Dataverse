@@ -70,6 +70,11 @@ namespace ALM4Dataverse
             get { return port; }
         }
 
+        public bool IsRunning
+        {
+            get { return running; }
+        }
+
         public DateTime LastRequestUtc
         {
             get
@@ -1966,6 +1971,10 @@ function Read-SetupWebAction {
         }
         $rawAction = $webHost.Server.WaitForAction($waitMilliseconds)
         if ([string]::IsNullOrWhiteSpace($rawAction)) {
+            $serverRunning = Get-OptionalObjectPropertyValue -InputObject $webHost.Server -PropertyName 'IsRunning'
+            if ($null -ne $serverRunning -and -not [bool]$serverRunning) {
+                return $null
+            }
             if ($script:SetupCopilotDeviceFlowPending) {
                 Update-SetupCopilotDeviceFlow
                 if ($TimeoutSeconds -eq 0 -or [DateTime]::UtcNow -ge $expiresAt) {
@@ -2097,8 +2106,17 @@ function Read-SetupWebPromptAction {
                 Add-SetupCopilotOperatorConfirmationResult -PromptId $PromptId -Response $confirmationAnswer
             }
         }
-        if ($actionName -ne 'copilot' -and $actionName -notin @('back', 'cancel') -and $null -ne $choiceState -and
-            ([bool]$choiceState.OperatorOnly -or [string]$choiceState.Kind -eq 'secret')) {
+        $protectedChoice = ($null -ne $choiceState -and ([bool]$choiceState.OperatorOnly -or [string]$choiceState.Kind -eq 'secret'))
+        if ($actionName -in @('back', 'cancel') -and $protectedChoice) {
+            $uiState = Get-SetupCopilotUiState
+            if ([bool]$uiState.agentActive) {
+                $answerLabel = if ($actionName -eq 'back') { 'Back' } else { 'Cancelled' }
+                Stop-SetupCopilotAgentRun -Message "Agent stopped because the operator answered $answerLabel on the protected setup prompt."
+                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice ''
+                Publish-SetupWebState -Force
+            }
+        }
+        elseif ($actionName -ne 'copilot' -and $actionName -notin @('back', 'cancel') -and $protectedChoice) {
             $uiState = Get-SetupCopilotUiState
             if ([bool]$uiState.agentActive) {
                 $script:SetupCopilotAgentResumeAfterPrompt = $true
@@ -4261,6 +4279,44 @@ function Set-SetupCopilotWizardOverview {
     $script:SetupCopilotSetupOverview = $overview
 }
 
+function Complete-SetupWebCopilotDeferredPlan {
+    # Records the real outcome of a deferred board action after the wizard has run it.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Pending,
+        [Parameter(Mandatory)][ValidateSet('completed', 'failed')][string]$Status,
+        [Parameter()][AllowEmptyString()][string]$Message = ''
+    )
+
+    if ($null -eq $Pending) { return }
+    $agentActive = [bool]$script:SetupCopilotUiState.agentActive
+    $summary = if ([string]::IsNullOrWhiteSpace($Message)) { [string]$Pending.Summary } else { $Message }
+    if ($Status -eq 'completed') {
+        if ($agentActive) {
+            Add-SetupCopilotMessage -Role 'assistant' -Text ('Agent action: ' + [string]$Pending.Summary + '.') -Kind 'action'
+        }
+        else {
+            Add-SetupCopilotMessage -Role 'assistant' -Text ('Approved plan step accepted: ' + [string]$Pending.Summary + '.') -Kind 'action'
+        }
+        Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{
+                id      = [string]$Pending.Token
+                status  = 'completed'
+                message = [string]$Pending.Summary
+            })
+        if ($agentActive) { Set-SetupCopilotAgentContinuationReady }
+    }
+    else {
+        Add-SetupCopilotMessage -Role 'assistant' -Text ('The plan stopped. ' + $summary) -Kind 'error'
+        Stop-SetupCopilotAgentRun
+        Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{
+                id      = [string]$Pending.Token
+                status  = 'failed'
+                message = $summary
+            })
+    }
+    Publish-SetupWebState -Force
+}
+
 function Invoke-SetupWebWizard {
     <#
     .SYNOPSIS
@@ -4688,6 +4744,8 @@ function Invoke-SetupWebWizard {
                 }
                 throw 'Setup cancelled before changes were applied.'
             }
+            $pendingBoardCopilotPlan = $null
+            $deferredBoardOutcome = ''
 
             if ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action') -eq 'copilot' -and
                 [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation') -eq 'execute') {
@@ -4725,11 +4783,10 @@ function Invoke-SetupWebWizard {
                     continue
                 }
                 $stepTitles = @($completedPlanSteps | ForEach-Object { [string]$_.Title }) -join '; '
-                $agentActive = [bool]$script:SetupCopilotUiState.agentActive
-                if ($agentActive) { Add-SetupCopilotMessage -Role 'assistant' -Text ('Agent action: ' + $stepTitles + '.') -Kind 'action' } else { Add-SetupCopilotMessage -Role 'assistant' -Text ('Approved plan step accepted: ' + $stepTitles + '.') -Kind 'action' }
-                Set-SetupCopilotUiState -Status (Get-SetupCopilotIdleStatus) -ClearPlan -Notice '' -LastPlan ([ordered]@{ id = [string]$action.planToken; status = 'completed'; message = $stepTitles })
-                if ($agentActive) { Set-SetupCopilotAgentContinuationReady }
-                Publish-SetupWebState -Force
+                $pendingBoardCopilotPlan = [pscustomobject]@{
+                    Token   = [string]$action.planToken
+                    Summary = $stepTitles
+                }
                 $action = [pscustomobject]@{
                     action    = 'wizard'
                     operation = [string]$deferredCopilotAction.Payload.operation
@@ -4809,17 +4866,25 @@ function Invoke-SetupWebWizard {
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator backed out of the setup step.'
+                            $deferredBoardOutcome = 'failed'
                             continue
                         }
                         if (Test-IsSetupWizardCancelException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator cancelled setup.'
+                            $deferredBoardOutcome = 'failed'
                             return $null
                         }
                         if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $_.Exception.Message
+                            $deferredBoardOutcome = 'failed'
                             throw
                         }
                         Write-SetupWebWizardFailure -Context "Error in $($stepNames[$selectedStepIndex])" -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
+                        Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $(if ([string]::IsNullOrWhiteSpace($notice)) { $_.Exception.Message } else { $notice })
+                        $deferredBoardOutcome = 'failed'
                         continue
                     }
 
@@ -4863,6 +4928,8 @@ function Invoke-SetupWebWizard {
                         }
                         break
                     }
+                    Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'completed'
+                    $deferredBoardOutcome = 'completed'
                 }
                 'selectEntry' {
                     $entryId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'entryId')
@@ -4927,17 +4994,25 @@ function Invoke-SetupWebWizard {
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator backed out of the setup entry.'
+                            $deferredBoardOutcome = 'failed'
                             continue
                         }
                         if (Test-IsSetupWizardCancelException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator cancelled setup.'
+                            $deferredBoardOutcome = 'failed'
                             return $null
                         }
                         if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $_.Exception.Message
+                            $deferredBoardOutcome = 'failed'
                             throw
                         }
                         Write-SetupWebWizardFailure -Context "Error in $($stepNames[$selectedStepIndex])" -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
+                        Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $(if ([string]::IsNullOrWhiteSpace($notice)) { $_.Exception.Message } else { $notice })
+                        $deferredBoardOutcome = 'failed'
                         continue
                     }
 
@@ -4981,6 +5056,8 @@ function Invoke-SetupWebWizard {
                         }
                         break
                     }
+                    Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'completed'
+                    $deferredBoardOutcome = 'completed'
                 }
                 'preview' {
                     if (-not $allStepsCompleted) {
@@ -5003,23 +5080,33 @@ function Invoke-SetupWebWizard {
                             $previewCompleted = $false
                             $notice = 'The preview did not complete successfully. Resolve the reported issue and preview again.'
                             $noticeTone = 'error'
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $notice
+                            $deferredBoardOutcome = 'failed'
                         }
                         else {
                             $previewCompleted = $true
                             $notice = 'Preview completed. Apply is available for the reviewed selections.'
                             $noticeTone = 'info'
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'completed'
+                            $deferredBoardOutcome = 'completed'
                         }
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator backed out of preview.'
+                            $deferredBoardOutcome = 'failed'
                             continue
                         }
                         if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $_.Exception.Message
+                            $deferredBoardOutcome = 'failed'
                             throw
                         }
                         Write-SetupWebWizardFailure -Context "Preview failed" -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
+                        Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $(if ([string]::IsNullOrWhiteSpace($notice)) { $_.Exception.Message } else { $notice })
+                        $deferredBoardOutcome = 'failed'
                         continue
                     }
                 }
@@ -5045,6 +5132,8 @@ function Invoke-SetupWebWizard {
                         if ($ConfirmApplyAction -and -not (& $ConfirmApplyAction)) {
                             $notice = 'Apply was cancelled. Review the plan before applying changes.'
                             $noticeTone = 'info'
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $notice
+                            $deferredBoardOutcome = 'failed'
                             break
                         }
                         $script:SetupWebBusy = "Applying $ApplyActionName..."
@@ -5055,16 +5144,22 @@ function Invoke-SetupWebWizard {
                         }
                         $applyResult = & $ApplyAction
                         Set-SetupReviewOutcomeState -State 'Succeeded'
+                        Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'completed'
+                        $deferredBoardOutcome = 'completed'
                         return $applyResult
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message 'The operator backed out of apply.'
+                            $deferredBoardOutcome = 'failed'
                             continue
                         }
                         if (Test-IsUserInterruptException -Exception $_.Exception) {
                             if ($applyAttempted) {
                                 Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
                             }
+                            Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $_.Exception.Message
+                            $deferredBoardOutcome = 'failed'
                             throw
                         }
 
@@ -5074,6 +5169,8 @@ function Invoke-SetupWebWizard {
                         Write-SetupWebWizardApplyFailure -OperationName $ApplyActionName -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
+                        Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $(if ([string]::IsNullOrWhiteSpace($notice)) { $_.Exception.Message } else { $notice })
+                        $deferredBoardOutcome = 'failed'
                         continue
                     }
                 }
@@ -5117,6 +5214,10 @@ function Invoke-SetupWebWizard {
                 default {
                     $notice = 'Choose a setup step or action card to continue.'
                 }
+            }
+            if ($null -ne $pendingBoardCopilotPlan -and [string]::IsNullOrEmpty($deferredBoardOutcome)) {
+                $failedBoardMessage = if (-not [string]::IsNullOrWhiteSpace($notice)) { [string]$notice } else { 'The approved board action did not complete.' }
+                Complete-SetupWebCopilotDeferredPlan -Pending $pendingBoardCopilotPlan -Status 'failed' -Message $failedBoardMessage
             }
         }
     }
