@@ -62,6 +62,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
+        'workarounds'                      = 'Managed'
         'sharepointpnp'                    = 'Managed'
         'fabric'                           = 'Managed'
         'fabricCliVersion'                 = 'Managed'
@@ -114,6 +115,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'buildVersion'                = @('default', 'branches')
         'export'                      = @('parallel', 'maxParallel', 'maxConcurrentOperations')
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
+        'workarounds'                 = @('agentFileAttachmentPaths')
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'fabric'                     = @('workspaces')
@@ -499,7 +501,7 @@ function Get-SetupConfigurationOwnership {
         }
     }
 
-    foreach ($containerName in @('dataJobs', 'buildValidation', 'solutionCheck', 'buildVersion', 'export', 'build')) {
+    foreach ($containerName in @('dataJobs', 'buildValidation', 'solutionCheck', 'buildVersion', 'export', 'build', 'workarounds')) {
         if (-not $Configuration.Contains($containerName) -or $Configuration[$containerName] -isnot [System.Collections.IDictionary]) { continue }
         foreach ($property in @($Configuration[$containerName].Keys | Sort-Object)) {
             if ([string]$property -in $nested[$containerName]) { continue }

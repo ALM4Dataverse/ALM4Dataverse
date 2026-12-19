@@ -280,7 +280,7 @@ function Invoke-AzDoBranchAwareSetup {
     $buildExportTuningSteps = @(
         New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $ALM4DataverseRef
         New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $ALM4DataverseRef
-        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
+        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
         New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
     )
     $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef

@@ -885,7 +885,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 
-            @{ Action = 'Select'; Text = 'Build concurrency and version collision guard -' }
+            @{ Action = 'Select'; Text = 'Build concurrency, workarounds and version collision guard -' }
             @{ Action = 'Wait'; Text = 'Version collision guard:'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Version collision guard:' }
             @{ Action = 'Wait'; Text = 'Version collision guard (current:'; TimeoutSeconds = 30 }
@@ -989,7 +989,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 
-            @{ Action = 'Select'; Text = 'Build concurrency and version collision guard -' }
+            @{ Action = 'Select'; Text = 'Build concurrency, workarounds and version collision guard -' }
             @{ Action = 'Wait'; Text = 'Version collision guard:'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Version collision guard:' }
             @{ Action = 'Wait'; Text = 'Version collision guard (current:'; TimeoutSeconds = 30 }

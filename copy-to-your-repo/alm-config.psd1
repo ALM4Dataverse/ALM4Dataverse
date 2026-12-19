@@ -505,6 +505,21 @@
         versionCollisionGuard = $true
     }
 
+    # Temporary workarounds for upstream platform defects. Enabled by default;
+    # set a workaround to $false only when the defect is fixed upstream or the
+    # affected content is not used.
+    workarounds = @{
+        # Repair PAC CLI decoding percent-encoded botcomponent file attachment names
+        # into folders or decoded characters during EXPORT, BUILD and deployment. This
+        # covers spaces, commas, hashes and other encoded characters as well as %2F
+        # path separators, including legacy decoded source before BUILD packs it.
+        # Disable only if your solutions do not contain agent file
+        # attachments or the upstream issues
+        # https://github.com/microsoft/powerplatform-build-tools/issues/1528 and
+        # https://github.com/microsoft/powerplatform-build-tools/issues/1253 are fixed.
+        agentFileAttachmentPaths = $true
+    }
+
     # Configuration and reference data versioned as JSON folders.
     #
     # 'data' must be an array; wrap a single entry in @(). Each item is either a

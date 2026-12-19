@@ -10469,7 +10469,37 @@ Describe 'Setup build, export and deployment tuning' {
         $defaults['build.parallel'] | Should -Be $shared.build.parallel
         $defaults['build.maxParallel'] | Should -Be $shared.build.maxParallel
         $defaults['build.versionCollisionGuard'] | Should -Be $shared.build.versionCollisionGuard
+        $defaults['workarounds.agentFileAttachmentPaths'] | Should -Be $shared.workarounds.agentFileAttachmentPaths
         $defaults['importTimeoutSeconds'] | Should -Be $shared.importTimeoutSeconds
+    }
+
+    It 'hides workaround tuning controls when the target version does not support them' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            $settings = [ordered]@{}
+            (Test-SetupVersionCapabilitySupported -Capability 'workarounds') | Should -BeFalse
+            (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'workarounds.agentFileAttachmentPaths' })) | Should -BeFalse
+            (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'build.parallel' })) | Should -BeTrue
+            Get-SetupBuildExportTuningSummary -Settings $settings | Should -Not -Match 'agent attachment paths'
+            Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Not -Match 'agent attachment paths'
+            Mock Select-FromMenu { $null }
+            $result = Invoke-SetupBuildExportTuningEditor `
+                -Settings $settings `
+                -Scope Build `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef 'test'
+            $result.Keys | Should -Not -Contain 'workarounds.agentFileAttachmentPaths'
+            Should -Invoke Select-FromMenu -Times 1 -Exactly
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     It 'reads explicit overrides and treats omitted, null and blank values as inherited' {
@@ -10477,6 +10507,7 @@ Describe 'Setup build, export and deployment tuning' {
             buildVersion         = @{ default = '2.1'; branches = @{ main = '3.0' } }
             export               = @{ parallel = $false; maxParallel = ''; maxConcurrentOperations = 6 }
             build                = @{ parallel = $null; maxParallel = 3; versionCollisionGuard = $false }
+            workarounds          = @{ agentFileAttachmentPaths = $false }
             importTimeoutSeconds = 3600
         }
 
@@ -10487,10 +10518,12 @@ Describe 'Setup build, export and deployment tuning' {
             'export.maxConcurrentOperations'
             'build.maxParallel'
             'build.versionCollisionGuard'
+            'workarounds.agentFileAttachmentPaths'
             'importTimeoutSeconds'
         )
         $settings['export.parallel'] | Should -BeFalse
         $settings['build.versionCollisionGuard'] | Should -BeFalse
+        $settings['workarounds.agentFileAttachmentPaths'] | Should -BeFalse
         $settings['buildVersion.branches']['main'] | Should -Be '3.0'
     }
 
@@ -10533,10 +10566,10 @@ Describe 'Setup build, export and deployment tuning' {
         $effective['export.maxParallel'] | Should -Be 2
 
         Get-SetupBuildExportTuningSummary -Settings $settings |
-            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on); import timeout 10800s'
+            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on, agent attachment paths on); import timeout 10800s'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Version | Should -Be '2.0; main=3.0'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Be 'Sequential; max parallel 2; 4 concurrent operations'
-        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on; agent attachment paths on'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Import | Should -Be 'Import timeout 10800s'
         Get-SetupBuildExportTuningWarning -Settings $settings | Should -BeNullOrEmpty
     }
@@ -10580,6 +10613,7 @@ Describe 'Setup build, export and deployment tuning' {
             'build.parallel'                 = $false
             'build.maxParallel'              = 4
             'build.versionCollisionGuard'    = $false
+            'workarounds.agentFileAttachmentPaths' = $false
             'importTimeoutSeconds'           = 9000
         }
 
@@ -10595,6 +10629,7 @@ Describe 'Setup build, export and deployment tuning' {
         $saved.build.parallel | Should -BeFalse
         $saved.build.maxParallel | Should -Be 4
         $saved.build.versionCollisionGuard | Should -BeFalse
+        $saved.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $saved.importTimeoutSeconds | Should -Be 9000
         $saved.dataJobs.maxParallel | Should -Be 4
         $saved.dataJobs.auditTrail | Should -Be 'keep'
@@ -10740,11 +10775,12 @@ Describe 'Setup build, export and deployment tuning' {
 
     It 'resets a whole scope' {
         Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
-        foreach ($answer in @(3, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(4, 5)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $settings = [ordered]@{
             'build.parallel'              = $false
             'build.maxParallel'           = 6
             'build.versionCollisionGuard' = $false
+            'workarounds.agentFileAttachmentPaths' = $false
             'export.parallel'             = $false
         }
 
@@ -10861,6 +10897,7 @@ Describe 'Configuration ownership reporting' {
                 })
             }
             hooks               = @{ preDeploy = @(); notAStage = @() }
+            workarounds         = @{ agentFileAttachmentPaths = $true; customWorkaround = 'keep' }
             mysteryKey          = 42
         }
 
@@ -10895,6 +10932,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'
         @($ownership | Where-Object Path -eq 'sharepointpnp.siteUrlEnvironmentVariable').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'buildValidation.handEdited').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'workarounds').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'workarounds.customWorkaround').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'workarounds.agentFileAttachmentPaths').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'hooks.notAStage').Status | Should -Be 'Unsupported'
         ($ownership | Where-Object Path -eq 'mysteryKey').Status | Should -Be 'Unsupported'
         @($ownership | Where-Object Path -eq 'branches[main].developmentEnvironment').Count | Should -Be 0

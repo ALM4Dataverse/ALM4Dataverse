@@ -146,6 +146,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'runtime-dependency-modules'
         $scenes.Name | Should -Contain 'runtime-dependency-nuget'
         $scenes.Name | Should -Contain 'build-export-tuning-editor'
+        $scenes.Name | Should -Contain 'build-export-tuning-build-editor'
         $scenes.Name | Should -Contain 'data-configuration'
         $scenes.Name | Should -Contain 'data-advanced-settings'
         $scenes.Name | Should -Contain 'data-advanced-max-parallel'

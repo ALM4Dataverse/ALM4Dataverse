@@ -145,6 +145,7 @@ modules = @(
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
+| `workarounds` | Hashtable | Upstream-defect workarounds enabled by default; `agentFileAttachmentPaths = $true` repairs PAC CLI decoded agent attachment names. |
 | `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
 | `securityAssignments` | Hashtable | Absent in the template; optional role, column security profile, and owner-team membership rules applied after data and the `postDeploy` hook. See [Security assignments](#security-assignments). |
@@ -1733,6 +1734,39 @@ Teams created by `data` are visible to these rules because data runs first. Do n
 the same team membership in both `data` and `securityAssignments`. See
 [Security assignments](../usage/security-assignments.md) for the operating guide and
 [Configure security assignments in guided setup](../setup/security-assignments.md).
+
+### Workarounds
+
+```powershell
+workarounds = @{
+    agentFileAttachmentPaths = $true
+}
+```
+
+| Setting | Type | Default | Behavior |
+| --- | --- | --- | --- |
+| `workarounds.agentFileAttachmentPaths` | Boolean | `$true` | Repairs agent file attachment names decoded by PAC CLI during EXPORT, BUILD and deployment. |
+
+PAC CLI currently URL-decodes botcomponent file attachment names when it unpacks a
+solution zip. For example, `references%2FREFERENCE-doc.md` becomes a `references`
+folder and a name with spaces, a comma or a hash such as
+`Orders%2C%20Subscriptions%20%231.md` becomes `Orders, Subscriptions #1.md`. Packing
+that source again produces a path Dataverse cannot resolve during solution import, and
+some names (including hashes) can even stop PAC CLI packing. With this workaround
+enabled, EXPORT restores the encoded file name in the unpacked solution source, BUILD
+repairs legacy decoded source before packing and restores the encoded entry name in both
+packed solution packages before checks and fingerprinting, and DEPLOY repairs any
+remaining package before import. The helpers read the expected name from the component's
+`botcomponent.xml`, so encoded path separators, spaces, commas, hashes and other escaped
+characters are restored exactly. Set it to `$false` only when the upstream
+[PAC CLI issues](https://github.com/microsoft/powerplatform-build-tools/issues/1528)
+and [filename decoding issue](https://github.com/microsoft/powerplatform-build-tools/issues/1253)
+are fixed or your solutions do not contain agent file attachments. The guided setup
+**Advanced** step can edit this value; see
+[configure build, export and deployment tuning](../setup/build-export-tuning.md).
+From the command line, use `alm4d workaround show` or
+`alm4d workaround set --agent-file-attachment-paths on|off`; see
+[workaround commands](../cli/workaround.md).
 
 ### Configuration Data
 

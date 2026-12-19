@@ -264,6 +264,66 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.pacCliVersion | Should -Be '2.16.1'
     }
 
+    It 'repairs legacy agent attachment source and packages unless the workaround is disabled' -ForEach @(
+        @{ Enabled = $true }
+        @{ Enabled = $false }
+    ) {
+        $enabledLiteral = if ($Enabled) { '$true' } else { '$false' }
+        $expectedName = 'references%2FOrders%2C%20Subscriptions%20%231.md'
+        $decodedRelative = 'references/Orders, Subscriptions #1.md'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    build = @{ parallel = `$false }
+    workarounds = @{ agentFileAttachmentPaths = $enabledLiteral }
+    hooks = @{}
+}
+"@
+        $componentPath = Join-Path $script:sourceDirectory 'solutions/Example/botcomponents/comp'
+        $filedataPath = Join-Path $componentPath 'filedata'
+        $legacyFile = Join-Path $filedataPath $decodedRelative
+        $encodedFile = Join-Path $filedataPath $expectedName
+        New-Item -ItemType Directory -Path (Split-Path -Parent $legacyFile) -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $componentPath 'botcomponent.xml') -Value '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>' -NoNewline
+        Set-Content -LiteralPath $legacyFile -Value 'attachment' -NoNewline
+        Mock Compress-DataverseSolutionFile {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }
+            $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                $entries = @{
+                    'botcomponents/comp/botcomponent.xml' = '<botcomponent><filedata>references%2FOrders%2C%20Subscriptions%20%231.md</filedata></botcomponent>'
+                    'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md' = 'attachment'
+                }
+                foreach ($entryData in $entries.GetEnumerator()) {
+                    $entry = $archive.CreateEntry($entryData.Key)
+                    $writer = [System.IO.StreamWriter]::new($entry.Open())
+                    try { $writer.Write($entryData.Value) } finally { $writer.Dispose() }
+                }
+            }
+            finally { $archive.Dispose() }
+            Copy-Item -LiteralPath $OutputPath -Destination ($OutputPath -replace '\.zip$', '_managed.zip') -Force
+        }
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        Test-Path -LiteralPath $encodedFile | Should -Be $Enabled
+        Test-Path -LiteralPath $legacyFile | Should -Be (-not $Enabled)
+        foreach ($packageName in @('Example.zip', 'Example_managed.zip')) {
+            $packagePath = Join-Path $script:artifactDirectory "solutions/$packageName"
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($packagePath)
+            try { $entryNames = @($archive.Entries.FullName) } finally { $archive.Dispose() }
+            if ($Enabled) {
+                $entryNames | Should -Contain 'botcomponents/comp/filedata/references%2FOrders%2C%20Subscriptions%20%231.md'
+                $entryNames | Should -Not -Contain 'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md'
+            }
+            else {
+                $entryNames | Should -Contain 'botcomponents/comp/filedata/references/Orders, Subscriptions #1.md'
+                $entryNames | Should -Not -Contain 'botcomponents/comp/filedata/references%2FOrders%2C%20Subscriptions%20%231.md'
+            }
+        }
+    }
+
     It 'locks the resolved Fabric CLI version in Dataverse builds' {
         $fabricItem = Join-Path $script:sourceDirectory 'fabric/sales/Sales.Notebook'
         New-Item -ItemType Directory -Path $fabricItem -Force | Out-Null
@@ -1183,7 +1243,9 @@ throw "Build command '$Name' did not overlap with the other command."
         Set-Content -LiteralPath $packModulePath -Value @'
 function Compress-DataverseSolutionFile {
     param($Path, $OutputPath, $PackageType, $MappingFile)
-    Set-Content -LiteralPath $OutputPath -Value packed
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
 }
 Export-ModuleMember -Function Compress-DataverseSolutionFile
 '@
@@ -1244,7 +1306,14 @@ function Compress-DataverseSolutionFile {
     `$deadline = [datetime]::UtcNow.AddSeconds(15)
     while ([datetime]::UtcNow -lt `$deadline) {
         if ((Test-Path (Join-Path '$barrierDirectory' 'First.started')) -and (Test-Path (Join-Path '$barrierDirectory' 'Second.started'))) {
-            Set-Content -LiteralPath `$OutputPath -Value "packed `$solutionName"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            `$archive = [System.IO.Compression.ZipFile]::Open(`$OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                `$entry = `$archive.CreateEntry('packed.txt')
+                `$writer = [System.IO.StreamWriter]::new(`$entry.Open())
+                try { `$writer.Write("packed `$solutionName") } finally { `$writer.Dispose() }
+            }
+            finally { `$archive.Dispose() }
             return
         }
         Start-Sleep -Milliseconds 25
@@ -1274,8 +1343,17 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
             $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
         }
 
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/First.zip') -Raw).Trim() | Should -Be 'packed First'
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Second.zip') -Raw).Trim() | Should -Be 'packed Second'
+        foreach ($expected in @(
+                @{ Package = 'First.zip'; Content = 'packed First' }
+                @{ Package = 'Second.zip'; Content = 'packed Second' }
+            )) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $script:artifactDirectory "solutions/$($expected.Package)"))
+            try {
+                $reader = [System.IO.StreamReader]::new($archive.GetEntry('packed.txt').Open())
+                try { $reader.ReadToEnd() | Should -Be $expected.Content } finally { $reader.Dispose() }
+            }
+            finally { $archive.Dispose() }
+        }
     }
 
 }

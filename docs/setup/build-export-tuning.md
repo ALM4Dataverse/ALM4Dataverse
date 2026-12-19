@@ -51,13 +51,16 @@ resources. Hooks do not run under a separate limit: a hook that uses its provide
 `OperationBudget` shares the operation limit, while any Dataverse calls it makes directly
 outside that budget are not counted.
 
-## Build concurrency and version collision guard
+## Build concurrency, workarounds and version collision guard
+
+![Build concurrency and workaround editor](./screenshots/build-export-tuning-build-editor.png)
 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Build in parallel | `$true` | Runs eligible build commands and solution packing concurrently. `$false` runs both stages sequentially. |
 | Maximum parallel build tasks | `2` | Limits concurrent build commands or solution packs within each stage. |
 | Version collision guard | `$true` | Rejects different solution content that shares one solution version. |
+| Agent file attachment path workaround | `$true` | Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment. |
 
 All build commands finish before packing starts. Build-command and packing limits apply
 independently of Solution Checker concurrency.
@@ -65,6 +68,14 @@ independently of Solution Checker concurrency.
 The version collision guard prevents two different packages from sharing one version.
 Disabling it saves a content comparison but permits silent overwrites in the artifact.
 Disable it only when another process guarantees unique solution versions.
+
+The agent file attachment path workaround keeps Copilot Studio agent file attachments
+importable with solutions exported by PAC CLI. It restores the exact encoded file name
+recorded in each component's `botcomponent.xml`, including encoded path separators,
+spaces, commas, hashes and other escaped characters. Disable it only when your solutions
+do not contain agent file attachments or the upstream
+[PAC CLI issues](https://github.com/microsoft/powerplatform-build-tools/issues/1528) are
+fixed.
 
 ## Legacy BUILD baseline fallback
 

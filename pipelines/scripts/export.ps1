@@ -94,6 +94,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'parallel-export.ps1')
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
+. (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
 $exportClock = [System.Diagnostics.Stopwatch]::StartNew()
 Write-AlmCiSection "Exporting Solutions from $EnvironmentName"
@@ -158,6 +159,7 @@ if ($exportableSharePointPnpSets.Count -gt 0) {
     Assert-AlmSharePointPnpPrerequisite -ForExport
 }
 $exportSettings = Get-AlmExportSetting -Config $solutionsConfig
+$workaroundSettings = Get-AlmWorkaroundSetting -Config $solutionsConfig
 $exportConnection = Get-DataverseConnection -GetDefault
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($solution in $solutionsConfig.solutions) {
@@ -284,6 +286,11 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
     }
 
     if ((Test-Path $SourceDirectory/solutions/$solutionName)) {
+        if ($workaroundSettings['agentFileAttachmentPaths']) {
+            foreach ($repair in @(Repair-AlmAgentFileAttachmentSource -SolutionPath "$SourceDirectory/solutions/$solutionName")) {
+                Format-AlmLogLine -SolutionName $solutionName -Phase Compare -Text "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in existing source." | ForEach-Object { Write-Host $_ }
+            }
+        }
         $mappingFile = $mappingFilesBySolution[$solutionName]
         if (-not [string]::IsNullOrWhiteSpace($mappingFile)) {
             # An existing solution needs its old mapped sources for a meaningful
@@ -317,6 +324,12 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
         } else {
             & { $ProgressPreference = 'SilentlyContinue'; Export-DataverseSolution -Verbose -SolutionName $solutionName -OutFolder "$SourceDirectory/solutions/$solutionName" -UnpackMsApp -MappingFile $mappingFile } *>&1 |
                 ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { throw $_ }; Format-AlmLogLine -SolutionName $solutionName -Phase ExportUnpack -Text ([string]$_) | ForEach-Object { Write-Host $_ } }
+        }
+    }
+
+    if ($workaroundSettings['agentFileAttachmentPaths']) {
+        foreach ($repair in @(Repair-AlmAgentFileAttachmentSource -SolutionPath "$SourceDirectory/solutions/$solutionName")) {
+            Format-AlmLogLine -SolutionName $solutionName -Phase Unpack -Text "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)'." | ForEach-Object { Write-Host $_ }
         }
     }
 

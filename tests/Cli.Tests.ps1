@@ -453,6 +453,7 @@ Describe 'alm4d configuration workflow' {
                 @('data', 'add', 'products', '--table', 'contoso_product', '--path', 'data/products'),
                 @('runtime', 'set', '--kind', 'pac', '--version', '2.0.0'),
                 @('tuning', 'set', '--import-timeout', '3600', '--version-default', '1.0.0'),
+                @('workaround', 'set', '--agent-file-attachment-paths', 'off'),
                 @('deployment', 'set', '--promotion', 'environment-approval'),
                 @('runner', 'set', '--provider', 'GitHub', '--runs-on', 'ubuntu-latest'),
                 @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', 'environments/{environment}.values.json', '--variables-branch', 'main', '--secrets-mode', 'keyVault', '--key-vault', 'contoso-kv', '--convention-template', '{environmentPrefix}-{name}', '--secret-mapping', 'DataverseEnvVar_contoso_ApiKey=TEST-MAIN-custom-api-key'),
@@ -471,6 +472,7 @@ Describe 'alm4d configuration workflow' {
         $config.hooks.postExport | Should -Be 'hooks/post.ps1'
         $config.modules[0].type | Should -Be 'bicep'
         $config.pacCliVersion | Should -Be '2.0.0'
+        $config.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $config.GitHubDeploymentPromotionMode | Should -Be 'environment-approval'
         $config.environmentValueSources.variables.mode | Should -Be 'repository'
         $config.environmentValueSources.variables.file.path | Should -Be 'environments/{environment}.values.json'

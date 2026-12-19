@@ -60,6 +60,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
+. (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
 Write-AlmCiSection "Building Artifacts"
 
@@ -1103,6 +1104,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
     return
 }
 $buildSettings = Get-AlmBuildSetting -Config $config
+$workaroundSettings = Get-AlmWorkaroundSetting -Config $config
 # BUILD artifacts require the minimum versions that EXPORT records from development.
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)
 # Validate declarative data before packing so configuration mistakes fail early.
@@ -1384,6 +1386,20 @@ try {
     }
 )
 
+# Repair legacy decoded agent attachment paths in source before packing. Some
+# decoded names, including hashes, make PAC CLI packing fail before the post-pack
+# archive repair can run; repaired source also keeps the package entry correct.
+if ($workaroundSettings['agentFileAttachmentPaths']) {
+    foreach ($plan in $packPlans) {
+        if (-not (Test-Path -LiteralPath $plan.Path -PathType Container)) {
+            continue
+        }
+        foreach ($repair in @(Repair-AlmAgentFileAttachmentSource -SolutionPath $plan.Path)) {
+            Write-Host "[$($plan.SolutionName)][Pack] Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in solution source."
+        }
+    }
+}
+
 if ($buildSettings.parallel) {
     $buildModulePath = if ($packModule.PSObject.Properties['Path']) { [string]$packModule.Path } else { '' }
     foreach ($plan in $packPlans) {
@@ -1475,6 +1491,27 @@ finally {
             Remove-Item -LiteralPath $mappingFile -Force
         }
     }
+}
+
+# PAC CLI unpack decodes %2F in botcomponent attachment names into folders.
+# Restore the encoded entry names in both package variants before checks and
+# fingerprinting so Dataverse can resolve the attachment during import.
+if ($workaroundSettings['agentFileAttachmentPaths']) {
+    foreach ($solution in $config.solutions) {
+        $solutionName = [string]$solution.name
+        foreach ($packageName in @("$solutionName.zip", "${solutionName}_managed.zip")) {
+            $packagePath = Join-Path $ArtifactStagingDirectory "solutions/$packageName"
+            if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
+                continue
+            }
+            foreach ($repair in @(Repair-AlmAgentFileAttachmentPackage -PackagePath $packagePath)) {
+                Write-Host "[$solutionName][Pack] Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)'."
+            }
+        }
+    }
+}
+else {
+    Write-Warning 'Agent file attachment path workaround is disabled. Solutions with agent file attachments exported by PAC CLI may fail to import.'
 }
 
 # Solution-published Code Apps are part of the solution package content. Patch

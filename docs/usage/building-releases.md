@@ -315,6 +315,20 @@ the solution version. The check is enabled by default and can be disabled with
 > historical package contents from existing EXPORT reservation tags. See
 > [Build Processing](../config/alm-config.md#build-processing) for configuration.
 
+### Agent file attachment name workaround
+
+PAC CLI currently decodes percent-encoded botcomponent file attachment names when it
+unpacks a solution, turning names such as `references%2FREFERENCE-doc.md` or
+`Orders%2C%20Subscriptions%20%231.md` into folders or decoded characters. Packing that
+source again produces entries Dataverse cannot resolve during import, and names with
+hashes can stop PAC CLI packing. EXPORT restores the exact encoded names from each
+component's `botcomponent.xml`; BUILD repairs legacy decoded source before packing and
+repairs packed archives before checks, fingerprinting and import; DEPLOY also repairs
+packed archives before import. This
+workaround is enabled by default and can be disabled with
+`workarounds.agentFileAttachmentPaths = $false`; see
+[Workarounds](../config/alm-config.md#workarounds) for details.
+
 ## GitHub Release cleanup
 
 The copied CLEANUP-RELEASES workflow runs on delete events, daily at **03:17 UTC**, and

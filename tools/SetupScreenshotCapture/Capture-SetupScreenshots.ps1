@@ -2025,6 +2025,17 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'build-export-tuning-build-editor'
+            Provider = 'common'
+            ExpectedText = 'Agent file attachment path workaround'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Build concurrency, workarounds and version collision guard' }
+            )
+            WebWaitText = 'Agent file attachment path workaround'
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -3489,7 +3500,7 @@ switch ($scene) {
             }
             [pscustomobject]@{
                 Name = 'Advanced'
-                Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
+                Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
                 IsComplete = $true
                 IsOptional = $true
                 Action = {}
@@ -4976,7 +4987,7 @@ IsOptional = $true
             }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
-            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
         Invoke-SetupWizard `
@@ -5107,7 +5118,7 @@ IsOptional = $true
             }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
-            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
         Invoke-SetupWizard `
@@ -5340,6 +5351,38 @@ IsOptional = $true
             & $tuningPrompt
         }
     }
+    'build-export-tuning-build-editor' {
+        $tuningPrompt = {
+            Invoke-SetupBuildExportTuningEditor `
+                -Settings ([ordered]@{
+                    'build.maxParallel' = 3
+                }) `
+                -Scope Build `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $tuningSteps = @(
+                [pscustomobject]@{
+                    Name = 'Build concurrency, workarounds and version collision guard'
+                    IsComplete = $true
+                    Summary = 'Parallel; max parallel 3; collision guard on; agent attachment paths on'
+                    Action = $tuningPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $tuningSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $tuningPrompt
+        }
+    }
     'github-oidc-identity' {
         $oidcPrompt = {
             Select-FromMenu `
@@ -5464,10 +5507,10 @@ IsOptional = $true
                 'Configure Power BI and Fabric workspaces' = '1 Fabric workspace(s); CLI 1.9.0'
                 'Configure classic Power Pages sites' = '1 site: ContosoPortal'
                 'Advanced' = if ($isGitHubSetup) {
-                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
                 }
                 else {
-                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
                 }
             }
         }

@@ -104,6 +104,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
+. (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
 $deploymentTargetLabel = if (-not [string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) { [string]$env:ALM_ENVIRONMENT_NAME } elseif (-not [string]::IsNullOrWhiteSpace([string]$env:DATAVERSE_URL)) { [string]$env:DATAVERSE_URL } else { 'the connected environment' }
 Write-AlmCiSection "Deploying to $deploymentTargetLabel"
@@ -111,6 +112,7 @@ Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
+$workaroundSettings = Get-AlmWorkaroundSetting -Config $solutionsConfig
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
 $assuranceContext['UseUnmanagedSolutions'] = [bool]$UseUnmanagedSolutions
 $startTargetMutation = {
@@ -294,6 +296,21 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
         ServiceAccountUpnConfigKey = $serviceAccountUpnKey
         CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
         CodeAppPublishMethod = $codeAppPublishMethod
+    }
+}
+
+# Repair agent attachment entry names in already-built packages before preflight
+# or any target mutation, so a malformed package or collision fails while the
+# target is still untouched and an artifact created before this workaround still
+# imports successfully.
+if ($workaroundSettings['agentFileAttachmentPaths']) {
+    foreach ($solution in $solutions) {
+        if (-not (Test-Path -LiteralPath $solution.File -PathType Leaf)) {
+            continue
+        }
+        foreach ($repair in @(Repair-AlmAgentFileAttachmentPackage -PackagePath $solution.File)) {
+            Write-Host "Normalized agent file attachment path '$($repair.OldPath)' to '$($repair.NewPath)' in solution '$($solution.Name)'."
+        }
     }
 }
 

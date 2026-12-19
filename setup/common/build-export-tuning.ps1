@@ -78,6 +78,13 @@ function Get-SetupBuildExportTuningDefinition {
             Description = 'Rejects different solution content that shares one solution version.'
         }
         [pscustomobject]@{
+            Path        = 'workarounds.agentFileAttachmentPaths'
+            Scope       = 'Build'
+            Label       = 'Agent file attachment path workaround'
+            Kind        = 'Boolean'
+            Description = 'Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment.'
+        }
+        [pscustomobject]@{
             Path        = 'importTimeoutSeconds'
             Scope       = 'Import'
             Label       = 'Import timeout (seconds)'
@@ -94,6 +101,27 @@ function Get-SetupBuildExportTuningDefinition {
             Description = 'Baseline selector used only by branches without their own buildValidation.baselineRelease.'
         }
     )
+}
+
+function Test-SetupBuildExportTuningDefinitionSupported {
+    <#
+    .SYNOPSIS
+        Reports whether the active version profile supports a tuning setting.
+    .DESCRIPTION
+        Tuning definitions remain in the shared catalog so validation, ownership and
+        writers stay stable, while editors and summaries hide settings that an older
+        ALM4Dataverse version cannot apply.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Definition
+    )
+
+    if ([string]$Definition.Path -like 'workarounds.*') {
+        return (Test-SetupVersionCapabilitySupported -Capability 'workarounds')
+    }
+    return $true
 }
 
 function Get-SetupBuildExportTuningDefaultSettings {
@@ -120,6 +148,7 @@ function Get-SetupBuildExportTuningDefaultSettings {
         'build.parallel'                  = $true
         'build.maxParallel'               = 2
         'build.versionCollisionGuard'     = $true
+        'workarounds.agentFileAttachmentPaths' = $true
         'importTimeoutSeconds'            = 10800
     }
 }
@@ -142,6 +171,7 @@ function Get-SetupBuildExportTuningBlockDefinition {
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildVersion'; Keys = @('default', 'branches') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'export'; Keys = @('parallel', 'maxParallel', 'maxConcurrentOperations') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'build'; Keys = @('parallel', 'maxParallel', 'versionCollisionGuard') }
+        [pscustomobject]@{ Kind = 'Block'; Name = 'workarounds'; Keys = @('agentFileAttachmentPaths') }
         [pscustomobject]@{ Kind = 'Root'; Name = 'importTimeoutSeconds'; Keys = @() }
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildValidation'; Keys = @('baselineRelease') }
     )
@@ -618,7 +648,7 @@ function Get-SetupBuildExportTuningScopeSummary {
         [Parameter(Mandatory)][ValidateSet('Version', 'Export', 'Build', 'Import')][string]$Scope
     )
 
-    $scopePaths = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope } | ForEach-Object { $_.Path })
+    $scopePaths = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope -and (Test-SetupBuildExportTuningDefinitionSupported -Definition $_) } | ForEach-Object { $_.Path })
     $issues = @(Get-SetupBuildExportTuningIssue -Settings $Settings | Where-Object { $_.Path -in $scopePaths })
     if ($issues.Count -gt 0) {
         return "Invalid: $($issues[0].Message)"
@@ -644,7 +674,11 @@ function Get-SetupBuildExportTuningScopeSummary {
         'Build' {
             $mode = if ([bool]$effective['build.parallel']) { 'Parallel' } else { 'Sequential' }
             $guard = if ([bool]$effective['build.versionCollisionGuard']) { 'collision guard on' } else { 'collision guard off' }
-            return "$mode; max parallel $($effective['build.maxParallel']); $guard"
+            $parts = @($mode, "max parallel $($effective['build.maxParallel'])", $guard)
+            if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
+                $parts += if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'agent attachment paths on' } else { 'agent attachment paths off' }
+            }
+            return ($parts -join '; ')
         }
         'Import' {
             return "Import timeout $($effective['importTimeoutSeconds'])s"
@@ -673,7 +707,11 @@ function Get-SetupBuildExportTuningSummary {
     $branchCount = @($effective['buildVersion.branches'].Keys).Count
     $versionText = "Version $($effective['buildVersion.default'])$(if ($branchCount -gt 0) { " ($branchCount branch override(s))" } else { '' })"
     $exportText = "export $(if ([bool]$effective['export.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['export.maxParallel'])/$($effective['export.maxConcurrentOperations']))"
-    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['build.maxParallel']), collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' }))"
+    $buildParts = @("max $($effective['build.maxParallel'])", "collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' })")
+    if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
+        $buildParts += "agent attachment paths $(if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'on' } else { 'off' })"
+    }
+    $buildText = "build $(if ([bool]$effective['build.parallel']) { 'parallel' } else { 'sequential' }) ($($buildParts -join ', '))"
     return "$versionText; $exportText; $buildText; import timeout $($effective['importTimeoutSeconds'])s"
 }
 
@@ -711,7 +749,7 @@ function Show-SetupBuildExportTuningTable {
 
     $effective = Merge-SetupBuildExportTuningSettings -Settings $Settings
     $rows = [System.Collections.Generic.List[object]]::new()
-    foreach ($definition in Get-SetupBuildExportTuningDefinition) {
+    foreach ($definition in @(Get-SetupBuildExportTuningDefinition | Where-Object { Test-SetupBuildExportTuningDefinitionSupported -Definition $_ })) {
         $source = if ($null -ne $Settings -and $Settings.Contains($definition.Path)) { 'override' } else { 'default' }
         $rows.Add(@($definition.Path, (Format-SetupBuildExportTuningValue -Definition $definition -Value $effective[$definition.Path]), $source))
     }
@@ -1000,12 +1038,12 @@ function Invoke-SetupBuildExportTuningEditor {
     )
 
     $current = Copy-SetupBuildExportTuningSettings -Settings $Settings
-    $definitions = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope })
+    $definitions = @(Get-SetupBuildExportTuningDefinition | Where-Object { $_.Scope -eq $Scope -and (Test-SetupBuildExportTuningDefinitionSupported -Definition $_) })
     $scopePaths = @($definitions | ForEach-Object { $_.Path })
     $title = switch ($Scope) {
         'Version' { 'Version base and branch overrides' }
         'Export' { 'Export concurrency' }
-        'Build' { 'Build concurrency and version collision guard' }
+        'Build' { 'Build concurrency, workarounds and version collision guard' }
         'Import' { 'Import timeout' }
     }
     $resetLabel = switch ($Scope) {
@@ -1035,6 +1073,7 @@ function Invoke-SetupBuildExportTuningEditor {
                 'Build commands and solution packing each use maxParallel independently; all build commands finish before packing starts.'
                 'The version collision guard rejects different solution content that shares one solution version.'
                 'Disabling the guard saves a content comparison but permits silent overwrites in the build artifact.'
+                'The agent file attachment workaround restores encoded botcomponent file attachment names during export, build and deployment.'
             )
         }
         'Import' {

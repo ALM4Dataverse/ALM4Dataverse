@@ -38,6 +38,7 @@ BeforeAll {
     buildVersion = @{ default = '1.0.0'; branches = @{ main = '2.0.0' } }
     export = @{ parallel = $true; maxParallel = 2 }
     build = @{ parallel = $false; maxParallel = 1; versionCollisionGuard = $true }
+    workarounds = @{ agentFileAttachmentPaths = $true }
     importTimeoutSeconds = 3600
     buildValidation = @{ baselineRelease = '@TEST' }
     solutionCheck = @{ enabled = $true; failThreshold = 'High'; geo = 'UnitedStates' }
@@ -79,7 +80,7 @@ Describe 'alm4d read commands' {
                 @('classic-pages', 'list'), @('classic-pages', 'show', 'portal'), @('data', 'list'), @('data', 'show', 'products'),
                 @('asset', 'list'), @('asset', 'show', 'custom-hooks'), @('hook', 'list'), @('hook', 'show', 'postExport'),
                 @('sharepoint', 'list'), @('sharepoint', 'show', 'core'), @('infrastructure-module', 'list'), @('infrastructure-module', 'show', 'infra/main.bicep'),
-                @('runner', 'show'), @('tuning', 'show'), @('deployment', 'show'), @('runtime', 'list'), @('runtime', 'show')
+                @('runner', 'show'), @('tuning', 'show'), @('workaround', 'show'), @('deployment', 'show'), @('runtime', 'list'), @('runtime', 'show')
             )) {
             $result = Invoke-RichCli -Arguments $cliArgs -TargetPath $script:Repo
             $result.ExitCode | Should -Be 0 -Because ($cliArgs -join ' ')
@@ -144,6 +145,7 @@ Describe 'alm4d configuration mutations' {
                 @('setting', 'unset', 'NewSetting', '--phase', 'post-deploy-organization'),
                 @('runner', 'set', '--provider', 'azDO', '--scope', 'build', '--vm-image', 'ubuntu-latest', '--demands', 'Agent.OS -equals Linux', '--container-image', 'img:latest'),
                 @('tuning', 'set', '--version-default', '1.1.0', '--branch-version', 'main=2.1.0', '--export-parallel', 'off', '--build-parallel', 'on', '--build-max-parallel', '2', '--version-collision-guard', 'off', '--baseline', '@PROD'),
+                @('workaround', 'set', '--agent-file-attachment-paths', 'off'),
                 @('runtime', 'set', '--kind', 'script', '--name', 'X', '--version', '1.0.0'), @('runtime', 'remove', '--kind', 'script', '--name', 'X'),
                 @('runtime', 'remove', '--kind', 'pac'), @('runtime', 'set', '--kind', 'node', '--version', '22'),
                 @('runtime', 'set', '--kind', 'nuget', '--name', 'DotLiquid', '--version', '2.3.260'),
@@ -171,6 +173,7 @@ Describe 'alm4d configuration mutations' {
         $config.modules[0].type | Should -Be 'terraform'
         $config.runner.azDO.jobs.build.container.image | Should -Be 'img:latest'
         $config.buildVersion.branches.main | Should -Be '2.1.0'
+        $config.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $config.importTimeoutSeconds | Should -Be 3600
         $config.GitHubUseEnvironments | Should -BeFalse
         $config.scriptDependencies.Keys | Should -Contain 'PnP.PowerShell'
