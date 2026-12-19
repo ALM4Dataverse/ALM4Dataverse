@@ -428,24 +428,35 @@ function Save-BaselineReleaseAsset {
 function Invoke-ArtifactDeployScript {
     # Older release artifacts bundle a deploy.ps1 without -Operation. Detect the
     # script's parameter block before adding operation context so baseline and older
-    # deployments keep their original invocation contract.
+    # deployments keep their original invocation contract. The timing scope keeps
+    # candidate and baseline phase entries distinct in the shared BUILD breakdown.
     param(
         [Parameter(Mandatory)][string]$ScriptPath,
         [Parameter(Mandatory)][string]$ArtifactsPath,
-        [Parameter(Mandatory)][string]$Operation
+        [Parameter(Mandatory)][string]$Operation,
+        [Parameter()][AllowEmptyString()][string]$TimingScope = ''
     )
 
-    $tokens = $null
-    $parseErrors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
-    $supportsOperation = @($parseErrors).Count -eq 0 -and $null -ne $ast.ParamBlock -and
-        @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -ieq 'Operation' }).Count -gt 0
-    if (-not $supportsOperation) {
-        Write-Warning "Artifact deploy script '$ScriptPath' does not support -Operation; running its original deployment contract. Rebuild the artifact with the current ALM4Dataverse version to enable operation context and assurance receipts."
-        & $ScriptPath -ArtifactsPath $ArtifactsPath
-        return
+    $previousTimingScope = $env:ALM_TIMING_SCOPE
+    if (-not [string]::IsNullOrWhiteSpace($TimingScope)) {
+        $env:ALM_TIMING_SCOPE = $TimingScope
     }
-    & $ScriptPath -ArtifactsPath $ArtifactsPath -Operation $Operation
+    try {
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+        $supportsOperation = @($parseErrors).Count -eq 0 -and $null -ne $ast.ParamBlock -and
+            @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -ieq 'Operation' }).Count -gt 0
+        if (-not $supportsOperation) {
+            Write-Warning "Artifact deploy script '$ScriptPath' does not support -Operation; running its original deployment contract. Rebuild the artifact with the current ALM4Dataverse version to enable operation context and assurance receipts."
+            & $ScriptPath -ArtifactsPath $ArtifactsPath
+            return
+        }
+        & $ScriptPath -ArtifactsPath $ArtifactsPath -Operation $Operation
+    }
+    finally {
+        $env:ALM_TIMING_SCOPE = $previousTimingScope
+    }
 }
 
 $configPath = Join-Path $ArtifactsPath 'alm-config.psd1'
@@ -462,9 +473,11 @@ if ([string]::IsNullOrWhiteSpace($effectiveBranchName)) {
 $buildValidationConfiguration = Get-AlmBuildValidationConfiguration -Config $configuration -BranchName $effectiveBranchName
 $baselineSelector = [string]$buildValidationConfiguration.BaselineRelease
 
+$timingPath = Get-AlmCiTimingPath
+$candidateScope = 'Build validation (candidate)'
 if ([string]::IsNullOrWhiteSpace($baselineSelector)) {
     Write-Host 'No BUILD validation baseline is configured; deploying only the candidate artifacts.'
-    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
+    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION -TimingScope $candidateScope
     return
 }
 
@@ -475,7 +488,7 @@ if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN) -or [string]::IsNullOrWhiteS
 $baseline = Resolve-Baseline -Selector $baselineSelector
 if ($null -eq $baseline) {
     Write-AlmCiWarning "No successful deployment pointer exists for '$($baselineSelector.Substring(1))'; skipping the baseline and validating the candidate only."
-    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
+    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION -TimingScope $candidateScope
     return
 }
 
@@ -485,21 +498,35 @@ $baselineArtifactsPath = Join-Path $env:RUNNER_TEMP "alm4dataverse-baseline-$([g
 # connection/dependencies. A baseline failure must stop before candidate deployment.
 try {
     $baselineReleaseTag = Resolve-BaselineReleaseTag -Baseline $baseline
-    Save-BaselineReleaseAsset -ReleaseTag $baselineReleaseTag -DestinationPath $baselineArtifactsPath
-    $baselineHasInfrastructure = Test-BuildArtifactHasInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
-    if ($baselineHasInfrastructure) {
-        Restore-BuildInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
+    $baselineTiming = Start-AlmCiTimingPhase -Name 'Baseline deployment preparation' -Category 'Validation' -Detail "Release: $baselineReleaseTag" -Path $timingPath -Scope 'Build validation (baseline)'
+    try {
+        Save-BaselineReleaseAsset -ReleaseTag $baselineReleaseTag -DestinationPath $baselineArtifactsPath
+        $baselineHasInfrastructure = Test-BuildArtifactHasInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
+        if ($baselineHasInfrastructure) {
+            Restore-BuildInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
+        }
+    }
+    finally {
+        $baselinePreparationSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $baselineTiming -Status $(if ($baselinePreparationSucceeded) { 'Succeeded' } else { 'Failed' })
     }
 
-    Write-Host "Deploying GitHub Release '$baselineReleaseTag' (BUILD run $($baseline.RunId)) to validation environment '$EnvironmentName'."
-    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
+    $baselineDeployTiming = Start-AlmCiTimingPhase -Name 'Baseline deployment' -Category 'Validation' -Detail "Release: $baselineReleaseTag" -Path $timingPath -Scope 'Build validation (baseline)'
+    try {
+        Write-Host "Deploying GitHub Release '$baselineReleaseTag' (BUILD run $($baseline.RunId)) to validation environment '$EnvironmentName'."
+        Invoke-ArtifactDeployScript -ScriptPath (Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION -TimingScope 'Build validation (baseline)'
+    }
+    finally {
+        $baselineDeploySucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $baselineDeployTiming -Status $(if ($baselineDeploySucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 
     if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
         # Restore the candidate's CLI lock after deploying the baseline.
         Restore-BuildInfrastructureDependency -BuildArtifactsPath $ArtifactsPath
     }
     Write-Host "Deploying candidate BUILD artifacts to validation environment '$EnvironmentName'."
-    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION
+    Invoke-ArtifactDeployScript -ScriptPath (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath -Operation BUILD_VALIDATION -TimingScope $candidateScope
 }
 finally {
     if (Test-Path -LiteralPath $baselineArtifactsPath) {

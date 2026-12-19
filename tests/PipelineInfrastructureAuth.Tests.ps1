@@ -63,6 +63,18 @@ BeforeAll {
         param($ArtifactsPath, $Operation)
         $null = @($ArtifactsPath, $Operation)
     }
+    function Get-AlmCiTimingPath {
+        return ''
+    }
+    function Start-AlmCiTimingPhase {
+        param($Name, $Category, $Detail, $Path, $Scope)
+        $null = @($Name, $Category, $Detail, $Path, $Scope)
+        return $null
+    }
+    function Stop-AlmCiTimingPhase {
+        param($Timer, $Status)
+        $null = @($Timer, $Status)
+    }
 }
 
 Describe 'Azure DevOps infrastructure authentication' {

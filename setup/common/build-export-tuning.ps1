@@ -59,7 +59,7 @@ function Get-SetupBuildExportTuningDefinition {
             Scope       = 'Build'
             Label       = 'Build in parallel'
             Kind        = 'Boolean'
-            Description = 'Runs eligible build commands and solution packing concurrently.'
+            Description = 'Runs eligible code project builds, build commands and solution packing concurrently.'
         }
         [pscustomobject]@{
             Path        = 'build.maxParallel'
@@ -68,7 +68,7 @@ function Get-SetupBuildExportTuningDefinition {
             Kind        = 'Integer'
             Minimum     = 1
             Maximum     = 8
-            Description = 'Maximum concurrent build commands or solution packs within each stage.'
+            Description = 'Maximum concurrent code project builds, build commands or solution packs within each stage.'
         }
         [pscustomobject]@{
             Path        = 'build.versionCollisionGuard'
@@ -1070,7 +1070,8 @@ function Invoke-SetupBuildExportTuningEditor {
         }
         'Build' {
             @(
-                'Build commands and solution packing each use maxParallel independently; all build commands finish before packing starts.'
+                'Independent code app and code site projects, build commands and solution packing each use maxParallel in their own stage; all code projects and build commands finish before packing starts.'
+                'Projects that share a project or output path or declare an npm or workspace dependency remain sequential.'
                 'The version collision guard rejects different solution content that shares one solution version.'
                 'Disabling the guard saves a content comparison but permits silent overwrites in the build artifact.'
                 'The agent file attachment workaround restores encoded botcomponent file attachment names during export, build and deployment.'

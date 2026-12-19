@@ -144,7 +144,7 @@ modules = @(
 | `d365Apps` | Array of hashtables | Empty; optional Dynamics 365 app minimum versions, exported from DEV and enforced before deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
-| `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
+| `build` | Hashtable | Parallel code app/site builds, build commands and packing (two at a time); version collision guard enabled. |
 | `workarounds` | Hashtable | Upstream-defect workarounds enabled by default; `agentFileAttachmentPaths = $true` repairs PAC CLI decoded agent attachment names. |
 | `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
@@ -1422,7 +1422,10 @@ metadata in both its workflow artifact and release archive without including oth
 `pac pages upload` against the target environment
 after solutions are imported and published, and before configuration data and the
 `postDeploy` hook. Deployment does not pass `--forceUploadAll`: without an environment
-manifest PAC already uploads everything.
+manifest PAC already uploads everything. PAC uploads records in concurrent batches
+internally; ALM4Dataverse still uploads configured sites one at a time because uploads
+share the target environment and PAC profile. Deployment phase timings record each
+classic and code site upload separately.
 
 **Per-environment values.** PAC [deployment profiles](https://learn.microsoft.com/en-us/power-pages/configure/power-platform-cli)
 are files named `<site folder>/deployment-profiles/<name>.deployment.yml` that override
@@ -1529,8 +1532,8 @@ build = @{
 
 | Setting | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `build.parallel` | Boolean | `$true` | Run eligible build commands and solution packs in parallel within their respective stages; `$false` runs both stages sequentially. |
-| `build.maxParallel` | Integer, `1` to `8` | `2` | Maximum concurrent build commands or solution packs within each stage. |
+| `build.parallel` | Boolean | `$true` | Run eligible code app/site builds, build commands and solution packs in parallel within their respective stages; `$false` runs each stage sequentially. |
+| `build.maxParallel` | Integer, `1` to `8` | `2` | Maximum concurrent code project builds, build commands or solution packs within each stage. |
 | `build.versionCollisionGuard` | Boolean | `$true` | Rejects different solution package content sharing the same solution version. Set to `$false` to disable the check. |
 
 The guided setup **Advanced** step edits these values, including the collision guard; see
@@ -1627,6 +1630,16 @@ concurrently, limited by `build.maxParallel`; set an individual command's
 `parallel = $false` to run it sequentially. Groups execute in order, and all
 commands finish before solution packing begins. When `build.parallel = $false`,
 all commands run sequentially in solution and mapping order.
+
+Configured `codeApps` and `codeSites` projects are validated before any npm work and
+then built with `npm ci` and `npm run build` using the same `build.parallel` and
+`build.maxParallel` settings. Independent code app and code site projects run
+concurrently, with output and per-project log groups replayed in configuration order
+and queued work stopped after the first failure. Projects that share a project or
+output path, or that declare an npm dependency or workspace relationship with
+another configured project, stay sequential so they cannot race on shared files.
+Each code project's timing entry records its npm install and build durations
+separately.
 
 After packing and solution checks, BUILD fingerprints the resulting managed and
 unmanaged package contents. A previously claimed version is accepted only when

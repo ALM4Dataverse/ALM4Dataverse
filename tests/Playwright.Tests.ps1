@@ -457,3 +457,57 @@ Describe 'Playwright setup configuration and scaffold' {
         $second.Skipped | Should -Contain 'package.json'
     }
 }
+
+Describe 'Playwright phase timings' {
+    BeforeEach {
+        $script:savedTimingEnvironment = @{}
+        foreach ($name in @($script:playwrightEnvironmentNames + @('ALM_TEST_TIMINGACCOUNT_USERNAME', 'ALM_TEST_TIMINGACCOUNT_PASSWORD', 'ALM_TEST_TIMINGACCOUNT_TOTP_SECRET', 'ALM_TEST_TIMINGACCOUNT_CERTIFICATE', 'ALM_TEST_TIMINGACCOUNT_CERTIFICATE_PASSWORD'))) {
+            $script:savedTimingEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        $script:timingProject = Join-Path $TestDrive "timing-playwright-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $script:timingProject -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:timingProject 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $script:timingProject 'package-lock.json') -Value '{}'
+        [Environment]::SetEnvironmentVariable('ALM_TEST_TIMINGACCOUNT_USERNAME', 'timing@example.invalid')
+        [Environment]::SetEnvironmentVariable('ALM_TEST_TIMINGACCOUNT_PASSWORD', 'secret-value')
+        $script:timingFile = Join-Path $TestDrive "playwright-timings-$([guid]::NewGuid().ToString('N')).json"
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedTimingEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedTimingEnvironment[$name])
+        }
+    }
+
+    It 'records project install, browser install and test phase timings' {
+        Mock Invoke-AlmPlaywrightNativeCommand { return 0 }
+        $result = Invoke-AlmPlaywrightTestRun -BaseDirectory $TestDrive -Stage preDeploy -EnvironmentName 'TEST' -BaseUrl 'https://contoso.example.invalid' -TimingPath $script:timingFile -TimingScope 'Deploy test' -Config @{
+            playwright = @{ enabled = $true; path = (Split-Path -Leaf $script:timingProject); accounts = @('timingaccount'); environments = @('TEST'); runOn = @('preDeploy') }
+        }
+
+        $result.Ran | Should -BeTrue
+        $entries = @((Get-Content -LiteralPath $script:timingFile -Raw | ConvertFrom-Json).entries)
+        @($entries.name) | Should -Contain 'Playwright UI tests (preDeploy)'
+        @($entries.name) | Should -Contain 'Install Playwright project (preDeploy)'
+        @($entries.name) | Should -Contain 'Install Playwright Chromium (preDeploy)'
+        @($entries.name) | Should -Contain 'Run Playwright tests (preDeploy)'
+        @($entries | Where-Object { $_.category -ne 'Playwright' -or $_.scope -ne 'Deploy test' }).Count | Should -Be 0
+        @($entries | Where-Object { $_.status -ne 'Succeeded' }).Count | Should -Be 0
+    }
+
+    It 'marks a failed test phase as failed when the run continues' {
+        Mock Invoke-AlmPlaywrightNativeCommand {
+            if ($Command -eq 'npx' -and $Arguments -contains 'test') { return 1 }
+            return 0
+        }
+        $result = Invoke-AlmPlaywrightTestRun -BaseDirectory $TestDrive -Stage preDeploy -EnvironmentName 'TEST' -BaseUrl 'https://contoso.example.invalid' -TimingPath $script:timingFile -TimingScope 'Deploy test' -Config @{
+            playwright = @{ enabled = $true; path = (Split-Path -Leaf $script:timingProject); accounts = @('timingaccount'); environments = @('TEST'); runOn = @('preDeploy'); failOperation = $false }
+        }
+
+        $result.Succeeded | Should -BeFalse
+        $entries = @((Get-Content -LiteralPath $script:timingFile -Raw | ConvertFrom-Json).entries)
+        @($entries | Where-Object { $_.name -eq 'Run Playwright tests (preDeploy)' })[0].status | Should -Be 'Failed'
+        @($entries | Where-Object { $_.name -eq 'Playwright UI tests (preDeploy)' })[0].status | Should -Be 'Failed'
+    }
+}

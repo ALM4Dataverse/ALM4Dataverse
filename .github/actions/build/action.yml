@@ -215,11 +215,28 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         BUILD_BRANCH: ${{ inputs.source-branch != '' && inputs.source-branch || github.ref_name }}
         BUILD_RUN_NUMBER: ${{ github.run_number }}
+        ALM_TIMING_FILE: ${{ runner.temp }}/alm-build-timings.json
       run: |
         $ErrorActionPreference = 'Stop'
-        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
+        $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:RUNNER_TEMP 'alm-build-timings.json')
+        $dependencyTiming = Start-AlmCiTimingPhase -Name 'Dependency installation' -Category 'Setup' -Path $timingPath -Scope 'Build'
+        try {
+          & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+        }
+        finally {
+          $dependencySucceeded = $?
+          Stop-AlmCiTimingPhase -Timer $dependencyTiming -Status $(if ($dependencySucceeded) { 'Succeeded' } else { 'Failed' })
+        }
         if (-not [string]::IsNullOrWhiteSpace($env:BUILD_ENVIRONMENT_NAME)) {
-          & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
+          $connectTiming = Start-AlmCiTimingPhase -Name 'Connect to validation environment' -Category 'Setup' -Path $timingPath -Scope 'Build'
+          try {
+            & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
+          }
+          finally {
+            $connectSucceeded = $?
+            Stop-AlmCiTimingPhase -Timer $connectTiming -Status $(if ($connectSucceeded) { 'Succeeded' } else { 'Failed' })
+          }
         }
         $artifactsPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
         if ((Test-Path -LiteralPath $artifactsPath) -and @(Get-ChildItem -LiteralPath $artifactsPath -Force).Count -gt 0) {
@@ -245,7 +262,14 @@ runs:
         try {
           if (Test-Path -LiteralPath $artifactsPath -PathType Container) {
             $publishPath = Join-Path $env:RUNNER_TEMP "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
-            & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $artifactsPath -DestinationPath $publishPath
+            $snapshotTiming = Start-AlmCiTimingPhase -Name 'Artifact snapshot' -Category 'Publication' -Path $timingPath -Scope 'Build'
+            try {
+              & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $artifactsPath -DestinationPath $publishPath
+            }
+            finally {
+              $snapshotSucceeded = $?
+              Stop-AlmCiTimingPhase -Timer $snapshotTiming -Status $(if ($snapshotSucceeded) { 'Succeeded' } else { 'Failed' })
+            }
             "publish_path=$publishPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
         }
@@ -274,6 +298,15 @@ runs:
             -BranchName $env:BUILD_BRANCH
           Write-Host '::endgroup::'
         }
+
+    # Artifact publication starts before the report/artifact uploads and is recorded
+    # once all upload steps have finished, so BUILD summaries show upload cost.
+    - name: Start artifact publication timing
+      if: always()
+      shell: pwsh
+      run: |
+        $startPath = Join-Path $env:RUNNER_TEMP 'alm-artifact-publication-start.txt'
+        [System.IO.File]::WriteAllText($startPath, [DateTime]::UtcNow.ToString('o'), [System.Text.UTF8Encoding]::new($false))
 
     # BUILD validation runs the same pre- and post-deploy gates from the staged
     # artifact. Keep the interactive report and JUnit results even when a gate fails.
@@ -331,12 +364,29 @@ runs:
         overwrite: true
         if-no-files-found: ignore
 
+    - name: Record artifact publication timing
+      if: always()
+      shell: pwsh
+      env:
+        ALM_TIMING_FILE: ${{ runner.temp }}/alm-build-timings.json
+      run: |
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
+        $startPath = Join-Path $env:RUNNER_TEMP 'alm-artifact-publication-start.txt'
+        if (-not (Test-Path -LiteralPath $startPath -PathType Leaf)) { return }
+        $startedAt = [DateTime]::Parse((Get-Content -LiteralPath $startPath -Raw).Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        $completedAt = [DateTime]::UtcNow
+        $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:RUNNER_TEMP 'alm-build-timings.json')
+        Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status 'Succeeded' -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail 'Playwright and build artifact uploads'
+        Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
+
     # Reruns may reuse a source tag only at the same commit; never move a published
     # BUILD identity to a different source commit.
     - name: Tag source with build version
       id: tag-source
       shell: pwsh
       working-directory: ${{ github.workspace }}/self
+      env:
+        ALM_TIMING_FILE: ${{ runner.temp }}/alm-build-timings.json
       run: |
         $ErrorActionPreference = 'Stop'
         $tagName = $env:BUILD_TAG
@@ -563,6 +613,7 @@ runs:
         RELEASE_URL: ${{ steps.create-release.outputs.release_url }}
         PUBLISH_PATH: ${{ steps.build-and-validation.outputs.publish_path }}
         VALIDATION_ENVIRONMENT: ${{ inputs.environment-name }}
+        ALM_BUILD_TIMINGS_FILE: ${{ runner.temp }}/alm-build-timings.json
         RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
@@ -585,5 +636,12 @@ runs:
         }
         else {
             $notes += 'The prerelease asset `artifacts.zip` is ready for deployment. A branch-scoped deployment dispatch was requested; delivery is not confirmed.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($env:ALM_BUILD_TIMINGS_FILE)) {
+            $timingLines = @(Get-AlmCiTimingMarkdown -Path $env:ALM_BUILD_TIMINGS_FILE)
+            if ($timingLines.Count -gt 0) {
+                $notes += ''
+                $notes += $timingLines
+            }
         }
         Write-AlmCiOperationSummary -Operation 'BUILD' -Status $status -Fields $fields -Notes $notes

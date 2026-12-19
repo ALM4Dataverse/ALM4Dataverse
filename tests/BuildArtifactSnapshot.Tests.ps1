@@ -19,6 +19,7 @@ Describe 'GitHub BUILD step snapshot ordering' {
         $workspace = Join-Path $script:fixture 'workspace'
         $null = New-Item -ItemType Directory -Force -Path $script:actionPath, $scripts, $common, (Join-Path $workspace 'self')
         Copy-Item -LiteralPath $script:snapshotScript -Destination $scripts
+        Copy-Item -LiteralPath (Join-Path $script:repositoryRoot 'pipelines/scripts/ci-output.ps1') -Destination $scripts
         Set-Content -LiteralPath (Join-Path $scripts 'installdependencies.ps1') -Value ''
         Set-Content -LiteralPath (Join-Path $scripts 'connect.ps1') -Value 'param($Url)'
         Set-Content -LiteralPath (Join-Path $scripts 'build.ps1') -Value @'

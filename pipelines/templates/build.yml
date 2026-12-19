@@ -151,7 +151,16 @@ stages:
                   PowerPlatformSPN: ${{ branch.value }}
 
         - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1"
+              $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:AGENT_TEMPDIRECTORY 'alm-build-timings.json')
+              $dependencyTiming = Start-AlmCiTimingPhase -Name 'Dependency installation' -Category 'Setup' -Path $timingPath -Scope 'Build'
+              try {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+              }
+              finally {
+                $dependencySucceeded = $?
+                Stop-AlmCiTimingPhase -Timer $dependencyTiming -Status $(if ($dependencySucceeded) { 'Succeeded' } else { 'Failed' })
+              }
 
               $requiresDataverse = '${{ parameters.requiresDataverse }}' -eq 'true'
               $environmentUrl = ''
@@ -209,7 +218,14 @@ stages:
                 -ConfigRoot "$(Pipeline.Workspace)/self" `
                 -RepositoryRoot "$(Pipeline.Workspace)/self" `
                 -EnvironmentName $env:BUILD_VALIDATION_ENVIRONMENT_NAME | Out-Null
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+              $connectTiming = Start-AlmCiTimingPhase -Name 'Connect to validation environment' -Category 'Setup' -Path $timingPath -Scope 'Build'
+              try {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+              }
+              finally {
+                $connectSucceeded = $?
+                Stop-AlmCiTimingPhase -Timer $connectTiming -Status $(if ($connectSucceeded) { 'Succeeded' } else { 'Failed' })
+              }
 
               Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/build.ps1" `
@@ -220,6 +236,7 @@ stages:
           workingDirectory: '$(Pipeline.Workspace)/self'
           env:
             BUILD_VALIDATION_ENVIRONMENT_NAME: $(BuildValidationEnvironmentName)
+            ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
             ${{ if eq(parameters.requiresDataverse, true) }}:
               ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                 AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
@@ -239,7 +256,16 @@ stages:
 
         - ${{ if or(eq(parameters.buildEnvironmentName, ''), ne(convertToJson(parameters.buildValidationEnvironments), '{}')) }}:
           - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1"
+              $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:AGENT_TEMPDIRECTORY 'alm-build-timings.json')
+              $dependencyTiming = Start-AlmCiTimingPhase -Name 'Dependency installation' -Category 'Setup' -Path $timingPath -Scope 'Build'
+              try {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
+              }
+              finally {
+                $dependencySucceeded = $?
+                Stop-AlmCiTimingPhase -Timer $dependencyTiming -Status $(if ($dependencySucceeded) { 'Succeeded' } else { 'Failed' })
+              }
               Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/build.ps1" `
                 -SourceDirectory "$(Pipeline.Workspace)/self" `
@@ -247,6 +273,8 @@ stages:
             displayName: 'Install Dependencies and Build artifacts'
             condition: and(succeeded(), eq(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Pipeline.Workspace)/self'
+            env:
+              ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
 
         - pwsh: |
             $ErrorActionPreference = 'Stop'
@@ -272,8 +300,17 @@ stages:
             if (-not (Test-Path -LiteralPath $source -PathType Container)) {
               throw "BUILD produced no artifact staging directory: '$source'."
             }
-            $destination = Join-Path $env:AGENT_TEMPDIRECTORY "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
-            & "$(Pipeline.Workspace)/alm/pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $source -DestinationPath $destination
+            . "$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1"
+            $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:AGENT_TEMPDIRECTORY 'alm-build-timings.json')
+            $snapshotTiming = Start-AlmCiTimingPhase -Name 'Artifact snapshot' -Category 'Publication' -Path $timingPath -Scope 'Build'
+            try {
+              $destination = Join-Path $env:AGENT_TEMPDIRECTORY "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $source -DestinationPath $destination
+            }
+            finally {
+              $snapshotSucceeded = $?
+              Stop-AlmCiTimingPhase -Timer $snapshotTiming -Status $(if ($snapshotSucceeded) { 'Succeeded' } else { 'Failed' })
+            }
             Write-Host "##vso[task.setvariable variable=PublishPath;isOutput=true]$destination"
             $baselinePath = Join-Path $env:AGENT_TEMPDIRECTORY "alm-build-baseline-$([guid]::NewGuid().ToString('N'))"
             Write-Host "##vso[task.setvariable variable=BaselinePath;isOutput=true]$baselinePath"
@@ -281,6 +318,8 @@ stages:
           name: snapshot
           displayName: 'Snapshot BUILD artifacts before validation'
           condition: and(always(), eq(variables['BuildSnapshotStarted'], 'true'))
+          env:
+            ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
 
         # Baseline resolution sets a runtime variable, so downloading uses a task
         # condition rather than a compile-time template expression.
@@ -434,15 +473,26 @@ stages:
                 -RepositoryRoot "$(Pipeline.Workspace)/self" `
                 -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+              $timingPath = Get-AlmCiTimingPath
+              $env:ALM_TIMING_SCOPE = 'Build validation (candidate)'
 
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
-                Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
-                if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath $baselineDeployScript) {
-                  & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
+                $baselineTiming = Start-AlmCiTimingPhase -Name 'Baseline deployment' -Category 'Validation' -Detail "BUILD run $baselineBuildId" -Path $timingPath -Scope 'Build validation (baseline)'
+                $env:ALM_TIMING_SCOPE = 'Build validation (baseline)'
+                try {
+                  Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
+                  if (Test-ArtifactDeployScriptSupportsOperation -ScriptPath $baselineDeployScript) {
+                    & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath -Operation BUILD_VALIDATION
+                  }
+                  else {
+                    Write-Warning "The baseline artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the baseline with the current ALM4Dataverse version to enable deployment assurance."
+                    & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
+                  }
                 }
-                else {
-                  Write-Warning "The baseline artifact deploy script does not support -Operation; running its original deployment contract. Rebuild the baseline with the current ALM4Dataverse version to enable deployment assurance."
-                  & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
+                finally {
+                  $baselineSucceeded = $?
+                  $env:ALM_TIMING_SCOPE = 'Build validation (candidate)'
+                  Stop-AlmCiTimingPhase -Timer $baselineTiming -Status $(if ($baselineSucceeded) { 'Succeeded' } else { 'Failed' })
                 }
               }
 
@@ -469,6 +519,7 @@ stages:
             workingDirectory: '$(Build.ArtifactStagingDirectory)'
             env:
               ALM_ENVIRONMENT_NAME: $(BuildValidationEnvironmentName)
+              ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
               ${{ if eq(parameters.requiresDataverse, true) }}:
                 ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                   AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
@@ -485,6 +536,12 @@ stages:
               ${{ each secretVariable in parameters.secretVariables }}:
                 ${{ if or(ne(parameters.requiresDataverse, true), ne(secretVariable, 'AZURE_CLIENT_SECRET')) }}:
                   ${{ secretVariable }}: $(${{ secretVariable }})
+
+        - pwsh: |
+            $startPath = Join-Path $env:AGENT_TEMPDIRECTORY 'alm-artifact-publication-start.txt'
+            [System.IO.File]::WriteAllText($startPath, [DateTime]::UtcNow.ToString('o'), [System.Text.UTF8Encoding]::new($false))
+          displayName: 'Start artifact publication timing'
+          condition: always()
 
         # BUILD validation deploys the candidate through the same pre- and
         # post-deploy gates. Keep the interactive report and publish test results.
@@ -549,6 +606,20 @@ stages:
           inputs:
             targetPath: '$(snapshot.PublishPath)/solution-check'
             artifact: 'solution-check-report'
+
+        - pwsh: |
+            $startPath = Join-Path $env:AGENT_TEMPDIRECTORY 'alm-artifact-publication-start.txt'
+            if (-not (Test-Path -LiteralPath $startPath -PathType Leaf)) { return }
+            . "$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1"
+            $startedAt = [DateTime]::Parse((Get-Content -LiteralPath $startPath -Raw).Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $completedAt = [DateTime]::UtcNow
+            $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:AGENT_TEMPDIRECTORY 'alm-build-timings.json')
+            Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status 'Succeeded' -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail 'Playwright and build artifact uploads'
+            Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
+          displayName: 'Record artifact publication timing'
+          condition: always()
+          env:
+            ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
 
         # Successful builds alone get version tags. A rerun may reuse a tag only
         # if it resolves to the same source commit; never move another build's tag.
@@ -624,9 +695,17 @@ stages:
             else {
                 $notes += 'The build artifacts and source version tag are ready. Trigger DEPLOY or wait for validation dispatch to deploy this build.'
             }
+            if (-not [string]::IsNullOrWhiteSpace($env:ALM_BUILD_TIMINGS_FILE)) {
+                $timingLines = @(Get-AlmCiTimingMarkdown -Path $env:ALM_BUILD_TIMINGS_FILE)
+                if ($timingLines.Count -gt 0) {
+                    $notes += ''
+                    $notes += $timingLines
+                }
+            }
             Write-AlmCiOperationSummary -Operation 'BUILD' -Status $status -Fields $fields -Notes $notes
           env:
             ALM_CI_OUTPUT_HELPER: $(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1
+            ALM_BUILD_TIMINGS_FILE: $(Agent.TempDirectory)/alm-build-timings.json
             ALM_BUILD_COMPLETED: $(BuildCompleted)
             ALM_BUILD_SEMVER: $(BuildSemVer)
             ALM_BUILD_TAG: $(BuildSemVerTag)

@@ -260,6 +260,31 @@ for configuration examples, settings, authentication behavior, and reports.
 - Any additional paths configured in `assets` will be copied to the build assets.
 - The configuration, shared scripts/defaults (excluding `.git` metadata, maintainer-only docs/setup/tests/tools/CLI, and Git-ignored files when copying from a Git checkout), and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
 
+### BUILD phase timings
+
+BUILD records how long each phase takes and prints a timing table when the build completes.
+CI run summaries append the same table so slow stages can be identified from the run
+result without replaying logs. Entries include dependency installation, each Code App
+and Power Pages code site build (with separate `npm ci` and `npm run build` durations),
+validation and build commands, packing, solution checks, artifact staging and
+publication, and the validation deployment phases. Validation deployment entries cover
+baseline and candidate work separately, including preflight and backup, hooks, solution
+imports, publishing, Playwright project/browser/test work, each Power Pages code site
+and classic site upload, data and infrastructure deployment, and verification.
+
+Code App and code site builds run concurrently up to `build.maxParallel` with output
+replayed in configuration order; see
+[Build Processing](../config/alm-config.md#build-processing). Validation deployment
+mutations remain ordered: solutions import in dependency order, hooks run in configured
+order, baseline always precedes candidate, and Power Pages sites upload one at a time
+because they share the target environment and PAC profile. PAC uploads records in
+concurrent batches within each classic site upload.
+
+For local runs without a caller-provided timing file, BUILD writes `build-timings.json`
+inside the staging directory, and deployment writes `deployment-timings.json` beside the
+artifact. CI runs keep timing data in the runner temporary directory and include it in
+the operation summary instead of changing the published artifact.
+
 ### Use BUILD As A Merge Gate
 
 The BUILD result is useful as a merge gate: a failed build or enabled solution check marks that branch's build as failed. ALM4Dataverse does not automatically add branch protection or PR policies. Configure those in your source-control platform if a PR must not merge until validation succeeds:

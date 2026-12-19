@@ -192,3 +192,78 @@ Describe 'CI output provider detection' {
         { Set-AlmCiSecret -Value "two`nlines" } | Should -Throw '*single-line*'
     }
 }
+
+Describe 'Phase timing output' {
+    BeforeEach {
+        $script:savedTimingFile = $env:ALM_TIMING_FILE
+        $env:ALM_TIMING_FILE = $null
+        $script:timingPath = Join-Path $TestDrive "timings-$([guid]::NewGuid().ToString('N')).json"
+    }
+
+    AfterEach {
+        $env:ALM_TIMING_FILE = $script:savedTimingFile
+    }
+
+    It 'selects the environment timing file over the default path' {
+        Get-AlmCiTimingPath -DefaultPath $script:timingPath | Should -Be $script:timingPath
+        $env:ALM_TIMING_FILE = Join-Path $TestDrive 'shared-timings.json'
+        Get-AlmCiTimingPath -DefaultPath $script:timingPath | Should -Be $env:ALM_TIMING_FILE
+        Format-AlmCiDuration -Seconds 12.34 | Should -Be '12.3s'
+        Format-AlmCiDuration -Seconds 90 | Should -Be '1m 30s'
+        Format-AlmCiDuration -Seconds 3725 | Should -Be '1h 02m 05s'
+    }
+
+    It 'records timers once and keeps entries ordered with status and detail' {
+        $first = Start-AlmCiTimingPhase -Name 'First phase' -Category 'Build' -Detail 'initial' -Path $script:timingPath -Scope 'Build'
+        $first | Should -Not -BeNullOrEmpty
+        Stop-AlmCiTimingPhase -Timer $first -Status 'Succeeded'
+        Stop-AlmCiTimingPhase -Timer $first -Status 'Failed' -Detail 'ignored duplicate'
+        $second = Start-AlmCiTimingPhase -Name 'Second | phase' -Category 'Validation' -Path $script:timingPath -Scope "Scope`nline"
+        Stop-AlmCiTimingPhase -Timer $second -Status 'Failed' -Detail "detail | value`nnext"
+        Stop-AlmCiTimingPhase -Timer $null -Status 'Failed'
+
+        $state = Read-AlmCiTimingState -Path $script:timingPath
+        $state.Entries.Count | Should -Be 2
+        $state.Entries[0].name | Should -Be 'First phase'
+        $state.Entries[0].detail | Should -Be 'initial'
+        $state.Entries[0].status | Should -Be 'Succeeded'
+        $state.Entries[1].status | Should -Be 'Failed'
+        $state.Entries[1].order | Should -Be 1
+        ($state.Entries[1].startedAt -match '^\d{4}-\d{2}-\d{2}T') | Should -BeTrue
+
+        $markdown = @(Get-AlmCiTimingMarkdown -Path $script:timingPath -Heading 'Timings')
+        $markdown[0] | Should -Be '## Timings'
+        ($markdown -join "`n") | Should -Match 'Second \\\| phase'
+        ($markdown -join "`n") | Should -Match 'Scope line'
+        ($markdown -join "`n") | Should -Match 'detail \\\| value next'
+        @(Get-AlmCiTimingMarkdown -Path $script:timingPath -Heading '')[-1] | Should -Match 'Failed'
+    }
+
+    It 'tolerates missing or malformed timing files and entries with blank paths' {
+        $missingState = Read-AlmCiTimingState -Path $script:timingPath
+        $missingState.Entries.Count | Should -Be 0
+        @(Get-AlmCiTimingMarkdown -Path $script:timingPath) | Should -Be @()
+
+        Set-Content -LiteralPath $script:timingPath -Value '{not-json'
+        (Read-AlmCiTimingState -Path $script:timingPath).Entries.Count | Should -Be 0
+        Add-AlmCiTimingEntry -Path $script:timingPath -Name 'Recovered' -Seconds -5
+        (Read-AlmCiTimingState -Path $script:timingPath).Entries[0].seconds | Should -Be 0
+
+        Add-AlmCiTimingEntry -Path '' -Name 'Ignored' -Seconds 1
+        $nullTimer = Start-AlmCiTimingPhase -Name 'Disabled' -Path ''
+        $nullTimer | Should -BeNullOrEmpty
+        Stop-AlmCiTimingPhase -Timer $nullTimer -Status 'Succeeded'
+    }
+
+    It 'prints a timing summary section and skips empty tables' {
+        $messages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $messages.Add([string]$Object[0]) }
+        Write-AlmCiTimingSummary -Path $script:timingPath -Title 'Build phase timings'
+        $messages.Count | Should -Be 0
+
+        Add-AlmCiTimingEntry -Path $script:timingPath -Name 'Packing' -Category 'Build' -Scope 'Build' -Seconds 2 -Detail 'ok'
+        Write-AlmCiTimingSummary -Path $script:timingPath -Title 'Build phase timings'
+        $messages | Should -Contain 'Build phase timings'
+        $messages | Should -Contain '| Packing | Build | Succeeded | 2.0s | ok |'
+    }
+}
