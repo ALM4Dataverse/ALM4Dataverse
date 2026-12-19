@@ -831,5 +831,3 @@ function Set-SetupCopilotSidecarStatus {
         message       = [string](Get-OptionalObjectPropertyValue -InputObject $Message -PropertyName 'message')
     }
 }
-
-

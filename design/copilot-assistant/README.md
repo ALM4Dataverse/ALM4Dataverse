@@ -77,9 +77,3 @@ operable. Plans and confirmations are drawn by the host from action details, not
 free-form model text. Sample content includes configuration changes, production
 deployment approvals, and launcher sign-in handoff to illustrate the safety boundaries
 from the proposal.
-
-
-
-
-
-

@@ -169,8 +169,9 @@ pausing for operator-only confirmations and secret inputs, and offering a **Stop
 button. Setup also records each confirmation prompt and the operator's response for
 later agent turns, including rejections; high-risk steps and file edits still wait for
 your approval. See
-[Copilot assistant and MCP access](copilot-assistant.md) for consent, supported
-actions, data boundaries and troubleshooting.
+[Copilot assistant and MCP access](copilot-assistant.md) for how to compare GitHub
+Copilot, BYOK, MCP and the `alm4d` CLI; consent, supported actions, data boundaries
+and troubleshooting.
 
 ### Run in Azure Cloud Shell
 

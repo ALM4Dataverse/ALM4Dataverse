@@ -4,6 +4,11 @@
 uses the same `alm-config.psd1` rules and setup helpers as the guided wizard, but
 exposes individual activities as commands with reviewable plans.
 
+For an agent using the CLI, [Using the CLI from agents](agents.md) compares the agent
+options, explains how to configure a run, operate plans and change sets safely, and
+troubleshoot failures. For the optional in-browser assistant and its MCP endpoint, see
+[GitHub Copilot and MCP access](../setup/copilot-assistant.md).
+
 PowerShell 7.2 or newer is required. The CLI is a PowerShell module with thin
 launchers:
 
@@ -224,7 +229,8 @@ These options and rules apply across command groups unless a group page says oth
   `--context <name>`. See [Targets](#targets).
 - **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`.
   JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation.
-  Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
+  Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results. See the
+  [agent guide](agents.md#discover-commands-and-options) for the complete option table.
 - **On/off options.** Options shown as `<on|off>` accept `on`/`off` or `true`/`false`.
   Options shown as switches take no value.
 - **Plans and change sets.** Mutating commands plan first and apply after confirmation.
@@ -333,10 +339,10 @@ watch` reports the current run state once rather than streaming updates.
 ## Authentication And Secrets
 
 The CLI reads existing provider sessions and environment credentials. Set
-`GH_TOKEN` or `GITHUB_TOKEN` for GitHub, and `AZURE_DEVOPS_EXT_PAT` or
-`AZURE_DEVOPS_TOKEN` for Azure DevOps, or sign in with `gh auth login` and `az login`.
-Microsoft Entra and Dataverse-operating commands use the Azure CLI session. Check
-availability with:
+`GH_TOKEN` or `GITHUB_TOKEN` for GitHub, and `AZURE_DEVOPS_EXT_PAT`,
+`AZURE_DEVOPS_TOKEN` or `AZDO_TOKEN` for Azure DevOps, or sign in with
+`gh auth login` and `az login`. Microsoft Entra and Dataverse-operating commands use
+the Azure CLI session. Check availability with:
 
 ```powershell
 ./cli/bin/alm4d.ps1 auth status

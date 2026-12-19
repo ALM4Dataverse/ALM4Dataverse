@@ -2481,6 +2481,3 @@ function Set-SetupCopilotPromptContext {
     Set-SetupCopilotContext -Surface ('Setup: ' + [string]$context.title) -Context $context -Actions @()
     $script:SetupCopilotActivePromptChoiceState = $choiceModel.State
 }
-
-
-

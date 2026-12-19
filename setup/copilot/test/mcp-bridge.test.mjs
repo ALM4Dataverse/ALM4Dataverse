@@ -320,4 +320,3 @@ test('MCP bridge rejects missing, non-loopback and disabled-session connections'
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
-

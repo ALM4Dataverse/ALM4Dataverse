@@ -1072,6 +1072,3 @@ Describe 'Copilot runtime installation and MCP setup' {
     }
 }
 }
-
-
-

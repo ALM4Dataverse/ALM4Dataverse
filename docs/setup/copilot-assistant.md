@@ -13,6 +13,22 @@ control at any time.
 > **PREVIEW:** The assistant is optional and off by default. The rest of setup works
 > unchanged when it is off, unavailable, or blocked by policy.
 
+## Compare the options
+
+Choose the way you want an agent to help before turning anything on:
+
+| Option | Choose it when | Needs | Runs low-risk setup steps automatically? | Plan approval and limits |
+| --- | --- | --- | --- | --- |
+| **GitHub Copilot** in the assistant panel | You want in-browser help explaining the current screen or dashboard and guiding low-risk setup steps. | A GitHub Copilot or GitHub CLI sign-in, or GitHub device-code sign-in, plus the pinned runtime downloaded on first opt-in. | Yes. After you give it an objective, ordinary low-risk screen choices run automatically. | High-risk steps and repository file edits wait for **Approve plan** and their own confirmation. Operator-only confirmations and secrets are always answered by you. Use **Stop** to end agent control after the current operation. |
+| **BYOK endpoint** in the assistant panel | You want the same in-browser panel with your own model endpoint, without a GitHub Copilot sign-in or subscription. | A supported HTTP or HTTPS model endpoint, model name, optional API key and provider type (`openai`, `azure`, `anthropic` or `google`), entered in the panel or with `ALM4DATAVERSE_BYOK_*` variables. | Yes, with the same auto-run and **Stop** behavior as GitHub Copilot. | The same plan approval and step confirmations as GitHub Copilot. The model must support tool calling. Non-secret choices are remembered per user; the API key is protected by the operating system when saved. |
+| **Use MCP** with your own AI assistant | Your own MCP-capable assistant should read the current setup context and propose plans while setup is open. | The pinned runtime plus the loopback endpoint URL and per-session bearer token shown in the panel. No GitHub Copilot sign-in or BYOK setup is needed. | No. MCP has no tool to run or approve actions. | Every plan appears in setup for you to approve or dismiss, and each high-risk step or file edit is confirmed again. The endpoint and token are valid only for the open setup session. |
+| **`alm4d` CLI** with a coding agent | You need unattended configuration changes, plans, day-2 operations or scripts outside the guided wizard. | PowerShell 7.2 or newer, Git, provider authentication and explicit target selectors. Structured output uses `--output json` or `--ndjson`. | The calling agent chooses and runs each command; the CLI does not run a built-in chat loop. | Mutations plan first and require confirmation or `--yes`. Use change sets and review the plan before applying. See [Using the CLI from agents](../cli/agents.md). |
+
+The rest of this page covers the in-browser assistant and MCP bridge. For the CLI
+workflow, option comparison and troubleshooting, use the
+[CLI agent guide](../cli/agents.md). If you do not use any of these options, guided
+setup works normally with no runtime download or model connection.
+
 ## Turn it on
 
 Choose **GitHub Copilot** in the bottom-right corner of browser setup. Review the consent
@@ -64,8 +80,9 @@ prompt cancels the pending flow. Sign-in data is kept by the SDK runtime under t
 current user's `~/.alm4dataverse/copilot/sdk` folder so later setup sessions stay signed in.
 
 The preference is stored for the current user, not in the application repository. Set
-`ALM4DATAVERSE_COPILOT_DISABLED=1` to disable both options on a computer. Repository
-content cannot enable the assistant.
+`ALM4DATAVERSE_COPILOT_DISABLED=1` (or `true`) to disable both options on a computer.
+Repository content cannot enable the assistant. Clear the variable and start setup
+again to make the options available.
 
 ### Bring your own key (BYOK)
 
@@ -275,31 +292,55 @@ session.
 
 ## Troubleshooting
 
+- **Assistant is disabled or not offered:** check that
+  `ALM4DATAVERSE_COPILOT_DISABLED` is not set to `1` or `true` in the environment
+  starting setup. Repository content cannot enable or disable the assistant. Clear
+  the variable and start a new setup session.
 - **No existing Copilot sign-in:** setup starts GitHub device-code sign-in and shows
-  the code and link. Enter the code there, or choose **Use BYOK instead** to enter an
-  endpoint on the sign-in screen. You can also sign in with `gh auth login` / the
-  Copilot CLI and choose **Check again**.
-- **BYOK endpoint fails:** check the endpoint URL, model name, provider type and key,
-  then enter the corrected values again. The sign-in screen keeps the non-secret
+  the code and link. Enter the code there, or choose **Use your own endpoint (BYOK)
+  instead** to enter an endpoint on the sign-in screen. You can also sign in with
+  `gh auth login` / the Copilot CLI and choose **Check again**.
+- **BYOK endpoint fails:** check that the endpoint URL is `http` or `https` without a
+  username or password in the URL, that the model name is correct for that provider,
+  and that the provider type (`openai`, `azure`, `anthropic` or `google`) and API key
+  match it. Enter the corrected values again. The sign-in screen keeps the non-secret
   values you entered; enter the key again if it was not kept from the environment.
-- **Runtime download fails:** check access to `nodejs.org` and the npm registry. Setup
-  verifies the pinned Node.js SHA-256 and restores the SDK from the committed lock file.
+  If the model cannot call tools, plan proposals will not work.
+- **BYOK key is not remembered:** the non-secret endpoint, model, provider type and
+  model source are saved for the current user, but saving the API key needs operating
+  system user protection. If protection is unavailable, enter the key again next
+  session. The key is never written to setup state or logs.
+- **Model list is empty or a model request fails:** with GitHub Copilot, confirm the
+  account is signed in and choose a model reported by the model picker. With BYOK,
+  type the model name in the text box under the message box and choose the check
+  button or press Enter. A quota, subscription or provider error appears in the chat;
+  check the account or endpoint, switch to another model, or use BYOK instead of
+  retrying the same request unchanged.
+- **Runtime download fails:** check access to `nodejs.org` and the npm registry, and
+  write access to the current user's cache under `~/.alm4dataverse/copilot`. Setup
+  verifies the pinned Node.js SHA-256 and restores the SDK from the committed lock
+  file. The panel reports the error as unavailable and setup continues normally.
 - **Plan stopped:** the screen state changed or a registered step failed. Read the
   message in the panel, refresh the screen, and prepare a new plan.
-- **Agent stopped:** choose **Stop** to end agent control after the current operation,
-  dismiss the waiting plan, or clear the message by sending a new request. A plan that
-  stops because the screen changed or a registered step failed reports the reason in
-  the chat.
+- **Agent stopped:** choose **Stop** to end agent control after the current operation
+  finishes; it does not interrupt an operation already in progress. Dismissing a
+  waiting plan also stops the run. A plan that stops because the screen changed or a
+  registered step failed reports the reason in the chat.
 - **Screen choice rejected:** the prompt changed, the choice label/value no longer
   matches the visible options, or the prompt is a secret or operator-only
   confirmation. The operator must answer the applied-changes or immediate-action
   confirmation in setup; reopen the current screen and prepare a new plan from its
   updated `promptChoice` guidance for ordinary choices.
+- **Operator rejected a confirmation:** the assistant receives what setup showed and
+  your recorded answer (`No`, `Back` or `Cancelled`), and its instructions forbid
+  retrying the same rejected action automatically. Answer the prompt normally if you
+  want to continue, or send a new objective.
 - **MCP client cannot connect:** keep the setup page open, use the loopback HTTP
   endpoint shown in the panel, and click **Copy token** to fill the `Authorization:
-  Bearer` header in your MCP client. If the panel says the HTTP endpoint is unavailable,
-  turn MCP access off and on again. The endpoint changes each setup session.
-
-
-
-
+  Bearer` header in your MCP client. Only loopback connections are accepted and
+  browser-origin requests are rejected. If the panel says the HTTP endpoint is
+  unavailable, turn MCP access off and on again. The endpoint and token change each
+  setup session and stop when setup closes.
+- **MCP plan was not accepted:** MCP clients cannot approve or execute plans, and a
+  new proposal is rejected while another plan is waiting in setup. Approve or dismiss
+  the waiting plan in the browser, then propose the changed plan again.

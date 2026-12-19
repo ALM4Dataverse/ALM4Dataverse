@@ -110,5 +110,3 @@ The chat transcript is in [hr-project/transcript.json](hr-project/transcript.jso
 The deterministic model received only the sanitized current screen context, the
 whole-setup overview, the registered action catalogue, `promptChoice` metadata and the
 test key; the key did not appear in the sidecar or browser output.
-
-

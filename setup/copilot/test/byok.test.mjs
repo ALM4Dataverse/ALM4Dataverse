@@ -166,4 +166,3 @@ test('real sidecar uses a BYOK OpenAI-compatible endpoint without GitHub auth', 
         await server.close();
     }
 });
-
