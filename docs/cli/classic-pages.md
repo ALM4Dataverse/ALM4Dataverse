@@ -4,7 +4,7 @@ Manage classic Power Pages sites downloaded and uploaded by EXPORT and DEPLOY.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d classic-pages add` | Configuration | Required | Not required | Yes | Add a classic Power Pages site. |
 | `alm4d classic-pages list` | Read | Required | Not required | No | List classic Power Pages sites. |

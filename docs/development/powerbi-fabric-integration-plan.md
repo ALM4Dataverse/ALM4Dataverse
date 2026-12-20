@@ -9,22 +9,22 @@ folders alongside Dataverse solutions. It reuses the existing configuration, set
 authentication and Environment Analysis frameworks instead of reimplementing Fabric
 deployment logic in PowerShell.
 
-## Configuration and provider model
+## Configuration and platform model
 
 `fabric.workspaces` declares workspace labels, repository paths, item-type scopes,
-optional parameter files and opt-in orphan removal. Target-specific values stay in each
-provider environment:
+optional parameter files and opt-in orphan removal. Target-specific values stay in
+GitHub or Azure DevOps:
 
-- `workspaceIdEnvironmentVariable` names a provider variable containing the target
-  workspace GUID.
+- `workspaceIdEnvironmentVariable` names a GitHub or Azure DevOps variable containing the
+  target workspace GUID.
 - `parameterFile` may contain fabric-cicd `$ENV:NAME` tokens; deployment enables
-  `enable_environment_variable_replacement` so values come from provider variables or
-  secrets for that target.
+  `enable_environment_variable_replacement` so values come from GitHub or Azure DevOps
+  variables or secrets for that target.
 - `ALM_ENVIRONMENT_NAME` is passed as `--target_env` and selects `parameter.yml` keys.
 
 The shared default pins `fabricCliVersion` to `1.9.0` and defines an empty
 `fabric = @{ workspaces = @() }` block. The application template documents the shape
-and provider contract without containing workspace GUIDs or other environment values.
+and platform contract without containing workspace GUIDs or other environment values.
 
 ## Implemented building blocks
 
@@ -36,7 +36,7 @@ and provider contract without containing workspace GUIDs or other environment va
 | DEPLOY / IMPORT | `deploy.ps1` validates Fabric configuration before changing the target and deploys workspaces after data, SharePoint, Power Pages and CMR apps, before `postDeploy`. Works with `requiresDataverse = $false`. |
 | EXPORT | `export.ps1` validates Fabric configuration but does not export items; commit Git-format folders with Fabric Git integration or an explicit export step. |
 | Environment Analysis | `environment-analysis/fabric.ps1` and `report/fabric-impact.ps1` list packaged item folders and report workspaces as **Not compared** with a reason; they also appear under **Other configured items**. |
-| Guided setup | `setup/common/fabric-configuration.ps1` adds a table/form editor, validation, runtime value requirements for workspace GUID and `$ENV:` variables, ownership classification, and both provider flows. |
+| Guided setup | `setup/common/fabric-configuration.ps1` adds a table/form editor, validation, runtime value requirements for workspace GUID and `$ENV:` variables, ownership classification, and both platform flows. |
 | CLI | `alm4d fabric add/list/show/set/remove` and `alm4d runtime set --kind fabric` manage the configuration with plans, change sets and capability gating. |
 | Docs and screenshots | Configuration reference, setup guide, usage guide, CLI reference and seeded screenshot capture scenes cover the new surfaces. |
 

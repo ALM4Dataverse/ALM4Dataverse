@@ -4,7 +4,7 @@ Show or set build, export, versioning and import-timeout tuning values.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d tuning set` | Configuration | Required | Not required | Yes | Set build, export, versioning or timeout tuning. |
 | `alm4d tuning show` | Read | Required | Not required | No | Show build, export and deployment tuning. |

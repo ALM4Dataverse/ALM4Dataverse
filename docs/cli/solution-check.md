@@ -4,7 +4,7 @@ Show or update PAC Solution Checker settings applied during BUILD.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d solution-check set` | Configuration | Required | Not required | Yes | Update Solution Checker settings. |
 | `alm4d solution-check show` | Read | Required | Not required | No | Show Solution Checker settings. |

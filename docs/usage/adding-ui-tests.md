@@ -4,6 +4,11 @@ ALM4Dataverse can run Playwright tests against the deployed application before E
 and before DEPLOY, and from a manual DEV test workflow or pipeline. This guide covers
 the test project and how tests use account slots.
 
+> **Concepts first:** browser tests are the end-to-end layer of a test portfolio —
+> few, high-value journeys run as representative personas, with flakiness treated as a
+> defect. See [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) in the Enterprise
+> ALM guide for where this layer sits beside unit and integration tests.
+
 ## Project layout
 
 Guided setup can scaffold this layout under `tests/playwright`:
@@ -169,8 +174,8 @@ pwsh ./pipelines/scripts/run-playwright-tests.ps1 `
 ## Security
 
 - Use dedicated test accounts with the least privilege your tests need.
-- Store passwords, TOTP seeds, certificates and PFX passwords only in provider secret
-  storage.
+- Store passwords, TOTP seeds, certificates and PFX passwords only in GitHub or Azure
+  DevOps secret storage.
 - Never log, screenshot or commit `.auth` files, credentials, certificates or TOTP
   seeds.
 - Exclude production unless the team explicitly accepts the risk; opt-in is the

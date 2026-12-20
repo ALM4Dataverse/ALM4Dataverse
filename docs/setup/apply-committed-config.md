@@ -31,7 +31,7 @@ below before merging.
 
 If `alm4d.ps1` is missing from your clone, copy it from the same ALM4Dataverse release
 into the repository root, or use the matching
-[reviewed provider setup script](automated-setup.md#run-setup) with `-ApplyConfig`
+[reviewed setup script](automated-setup.md#run-setup) with `-ApplyConfig`
 (`setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`), adding `-PreviewOnly`
 for preview.
 

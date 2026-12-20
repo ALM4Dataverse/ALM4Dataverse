@@ -1,6 +1,6 @@
 # Configure Data In Guided Setup
 
-Both provider choices in [automated setup](automated-setup.md) include the same optional
+Both platform choices in [automated setup](automated-setup.md) include the same optional
 **Configure data** step. Use it to set up
 `data` in `alm-config.psd1` without hand-editing PowerShell until you
 need an advanced option.

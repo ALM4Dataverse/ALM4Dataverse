@@ -50,7 +50,7 @@ column security profiles, or owner-team membership after deployment. See
 Workspace-scoped Power BI and Microsoft Fabric items, such as semantic models, reports,
 notebooks, lakehouses and data pipelines, are configured under `fabric`. BUILD packages
 their Git-format item folders and DEPLOY runs the pinned Fabric CLI with target
-workspace GUIDs and parameter values supplied by each provider environment. See
+workspace GUIDs and parameter values supplied by each target environment. See
 [Deploying Power BI and Fabric workspaces](powerbi-fabric.md) and the
 [configuration reference](../config/alm-config.md#power-bi-and-fabric-workspaces).
 

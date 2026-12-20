@@ -6,7 +6,7 @@ A deploy request can finish with a run waiting for approval. Review and approve 
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d deploy request` | Action | Required | Not required | Yes | Plan a DEPLOY operation. |
 

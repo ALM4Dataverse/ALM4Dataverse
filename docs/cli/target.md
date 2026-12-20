@@ -4,7 +4,7 @@ Show the resolved target selector and repository information.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d target show` | Session | Required | Not required | No | Show the resolved target. |
 

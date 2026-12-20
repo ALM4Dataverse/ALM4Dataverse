@@ -2,7 +2,7 @@
 
 Use a `postDeployVerification` hook to check application behavior after the
 built-in deployment checks pass. The script below checks a configured health
-endpoint and optional target record using provider environment variables. It
+endpoint and optional target record using platform environment variables. It
 is safe to rerun and never prints secret values.
 
 Register the script in `alm-config.psd1` and include it in `assets` so it is

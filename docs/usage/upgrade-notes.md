@@ -13,9 +13,9 @@ safely.
 
 **You'll see:** a shared template version error (`ALM4D_OUTDATED_PIPELINE` or
 `ALM4D_OUTDATED_WORKFLOW`) naming setup and the selected ref when an application
-repository still uses template version `12` after upgrading. Generated callers now
-serialize BUILD validation and deployment stages, bound worker and REST waits, and
-update GitHub environment pointers atomically.
+repository still uses template version `12` after upgrading. Generated workflows and
+pipelines now serialize BUILD validation and deployment stages, bound worker and REST
+waits, and update GitHub environment pointers atomically.
 
 **Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
 affected application repository, then publish the regenerated workflows or pipelines.
@@ -56,7 +56,8 @@ from the application repository as assets are unchanged.
 
 **You'll see:** a shared template version error naming setup and the selected ref when an
 application repository still uses template version `11` after upgrading. Generated
-callers now pass deployment operation context and publish deployment assurance receipts.
+workflows and pipelines now pass deployment operation context and publish deployment
+assurance receipts.
 
 **Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
 affected application repository, then publish the regenerated workflows or pipelines.
@@ -68,8 +69,8 @@ See [apply committed configuration](../setup/apply-committed-config.md).
 
 **You'll see:** a shared template version error naming setup and the selected ref when an
 application repository still uses template version `9` after upgrading. The generated
-callers now include Fabric workspace runtime values and secret mappings and carry the
-updated BUILD validation CLI lock handling.
+workflows and pipelines now include Fabric workspace runtime values and secret mappings
+and carry the updated BUILD validation CLI lock handling.
 
 **Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
 affected application repository, then publish the regenerated workflows or pipelines.
@@ -104,14 +105,14 @@ secrets.
 **Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
 affected application repository, then publish the regenerated workflows or pipelines.
 See [apply committed configuration](../setup/apply-committed-config.md). Existing
-provider-based environment values continue to work unchanged.
+environment values stored in GitHub or Azure DevOps continue to work unchanged.
 
 ## v1.34.0
 
 ### Generated Workflows And Pipelines Need Regeneration
 
 **You'll see:** a shared template version error naming setup and the selected ref when
-an application repository still uses the previous caller template version.
+an application repository still uses the previous workflow and pipeline template version.
 
 **Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in
 each affected application repository, then publish the regenerated workflows or pipelines.

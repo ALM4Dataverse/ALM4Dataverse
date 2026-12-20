@@ -4,7 +4,7 @@ Show concise usage help for commands and command groups.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d help` | Session | Not required | Not required | No | Show help for commands and groups. |
 

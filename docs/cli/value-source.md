@@ -1,14 +1,14 @@
 # Environment value source commands
 
 Show or change the per-environment variable and secret sources stored in
-`environmentValueSources`. Provider variables and provider secrets remain the default.
+`environmentValueSources`. GitHub and Azure DevOps variables and secrets remain the default.
 Repository variables files store deployment values on a branch separate from artifact
 build branches; leaving `--variables-branch` blank uses the current branch and produces a
 not-recommended warning.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d value-source show` | Read | Required | Not required | No | Show environment variable and secret source settings. |
 | `alm4d value-source set` | Configuration | Required | Not required | Yes | Set environment variable and secret sources. |

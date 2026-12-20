@@ -1,0 +1,90 @@
+# SharePoint PnP Templates
+
+Version SharePoint site structure — lists, pages, web parts and terms — as PnP
+provisioning templates that travel through the same numbered build and ordered
+deployment as your Dataverse solutions. This page covers the lifecycle and
+prerequisites; the configuration keys are in
+[SharePoint PnP template sets](../config/alm-config.md#sharepoint-pnp-template-sets),
+and the editor is in [SharePoint PnP templates](../setup/sharepoint-pnp.md).
+
+> **Concepts first:** a template is deployment content with its own target values
+> (the site URL) that must stay out of source, like any other environment binding.
+> See [SharePoint templates](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/adjacent/sharepoint-templates/)
+> in the Enterprise ALM guide.
+
+## How It Fits The Lifecycle
+
+1. Author each template set as a folder in the application repository containing one
+   or more top-level PnP XML files.
+2. Declare the sets in `sharepointpnp` (below). BUILD packages the configured paths
+   automatically — they do not need to be repeated in `assets`.
+3. EXPORT writes `<folder-name>.xml` into each set folder, where the name is the set
+   folder's final path component; renaming the set does not rename its exported
+   file. Set `export = $false` for sets you only deploy. EXPORT runs the `preExport`
+   hook before retrieving templates, so the hook can prepare source-site state or
+   refreshable federation credentials.
+4. DEPLOY requires each configured folder to contain at least one top-level XML
+   file, checks every set, the PnP.PowerShell module and commands, and the selected
+   federation context before changing the target or running deployment hooks, then
+   applies the templates.
+
+```powershell
+sharepointpnp = @{
+    siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+    sets = @(
+        @{ name = 'core-site'; path = 'sharepoint/core-site' }
+        @{
+            name = 'intranet-site'
+            path = 'sharepoint/intranet-site'
+            siteUrlEnvironmentVariable = 'SHAREPOINT_INTRANET_SITE_URL'
+            export = $false
+        }
+    )
+}
+```
+
+The repository configuration contains paths and environment-variable names only —
+never a site URL. Each set resolves its site URL from its own
+`siteUrlEnvironmentVariable`, or the top-level default `SHAREPOINT_SITE_URL`.
+
+## Per-Environment Values
+
+Your GitHub or Azure DevOps configuration must define the selected variable for each
+EXPORT and DEPLOY target: the target variable group on Azure DevOps, or the target
+environment or repository variables on GitHub. Configure the required identity variables
+and any refreshable token file in the pipeline environment rather than creating them in a
+deployment hook.
+
+On GitHub Actions the workflow must allow `id-token: write` and provide
+`AZURE_CLIENT_ID` and `AZURE_TENANT_ID`; PnP PowerShell requests fresh federation
+assertions as needed. On Azure DevOps, native federation works where
+available; the workload-identity file fallback requires `AZURE_FEDERATED_TOKEN_FILE`,
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_AUTHORITY_HOST` (for Azure public
+cloud, `https://login.microsoftonline.com/`). Any token-file producer must refresh
+the assertion during long-running provisioning.
+
+## Prerequisites
+
+- **PnP.PowerShell 3.4.0 or later**, pinned: add a `'PnP.PowerShell'` entry to
+  `scriptDependencies` so BUILD records it and EXPORT, DEPLOY and IMPORT install the
+  same version, for renewable native federation.
+- **SharePoint permissions for the Entra application.** Dataverse access alone is not
+  sufficient. For templates using all handlers, grant the application permission
+  `Sites.FullControl.All` with admin consent. With `Sites.Selected`, grant the
+  permission and separately assign the application appropriate access (normally
+  `FullControl`) on every target site. Handlers that use Microsoft Graph may need
+  additional Graph application permissions — grant only what the handlers in use
+  require.
+
+## Boundaries
+
+- Template sets also work in repositories with `requiresDataverse = $false`; the site
+  URL and federation values above are the only target configuration they need.
+- Environment Analysis lists the packaged template files but does not compare them
+  with a live SharePoint site; see
+  [Environment Analysis](environment-analysis.md) for what reviewed-but-not-compared
+  means.
+- A template applies structure, not content governance: review templates like code,
+  because applying one can overwrite later site changes. See
+  [Configure with guided setup](../setup/sharepoint-pnp.md) for the editor, and
+  [`alm4d sharepoint`](../cli/sharepoint.md) for the command-line equivalent.

@@ -1,16 +1,17 @@
-# Provider commands
+# Platform commands
 
-Show the resolved provider and repository or plan provider-specific project and extension setup.
+Show the resolved platform and repository or plan platform-specific project and extension setup.
+These commands use the `provider` command name.
 
-Creation actions produce reviewable plans instead of changing provider resources immediately.
+Creation actions produce reviewable plans instead of changing platform resources immediately.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d provider extension ensure` | Action | Required | Not required | Yes | Plan installation of an Azure DevOps extension. |
 | `alm4d provider project create` | Action | Required | Not required | Yes | Plan creation of an Azure DevOps project. |
-| `alm4d provider show` | Read | Required | Not required | No | Show the resolved provider and repository. |
+| `alm4d provider show` | Read | Required | Not required | No | Show the resolved platform and repository. |
 
 ## Arguments And Options
 

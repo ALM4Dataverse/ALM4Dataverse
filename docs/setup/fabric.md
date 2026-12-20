@@ -1,6 +1,6 @@
 # Power BI and Fabric workspaces
 
-Both provider choices include an optional **Configure Power BI and Fabric
+Both platform choices include an optional **Configure Power BI and Fabric
 workspaces** step. Use it to version and deploy workspace-scoped Microsoft Fabric
 and Power BI items, such as semantic models, reports, notebooks, lakehouses and data
 pipelines, without storing workspace GUIDs or connection values in the repository.
@@ -24,7 +24,7 @@ fabric/sales/
 
 Put each workspace under the repository path you will configure. Add a `parameter.yml`
 inside the workspace folder when values differ between environments, and use
-`$ENV:VARIABLE_NAME` tokens for values supplied by the provider.
+`$ENV:VARIABLE_NAME` tokens for values supplied by the platform.
 
 ## Open the step
 
@@ -52,48 +52,22 @@ names, invalid or duplicate item types, and `unpublish = $true` without an expli
 item-type scope. Closing the step without changes leaves the committed values in
 place; nothing is written until you preview and apply the repository change.
 
-## Configure provider values per environment
+## Configure platform values per environment
 
 Every configured workspace needs its workspace ID variable in each environment that
-deploys it. If `parameter.yml` contains `$ENV:NAME` tokens, those variables are also
-required. Add them to each GitHub environment's variables/secrets or each Azure DevOps
-`Environment-<name>` variable group; the normal **Environment values** editor lists
-missing names and can store them for you.
-
-For example, with workspace variable `FABRIC_WORKSPACE_SALES`:
-
-| Target | Provider value |
-| --- | --- |
-| Development | `FABRIC_WORKSPACE_SALES=<development workspace GUID>` |
-| Test | `FABRIC_WORKSPACE_SALES=<test workspace GUID>` |
-| Production | `FABRIC_WORKSPACE_SALES=<production workspace GUID>` |
-| BUILD validation (if Fabric deploys there) | `FABRIC_WORKSPACE_SALES=<validation workspace GUID>` |
-
-Environment-specific values are never written to `alm-config.psd1`. When deployment
-runs, `ALM_ENVIRONMENT_NAME` is passed to the Fabric CLI and must match the keys used
-in `parameter.yml`.
-
-## Prerequisites
-
-Before the first deployment:
-
-- Pin a `fabricCliVersion` that you have tested.
-- Enable **Service principals can call Fabric public APIs** in Fabric tenant settings
-  for the deployment application (or its security group). Creating workspaces,
-  connections or deployment pipelines needs the separate tenant setting if you
-  automate those operations outside this integration.
-- Grant the deployment identity Contributor access to each target workspace.
-- Build a new artifact after enabling Fabric workspaces; deployment runs the Fabric
-  CLI from the pinned artifact dependencies.
-- Remember that deployment publishes item definitions, not data. Connections,
-  shortcuts, schedules, refresh, row-level security and data loads remain separate.
+deploys it, plus any `$ENV:NAME` variables used by `parameter.yml`. The normal
+**Environment values** editor lists missing names and can store them. Values and the
+per-environment table are in
+[Per-environment configuration](../usage/powerbi-fabric.md#per-environment-configuration);
+prerequisites (tenant setting, Contributor access, pinned CLI) are in
+[Prerequisites](../usage/powerbi-fabric.md#prerequisites).
 
 ## Validation and apply
 
-Preview and apply validate the same rules as BUILD and DEPLOY. Both providers write the
+Preview and apply validate the same rules as BUILD and DEPLOY. GitHub and Azure DevOps both write the
 same `fabric` and `fabricCliVersion` values while preserving unrelated keys, comments
 and unknown properties inside the Fabric block.
 
 See [GitHub variables and secrets](../config/github-secrets.md) and
 [Azure DevOps variable groups](../config/azdo-environment-variable-group.md) for
-provider value storage.
+platform value storage.

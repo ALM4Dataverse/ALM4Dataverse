@@ -36,7 +36,7 @@ organization already licenses.
 is the in-product, maker-facing option. It may fit better when:
 
 - Makers should start deployments inside Power Apps without using Git, YAML, or a
-  pipeline provider.
+  separate pipeline platform.
 - Deploying one solution at a time from one development environment per solution covers
   your workflow.
 - You need solutions and their connection references or environment variables, but not
@@ -78,7 +78,7 @@ comparing cost.
 ## Do We Have To Move From Azure DevOps To GitHub?
 
 No. Setup supports both Azure DevOps and GitHub and generates pipelines or workflows for
-the provider you choose. Do not move source control just to adopt ALM4Dataverse. Choose
+the platform you choose. Do not move source control just to adopt ALM4Dataverse. Choose
 the platform where your team already works and whose approval, billing, and runner
 model fits your organization; see
 [Should I use Azure DevOps or GitHub?](#should-i-use-azure-devops-or-github) and
@@ -89,12 +89,13 @@ model fits your organization; see
 The Power Platform CLI (`pac`) performs solution export, packing, import, and many
 environment operations. Writing your own YAML around it is a valid approach, especially
 when you already have a maintained pipeline framework. ALM4Dataverse uses PAC CLI and
-provider automation to supply the surrounding workflow: a configuration-driven setup,
-numbered immutable builds, dependency ordering, target connection and environment
-settings, process ownership, release selection, and PowerShell hooks. You configure
+GitHub or Azure DevOps automation to supply the surrounding workflow: a
+configuration-driven setup, numbered immutable builds, dependency ordering, target
+connection and environment settings, process ownership, release selection, and
+PowerShell hooks. You configure
 those behaviors instead of maintaining a copy of each step.
 
-It is not an all-or-nothing replacement for your provider. Other Azure DevOps pipelines
+It is not an all-or-nothing replacement for your existing pipelines. Other Azure DevOps pipelines
 or GitHub workflows in the same organization are unaffected, and you can adopt
 ALM4Dataverse for one application at a time. If a scenario needs behavior outside the
 [configuration](config/alm-config.md) or [pipeline contract](config/pipelines.md), use
@@ -109,7 +110,7 @@ Keeping a pipeline that already works is a valid choice. Compare it with the
 and move an application only when the shared release model, configuration data, hooks,
 or setup saves more effort than maintaining your own implementation.
 
-ALM4Dataverse does not remove the underlying provider tools. On Azure DevOps it still
+ALM4Dataverse does not remove the underlying platform tools. On Azure DevOps it still
 uses the Power Platform Build Tools extension and PAC CLI; on GitHub it uses GitHub
 Actions and PAC CLI. Existing extension installations, service connections, and other
 pipelines can remain for work outside the migrated applications.
@@ -127,7 +128,7 @@ to decide whether the existing behavior fits; hooks and forks remain options whe
 Microsoft has deprecated the ALM Accelerator for Power Platform and is no longer adding
 features or reviewing issues for it. Microsoft's current guidance points new scenarios
 to Power Platform Pipelines or to source-control integration and extended pipelines with
-Azure DevOps, GitHub, and other providers. If you already use ALM Accelerator, plan a
+Azure DevOps, GitHub, and other platforms. If you already use ALM Accelerator, plan a
 transition rather than selecting it for a new project. ALM4Dataverse is an independent
 choice for teams that want a repository-based flow on Azure DevOps or GitHub.
 
@@ -135,8 +136,8 @@ choice for teams that want a repository-based flow on Azure DevOps or GitHub.
 
 Yes. ALM4Dataverse automates export, packaging, deployment, and release bookkeeping; it
 does not decide who may merge or deploy, test your application, reset environments, or
-guarantee rollback. Configure provider branch policies or rulesets, required reviewers,
-functional tests, and environment backups yourself. The
+guarantee rollback. Configure GitHub or Azure DevOps branch policies or rulesets, required
+reviewers, functional tests, and environment backups yourself. The
 [responsibilities and limits](concepts/responsibilities.md) page lists what setup leaves
 to your team, and the [branching strategies](usage/branching-strategies.md) guide
 explains how branches map to development and deployment environments.

@@ -2,11 +2,11 @@
 
 Show or set the shared ALM4Dataverse repository and ref, or plan shared repository updates and history backups.
 
-`shared update` and `shared history backup` currently produce blocked plans. Use setup or APPLY-CONFIG for caller regeneration and shared history changes.
+`shared update` and `shared history backup` currently produce blocked plans. Use setup or APPLY-CONFIG for regeneration of generated workflow and pipeline files and shared history changes.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d shared history backup` | Action | Required | Not required | Yes | Plan a backup of shared repository history. |
 | `alm4d shared show` | Read | Required | Not required | No | Show the configured shared workflow source. |

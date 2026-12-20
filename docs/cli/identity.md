@@ -6,7 +6,7 @@ Secret rotation is a planned action. Avoid passing secret values on a command li
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d identity add` | Configuration | Required | Not required | Yes | Create or register an application identity. |
 | `alm4d identity bind` | Configuration | Required | Not required | Yes | Bind an identity to an environment. |
@@ -20,11 +20,11 @@ Secret rotation is a planned action. Avoid passing secret values on a command li
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d identity add` | `<name>` (required): identity name used in configuration and provider resources. | `--auth <method>`: authentication method, default `workload-identity`. `--app-id <client-id>`: existing Entra application client ID to reuse. `--tenant <tenant-id>`: Entra tenant ID. |
+| `alm4d identity add` | `<name>` (required): identity name used in configuration and platform resources. | `--auth <method>`: authentication method, default `workload-identity`. `--app-id <client-id>`: existing Entra application client ID to reuse. `--tenant <tenant-id>`: Entra tenant ID. |
 | `alm4d identity bind` | `<name>` (required): identity to bind to an environment. | `--environment <environment>` (required): target environment. `--service-account <upn>`: Dataverse service-account UPN. `--service-account-business-unit <name>`: optional Dataverse business unit for the service account; an empty value removes the override so the root business unit is used. |
 | `alm4d identity list` | none | none |
 | `alm4d identity remove` | `<name>` (required): identity to remove. | none |
-| `alm4d identity secret rotate` | `<name>` (required): identity whose client secret to rotate. | `--environment <environment>` (required): environment whose provider secret store receives the new secret. |
+| `alm4d identity secret rotate` | `<name>` (required): identity whose client secret to rotate. | `--environment <environment>` (required): environment whose platform secret store receives the new secret. |
 | `alm4d identity set` | `<name>` (required): configured identity to update. | `--auth <method>`, `--app-id <client-id>`, `--tenant <tenant-id>`: update supplied identity settings. |
 | `alm4d identity show` | `<name>` (required): identity to show. | none |
 
@@ -34,9 +34,9 @@ See [Shared options and behavior](overview.md#shared-options-and-behavior) for t
 selectors, output modes, plans and change sets, version compatibility and help.
 
 `identity bind --service-account-business-unit <value>` stores the optional Dataverse
-business unit name for the environment's service account in provider environment state.
+business unit name for the environment's service account in platform environment state.
 An empty value removes the stored override so the root business unit is used instead of
-writing an empty provider variable. Guided setup uses the stored value to create or move
+writing an empty platform variable. Guided setup uses the stored value to create or move
 the Dataverse service-account user and assign the System Administrator role from that
 business unit.
 

@@ -4,6 +4,11 @@
 `postDeploy` hook. It connects solution components that ship in a solution to the users
 and teams that exist in each target environment.
 
+> **Concepts first:** role definitions ship in solutions, but assignments are
+> per-environment facts about principals that must exist. See
+> [security roles, teams and assignments](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/security-roles-assignments/)
+> in the Enterprise ALM guide.
+
 Use it for:
 
 - Column security profiles that must be assigned to a team.
@@ -164,9 +169,9 @@ securityAssignments = @{
 ```
 
 Patterns are case-insensitive PowerShell wildcards matched against
-`ALM_ENVIRONMENT_NAME`. The generated BUILD, DEPLOY, and IMPORT callers already set that
-name. An empty list means no environment is excluded. Setting `*` disables assignments
-everywhere.
+`ALM_ENVIRONMENT_NAME`. The generated BUILD, DEPLOY, and IMPORT workflows and pipelines
+already set that name. An empty list means no environment is excluded. Setting `*`
+disables assignments everywhere.
 
 If exclusions are configured and the environment name is empty, deployment fails instead
 of guessing. This protects direct script runs. When no exclusions are configured, the

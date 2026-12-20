@@ -41,8 +41,8 @@ default help message:
 
 `setup` is the one direct interactive command rather than a staged plan: it starts
 the guided setup wizard for the selected repository. Add `--console` for the terminal
-menu, or `--apply-config` (optionally with `--preview`) to regenerate callers from
-committed configuration.
+menu, or `--apply-config` (optionally with `--preview`) to regenerate workflow and
+pipeline files from committed configuration.
 
 ## Core Workflow
 
@@ -107,7 +107,7 @@ Pass exactly one target selector on repository commands:
 - `--context <name>` resolves a target saved with `alm4d context use`.
 
 There is no implicit current-directory target. A local checkout resolves its
-application repository from its Git `origin` remote. If provider operations need a
+application repository from its Git `origin` remote. If platform operations need a
 repository that cannot be resolved, add the remote, pass the remote target, or save a
 context.
 
@@ -152,7 +152,7 @@ choice during setup:
 # Pin a fixed version before setup
 ./cli/bin/alm4d.ps1 setup --pin-to v1.37.1 --yes --local $repo
 
-# Pin without starting setup, then regenerate callers
+# Pin without starting setup, then regenerate workflow and pipeline files
 ./cli/bin/alm4d.ps1 version pin v1.37.1 --yes --local $repo
 ./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
@@ -163,7 +163,7 @@ older fixed version unless `--upgrade-to` is passed, and still requires an expli
 choice when following a branch or using an unrecognized version.
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
-moving branch names. It changes only `alm-config.psd1`; regenerate and publish caller files with
+moving branch names. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
 `setup --apply-config`. When `setup --pin-to` or `--upgrade-to` moves to a newer
 template version than the running CLI checkout, guided setup fetches and runs the
 destination version's setup sources instead of the older entrypoint. Following a moving branch keeps automatic updates active: when
@@ -184,13 +184,13 @@ groups are:
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
-`Mutating` in the command tables means the command can change configuration, caller
-files, provider resources or plan state, so it plans first and needs confirmation. `No`
-means the command does not change the target repository or provider resources. Some
+`Mutating` in the command tables means the command can change configuration, generated
+workflow and pipeline files, platform resources or plan state, so it plans first and needs confirmation. `No`
+means the command does not change the target repository or platform resources. Some
 session and lifecycle commands marked `No` still change local CLI state: `context use`
 and `context remove` save or remove a target, `change-set remove` discards staged work,
 `plan import` writes an imported plan to local state, and `auth login`/`auth logout`
-change provider CLI sign-in sessions.
+change GitHub or Azure DevOps CLI sign-in sessions.
 
 Configuration commands use resource-group verbs consistently: `list`, `show`, `add`,
 `set`, `remove`, plus resource-specific verbs such as `solution move`, `hook set` and
@@ -247,7 +247,7 @@ options returned by `alm4d schema --output json`.
 - **Session and setup:** [setup](setup.md), [version](version.md), [help](help.md),
   [schema](schema.md), [completion](completion.md), [target](target.md),
   [context](context.md), [auth](auth.md), [doctor](doctor.md)
-- **Repository:** [repo](repo.md), [provider](provider.md), [shared](shared.md),
+- **Repository:** [repo](repo.md), [platform commands](provider.md), [shared](shared.md),
   [publication](publication.md), [cloud](cloud.md)
 - **Configuration:** [branch](branch.md), [environment](environment.md),
   [identity](identity.md), [value](value.md), [solution](solution.md),
@@ -319,20 +319,20 @@ Inspect runs and approvals with `run list`, `run show`, `run logs`, `run cancel`
 a run and submitting an approval are also planned actions. `deploy request` can
 finish with a run waiting for approval; approve that run separately.
 
-`dashboard` (or `dashboard open`) starts the existing provider dashboard in a
+`dashboard` (or `dashboard open`) starts the existing project dashboard in a
 separate PowerShell process; add `--console` for the terminal dashboard. `dashboard
 snapshot` returns the current branches, environments and recent runs as structured
 data for scripts and agents.
 
 Some work is still delegated to the existing setup scripts in this build. `generate
 request`, `shared update` and `shared history backup` create blocked plans with an
-explanation instead of changing caller files or shared repository history. Use the
+explanation instead of changing generated workflow and pipeline files or shared repository history. Use the
 setup scripts or the `APPLY-CONFIG` pipeline or workflow for those operations. `run
 watch` reports the current run state once rather than streaming updates.
 
 ## Authentication And Secrets
 
-The CLI reads existing provider sessions and environment credentials. Set
+The CLI reads existing platform sign-in sessions and environment credentials. Set
 `GH_TOKEN` or `GITHUB_TOKEN` for GitHub, and `AZURE_DEVOPS_EXT_PAT` or
 `AZURE_DEVOPS_TOKEN` for Azure DevOps, or sign in with `gh auth login` and `az login`.
 Microsoft Entra and Dataverse-operating commands use the Azure CLI session. Check

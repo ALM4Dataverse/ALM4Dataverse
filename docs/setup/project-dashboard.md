@@ -2,7 +2,7 @@
 
 > [!WARNING]
 > **PREVIEW:** The project dashboard is a preview feature. Reports and approvals may be
-> incomplete or incorrect. Verify important information in the provider before acting
+> incomplete or incorrect. Verify important information on the platform before acting
 > on it.
 
 Open the dashboard in
@@ -18,7 +18,7 @@ Dashboard** tool is waiting for marketplace approval. Until it is approved, you 
 
 You can also open the dashboard from guided setup after signing in and selecting an
 application repository: choose **PREVIEW: Show project dashboard** from the setup menu.
-To open it directly, run the provider script with `-Dashboard`, for example
+To open it directly, run the platform setup script with `-Dashboard`, for example
 `.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard`. The dashboard uses the
 browser setup by default; add `-Console` to use the terminal view.
 
@@ -33,7 +33,7 @@ squeezing the cards.
 ## Actions
 
 - **Development environments:** confirmed EXPORT and IMPORT actions dispatch the
-  configured provider pipeline. EXPORT opens a dialog for its commit message. IMPORT opens
+  configured platform pipeline. EXPORT opens a dialog for its commit message. IMPORT opens
   a dialog with the branch commits and defaults to the most recent commit.
 - **Pending deployments:** approve after confirmation when the dashboard can uniquely
   identify the run and environment. Ambiguous Azure DevOps approvals remain unmapped
@@ -58,7 +58,7 @@ When the dashboard is opened from the setup menu, every branch and environment h
 settings button that opens the matching branch and environment editor in guided setup.
 A direct `-Dashboard` run remains read-only. Dashboard refreshes and actions keep the
 current board visible and show progress in a stable status line rather than covering or
-shifting the page. Choose **Refresh dashboard** to reload provider state or **Return to
+shifting the page. Choose **Refresh dashboard** to reload platform state or **Return to
 setup** to continue.
 
 Opening the Azure DevOps dashboard directly reads an existing repository without

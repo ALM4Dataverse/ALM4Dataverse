@@ -4,7 +4,7 @@ Set or unset organization-table, organization database and Power Platform enviro
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d setting set` | Configuration | Required | Not required | Yes | Set an organization or Power Platform setting. |
 | `alm4d setting unset` | Configuration | Required | Not required | Yes | Remove an organization or Power Platform setting. |

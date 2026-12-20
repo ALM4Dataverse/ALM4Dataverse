@@ -4,7 +4,7 @@ Manage extra deployment asset paths copied into build artifacts.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d asset add` | Configuration | Required | Not required | Yes | Add a deployment asset path. |
 | `alm4d asset list` | Read | Required | Not required | No | List deployment assets. |

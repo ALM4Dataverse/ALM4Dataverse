@@ -6,7 +6,7 @@ Use `branch add` and `branch set` with the nested option names for development, 
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d branch add` | Configuration | Required | Not required | Yes | Add a branch mapping. |
 | `alm4d branch list` | Read | Required | Not required | No | List configured branches. |

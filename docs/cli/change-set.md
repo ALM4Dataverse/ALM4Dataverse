@@ -6,7 +6,7 @@ Configuration and action intents cannot be mixed in the same change set. A succe
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d change-set apply` | Lifecycle | Not required | Not required | Yes | Apply the plan for a change set, computing one when needed. |
 | `alm4d change-set list` | Lifecycle | Not required | Not required | No | List staged change sets. |

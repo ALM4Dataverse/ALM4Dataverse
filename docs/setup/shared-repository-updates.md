@@ -25,7 +25,7 @@ Azure DevOps performs existing-repository updates immediately during repository 
 so Preview uses the updated templates, and asks about its backup immediately before the
 history rewrite during selection. Creating and initializing a shared repository also
 happens before Preview. A backup preserves only the shared repository's history, not
-secrets or other provider resources.
+secrets or other platform resources.
 
 GitHub setup can use the public ALM4Dataverse repository directly at the running
 ALM4Dataverse version. This option is read-only and needs no update strategy. Enterprise

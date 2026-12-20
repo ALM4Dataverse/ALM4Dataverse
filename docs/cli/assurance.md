@@ -4,7 +4,7 @@ Show or set deployment preflight, post-deployment verification and opt-in backup
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d assurance set` | Configuration | Required | Not required | Yes | Set deployment assurance settings. |
 | `alm4d assurance show` | Read | Required | Not required | No | Show deployment assurance settings. |

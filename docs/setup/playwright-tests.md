@@ -73,28 +73,10 @@ and PFX password variables instead of the password and TOTP variables.
 
 ![Playwright UI test editor with certificate authentication selected](./screenshots/playwright-tests-certificate-editor.png)
 
-The environment values are stored in provider storage, not `alm-config.psd1`.
-
-For **Password + TOTP**:
-
-| Provider | Username | Password | TOTP seed |
-| --- | --- | --- | --- |
-| GitHub | Environment variable | Environment secret | Environment secret |
-| Azure DevOps | Variable-group variable | Variable-group secret | Variable-group secret |
-
-For **Certificate**:
-
-| Provider | Username | Base64 PFX | PFX password |
-| --- | --- | --- | --- |
-| GitHub | Environment variable | Environment secret | Environment secret |
-| Azure DevOps | Variable-group variable | Variable-group secret | Variable-group secret |
-
-Names use the slot name. Password authentication uses
-`ALM_TEST_MAKER_USERNAME`, `ALM_TEST_MAKER_PASSWORD` and
-`ALM_TEST_MAKER_TOTP_SECRET`. Certificate authentication uses
-`ALM_TEST_MAKER_USERNAME`, `ALM_TEST_MAKER_CERTIFICATE` and
-`ALM_TEST_MAKER_CERTIFICATE_PASSWORD`. Setup also writes `DATAVERSE_URL` for Azure
-DevOps test runs; GitHub already stores it.
+The environment values are stored in platform storage, not `alm-config.psd1`. Names use
+the slot name (`ALM_TEST_<slot>_USERNAME`, `ALM_TEST_<slot>_PASSWORD` and so on); the
+full naming scheme and slot semantics are single-sourced in
+[Set up test accounts](../config/alm-config.md#set-up-test-accounts).
 
 ## What setup generates
 
@@ -106,9 +88,9 @@ DevOps test runs; GitHub already stores it.
 - A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
   exporting. It maps only the credential secrets for the selected authentication
   method.
-- Provider variables and secrets for every configured environment.
+- Platform variables and secrets for every configured environment.
 
-The generated test caller is owned by setup. Apply again after changing account slots
+The generated test workflow or pipeline is owned by setup. Apply again after changing account slots
 or environments. Removing the feature removes only a generated `TEST.yml` that carries
 the setup notice.
 
@@ -121,44 +103,17 @@ the setup notice.
 
 ## Configure from the CLI
 
-`alm4d` exposes the same settings and account slots without the interactive wizard:
-
-```powershell
-./alm4d.ps1 playwright set --enabled on --environments Dev-main --yes
-./alm4d.ps1 playwright account add maker --yes
-./alm4d.ps1 playwright account list
-```
-
-Use `alm4d value set` to store each slot's username and password, TOTP seed or
-certificate in provider storage. See the
-[Playwright CLI commands](../cli/playwright.md) for every option and the provider
-variable names.
+`alm4d` exposes the same settings and account slots without the interactive wizard.
+Use `alm4d value set` to store each slot's username, password, TOTP seed or
+certificate in platform storage. See the
+[Playwright CLI commands](../cli/playwright.md) for every option and platform variable name.
 
 ## Run locally
 
-From the test folder:
-
-```powershell
-npm ci
-npx playwright install chromium
-$env:ALM_TEST_BASE_URL = 'https://contoso-dev.crm.dynamics.com'
-$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Password","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
-$env:ALM_TEST_MAKER_PASSWORD = '<password>'
-$env:ALM_TEST_MAKER_TOTP_SECRET = '<base32 seed>'
-npm run test:ui
-```
-
-For a certificate account, set `Authentication` to `Certificate` and provide the PFX:
-
-```powershell
-$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Certificate","CertificateEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE","CertificatePasswordEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE_PASSWORD","StorageState":".auth/maker.json"}]'
-$env:ALM_TEST_MAKER_CERTIFICATE = '<base64 PFX>'
-$env:ALM_TEST_MAKER_CERTIFICATE_PASSWORD = '<PFX password>'
-npm run test:ui
-```
-
-Never commit `.auth`, reports, `node_modules` or secrets. The scaffolded `.gitignore`
-covers the generated folders.
+Run the same values the pipeline uses from your local machine by following
+[Local run](../usage/adding-ui-tests.md#local-run) in the UI-test guide. For the result
+each stage proves and publishes, see
+[Reports and failure behavior](../usage/adding-ui-tests.md#reports-and-failure-behavior).
 
 ## Manual DEV run
 
@@ -169,12 +124,10 @@ JUnit results, and fails when tests fail even if `failOperation` is `false`.
 
 ## Verify the result
 
-- EXPORT stops before changing solutions when a pre-export test fails.
-- DEPLOY stops before importing solutions when a pre-deploy test fails.
-- The BUILD artifact contains the test project for pre-deploy runs.
-- Every run attaches the interactive Playwright HTML report as the `playwright-report`
-  artifact, with one folder per stage, plus JUnit results.
-- Secrets never appear in the report, transcript or `alm-config.psd1`.
+A failed `preExport` or `preDeploy` test stops the operation before it changes
+solutions when `failOperation` is on, every run publishes its HTML and JUnit reports,
+and secrets never appear in reports or `alm-config.psd1`. Stage semantics are in
+[Reports and failure behavior](../usage/adding-ui-tests.md#reports-and-failure-behavior).
 
 For the configuration reference, see
 [Playwright UI tests](../config/alm-config.md#playwright-ui-tests). For test-author

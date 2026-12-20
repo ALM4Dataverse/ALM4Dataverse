@@ -43,7 +43,7 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | `POWER_PLATFORM_ENVIRONMENT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Target Power Platform environment ID GUID (or `Default-<guid>` for the default environment). |
 | `AZURE_CLIENT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra application/client ID for pipeline authentication. |
 | `AZURE_TENANT_ID` | Dataverse-independent environments (`requiresDataverse = $false`) | Entra tenant GUID or domain. |
-| `AZURE_CLIENT_SECRET` | Dataverse-independent environments (`requiresDataverse = $false`) | Secret value for the Entra application; mark it secret and list it under each caller's `secretVariables`. |
+| `AZURE_CLIENT_SECRET` | Dataverse-independent environments (`requiresDataverse = $false`) | Secret value for the Entra application; mark it secret and list it under each generated pipeline's `secretVariables`. |
 | `ALM_TEST_<SLOT>_USERNAME` | Playwright UI tests for that account slot | Test-account UPN. |
 | `ALM_TEST_<SLOT>_PASSWORD` | Playwright password authentication | Test-account password, marked secret. |
 | `ALM_TEST_<SLOT>_TOTP_SECRET` | Playwright password authentication when the account uses TOTP MFA | Base32 authenticator-app seed, marked secret. |
@@ -74,7 +74,7 @@ Instead, it stores `POWER_PLATFORM_ENVIRONMENT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_TENANT_ID` as variables and `AZURE_CLIENT_SECRET` as a secret in each
 `Environment-<name>` group. These environments require client-secret authentication;
 WIF is not used without a service connection. Setup adds `AZURE_CLIENT_SECRET` to the
-generated caller `secretVariables` lists as an explicitly mapped secret. The generated
+generated pipeline `secretVariables` lists as an explicitly mapped secret. The generated
 pipelines skip the Set Connection Variables task and PAC installer and expose the
 client ID, tenant ID and client secret directly to the connected step. The environment
 wizard selects an environment from the Power Platform admin API (including environments
@@ -284,7 +284,7 @@ Do not echo secrets or include them in a command line. Variable-group approvals 
 Guided setup and the shared runtime also support optional global and per-environment
 sources in `environmentValueSources`: non-sensitive variables from a repository JSON file
 (optionally read from a branch) and secrets from Azure Key Vault with a configurable
-convention and optional per-variable mappings. Provider storage above remains the
+convention and optional per-variable mappings. Azure DevOps variable-group storage above remains the
 recommended default. See [Environment value sources](../setup/environment-value-sources.md).
 
 ## Permissions And Checks

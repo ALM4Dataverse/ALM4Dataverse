@@ -4,7 +4,7 @@ List and inspect recorded apply results and their per-action outcomes.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d result list` | Lifecycle | Not required | Not required | No | List apply results. |
 | `alm4d result show` | Lifecycle | Not required | Not required | No | Show an apply result. |

@@ -1,10 +1,10 @@
 # Deployment strategy commands
 
-Show or set deployment strategy and credential storage options for the configured provider.
+Show or set deployment strategy and credential storage options for the configured platform.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d deployment set` | Configuration | Required | Not required | Yes | Set deployment strategy and credential storage. |
 | `alm4d deployment show` | Read | Required | Not required | No | Show deployment strategy settings. |

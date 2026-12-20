@@ -1,6 +1,6 @@
 # Configure deployment assets and hooks in guided setup
 
-Both provider choices in [automated setup](automated-setup.md) include the same optional
+Both platform choices in [automated setup](automated-setup.md) include the same optional
 **Configure assets and hooks** step. Use it to manage the `assets` and `hooks` values in
 `alm-config.psd1` without hand-editing PowerShell.
 

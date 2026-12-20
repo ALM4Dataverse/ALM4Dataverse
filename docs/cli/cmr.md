@@ -4,7 +4,7 @@ Manage Copilot Managed Runtime (CMR) app entries in the configuration, including
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d cmr add` | Configuration | Required | Not required | Yes | Add a CMR app entry. |
 | `alm4d cmr list` | Read | Required | Not required | No | List CMR apps. |

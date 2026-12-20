@@ -39,9 +39,9 @@ branches need distinct version lines. See
 > this branch suffix; there is no stable build promotion workflow or pipeline.
 >
 > Every successful BUILD artifact includes `build-version.json`, which records
-> the version, source branch and commit, provider, and exact run ID. DEPLOY and
+> the version, source branch and commit, platform, and exact run ID. DEPLOY and
 > baseline validation consume the selected successful BUILD and its exact
-> provider-specific artifacts; they do not change or rebuild the package.
+> platform-specific artifacts; they do not change or rebuild the package.
 
 ## Prerequisites And Outputs
 
@@ -112,6 +112,25 @@ used to report federated identity credential values.
 > module versions and installed PAC version. Deployment uses these packaged scripts,
 > settings, and versions instead of rebuilding source or using newer deployment scripts.
 > Target-specific credentials/settings are still supplied at runtime.
+
+### What BUILD excludes from the artifact
+
+BUILD snapshots the shared repository into the artifact's `alm/` directory, excluding
+`.git`, files ignored by Git in a Git checkout, and top-level maintainer-only entries:
+`.devcontainer`, `.github`, `.gitignore`, `AGENTS.md`, `cli`, `CONTRIBUTING.md`,
+`README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`, `icon.png`, `logo.png`,
+`logo.svg`, `prepare-release.ps1`, `scripts`, `setup`, `setup-azdo.ps1`,
+`setup-github.ps1`, `tests` and `tools`. Linked or reparse paths fail instead of being
+followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared folders
+remain packaged.
+
+Put shared `[alm]` hook scripts and their supporting files outside the excluded
+paths, in a packaged folder such as `custom-hooks/`, or DEPLOY fails with "hook script
+not found". The same packaging-boundary thinking applies to your application
+repository: deployment should only be able to execute or read files that were
+deliberately placed in the artifact from reviewed source. See
+[building releases reproducibly](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/build-process/)
+in the Enterprise ALM guide.
 
 Treat artifacts as executable deployment content: they include hooks and scripts.
 Limit write access and never package secret values or sensitive data inadvertently.
@@ -282,7 +301,15 @@ account test groups are not split across parallel runs because they sign in and 
 the same target environment. PAC uploads records in concurrent batches within each
 classic site upload.
 
-For local runs without a caller-provided timing file, BUILD writes `build-timings.json`
+Code App and Power Pages code-site projects are eligible for parallel builds when
+their output paths don't conflict and they don't share an npm workspace: BUILD runs
+them concurrently up to `build.maxParallel` (default 2, set `build.parallel` to
+disable) and replays output in configuration order. Projects with shared output paths
+or workspace dependencies stay sequential, as do all validation-deployment mutations
+below — parallelism speeds up producing the artifact, never the ordered deployment
+of it. Each phase, parallel or not, gets its own timing entry above.
+
+For local runs without a provided timing file, BUILD writes `build-timings.json`
 inside the staging directory, and deployment writes `deployment-timings.json` beside the
 artifact. CI runs keep timing data in the runner temporary directory and include it in
 the operation summary instead of changing the published artifact.

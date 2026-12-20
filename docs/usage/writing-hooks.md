@@ -234,6 +234,55 @@ different casing from the configured name.
 For local BUILD and DEPLOY runs of the full scripts, see
 [direct PowerShell usage](../config/pipelines.md#direct-powershell-usage).
 
+### Test hooks automatically with Pester
+
+The local run above proves one execution against one environment. For hooks whose
+logic matters — transformations, migrations, external calls — add automated tests so a
+refactor or module upgrade can't change behaviour silently:
+
+1. **Structure the hook for testability.** Define functions for the logic and keep the
+   top-level call thin: run the entry point only when `$Context` is supplied, so tests
+   can load the functions without executing the hook:
+
+   ```powershell
+   param([hashtable]$Context)
+
+   function Update-RecordStatus {
+       param($Record, [string]$Status)
+       # transform and upsert logic
+   }
+
+   if ($Context) {
+       Update-RecordStatus -Record $Context.Record -Status 'Ready'
+   }
+   ```
+
+2. **Dot-source and mock the boundary.** In a `*.Tests.ps1` file beside the hook, load
+   the script without a context, mock the Dataverse cmdlets or wrapper functions the
+   hook calls, and assert on behaviour and outcomes — not on internal call order:
+
+   ```powershell
+   BeforeAll {
+       . ./set-record-status.ps1
+       Mock Update-DataverseRecord { }
+   }
+
+   It 'marks the record ready' {
+       Update-RecordStatus -Record @{ id = '1' } -Status 'Ready'
+       Should -Invoke Update-DataverseRecord -Times 1 -Exactly
+   }
+   ```
+
+3. **Run tests in the pull request.** `Invoke-Pester` locally and as a CI step (for
+   example from a mapped `buildCommand` or a platform test step) so hook changes are
+   gated like application code. Keep the manual local run above as the integration
+   check against a real non-production environment — mocked tests prove your logic,
+   not Dataverse.
+
+This is the same code-level discipline the guide describes for compiled Dataverse
+code in [deployment hooks and scripts](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/deployment-hooks-scripts/)
+and [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
+
 ## Debug A Failing Hook
 
 - The log shows each hook's script path as it starts. Find the first error after it.

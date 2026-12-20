@@ -6,7 +6,7 @@ Each module sets its type, repository path and explicit deployment scope. BUILD 
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d infrastructure-module add` | Configuration | Required | Not required | Yes | Add a Bicep or Terraform module. |
 | `alm4d infrastructure-module list` | Read | Required | Not required | No | List infrastructure modules. |

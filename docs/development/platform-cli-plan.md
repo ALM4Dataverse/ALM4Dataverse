@@ -1,8 +1,9 @@
 # Platform CLI Plan
 
 **Status:** implemented in [`cli/`](../../cli); see the [CLI guide](../cli/overview.md)
-and [agent guide](../cli/agents.md). Caller regeneration and shared-repository history
-updates remain blocked plans delegated to the existing setup flows.
+and [agent guide](../cli/agents.md). Generated workflow and pipeline regeneration and
+shared-repository history updates remain blocked plans delegated to the existing setup
+flows.
 
 This plan defines a command-line interface for ALM4Dataverse aimed at power users,
 scripts and coding agents. It covers every setup activity, and the day-2 operations
@@ -19,7 +20,7 @@ validation, previews and writes cannot drift apart.
 | --- | --- |
 | Scope | Whole platform surface: setup, configuration, generated files, export, build, deploy, compare, runs, approvals and dashboard. |
 | Runtime | PowerShell 7.2+ module with a thin `alm4d` launcher. The module contains the behavior; the launcher only finds PowerShell and loads the module. |
-| Repository source | Local checkouts and remote provider repositories are equal, explicit target modes. |
+| Repository source | Local checkouts and remote GitHub or Azure DevOps repositories are equal, explicit target modes. |
 | Safety | A single mutation plans, confirms and applies in one invocation. Multi-step changes stage intents with `--change-set <name>`; `alm4d change-set plan` reviews the combined plan and `alm4d change-set apply` executes it. |
 | Command shape | Resource groups with verbs: `alm4d <resource> <verb> [name]`, for example `alm4d environment add TEST`. |
 | Automation | Complete arguments never prompt. Machine-readable output, stable exit codes and no hidden current-directory target. |
@@ -31,8 +32,8 @@ Goals:
 - Make every wizard setup activity available as an individual command.
 - Let a script or agent compose several changes, inspect their combined effect and apply
   them once.
-- Produce the same `alm-config.psd1`, generated callers and provider changes as the
-  wizard for the same intent.
+- Produce the same `alm-config.psd1`, generated workflow and pipeline files and platform
+  changes as the wizard for the same intent.
 - Support local checkout authoring and remote repository authoring without making one
   a second-class path.
 - Make destructive or external actions reviewable, verifiable and safe to retry.
@@ -44,9 +45,9 @@ Non-goals for the first release:
 - No generic `alm4d config set <path> <value>` escape hatch. It would bypass validation,
   ownership rules and the carefully designed editors. Power users can edit the file
   directly and run `alm4d config validate`.
-- No new resource provider or deployment engine. The CLI drives the existing
+- No new provisioning layer or deployment engine. The CLI drives the existing
   ALM4Dataverse behavior.
-- No silent installation of Git, provider CLIs, PAC or other tools. Commands report
+- No silent installation of Git, platform CLIs, PAC or other tools. Commands report
   what is missing and how to install it; the existing wizard can keep its download
   behavior.
 - No automatic rollback. Like setup today, apply reports every action outcome and may
@@ -100,10 +101,10 @@ default branch. Local selectors do not take `--ref`; the checkout already define
 snapshot. Commands that touch a shared workflow repository accept the matching source
 selector: `--source-local`, `--source-github` or `--source-azdo`, plus `--source-ref`.
 
-Contexts are managed with `alm4d context`. A local checkout resolves its provider target
-from its Git remote. If there is no unambiguous remote, config-only commands still work
-and provider commands fail with an instruction to pass a remote target or save a
-context. The plan always records the chosen remote.
+Contexts are managed with `alm4d context`. A local checkout resolves its GitHub or Azure
+DevOps target from its Git remote. If there is no unambiguous remote, config-only
+commands still work and platform commands fail with an instruction to pass a remote
+target or save a context. The plan always records the chosen remote.
 
 ### Local And Remote Modes
 
@@ -115,13 +116,13 @@ only in where the source comes from and how file changes are published.
 | Read | Working tree at the selected path. | Temporary clone at the selected ref, pinned to a commit. |
 | Plan | Records the base commit and a digest of relevant working-tree files. | Records the resolved commit SHA. |
 | Apply files | Writes `alm-config.psd1` and generated files in the checkout. By default they stay uncommitted. | Commits to a branch or opens a pull request according to the plan's publication choice. |
-| Other actions | Provider and Dataverse actions run from the plan. | The same actions run from the plan. |
+| Other actions | Platform and Dataverse actions run from the plan. | The same actions run from the plan. |
 
 Local apply accepts `--publish none|commit|pull-request`; `none` is the default. Remote
 apply accepts `commit` or `pull-request`; `pull-request` is the default. Publication is
 recorded in the plan, so apply cannot choose differently.
 
-Provider and Dataverse resources do not depend on publishing the local file changes.
+Platform and Dataverse resources do not depend on publishing the local file changes.
 A plan shows file actions and remote actions separately because one can succeed while
 the other fails. For example, a local config can be written while an Entra app
 creation fails.
@@ -144,7 +145,7 @@ applies it immediately. A multi-step change opts into a named change set with
 2. `alm4d change-set plan <name>` reads current target state, validates the combined
    intent, discovers dependent resources and computes an immutable plan, reusing the
    latest plan while the change set and target snapshot are unchanged. The plan
-   contains file changes, provider and Dataverse actions, warnings, blockers and
+   contains file changes, platform and Dataverse actions, warnings, blockers and
    postconditions.
 3. `alm4d change-set apply <name>` applies that valid plan, or computes a new one when
    needed, using `--yes` non-interactively. It checks that the target still matches the
@@ -160,7 +161,7 @@ intents cannot share a change set because a pipeline dispatch must use the commi
 configuration it will run with.
 
 A plan is reusable only while it is valid. Apply refuses a plan when the selected source,
-branch head, configuration digest or relevant provider resources have changed. The
+branch head, configuration digest or relevant platform resources have changed. The
 remedy is a new plan, not a silent replan. A successful apply is recorded so repeating
 the same apply returns `already_applied`. A failed apply can be resumed with the same
 plan only for actions whose prior outcome is known; an action with an unknown outcome
@@ -221,7 +222,7 @@ alm4d help [group [verb]] [--json]
 alm4d schema [--json]                         Machine-readable commands, options and output schemas
 alm4d completion <pwsh|bash|zsh|fish>
 
-alm4d target show TARGET                      Resolved provider, repository, ref, config source and cloud
+alm4d target show TARGET                      Resolved platform, repository, ref, config source and cloud
 alm4d context list
 alm4d context show <name>
 alm4d context use <name> TARGET [--source ...]
@@ -240,7 +241,7 @@ findings, affected commands and remedies. `alm4d schema` is the discovery contra
 agents: every entry states target kinds, required authentication, whether it mutates,
 whether it takes a change set, output schema version and an example.
 
-### Repository And Provider Bootstrap
+### Repository And Platform Bootstrap
 
 ```text
 alm4d repo show TARGET
@@ -302,7 +303,8 @@ alm4d value unset TARGET --environment <name> <logical-name>
 ```
 
 `alm4d value` manages connection-reference IDs and environment-variable overrides stored
-in provider variables and secrets. It does not read or display existing secret values.
+in GitHub or Azure DevOps variables and secrets. It does not read or display existing
+secret values.
 Removing a non-sensitive override returns the managed value to the solution default;
 removing a secret deletes it at its destination. `identity secret rotate` creates a new
 secret without placing it in configuration.
@@ -379,8 +381,9 @@ alm4d result list
 alm4d result show <apply-id>
 ```
 
-The plan presentation reuses the setup review hierarchy: provider/project or repository,
-then named targets such as an environment or variable group, then selectable actions.
+The plan presentation reuses the setup review hierarchy: the GitHub or Azure DevOps
+project or repository, then named targets such as an environment or variable group, then
+selectable actions.
 Human output summarizes first and offers diffs on request. JSON includes every action,
 its dependencies, warnings, blockers and whether a value is secret. `alm4d plan diff`
 never pages in non-interactive use.
@@ -415,15 +418,16 @@ alm4d approval approve <approval-id> TARGET [--change-set <name>]
 alm4d approval reject <approval-id> TARGET --reason <text> [--change-set <name>]
 ```
 
-`generate request` is the CLI form of `-ApplyConfig`: it regenerates callers from
-committed configuration and publishes them; it does not provision resources. `export`,
-`build`, `compare` and `deploy` dispatch the configured provider pipeline for the
-selected branch and target. Their plans show the resolved commit, environment, relevant
-configuration and what the provider will do. Deploy may finish apply with a run that is
-waiting for approval; granting that approval is a separate planned action.
+`generate request` is the CLI form of `-ApplyConfig`: it regenerates workflows and
+pipelines from committed configuration and publishes them; it does not provision
+resources. `export`, `build`, `compare` and `deploy` dispatch the configured GitHub
+Actions workflow or Azure DevOps pipeline for the selected branch and target. Their
+plans show the resolved commit, environment, relevant configuration and what the platform
+will do. Deploy may finish apply with a run that is waiting for approval; granting that
+approval is a separate planned action.
 
 Run plans are idempotent by plan ID. Before dispatch, apply checks for an existing run
-that matches the plan and target. If the provider's response leaves it unclear whether a
+that matches the plan and target. If the platform's response leaves it unclear whether a
 run started, the result is `unconfirmed` and is not retried automatically. Hooks are not
 run as standalone CLI commands; their configured stages execute inside the build or
 deploy run that invokes them.
@@ -451,15 +455,15 @@ large flows. The CLI must not copy those flows. Extract an activity layer that b
 interfaces call. Each activity provides:
 
 - Read current state and describe what is configured.
-- Validate a requested intent, including values it can only check with a provider or
-  Dataverse.
+- Validate a requested intent, including values it can only check against GitHub, Azure
+  DevOps or Dataverse.
 - Convert intent plus state into normalized plan actions, using the existing preview
   builders and action hierarchy.
-- Execute an approved action through existing provider and Dataverse helpers.
+- Execute an approved action through existing platform and Dataverse helpers.
 - Verify the expected postcondition and return a typed outcome.
 
 The first extraction should reuse the existing configuration reader, writers,
-ownership classification, preview and apply action types, and provider clients. Moving
+ownership classification, preview and apply action types, and platform clients. Moving
 the wizard onto the same layer can happen incrementally, guarded by parity tests. A
 temporary adapter around an existing helper is acceptable; reimplementing its rules is
 not.
@@ -475,7 +479,7 @@ cli/
   Private/20-Config.ps1           Merge, validation, ownership and PSD1 text updates
   Private/30-Lifecycle.ps1        Change sets, plans, file publication and apply engine
   Private/40-ConfigCommands.ps1   Configuration and resource command behavior
-  Private/50-Operations.ps1       Provider adapters, pipeline actions, runs and approvals
+  Private/50-Operations.ps1       Platform adapters, pipeline actions, runs and approvals
   Private/90-Registry.ps1         Command catalog and CLI entry point
   bin/alm4d.ps1                   PowerShell launcher
   bin/alm4d.cmd                   Windows command shim
@@ -489,8 +493,9 @@ used by the scripts and CLI differs. The CLI module requires PowerShell 7.2 or n
 the existing setup scripts keep their current Windows PowerShell 5.1 support.
 
 Releasing the CLI with the same version and tag as ALM4Dataverse keeps templates,
-generated callers and the shared template version aligned. `alm4d version` reports the CLI,
-bundled core, shared template version and configured runtime dependency versions.
+generated workflow and pipeline files and the shared template version aligned.
+`alm4d version` reports the CLI, bundled core, shared template version and configured
+runtime dependency versions.
 Installing the module is a separate release asset step and is never performed
 implicitly by another command.
 
@@ -512,11 +517,11 @@ plan lists only the destination and name. Apply resolves the slot, and the value
 deleted after a successful apply or when the change set is removed. If the value is missing
 at apply time, apply stops before the dependent action with an input-required error.
 
-### Providers And Runtime
+### Platforms And Runtime
 
 Core commands speak in ALM4Dataverse concepts, not GitHub or Azure DevOps terms.
-Provider adapters translate plan actions and observations. Provider-neutral validation
-stays in the activity layer. Provider-specific validation, such as Azure DevOps
+Platform adapters translate plan actions and observations. Platform-neutral validation
+stays in the activity layer. Platform-specific validation, such as Azure DevOps
 extension requirements or GitHub environment rules, comes from the adapter and appears
 as warnings or blockers in the plan.
 
@@ -530,7 +535,7 @@ tenant and cloud and fail at apply if the active session resolves to a different
 
 Each milestone ships working commands, schema entries, tests and documentation. A
 command does not appear in the public catalog until its plan and apply path work for
-both providers; an experimental section is unnecessary.
+both GitHub and Azure DevOps; an experimental section is unnecessary.
 
 ### Milestone 1: Contract And Read-Only Value
 
@@ -550,26 +555,26 @@ both providers; an experimental section is unnecessary.
 - Add every configuration resource command from the outline, first for local and remote
   snapshots, with combined-change set validation and exact `alm-config.psd1` diffs.
 - Implement plan generation for workflow and pipeline files and the config-only apply
-  path. Cover both providers and the same serialization, ownership and preservation
+  path. Cover both platforms and the same serialization, ownership and preservation
   rules as the wizard.
 - Add `generate request` with local, commit and pull-request publication, including the
   existing GitHub workflow replacement behavior.
 - Reach parity with wizard preview for every configuration editor, including warnings,
-  runtime-value discovery and blockers. No provider resource is created in this
+  runtime-value discovery and blockers. No platform resource is created in this
   milestone; plans may contain blockers for unsupported apply actions.
 
-### Milestone 3: Provider And Dataverse Provisioning
+### Milestone 3: Platform And Dataverse Provisioning
 
 - Add planned apply for branches, environments, identities, credentials, runtime values
-  and provider setup (environments, variable groups, service connections, pipelines,
+  and platform setup (environments, variable groups, service connections, pipelines,
   permissions and federated credentials).
 - Add Dataverse application users, service-account users and role verification.
 - Implement precondition checks, verification, partial-failure results, resume rules and
   confirmation behavior. Add tests that inject failure before, during and after each
   resource type and prove uncertain actions are not retried.
 - Deliver this as vertical slices: an activity works for plan and apply on both
-  providers before moving on. Start with environments and runtime values, then
-  identities and credentials, then repository/provider bootstrap.
+  platforms before moving on. Start with environments and runtime values, then
+  identities and credentials, then repository and platform bootstrap.
 
 ### Milestone 4: Bootstrap And Complete Setup Parity
 
@@ -577,18 +582,18 @@ both providers; an experimental section is unnecessary.
   history commands, and empty-repository initialization.
 - Compose all setup activities into a complete first-run scenario. Add a parity suite
   that runs the wizard and the equivalent CLI change set against the same fixture and compares
-  the resulting config, generated files, plan actions and provider state.
+  the resulting config, generated files, plan actions and platform state.
 - Exercise real flows with the setup end-to-end harness; keep pull-request-only and
-  provider-specific branches in that matrix.
+  platform-specific branches in that matrix.
 
 ### Milestone 5: Day-2 Operations And Dashboard
 
 - Add `run`, `approval`, `export`, `build`, `compare` and `deploy` commands over a
-  provider operations adapter, with idempotency and uncertain-dispatch handling.
+  platform operations adapter, with idempotency and uncertain-dispatch handling.
 - Add `dashboard snapshot` and `dashboard open`, and route interactive dashboard actions
   through the same plan and confirmation services.
 - Ensure day-2 plans use committed branch configuration and clearly identify the
-  resolved commit, environment, build and provider run they refer to.
+  resolved commit, environment, build and platform run they refer to.
 
 ### Milestone 6: Packaging And Adoption
 
@@ -609,7 +614,7 @@ Tests must cover the contract, not only individual functions:
 - Golden plans for representative GitHub and Azure DevOps changes. Mixed change sets show
   combined effects and cross-resource warnings.
 - Apply refuses changed local files, moved remote branches, changed CLI versions and
-  changed provider resources. Re-applying a completed plan is safe; uncertain actions
+  changed platform resources. Re-applying a completed plan is safe; uncertain actions
   are never retried.
 - Local and remote modes produce the same serialized config and generated files for the
   same intent. Runtime operations reject uncommitted or unpushed configuration.
@@ -629,16 +634,16 @@ unconfirmed action.
 These need a short design decision before the related milestone, with a proposed
 default in parentheses.
 
-- **Local checkout with several remotes.** Which remote is the provider target when
+- **Local checkout with several remotes.** Which remote is the platform target when
   `origin` is a fork and another remote is upstream? (Default to `origin`; allow a saved
   context to name the publication remote and fail when it cannot be resolved uniquely.)
 - **Plan bundle portability.** Which parts of the snapshot are included when a plan is
   exported to another machine? (Include changed config inputs and the plan; keep
   generated output reproducible from those inputs rather than bundling all secrets or
-  provider state.)
+  platform state.)
 - **State retention.** How long should plans and results stay by default? (Keep results
   until the user removes them; expire unused change sets and plans after a configured period,
   and always show expiry in `show`.)
 - **Operating systems.** Does the first release support macOS as well as Windows and
-  Linux? (Ship Windows and Linux first if existing provider authentication helpers are
+  Linux? (Ship Windows and Linux first if existing platform authentication helpers are
   not validated on macOS; add macOS once the same contract tests pass.)

@@ -61,8 +61,8 @@ for the full syntax and supported filters.
 
 Use the normal maps for settings applied before deployment and the `postDeploy`
 maps for settings applied after the post-deployment hook. Do not put secrets in
-`alm-config.psd1`; store them in the provider's environment variables or
-secrets facility.
+`alm-config.psd1`; store them in the platform's environment variables or
+secrets.
 
 ![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
 

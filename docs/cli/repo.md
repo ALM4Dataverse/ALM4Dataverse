@@ -1,14 +1,14 @@
 # Repository commands
 
-Show application repository details or plan provider repository creation and initialization.
+Show application repository details or plan GitHub or Azure DevOps repository creation and initialization.
 
 Repository creation and initialization are reviewable plans. Apply publishes according to the selected target and publication mode.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `alm4d repo create` | Action | Required | Not required | Yes | Plan creation of a provider repository. |
+| `alm4d repo create` | Action | Required | Not required | Yes | Plan creation of a GitHub or Azure DevOps repository. |
 | `alm4d repo initialize` | Action | Required | Not required | Yes | Plan seeding an empty application repository. |
 | `alm4d repo show` | Read | Required | Not required | No | Show application repository details. |
 

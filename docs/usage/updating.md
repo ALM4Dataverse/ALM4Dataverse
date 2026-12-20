@@ -182,17 +182,19 @@ is created by that identity, so your branch policies apply to it as usual.
 Azure DevOps limits a pull-request description to 4,000 characters, so the file list and
 conflicts are posted as an *Upstream release details* comment.
 
-## Regenerate Callers With APPLY-CONFIG
+## Regenerate Workflows And Pipelines With APPLY-CONFIG
 
 A repository configured to follow a branch such as `main` or `stable` receives shared
 updates automatically. When the branch moves to a newer template version than the one
 used for the generated workflows and pipelines, BUILD, EXPORT, DEPLOY and IMPORT stop
-before doing work with an outdated-caller error. The error identifies this as an upgrade
-signal: run `APPLY-CONFIG` with the now-current shared tooling to regenerate the callers,
-or run setup with the latest tooling at the chosen version. The repository keeps
-following the branch, so future shared updates continue through the same check.
+before doing work with an outdated workflow or pipeline error. The error identifies this
+as an upgrade signal: run `APPLY-CONFIG` with the now-current shared tooling to regenerate
+the workflows and pipelines, or run setup with the latest tooling at the chosen version.
+The repository keeps following the branch, so future shared updates continue through the
+same check.
 
-For a fixed version, upgrade or pin explicitly first, then regenerate callers.
+For a fixed version, upgrade or pin explicitly first, then regenerate the workflows and
+pipelines.
 `./alm4d.ps1 version status` and guided setup report the compatibility profile, whether
 the repository follows a branch or uses a fixed version, and any available upgrades and
 pin choices without forcing them. Steps that the selected version does not support are

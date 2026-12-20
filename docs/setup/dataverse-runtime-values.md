@@ -9,13 +9,13 @@ Configured CMR apps also contribute environment prerequisites to the same list: 
 `$(ENV_VAR)` placeholder used by CMR display names, role assignments, connection
 reference overrides, app settings or declared configuration files, and one
 `CMR_CONNECTION_REF_<app-key>` JSON variable per app when the exported source app
-metadata uses shared connections. Setup checks provider variables and secrets where it
+metadata uses shared connections. Setup checks platform variables and secrets where it
 can and warns when any prerequisite is missing.
 
 The target Power Platform environment ID for repositories with
 `requiresDataverse = $false` is not an environment value item. Guided setup selects or
 accepts manual entry for it in the branch environment editor and stores it directly as
-`POWER_PLATFORM_ENVIRONMENT_ID` in the provider environment configuration.
+`POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
 ## Find And Edit Values
 
@@ -24,17 +24,17 @@ Open **Choose branches and environments**. Each configured environment has an in
 missing. If any are missing, the item shows an amber warning icon and says **action
 needed**. Before applying changes, setup lists each warning and lets you return to
 review it or continue anyway. The warning remains until the required values are saved by
-the provider. Select the item to view or edit the connection references, environment
+the platform. Select the item to view or edit the connection references, environment
 variables and CMR prerequisites required by the selected solutions and CMR apps.
 
 Connection references always need a target connection ID. An environment variable with
 a default value is optional; setup still lets you override it for a target. Values are
 independent for each environment. When you change the selected solutions or CMR apps,
 setup refreshes the list of values to manage. Values for deselected solutions are
-removed from provider storage when you apply. Clear a non-sensitive override to remove
-it from provider storage and use the solution default.
+removed from platform storage when you apply. Clear a non-sensitive override to remove
+it from platform storage and use the solution default.
 
-CMR prerequisites can be stored as normal provider variables or as provider
+CMR prerequisites can be stored as normal platform variables or as platform
 secrets; setup detects either. Each app with shared source connections has one
 `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection reference names to target
 connection IDs. Placeholders used by connection reference metadata overrides, app
@@ -47,13 +47,13 @@ environment at DEPLOY.
 
 ## Where Values Are Stored
 
-Setup writes non-sensitive values to provider variables and sensitive environment-variable
-values to provider secrets. Values are never written to `alm-config.psd1` or generated
+Setup writes non-sensitive values to platform variables and sensitive environment-variable
+values to platform secrets. Values are never written to `alm-config.psd1` or generated
 pipeline files.
 
 You can instead configure selected environments in **Advanced** >
 **Configure environment value sources** to read non-sensitive values from a repository
-JSON file (optionally on a branch) and secrets from Azure Key Vault; provider storage
+JSON file (optionally on a branch) and secrets from Azure Key Vault; platform storage
 remains the recommended default. See
 [Environment value sources](environment-value-sources.md).
 
@@ -68,7 +68,7 @@ remains the recommended default. See
   [variable-group reference](../config/azdo-environment-variable-group.md) for manual
   configuration.
 
-Sensitive values are entered with masked input. Setup can confirm that a provider secret
+Sensitive values are entered with masked input. Setup can confirm that a platform secret
 exists, but it cannot display its contents. Choose to keep an existing secret or replace
 it.
 

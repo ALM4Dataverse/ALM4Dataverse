@@ -29,7 +29,7 @@ While the browser host is running, setup writes:
 <working folder>/.alm4dataverse/setup-host.json
 ```
 
-It contains the provider, setup version, shared version information, loopback URL and token, port, process id,
+It contains the platform (`provider`), setup version, shared version information, loopback URL and token, port, process id,
 working folder, repository when known, start and update times, and the terminal state. The launcher
 polls the file and loads the URL into its embedded browser.
 
@@ -61,7 +61,7 @@ to `LauncherResultPath` and are separate from the wizard handshake:
 .\setup-azdo.ps1 -LauncherMode ListSharedRefs -OrganizationName 'contoso' -ProjectName 'Platform' `
     -SharedRepository 'ALM4Dataverse' -LauncherResultPath './refs.json' -NoBrowser
 
-# Open only the provider sign-in flow, then exit.
+# Open only the platform sign-in flow, then exit.
 .\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 
@@ -107,8 +107,8 @@ Guided setup can target an existing remote repository without a checkout folder:
 .\setup-azdo.ps1 -OrganizationName 'contoso' -ProjectName 'Platform' -RepositoryName 'App' -NoBrowser
 ```
 
-Setup clones the selected repository into a temporary working tree for the wizard. The caller only
-needs a working folder for the setup script, handshake and logs.
+Setup clones the selected repository into a temporary working tree for the wizard. You only
+need a working folder for the setup script, handshake and logs.
 
 ## Embedded wizard messages
 
@@ -117,8 +117,8 @@ When the wizard is embedded (`window.parent !== window`), it posts messages to i
 | Message | Purpose |
 | --- | --- |
 | `open-url` | Open an external help, sign-in, repository or next-step link. The launcher must only open `http` and `https` URLs. |
-| `state` | Current section, title, provider and repository. |
-| `finished` | Successful completion with the repository URL, provider, applied state and summary. |
+| `state` | Current section, title, platform (`provider`) and repository. |
+| `finished` | Successful completion with the repository URL, platform (`provider`), applied state and summary. |
 | `heartbeat` | The wizard is alive. |
 
 The launcher sends `theme` to switch the wizard between light and dark. All messages carry a

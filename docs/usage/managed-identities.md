@@ -2,6 +2,11 @@
 
 Dataverse plug-ins can call Azure resources without stored credentials by using a
 [Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
+> **Concepts first:** a plug-in managed identity is runtime identity supplied per
+> environment, distinct from the deployment identity. See
+> [plug-ins, custom controls and managed identities](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/plugins-controls-identities/)
+> in the Enterprise ALM guide.
+
 The platform combines five pieces:
 
 | Piece | Where it lives | Same in every environment? |
@@ -220,8 +225,8 @@ writes changes. The **Managed identities** editor and the solutions step warn wh
 - the solution source contains a managed identity while `managedIdentities` is absent, or
   `@()` is asserted while a record exists.
 
-Setup cannot verify provider variable values or Entra resources; it lists the values you
-must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
+Setup cannot verify GitHub or Azure DevOps variable values or Entra resources; it lists
+the values you must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
 environment values and warnings** in the editor to see the full list.
 
 ## Step 7: Build and deploy
