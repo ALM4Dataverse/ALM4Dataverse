@@ -55,11 +55,17 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   rebuild instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
-- **Shared setup E2E resources.** Before using `tools/SetupE2e`, follow the
-  [E2E testing skill](.github/skills/e2e-testing/SKILL.md) and the shared-resource lock
-  protocol in [setup end-to-end harness](docs/development/setup-e2e.md#shared-resource-lock).
-  Only one PR or run may use the shared test repositories and environments at a time;
-  clean up under the lock and release it only after verification.
+- **Shared setup E2E resources and mandatory live E2E gate.** Before using
+  `tools/SetupE2e`, follow the [E2E testing skill](.github/skills/e2e-testing/SKILL.md)
+  and the shared-resource lock protocol in
+  [setup end-to-end harness](docs/development/setup-e2e.md#shared-resource-lock). Only
+  one PR or run may use the shared test repositories and environments at a time; clean
+  up under the lock and release it only after verification. Changes affecting setup
+  flows, identity provisioning, generated callers, deployment/export/build/dependency
+  runtime, templates, actions or shared scripts must pass live E2E against a real
+  repository/environments before being reported complete or merged; offline and CI
+  checks alone do not satisfy this gate. Record live E2E evidence in the PR, or report
+  `LIVE E2E BLOCKED` with the reason and obtain explicit maintainer waiver.
 - **Configuration format changes require guided setup and CLI exposure.** A new,
   renamed or removed `alm-config.psd1` key is not complete until setup can read,
   validate and write it and the `alm4d` CLI exposes the matching read/edit commands,
@@ -202,7 +208,7 @@ When creating or updating a pull request, keep end-user information separate fro
 - For a version update, begin `## End-user changes` with `GitHub release changes from v<previous> to v<target>:` and link the previous and target release notes. Keep this section to release-level user impact; do not put fork mechanics here.
 - In a fork, use `## Fork comparison` immediately after the end-user section for the audit described below.
 - Use `## Implementation details` for internal design, compatibility handling, and test implementation.
-- Use `## Validation` for commands and results, including any failures or known limitations.
+- Use `## Validation` for commands and results, including any failures or known limitations. For changes covered by the mandatory live E2E gate, include the real scenario/run evidence and cleanup/lock-release status, or an explicit `LIVE E2E BLOCKED` reason and maintainer waiver.
 - Do not mix internal mechanics into the end-user section. Omit a section only when there is nothing relevant to report.
 
 The [upstream release tracking](docs/usage/updating.md#track-upstream-releases) automation
