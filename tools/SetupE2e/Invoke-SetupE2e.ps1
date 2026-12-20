@@ -28,6 +28,15 @@
     Interval between screen samples. Defaults to 100.
 .PARAMETER CaptureImages
     Also saves a rendered PNG at each Capture step.
+.PARAMETER PullRequestNumber
+    Pull request number recorded in the shared E2E resource lock. Defaults to GITHUB_PR_NUMBER when set.
+.PARAMETER LockOwner
+    Operator or agent identifier recorded in the lock lease. Defaults to user@host.
+.PARAMETER LockWaitSeconds
+    Overrides the configured lock wait when zero or greater. Zero fails immediately on contention.
+.PARAMETER ReleaseLockOnSuccess
+    Releases the lock automatically only when setup exits with code 0. By default the lock stays
+    held after the run so cleanup and resource verification happen before an explicit release.
 .DESCRIPTION
     Runs the real setup script with the real environment, records every keystroke
     and rendered screen state, and writes a synchronised transcript, an asciinema
@@ -58,13 +67,18 @@ param(
     [Parameter()][ValidateRange(40, 400)][int]$Columns = 120,
     [Parameter()][ValidateRange(20, 200)][int]$Rows = 50,
     [Parameter()][ValidateRange(20, 5000)][int]$ScreenPollMilliseconds = 100,
-    [Parameter()][switch]$CaptureImages
+    [Parameter()][switch]$CaptureImages,
+    [Parameter()][int]$PullRequestNumber = 0,
+    [Parameter()][string]$LockOwner = '',
+    [Parameter()][int]$LockWaitSeconds = -1,
+    [Parameter()][switch]$ReleaseLockOnSuccess
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $script:SetupE2eScriptRoot = $PSScriptRoot
+. (Join-Path $PSScriptRoot 'e2e-lock.ps1')
 . (Join-Path $PSScriptRoot '../SetupScreenshotCapture/Capture-SetupScreenshots.ps1')
 
 $script:SetupE2eKeySequences = [ordered]@{
@@ -1619,6 +1633,43 @@ function Invoke-SetupE2eInteractiveSession {
     return Complete-SetupE2eSession -Session $Session -Terminate:$stopRequested
 }
 
+function Complete-SetupE2eLockRun {
+    <#
+    .SYNOPSIS
+        Reports or releases the lock after a setup E2E run.
+    .DESCRIPTION
+        When ReleaseLockOnSuccess is set and setup exited successfully, releases the
+        lock. Otherwise leaves the lock held so cleanup and resource verification can
+        happen under the lock, and prints the exact status and release commands.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$LockLease,
+        [Parameter(Mandatory)][pscustomobject]$Options,
+        [Parameter()][System.Nullable[int]]$ExitCode,
+        [switch]$ReleaseLockOnSuccess
+    )
+
+    $released = $false
+    if ($ReleaseLockOnSuccess -and $null -ne $ExitCode -and $ExitCode -eq 0) {
+        try {
+            Invoke-SetupE2eLockRelease -Lease $LockLease
+            $released = $true
+            Write-Output "Released setup E2E lock '$($Options.Name)' in '$($Options.Repository)' (lease $($LockLease.Lease.leaseId))."
+        }
+        catch {
+            Write-Warning "Setup E2E completed, but the lock could not be released: $($_.Exception.Message)"
+        }
+    }
+    if (-not $released) {
+        Write-Output "Setup E2E lock '$($Options.Name)' in '$($Options.Repository)' remains held (lease $($LockLease.Lease.leaseId))."
+        Write-Output 'Clean up and verify the shared test repositories and environments, then release the lock:'
+        Write-Output "  ./tools/SetupE2e/e2e-lock.ps1 -Repository $($Options.Repository) -Name $($Options.Name) -Release -LeaseId $($LockLease.Lease.leaseId)"
+        Write-Output "Check the holder at any time with:"
+        Write-Output "  ./tools/SetupE2e/e2e-lock.ps1 -Repository $($Options.Repository) -Name $($Options.Name) -Status"
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') {
     return
 }
@@ -1639,6 +1690,9 @@ if ($ListScenarios) {
 }
 
 $config = Import-SetupE2eConfig -Path $ConfigPath
+$lockOptions = Get-SetupE2eLockOption -Config $config.Data -RepositoryRoot $repositoryRoot
+$lockMetadata = Get-SetupE2eLockRunInfo -RepositoryRoot $repositoryRoot -PullRequestNumber $PullRequestNumber -Owner $LockOwner
+$effectiveLockWaitSeconds = if ($LockWaitSeconds -ge 0) { $LockWaitSeconds } else { $lockOptions.WaitSeconds }
 # The pinned Dataverse module loads only on .NET 10 or earlier, so a run can
 # point at a portable PowerShell while this harness keeps its current host.
 $setupPowerShell = if ($config.Data.Contains('setupPowerShellPath') -and -not [string]::IsNullOrWhiteSpace([string]$config.Data['setupPowerShellPath'])) {
@@ -1670,24 +1724,43 @@ Initialize-CaptureAvaloniaRuntime -ManagedAssemblyPaths $runtime.ManagedAssembly
 if ($Interactive) {
     $runDirectory = Initialize-SetupE2eRunDirectory -Root $runRoot -Label "$Provider-interactive"
     $setupScriptPath = Join-Path $repositoryRoot "setup-$Provider.ps1"
-    $session = Open-SetupE2eSession `
-        -RunDirectory $runDirectory `
-        -RepositoryRoot $repositoryRoot `
-        -SetupScriptPath $setupScriptPath `
-        -SetupArguments (@('-Console') + $SetupArgument) `
-        -Columns $Columns `
-        -Rows $Rows `
-        -ScreenPollMilliseconds $ScreenPollMilliseconds `
-        -CaptureImages:$CaptureImages `
-        -Title "Interactive $Provider setup" `
-        -PowerShellExecutable $setupPowerShell `
-        -ConPtyLibraryPath $runtime.ConPtyLibraryPath
-    Write-Output "Run directory: $runDirectory"
-    Write-Output "Control file: $(Join-Path $runDirectory 'control.jsonl')"
-    Write-Output "State file:   $(Join-Path $runDirectory 'state.json')"
-    Write-Output "Screen file:  $(Join-Path $runDirectory 'latest.txt')"
-    $exitCode = Invoke-SetupE2eInteractiveSession -Session $session
-    Write-Output "Setup exit code: $exitCode"
+    $scenarioLabel = "$Provider-interactive"
+    $lease = Invoke-SetupE2eLock `
+        -Repository $lockOptions.Repository `
+        -Name $lockOptions.Name `
+        -Owner $lockMetadata.Owner `
+        -Branch $lockMetadata.Branch `
+        -Commit $lockMetadata.Commit `
+        -Scenario $scenarioLabel `
+        -PullRequestNumber $lockMetadata.PullRequestNumber `
+        -LeaseMinutes $lockOptions.LeaseMinutes `
+        -WaitSeconds $effectiveLockWaitSeconds `
+        -PollSeconds $lockOptions.PollSeconds
+    Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+    $exitCode = $null
+    try {
+        $session = Open-SetupE2eSession `
+            -RunDirectory $runDirectory `
+            -RepositoryRoot $repositoryRoot `
+            -SetupScriptPath $setupScriptPath `
+            -SetupArguments (@('-Console') + $SetupArgument) `
+            -Columns $Columns `
+            -Rows $Rows `
+            -ScreenPollMilliseconds $ScreenPollMilliseconds `
+            -CaptureImages:$CaptureImages `
+            -Title "Interactive $Provider setup" `
+            -PowerShellExecutable $setupPowerShell `
+            -ConPtyLibraryPath $runtime.ConPtyLibraryPath
+        Write-Output "Run directory: $runDirectory"
+        Write-Output "Control file: $(Join-Path $runDirectory 'control.jsonl')"
+        Write-Output "State file:   $(Join-Path $runDirectory 'state.json')"
+        Write-Output "Screen file:  $(Join-Path $runDirectory 'latest.txt')"
+        $exitCode = Invoke-SetupE2eInteractiveSession -Session $session
+        Write-Output "Setup exit code: $exitCode"
+    }
+    finally {
+        Complete-SetupE2eLockRun -LockLease $lease -Options $lockOptions -ExitCode $exitCode -ReleaseLockOnSuccess:$ReleaseLockOnSuccess
+    }
     return
 }
 
@@ -1695,22 +1768,40 @@ $scenarioDefinition = Resolve-SetupE2eScenario -Name $Scenario -ScenarioSet $sce
 $scenarioProvider = if ([string]::IsNullOrWhiteSpace($scenarioDefinition.Provider)) { $Provider } else { $scenarioDefinition.Provider }
 $runDirectory = Initialize-SetupE2eRunDirectory -Root $runRoot -Label $Scenario
 $setupScriptPath = Join-Path $repositoryRoot "setup-$scenarioProvider.ps1"
-$session = Open-SetupE2eSession `
-    -RunDirectory $runDirectory `
-    -RepositoryRoot $repositoryRoot `
-    -SetupScriptPath $setupScriptPath `
-    -SetupArguments (@('-Console') + $SetupArgument + $scenarioDefinition.SetupArguments) `
-    -Columns $Columns `
-    -Rows $Rows `
-    -ScreenPollMilliseconds $ScreenPollMilliseconds `
-    -CaptureImages:$CaptureImages `
-    -Title "Scenario $Scenario" `
-    -PowerShellExecutable $setupPowerShell `
-    -ConPtyLibraryPath $runtime.ConPtyLibraryPath
+$lease = Invoke-SetupE2eLock `
+    -Repository $lockOptions.Repository `
+    -Name $lockOptions.Name `
+    -Owner $lockMetadata.Owner `
+    -Branch $lockMetadata.Branch `
+    -Commit $lockMetadata.Commit `
+    -Scenario $Scenario `
+    -PullRequestNumber $lockMetadata.PullRequestNumber `
+    -LeaseMinutes $lockOptions.LeaseMinutes `
+    -WaitSeconds $effectiveLockWaitSeconds `
+    -PollSeconds $lockOptions.PollSeconds
+Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+$exitCode = $null
 try {
-    Invoke-SetupE2eSequence -Session $session -Steps $scenarioDefinition.Steps -Variables $config.Variables
+    $session = Open-SetupE2eSession `
+        -RunDirectory $runDirectory `
+        -RepositoryRoot $repositoryRoot `
+        -SetupScriptPath $setupScriptPath `
+        -SetupArguments (@('-Console') + $SetupArgument + $scenarioDefinition.SetupArguments) `
+        -Columns $Columns `
+        -Rows $Rows `
+        -ScreenPollMilliseconds $ScreenPollMilliseconds `
+        -CaptureImages:$CaptureImages `
+        -Title "Scenario $Scenario" `
+        -PowerShellExecutable $setupPowerShell `
+        -ConPtyLibraryPath $runtime.ConPtyLibraryPath
+    try {
+        Invoke-SetupE2eSequence -Session $session -Steps $scenarioDefinition.Steps -Variables $config.Variables
+    }
+    finally {
+        $exitCode = Complete-SetupE2eSession -Session $session
+    }
+    Write-Output "Run directory: $runDirectory"
 }
 finally {
-    $null = Complete-SetupE2eSession -Session $session
+    Complete-SetupE2eLockRun -LockLease $lease -Options $lockOptions -ExitCode $exitCode -ReleaseLockOnSuccess:$ReleaseLockOnSuccess
 }
-Write-Output "Run directory: $runDirectory"

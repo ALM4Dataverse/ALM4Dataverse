@@ -1,0 +1,87 @@
+---
+name: e2e-testing
+description: Run ALM4Dataverse setup end-to-end scenarios against the shared test repositories and environments using the exclusive resource lock, then clean up, release the lock, and complete the PR verification loop. Use when asked to run, debug, or verify setup E2E tests or to drive a PR through shared-environment E2E validation.
+argument-hint: "[PR number] [scenario name or provider]"
+user-invocable: true
+disable-model-invocation: true
+---
+
+# Shared-resource setup E2E testing
+
+Use the real harness only under the shared-resource lock. The full reference is the
+[setup end-to-end harness](../../../docs/development/setup-e2e.md) and the
+[lock protocol](../../../docs/development/setup-e2e.md#shared-resource-lock).
+
+## Non-negotiable rules
+
+- Only **one pull request or operator** may use the shared test GitHub repositories,
+  Azure DevOps project, and Dataverse environments at a time.
+- Never start `Invoke-SetupE2e.ps1`, edit shared test resources, or run cleanup while
+  another run holds the lock. Do not bypass the lock with direct API calls.
+- Never delete or force-release the lock tag yourself. Only a maintainer may
+  force-release an abandoned or dirty lock after verifying the test resources are clean.
+- Do not publish raw E2E recordings; they can contain tenant, organization, repository
+  and environment identifiers.
+
+## Procedure
+
+1. **Establish identity.** Use a branch and commit for the PR under test, and note its
+   pull request number. Ensure `tools/SetupE2e/config.local.psd1` exists and points at the
+   dedicated test resources. `lock.repository` may stay blank to use this checkout's
+   GitHub `origin`, or name a coordination repository shared by all operators.
+2. **Check the lock.** Use the coordination repository from `lock.repository` (or the
+   GitHub origin) and the configured `lock.name` (default `shared`):
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Status
+   ```
+   If another PR holds it, stop and report the holder. Wait for it to finish and clean up;
+   do not attempt the scenario.
+3. **Acquire and run through the harness.** The harness atomically acquires the lock
+   before opening the setup terminal and records the PR, branch, commit, scenario and
+   owner:
+   ```powershell
+   ./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario 'azdo-new-repository' -PullRequestNumber 310
+   # or
+   ./tools/SetupE2e/Invoke-SetupE2e.ps1 -Interactive -Provider github -PullRequestNumber 310
+   ```
+   A contended lock fails immediately by default and prints the active holder. Use
+   `-LockWaitSeconds <seconds>` or `lock.waitSeconds` only when queueing is acceptable.
+4. **Inspect the run artifacts.** Read `TestResults/setup-e2e/<run>/events.jsonl`,
+   `transcript.txt` and `state.json`. Report the scenario, PR/commit, result and run
+   directory. Do not add raw artifacts to Git.
+5. **Clean up under the lock.** The harness keeps the lock after the run by default.
+   Remove or recycle the resources created by the scenario as described in the
+   [cleanup section](../../../docs/development/setup-e2e.md#cleanup): Azure DevOps
+   pipelines/environments/service connections/variable groups/repositories (purge
+   recycled repositories), GitHub disposable repositories/environments, and Dataverse
+   application users or role assignments. Verify the known-clean baseline. Only use
+   `-ReleaseLockOnSuccess` when the scenario is self-contained and needs no post-run
+   cleanup.
+6. **Release the lock.** After cleanup and verification succeed, run the release command
+   printed by the harness with the lease ID it reported:
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
+   ```
+7. **Failure handling.** If the scenario fails, is interrupted, or cleanup cannot be
+   verified, leave the lock held. Report the lease ID, holder details, scenario, run
+   directory and why cleanup is incomplete. Do not release or reuse the shared
+   environments until a maintainer verifies them and runs:
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -ForceRelease
+   ```
+   Lease expiry is advisory only; there is no automatic takeover.
+
+## PR verification loop
+
+When an E2E run is part of a change:
+
+1. Run focused Pester tests for the changed area, plus
+   `./scripts/Test-PowerShell.ps1` and `./.github/scripts/test-documentation.ps1` as
+   applicable, and `git diff --check`.
+2. Use an isolated reviewer subagent for a Copilot-style review of the complete diff
+   against the base branch; fix real findings and re-run focused checks.
+3. Push the branch and open or update the pull request with observed behavior,
+   implementation details and validation evidence.
+4. Wait for required checks to pass and for the PR to be green and `CLEAN` before
+   reporting completion. Never claim a live E2E result that was not observed in the
+   recorded artifacts; state skipped or blocked checks explicitly.

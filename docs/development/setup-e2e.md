@@ -16,14 +16,64 @@ by the screenshot capture tool.
 
 - PowerShell 7.2 or newer for the harness itself.
 - Azure Artifacts access for the pinned `Rnwood.Dataverse.Data.PowerShell` module on the
-  first run, plus `git`, `gh` when recording GitHub setup, and network access to both
-  platforms.
+  first run, plus `git`, an authenticated `gh`, and network access to both platforms.
+  `gh` is also required for the shared-resource lock for both providers.
 - `setupPowerShellPath` in the configuration when the current host runtime cannot load
   the pinned Dataverse module. PowerShell 7.7/.NET 11 currently fails to construct the
   Dataverse organization client; PowerShell 7.6 works. See
   [ALM4Dataverse/Rnwood.Dataverse.Data.PowerShell#1541](https://github.com/ALM4Dataverse/Rnwood.Dataverse.Data.PowerShell/issues/1541).
 - One interactive sign-in per service. The harness recorders keep that sign-in so later
   steps run unattended; it never records tokens.
+
+## Shared-resource lock
+
+All E2E runs use one shared set of test repositories and Dataverse environments, so only
+one pull request or operator may use them at a time. The harness enforces this with a
+lease stored as an annotated Git tag, `refs/tags/e2e-lock-<name>`, in a GitHub
+coordination repository. The tag is outside the test repositories, and creating the ref
+is atomic, so a second run cannot acquire the same resource set.
+
+The default `shared` lock takes repository `lock.repository` from
+`config.local.psd1`, or this checkout's GitHub `origin` when that value is blank. Set
+`lock.repository` to a dedicated coordination repository when forks or operators should
+share the lock. Pull request number comes from `-PullRequestNumber` or
+`GITHUB_PR_NUMBER`; branch, commit, scenario, owner and expiry are recorded in the lease.
+
+The run protocol is:
+
+1. Check the holder before preparing changes or resources:
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Status
+   ```
+2. Pass the pull request number to the harness:
+   ```powershell
+   ./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario azdo-new-repository -PullRequestNumber 310
+   ```
+   The harness acquires the lock before starting the setup terminal. By default a
+   contended lock fails with the active holder's PR, owner, branch, commit, scenario and
+   acquisition/expiry times. Set `lock.waitSeconds` or `-LockWaitSeconds` to wait and
+   poll instead; zero fails immediately.
+3. Clean up and verify the test repositories and environments while the lock is held. The
+   harness **keeps the lock after the run** by default so post-run cleanup cannot overlap
+   another PR. Pass `-ReleaseLockOnSuccess` only when the scenario is self-contained and
+   needs no post-run cleanup.
+4. After cleanup and verification, release the lease printed by the harness:
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
+   ```
+5. A failed, aborted or dirty run keeps the lock. Do not remove it or start another run
+   with another PR. A maintainer must verify the shared test repositories and
+   environments are clean, then use the explicit recovery command:
+   ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -ForceRelease
+   ```
+
+Expiry is advisory and never allows automatic takeover: a long interactive run may be
+legitimately active past `expiresAt`, while an abandoned dirty run must be inspected
+before its lock is cleared. Use distinct `lock.name` values only for truly independent
+resource pools; if providers share any repository or Dataverse environment, keep the same
+`shared` lock. The reusable agent instructions are in the
+[E2E testing skill](../../.github/skills/e2e-testing/SKILL.md).
 
 ## Configuration
 
@@ -32,7 +82,11 @@ by the screenshot capture tool.
 2. Fill in the disposable organization, project, repository, environment names and
    Dataverse URLs. Keep real tenant, environment or user identifiers out of committed
    files.
-3. Optionally add `setupPowerShellPath` to select the child PowerShell used by setup.
+3. Optionally set `lock.repository` to the GitHub coordination repository holding the
+   lock tag; leave it blank to use this checkout's GitHub origin. Keep
+   `lock.name = 'shared'` unless resource sets are genuinely isolated, and adjust
+   `waitSeconds` if a run should queue instead of failing on contention.
+4. Optionally add `setupPowerShellPath` to select the child PowerShell used by setup.
 
 Scenarios live in [`scenarios.psd1`](../../tools/SetupE2e/scenarios.psd1). Every `Wait`
 text must appear verbatim on the rendered screen. The harness expands
@@ -44,9 +98,9 @@ text must appear verbatim on the rendered screen. The harness expands
 
 ```powershell
 ./tools/SetupE2e/Invoke-SetupE2e.ps1 -ListScenarios
-./tools/SetupE2e/Invoke-SetupE2e.ps1 -Interactive -Provider azdo
-./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario azdo-new-repository
-./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario github-existing-repository
+./tools/SetupE2e/Invoke-SetupE2e.ps1 -Interactive -Provider azdo -PullRequestNumber 310
+./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario azdo-new-repository -PullRequestNumber 310
+./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario github-existing-repository -PullRequestNumber 310
 ```
 
 `github-existing-repository` expects the configured application repository to exist
@@ -193,7 +247,9 @@ against the wrong prompt.
 
 ## Cleanup
 
-Remove or recycle-run specific resources after a validation:
+Perform cleanup and verification while the shared-resource lock is still held, then
+release the lease with the command printed by the harness. Remove or recycle-run specific
+resources after a validation:
 
 - Azure DevOps: pipelines, environments, service connections, variable groups, and the
   application/shared repositories. Purge recycled repositories.
