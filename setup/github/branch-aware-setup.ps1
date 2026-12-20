@@ -1,3 +1,1592 @@
+function Get-GitHubBranchAwareSetupContext {
+    <#
+    .SYNOPSIS
+        Loads committed setup configuration and creates the mutable branch-aware wizard state.
+    .DESCRIPTION
+        Resolves the committed and cache-selected cloud, initializes the setup cloud cache,
+        seeds editable configuration sections from the repository config and creates the
+        GitHub wizard state shared by step closures. Copies the committed immutable-subject
+        default into ProviderOptions for previews, and returns the cloud name and editor
+        scriptblock callers keep using when they build the wizard steps. Does not write
+        files or provision provider resources.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][object]$ExistingSetupState,
+        [Parameter(Mandatory)][object]$RepoIdentity,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
+        [Parameter()][switch]$ApplyConfig
+    )
+
+    $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+    $existingCloudName = if ($existingConfiguration.Contains('cloud')) {
+        Resolve-AlmCloudName -Cloud ([string]$existingConfiguration['cloud'])
+    }
+    else {
+        'public'
+    }
+    # The committed setting wins, then ALM_CLOUD/public from the setup cache. The
+    # committed value is kept separately so Preview and Apply can write only an
+    # actual change.
+    $initialCloudName = if ($existingConfiguration.Contains('cloud')) {
+        $existingCloudName
+    }
+    else {
+        (Get-SetupCloudConfiguration).Name
+    }
+    $null = Initialize-SetupCloudConfiguration -Config @{ cloud = $initialCloudName }
+    $initialSolutionResult = if ($existingConfiguration.Contains('solutions')) {
+        [pscustomobject]@{
+            Solutions = @($existingConfiguration['solutions'])
+        }
+    }
+    else {
+        $null
+    }
+
+    # Keep editable choices separate from reconstructed remote state. One BUILD
+    # validation environment is shared by every branch; DEV/deploy selections are not.
+    $d365AppConfigurationEditorScript = (Get-Command -Name Invoke-SetupD365AppConfigurationEditor -CommandType Function).ScriptBlock
+    $wizardState = [pscustomobject]@{
+        RepositoryRoot      = $CloneRoot
+        RepositoryBranch    = [string]$DefaultBranch
+        BranchStates        = @($branchStates)
+        SolutionResult      = $initialSolutionResult
+        LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'LegacyConfigurationConversion')
+        SolutionSourceBranch = $null
+        BuildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'BuildValidationEnabled')
+        BuildValidationEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'BuildValidationEnvironmentName')
+        BuildValidationBaselineRelease = ''
+        BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
+        UseImmutableWifSubject = $(if ($ApplyConfig) { [bool]$ProviderOptions['GitHubUseImmutableWifSubject'] } else { [bool](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject') })
+        UseImmutableWifSubjectChosen = [bool]$ApplyConfig
+        DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        DataEntriesChanged = $false
+        SecurityAssignments = Get-SetupSecurityAssignmentConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        SecurityAssignmentsChanged = $false
+        D365Apps = @(Get-SetupD365AppConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
+        D365AppsChanged = $false
+        D365AppSourceBranch = $null
+        DataJobSettings = Get-SetupDataJobSettingsFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+        DataJobSettingsChanged = $false
+        AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        AssetsAndHooksChanged = $false
+        Playwright = Get-SetupPlaywrightTestConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        PlaywrightChanged = $false
+        SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        SharePointPnpChanged = $false
+        ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
+        ClassicPowerPagesSitesChanged = $false
+        BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        BuildExportTuningChanged = $false
+        RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
+        ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        CmrChanged = $false
+        Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        FabricChanged = $false
+        Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        AssuranceChanged = $false
+        RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
+        RuntimeDependenciesChanged = $false
+        Modules = Get-SetupModuleConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+        ModulesChanged = $false
+        # Checker rows are explicit global overrides read from the same config as
+        # the other editors. The configured flag keeps the BUILD-validation default
+        # in charge of solutionCheck.enabled until the user deliberately reviews it.
+        SolutionCheckerSettings = Get-SolutionCheckerExplicitSettings -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) -PropertyName 'solutionCheck')
+        SolutionCheckerSettingsConfigured = $false
+        ComponentCandidates = @()
+        ComponentMappingsChanged = $false
+        PublishPlan = $null
+        PreviewFileChanges = @()
+        PreviewResourceChanges = @()
+        PreviewEnvironments = @()
+        PreviewPublicationTarget = $null
+        PullRequestCreationPolicyUpdatedDuringSetup = $false
+    }
+    if ($existingConfiguration.Contains('sharepointpnp')) {
+        $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+    }
+    if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
+        Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
+    }
+    if ($existingConfiguration.Contains('deploymentAssurance')) {
+        Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
+    }
+    # Preview must see the committed or default subject format even when the
+    # Advanced step has not been opened in this run.
+    $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
+
+    return [pscustomobject]@{
+        ExistingCloudName                 = $existingCloudName
+        WizardState                       = $wizardState
+        D365AppConfigurationEditorScript  = $d365AppConfigurationEditorScript
+    }
+}
+
+function Get-GitHubBranchAwareSetupAdvancedStepSet {
+    <#
+    .SYNOPSIS
+        Creates the Advanced submenu dependency, tuning and module wizard steps.
+    .DESCRIPTION
+        Builds the runtime dependency and build/export tuning step sets plus the module
+        step and annotates them with version-gate reasons and warnings. The steps mutate
+        the shared WizardState when opened and are returned to the branch-aware menu.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter(Mandatory)][string]$DocumentationRef,
+        [Parameter(Mandatory)][object]$RuntimeDependenciesGate,
+        [Parameter(Mandatory)][object]$BuildExportTuningGate,
+        [Parameter(Mandatory)][object]$ModulesGate
+    )
+
+    $runtimeDependencySteps = @(
+        foreach ($dependencyItem in @(
+                [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
+                [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
+                [pscustomobject]@{ Name = 'Azure CLI version'; Item = 'AzureCliVersion' }
+                [pscustomobject]@{ Name = 'Bicep CLI version'; Item = 'BicepCliVersion' }
+                [pscustomobject]@{ Name = 'Terraform CLI version'; Item = 'TerraformCliVersion' }
+                [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
+                [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
+            )) {
+            New-SetupRuntimeDependencyWizardStep `
+                -Item $dependencyItem.Item `
+                -Name $dependencyItem.Name `
+                -WizardState $WizardState `
+                -HelpRef $DocumentationRef
+        }
+    )
+    $buildExportTuningSteps = @(
+        New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $WizardState -HelpRef $DocumentationRef
+        New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $WizardState -HelpRef $DocumentationRef
+        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $WizardState -HelpRef $DocumentationRef
+        New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $WizardState -HelpRef $DocumentationRef
+    )
+    $moduleStep = New-SetupModuleWizardStep -WizardState $WizardState -HelpRef $DocumentationRef
+
+    foreach ($runtimeDependencyStep in @($runtimeDependencySteps)) {
+        $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $RuntimeDependenciesGate.Reason -Force
+        $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $RuntimeDependenciesGate.Warning -Force
+    }
+    foreach ($buildExportTuningStep in @($buildExportTuningSteps)) {
+        $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $BuildExportTuningGate.Reason -Force
+        $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $BuildExportTuningGate.Warning -Force
+    }
+    $moduleStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $ModulesGate.Reason -Force
+    $moduleStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $ModulesGate.Warning -Force
+
+    return [pscustomobject]@{
+        RuntimeDependencySteps  = @($runtimeDependencySteps)
+        BuildExportTuningSteps  = @($buildExportTuningSteps)
+        ModuleStep              = $moduleStep
+    }
+}
+
+function Invoke-GitHubBranchEnvironmentSelection {
+    <#
+    .SYNOPSIS
+        Edits branch environment mappings and updates the shared GitHub wizard state.
+    .DESCRIPTION
+        Builds editable branch mappings from WizardState, runs the branch environment
+        selector with DEV, deployment, BUILD validation and runtime-value callbacks, then
+        validates duplicate environment assignments, empty branches and incomplete
+        deployment environments before updating WizardState branch and BUILD summaries.
+        Credential and service-account selections are cached for this edit session only.
+        Invalid or incomplete selections throw or return to the wizard menu as before.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'allMappings', Justification = 'Required first positional argument in the nested branch-editor callback contracts.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DocumentationRef', Justification = 'Captured by the nested branch-editor callbacks.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'IsNewRepository', Justification = 'Captured by the nested branch-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProviderOptions', Justification = 'Captured by the nested branch-editor callbacks.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PullRequestsRequired', Justification = 'Captured by the nested branch-selection callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested branch-editor callbacks.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoId', Justification = 'Captured by the nested branch-editor callbacks.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoOwnerId', Justification = 'Captured by the nested branch-editor callbacks.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][string]$DocumentationRef,
+        [Parameter(Mandatory)][object]$ExistingSetupState,
+        [Parameter()][switch]$IsNewRepository,
+        [Parameter()][AllowNull()][object]$MenuTarget,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
+        [Parameter()][AllowNull()][object]$PullRequestsRequired,
+        [Parameter(Mandatory)][string]$RepoFullName,
+        [Parameter(Mandatory)][long]$RepoId,
+        [Parameter(Mandatory)][string]$RepoName,
+        [Parameter(Mandatory)][string]$RepoOwner,
+        [Parameter(Mandatory)][long]$RepoOwnerId,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter(Mandatory)][object]$RequestSetupWizardBackCommand
+    )
+
+    $requestSetupWizardBackCommand = $RequestSetupWizardBackCommand
+    $cachedCredentials = @()
+    $cachedServiceAccounts = @()
+
+    $initialEditTarget = $MenuTarget
+
+    $currentBranchMappings = @($wizardState.BranchStates | ForEach-Object {
+        [pscustomobject]@{
+            BranchName                  = [string]$_.BranchName
+            DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
+            ExistingDevEnvironment      = $_.ExistingDevEnvironment
+            Environments                = @($_.DeploymentEnvironments)
+            BuildValidationEnabled = [bool]$_.BuildValidationEnabled
+            BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
+            BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
+            BuildValidationEnvironmentConfiguration = $_.BuildValidationEnvironmentConfiguration
+            ExistingBuildValidationEnvironment = $_.ExistingBuildValidationEnvironment
+            PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
+        }
+    })
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
+
+    Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
+    $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
+        Select-BranchEnvironmentMapping `
+            -InitialBranchMappings $currentBranchMappings `
+            -Title 'Manage deployment branches' `
+            -DocRelativePath 'docs/setup/automated-setup.md' `
+            -Ref $documentationRef `
+            -InitialEditTarget $initialEditTarget `
+            -DataverseRuntimeValueRequirements $runtimeValueRequirements `
+            -IsNewRepository:$IsNewRepository `
+            -PullRequestsRequired $pullRequestsRequired `
+            -DefaultBranch $DefaultBranch `
+            -EditDevEnvironmentScriptBlock {
+                param($allMappings, $mappingToEdit, $environmentNameToEdit)
+
+                $branchName = [string]$mappingToEdit.BranchName
+                $existingDevEnvironment = $mappingToEdit.ExistingDevEnvironment
+                $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
+                $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
+
+                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
+                    Write-Host "Preparing GitHub environment 'Dev-$branchName' for the DEV environment." -ForegroundColor Green
+                }
+                else {
+                    Write-Host "Preparing repo-level credentials for DEV environment 'Dev-$branchName'." -ForegroundColor Green
+                }
+                Write-Host ''
+
+                $existingDevEnvironmentSummary = if ($currentDevConfiguration) {
+                    Get-GitHubExistingEnvironmentSelectionSummary -ExistingEnvironment $currentDevConfiguration
+                }
+                else {
+                    Get-GitHubExistingEnvironmentSelectionSummary -ExistingEnvironment $existingDevEnvironment
+                }
+
+                $updatedDevConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
+                    -Title "Configure DEV environment for branch '$branchName'" `
+                    -RequiresDataverse $requiresDataverse `
+                    -DataverseEnvironmentPrompt "Select the DEV Dataverse environment for branch '$branchName'" `
+                    -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$branchName'" `
+                    -InitialConfiguration $initialConfiguration `
+                    -InitialTargetName "Dev-$branchName" `
+                    -TargetNameStepName 'Target name' `
+                    -TargetNameIsFixed `
+                    -OptionalConfiguration:(-not $currentDevConfiguration) `
+                    -PreferredSelectionSummary $existingDevEnvironmentSummary `
+                    -ExistingCredentials $cachedCredentials `
+                    -ExistingServiceAccounts $cachedServiceAccounts `
+                    -TenantId $TenantId `
+                    -RepoName $RepoName `
+                    -RepoOwner $RepoOwner `
+                    -RepoFullName $RepoFullName `
+                    -RepoOwnerId $repoOwnerId `
+                    -RepoId $repoId `
+                    -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
+                    -PromptGuidanceLines @(
+                        $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
+                        $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $documentationRef `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpRef $documentationRef
+                if ($updatedDevConfiguration -and $initialConfiguration) {
+                    $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
+                        -Source $initialConfiguration `
+                        -Destination $updatedDevConfiguration
+                }
+                if ($null -eq $updatedDevConfiguration) {
+                    return $currentDevConfiguration
+                }
+
+                if ($updatedDevConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $updatedDevConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $updatedDevConfiguration.Credentials.TenantId })) {
+                    $cachedCredentials += $updatedDevConfiguration.Credentials
+                }
+                if (-not [string]::IsNullOrWhiteSpace($updatedDevConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $updatedDevConfiguration.ServiceAccountUPN) {
+                    $cachedServiceAccounts += $updatedDevConfiguration.ServiceAccountUPN
+                }
+
+                return $updatedDevConfiguration
+            } `
+            -EditDeploymentEnvironmentsScriptBlock {
+                param($allMappings, $mappingToEdit, $environmentNameToEdit, $deploymentMode)
+
+                $initialAddEnvironment = $deploymentMode -eq 'Add'
+                $branchName = [string]$mappingToEdit.BranchName
+                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+                $excludedDevEnvironment = if ($mappingToEdit.DevEnvironmentConfiguration) {
+                    $mappingToEdit.DevEnvironmentConfiguration
+                }
+                elseif ($mappingToEdit.ExistingDevEnvironment) {
+                    $mappingToEdit.ExistingDevEnvironment
+                }
+                else {
+                    $null
+                }
+                $excludedDevUrl = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'Url') } else { $null }
+                $excludedDevEnvironmentId = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'PowerPlatformEnvironmentId') } else { '' }
+                $selectedDeploymentEnvironments = @(Select-ConfiguredDeploymentEnvironment `
+                    -InitialEnvironments @($mappingToEdit.Environments) `
+                    -InitialEditEnvironmentName $environmentNameToEdit `
+                    -InitialAddEnvironment:$initialAddEnvironment `
+                    -Heading "Target deployment environments for branch '$branchName'" `
+                    -Title "Manage deployment environments for branch '$branchName'" `
+                    -GuidanceLines @(
+                        $(if ($requiresDataverse) { "Select the Dataverse targets branch '$branchName' should promote through." } else { "Select the Power Platform targets branch '$branchName' should promote through." }),
+                        'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
+                    ) `
+                    -DocRelativePath 'docs/setup/automated-setup.md' `
+                    -Ref $documentationRef `
+                    -AddEnvironmentScriptBlock {
+                        param($currentSelections)
+
+                        $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
+                        $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+
+                        $currentCredentials = @($cachedCredentials)
+                        $currentCredentials += @($currentSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
+                        $currentServiceAccounts = @($cachedServiceAccounts)
+                        $currentServiceAccounts += @($currentSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                        $selectTargetName = {
+                            param($environmentState)
+                            $duplicate = if ($requiresDataverse) {
+                                $currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                            }
+                            else {
+                                $currentSelections | Where-Object {
+                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                                }
+                            }
+                            if ($duplicate) {
+                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            $shortName = & $readTextWithDefaultCommand `
+                                -Prompt 'Enter a short name for this environment' `
+                                -DefaultValue $environmentState.ShortName `
+                                -PromptGuidanceLines @(
+                                    'Use a concise name such as TEST, UAT, or PROD.',
+                                    'This label appears in setup summaries and must be unique within the branch.'
+                                ) `
+                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                                -PromptGuidanceRef $documentationRef
+                            if ([string]::IsNullOrWhiteSpace($shortName)) {
+                                Write-Host 'An environment short name is required.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            if ($currentSelections | Where-Object { $_.ShortName -ieq $shortName }) {
+                                Write-Host 'An environment with that short name is already selected for this branch.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            return $shortName.Trim()
+                        }.GetNewClosure()
+
+                        $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
+                            -Title "Configure deployment environment for branch '$branchName'" `
+                            -RequiresDataverse $requiresDataverse `
+                            -DataverseEnvironmentPrompt "Select a Dataverse environment for branch '$branchName'" `
+                            -PowerPlatformEnvironmentPrompt "Select a Power Platform environment for branch '$branchName'" `
+                            -InitialTargetName '' `
+                            -TargetNameStepName 'Short name' `
+                            -SelectTargetNameAction $selectTargetName `
+                            -ExcludedUrl $excludedDevUrl `
+                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
+                            -ExistingCredentials $currentCredentials `
+                            -ExistingServiceAccounts $currentServiceAccounts `
+                            -TenantId $TenantId `
+                            -RepoName $RepoName `
+                            -RepoOwner $RepoOwner `
+                            -RepoFullName $RepoFullName `
+                            -RepoOwnerId $repoOwnerId `
+                            -RepoId $repoId `
+                            -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
+                            -PromptGuidanceLines @(
+                                $(if ($requiresDataverse) { "Select the Dataverse target that branch '$branchName' should promote through." } else { "Select the Power Platform target that branch '$branchName' should promote through." }),
+                                'The branch DEV environment cannot be selected as a deployment target.'
+                            ) `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceRef $documentationRef `
+                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                            -HelpRef $documentationRef
+                        if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
+                            $cachedCredentials += $environmentConfiguration.Credentials
+                        }
+                        if ($environmentConfiguration -and -not [string]::IsNullOrWhiteSpace($environmentConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $environmentConfiguration.ServiceAccountUPN) {
+                            $cachedServiceAccounts += $environmentConfiguration.ServiceAccountUPN
+                        }
+
+                        return $environmentConfiguration
+                    } `
+                    -EditEnvironmentScriptBlock {
+                        param($currentSelections, $environmentToEdit, $environmentIndex)
+
+                        $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
+                        $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+
+                        $otherSelections = @()
+                        for ($selectionIndex = 0; $selectionIndex -lt $currentSelections.Count; $selectionIndex++) {
+                            if ($selectionIndex -ne $environmentIndex) {
+                                $otherSelections += $currentSelections[$selectionIndex]
+                            }
+                        }
+
+                        $currentCredentials = @($cachedCredentials)
+                        $currentCredentials += @($otherSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
+                        $currentServiceAccounts = @($cachedServiceAccounts)
+                        $currentServiceAccounts += @($otherSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                        $selectTargetName = {
+                            param($environmentState)
+                            $duplicate = if ($requiresDataverse) {
+                                $otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }
+                            }
+                            else {
+                                $otherSelections | Where-Object {
+                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
+                                }
+                            }
+                            if ($duplicate) {
+                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            $shortName = & $readTextWithDefaultCommand `
+                                -Prompt 'Enter a short name for this environment' `
+                                -DefaultValue $environmentState.ShortName `
+                                -PromptGuidanceLines @(
+                                    'Use a concise name such as TEST, UAT, or PROD.',
+                                    'This label appears in setup summaries and must be unique within the branch.'
+                                ) `
+                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                                -PromptGuidanceRef $documentationRef
+                            if ([string]::IsNullOrWhiteSpace($shortName)) {
+                                Write-Host 'An environment short name is required.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            if ($otherSelections | Where-Object { $_.ShortName -ieq $shortName }) {
+                                Write-Host 'An environment with that short name is already selected for this branch.' -ForegroundColor Red
+                                & $requestSetupWizardBackCommand
+                            }
+                            return $shortName.Trim()
+                        }.GetNewClosure()
+                        $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
+                            -Title "Configure deployment environment '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                            -RequiresDataverse $requiresDataverse `
+                            -DataverseEnvironmentPrompt "Select the Dataverse environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                            -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                            -InitialConfiguration $environmentToEdit `
+                            -TargetNameStepName 'Short name' `
+                            -SelectTargetNameAction $selectTargetName `
+                            -ExcludedUrl $excludedDevUrl `
+                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
+                            -ExistingCredentials $currentCredentials `
+                            -ExistingServiceAccounts $currentServiceAccounts `
+                            -TenantId $TenantId `
+                            -RepoName $RepoName `
+                            -RepoOwner $RepoOwner `
+                            -RepoFullName $RepoFullName `
+                            -RepoOwnerId $repoOwnerId `
+                            -RepoId $repoId `
+                            -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
+                            -PromptGuidanceLines @(
+                                $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
+                                'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
+                            ) `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceRef $documentationRef `
+                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                            -HelpRef $documentationRef
+                        if ($environmentConfiguration) {
+                            $environmentConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                -Source $environmentToEdit `
+                                -Destination $environmentConfiguration
+                        }
+                        if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
+                            $cachedCredentials += $environmentConfiguration.Credentials
+                        }
+                        if ($environmentConfiguration -and -not [string]::IsNullOrWhiteSpace($environmentConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $environmentConfiguration.ServiceAccountUPN) {
+                            $cachedServiceAccounts += $environmentConfiguration.ServiceAccountUPN
+                        }
+                        return $environmentConfiguration
+                    })
+
+                return @($selectedDeploymentEnvironments)
+            } `
+            -EditBuildValidationScriptBlock {
+                param($allMappings, $mappingToEdit, $environmentNameToEdit)
+
+                $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
+                $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
+                $selectBuildValidationBaselineEnvironmentCommand = Get-SetupCommandBinding -Name Select-BuildValidationBaselineEnvironment
+
+                $branchName = [string]$mappingToEdit.BranchName
+                Write-Section -Message "BUILD validation for branch '$branchName'"
+                $buildValidationGuidanceLines = @(
+                    'BUILD validation is configured independently for each branch.',
+                    'A branch can deploy its generated artifacts to a validation environment and optionally use a separate deployment environment as its baseline source.'
+                )
+
+                $existingBuildValidationEnvironment = if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
+                    $mappingToEdit.BuildValidationEnvironmentConfiguration
+                }
+                else {
+                    $mappingToEdit.ExistingBuildValidationEnvironment
+                }
+                $existingBuildValidationEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $existingBuildValidationEnvironment -PropertyName 'ShortName')
+                if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) {
+                    $existingBuildValidationEnvironmentName = [string]$mappingToEdit.BuildValidationEnvironmentName
+                }
+
+                if (
+                    [string]::IsNullOrWhiteSpace($environmentNameToEdit) -and
+                    -not [bool]$mappingToEdit.BuildValidationEnabled
+                ) {
+                    # Already-enabled validation opens the detail editor directly;
+                    # disabling is the branch menu's separate explicit action.
+                    $enableBuildValidation = Read-YesNo `
+                        -Prompt "Enable Dataverse deployment validation during BUILD for branch '$branchName'?" `
+                        -PromptGuidanceLines $buildValidationGuidanceLines `
+                        -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
+                        -PromptGuidanceRef $documentationRef `
+                        -DefaultNo
+                    if (-not $enableBuildValidation) {
+                        return [pscustomobject]@{
+                            BuildValidationEnabled = $false
+                            BuildValidationEnvironmentName = ''
+                            BuildValidationBaselineRelease = ''
+                            BuildValidationEnvironmentConfiguration = $null
+                            ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
+                        }
+                    }
+                }
+
+                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
+                    Write-Host "Preparing GitHub environment credentials for BUILD validation on '$branchName'." -ForegroundColor Green
+                }
+                else {
+                    Write-Host "Preparing repo-level credentials for BUILD validation on '$branchName'." -ForegroundColor Green
+                }
+
+                $selectTargetName = {
+                    param($environmentState)
+                    $environmentName = & $readTextWithDefaultCommand `
+                        -Prompt "Enter the GitHub environment name for BUILD validation on branch '$branchName'" `
+                        -DefaultValue $environmentState.ShortName `
+                        -PromptGuidanceLines @(
+                            'This GitHub environment stores the credentials used for BUILD-time deployment validation.',
+                            'Use a stable name; the suggested default is branch-specific.'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                        -PromptGuidanceRef $documentationRef
+                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
+                        Write-Host 'A GitHub environment name is required for BUILD validation.' -ForegroundColor Red
+                        & $requestSetupWizardBackCommand
+                    }
+                    return $environmentName.Trim()
+                }.GetNewClosure()
+                $selectBaseline = {
+                    param($environmentState)
+                    $baselineEnvironments = @($allMappings | ForEach-Object { @($_.Environments) })
+                    $baselineParameters = @{
+                        DeploymentEnvironments = $baselineEnvironments
+                        ExcludedEnvironmentName = [string]$environmentState.ShortName
+                        ExcludedEnvironmentUrl = [string]$environmentState.Url
+                    }
+                    if ([bool]$environmentState.BaselineConfigured) {
+                        $baselineParameters['CurrentBaselineRelease'] = [string]$environmentState.BaselineRelease
+                    }
+                    & $selectBuildValidationBaselineEnvironmentCommand @baselineParameters
+                }.GetNewClosure()
+                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+                $buildValidationConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
+                    -Title "Configure BUILD validation for branch '$branchName'" `
+                    -RequiresDataverse $requiresDataverse `
+                    -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
+                    -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
+                    -InitialConfiguration $existingBuildValidationEnvironment `
+                    -InitialTargetName $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { "Build-$branchName" } else { $existingBuildValidationEnvironmentName }) `
+                    -TargetNameStepName 'GitHub environment name' `
+                    -SelectTargetNameAction $selectTargetName `
+                    -SelectBaselineAction $selectBaseline `
+                    -InitialBaselineRelease ([string]$mappingToEdit.BuildValidationBaselineRelease) `
+                    -BaselineConfigured:([bool]$mappingToEdit.BuildValidationEnabled) `
+                    -ExistingCredentials $cachedCredentials `
+                    -ExistingServiceAccounts $cachedServiceAccounts `
+                    -TenantId $TenantId `
+                    -RepoName $RepoName `
+                    -RepoOwner $RepoOwner `
+                    -RepoFullName $RepoFullName `
+                    -RepoOwnerId $repoOwnerId `
+                    -RepoId $repoId `
+                    -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
+                    -PromptGuidanceLines @(
+                        $(if ($requiresDataverse) { 'Choose the Dataverse environment that BUILD should validate deployments against.' } else { 'Choose the Power Platform environment that BUILD should validate deployments against.' }),
+                        'A separate deployment environment can be selected as the baseline source.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
+                    -PromptGuidanceRef $documentationRef `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpRef $documentationRef
+                if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
+                    $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
+                        -Source $existingBuildValidationEnvironment `
+                        -Destination $buildValidationConfiguration
+                }
+                if ($null -eq $buildValidationConfiguration) {
+                    if ([bool]$mappingToEdit.BuildValidationEnabled) {
+                        return [pscustomobject]@{
+                            BuildValidationEnabled = $true
+                            BuildValidationEnvironmentName = $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { [string]$mappingToEdit.BuildValidationEnvironmentName } else { $existingBuildValidationEnvironmentName })
+                            BuildValidationBaselineRelease = [string]$mappingToEdit.BuildValidationBaselineRelease
+                            BuildValidationEnvironmentConfiguration = $mappingToEdit.BuildValidationEnvironmentConfiguration
+                            ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
+                        }
+                    }
+                    return [pscustomobject]@{
+                        BuildValidationEnabled = $false
+                        BuildValidationEnvironmentName = ''
+                        BuildValidationBaselineRelease = ''
+                        BuildValidationEnvironmentConfiguration = $null
+                        ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
+                    }
+                }
+
+                if ($buildValidationConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $buildValidationConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $buildValidationConfiguration.Credentials.TenantId })) {
+                    $cachedCredentials += $buildValidationConfiguration.Credentials
+                }
+                if (-not [string]::IsNullOrWhiteSpace($buildValidationConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $buildValidationConfiguration.ServiceAccountUPN) {
+                    $cachedServiceAccounts += $buildValidationConfiguration.ServiceAccountUPN
+                }
+
+                return [pscustomobject]@{
+                    BuildValidationEnabled = $true
+                    BuildValidationEnvironmentName = [string]$buildValidationConfiguration.ShortName
+                    BuildValidationBaselineRelease = [string]$buildValidationConfiguration.BaselineRelease
+                    BuildValidationEnvironmentConfiguration = $buildValidationConfiguration
+                    ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
+                }
+            } `
+            -EditDataverseRuntimeValuesScriptBlock {
+                param($allMappings, $mappingToEdit, $environmentKind, $environmentName)
+
+                $environmentConfiguration = switch ($environmentKind) {
+                    'Dev' { $mappingToEdit.DevEnvironmentConfiguration }
+                    'BuildValidation' {
+                        if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
+                            $mappingToEdit.BuildValidationEnvironmentConfiguration
+                        }
+                        else {
+                            $mappingToEdit.ExistingBuildValidationEnvironment
+                        }
+                    }
+                    'Deployment' {
+                        @($mappingToEdit.Environments | Where-Object { [string]$_.ShortName -ieq $environmentName } | Select-Object -First 1)
+                    }
+                    default { $null }
+                }
+                if ($environmentConfiguration -is [array]) {
+                    $environmentConfiguration = $environmentConfiguration | Select-Object -First 1
+                }
+                if ($null -eq $environmentConfiguration) {
+                    throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
+                }
+
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
+                Initialize-GitHubDataverseRuntimeValueState `
+                    -EnvironmentConfiguration $environmentConfiguration `
+                    -Requirements $runtimeValueRequirements `
+                    -Owner $RepoOwner `
+                    -Repo $RepoName `
+                    -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                    -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                Invoke-SetupDataverseRuntimeValueEditor `
+                    -EnvironmentConfiguration $environmentConfiguration `
+                    -Requirements $runtimeValueRequirements `
+                    -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
+                    -HelpRef $documentationRef
+            }
+    })
+
+    $existingStateByBranch = @{}
+    foreach ($branchState in @($wizardState.BranchStates)) {
+        $existingStateByBranch[$branchState.BranchName.ToLowerInvariant()] = $branchState
+    }
+
+    $updatedBranchStates = @()
+    foreach ($selectedBranchMapping in $selectedBranchMappings) {
+        $branchName = [string]$selectedBranchMapping.BranchName
+        $branchKey = $branchName.ToLowerInvariant()
+        if ($existingStateByBranch.ContainsKey($branchKey)) {
+            $existingBranchState = $existingStateByBranch[$branchKey]
+            $existingBranchState.DevEnvironmentConfiguration = $selectedBranchMapping.DevEnvironmentConfiguration
+            $existingBranchState.DeploymentEnvironments = @($selectedBranchMapping.Environments)
+            $existingBranchState.ExistingBuildValidationEnvironment = $selectedBranchMapping.ExistingBuildValidationEnvironment
+            $existingBranchState.BuildValidationEnabled = [bool]$selectedBranchMapping.BuildValidationEnabled
+            $existingBranchState.BuildValidationEnvironmentName = [string]$selectedBranchMapping.BuildValidationEnvironmentName
+            $existingBranchState.BuildValidationBaselineRelease = [string]$selectedBranchMapping.BuildValidationBaselineRelease
+            $existingBranchState.BuildValidationEnvironmentConfiguration = $selectedBranchMapping.BuildValidationEnvironmentConfiguration
+            $existingBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $selectedBranchMapping -PropertyName 'PublishPlan'
+            $updatedBranchStates += $existingBranchState
+            continue
+        }
+
+        $existingDevEnvironment = if ($branchName -ieq $DefaultBranch) {
+            $ExistingSetupState.DevEnvironment
+        }
+        else {
+            Get-GitHubExistingEnvironmentState -Owner $RepoOwner -Repo $RepoName -EnvironmentName "Dev-$branchName" -TenantId $TenantId
+        }
+
+        $existingBranchState = $wizardState.BranchStates | Where-Object { $_.BranchName -ieq $branchName } | Select-Object -First 1
+        $newBranchState = New-GitHubBranchSetupState `
+            -BranchName $branchName `
+            -ExistingDevEnvironment $existingDevEnvironment `
+            -DeploymentEnvironments @() `
+            -ExistingBuildValidationEnvironment (Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'ExistingBuildValidationEnvironment') `
+            -BuildValidationEnvironmentName ([string](Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'BuildValidationEnvironmentName')) `
+            -BuildValidationBaselineRelease ([string](Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'BuildValidationBaselineRelease'))
+        $newBranchState.DevEnvironmentConfiguration = $selectedBranchMapping.DevEnvironmentConfiguration
+        $newBranchState.DeploymentEnvironments = @($selectedBranchMapping.Environments)
+        $newBranchState.ExistingBuildValidationEnvironment = $selectedBranchMapping.ExistingBuildValidationEnvironment
+        $newBranchState.BuildValidationEnabled = [bool]$selectedBranchMapping.BuildValidationEnabled
+        $newBranchState.BuildValidationEnvironmentName = [string]$selectedBranchMapping.BuildValidationEnvironmentName
+        $newBranchState.BuildValidationBaselineRelease = [string]$selectedBranchMapping.BuildValidationBaselineRelease
+        $newBranchState.BuildValidationEnvironmentConfiguration = $selectedBranchMapping.BuildValidationEnvironmentConfiguration
+        $newBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $selectedBranchMapping -PropertyName 'PublishPlan'
+        $updatedBranchStates += $newBranchState
+    }
+
+    $wizardState.BranchStates = @($updatedBranchStates | Sort-Object BranchName)
+
+    $branchMappingsForValidation = @($wizardState.BranchStates | ForEach-Object {
+        [pscustomobject]@{
+            BranchName   = [string]$_.BranchName
+            Environments = @($_.DeploymentEnvironments)
+        }
+    })
+    if (Test-BranchEnvironmentMappingDuplicate -BranchMappings $branchMappingsForValidation) {
+        throw 'Each deployment environment can only be assigned to one branch. Resolve duplicate environment assignments before continuing.'
+    }
+
+    $branchesWithNoEnvironments = @($selectedBranchMappings | Where-Object {
+        ($null -eq $_.DevEnvironmentConfiguration) -and (@($_.Environments).Count -eq 0)
+    } | ForEach-Object { $_.BranchName })
+    if ($branchesWithNoEnvironments.Count -gt 0) {
+        $branchList = ($branchesWithNoEnvironments -join ', ')
+        throw "Each configured branch must have at least one mapped environment (DEV or deployment). Remove unused branches or configure environments for: $branchList"
+    }
+
+    $wizardState.BranchStates = @($selectedBranchMappings | ForEach-Object {
+        $mappedBranch = $_
+        $existingBranchState = $updatedBranchStates | Where-Object { $_.BranchName -ieq $mappedBranch.BranchName } | Select-Object -First 1
+        if (-not $existingBranchState) {
+            $existingBranchState = New-GitHubBranchSetupState -BranchName ([string]$mappedBranch.BranchName) -ExistingDevEnvironment $null -DeploymentEnvironments @()
+        }
+
+        $existingBranchState.DevEnvironmentConfiguration = $mappedBranch.DevEnvironmentConfiguration
+        $existingBranchState.DeploymentEnvironments = @($mappedBranch.Environments)
+        $existingBranchState.ExistingBuildValidationEnvironment = $mappedBranch.ExistingBuildValidationEnvironment
+        $existingBranchState.BuildValidationEnabled = [bool]$mappedBranch.BuildValidationEnabled
+        $existingBranchState.BuildValidationEnvironmentName = [string]$mappedBranch.BuildValidationEnvironmentName
+        $existingBranchState.BuildValidationBaselineRelease = [string]$mappedBranch.BuildValidationBaselineRelease
+        $existingBranchState.BuildValidationEnvironmentConfiguration = $mappedBranch.BuildValidationEnvironmentConfiguration
+        $existingBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $mappedBranch -PropertyName 'PublishPlan'
+        $existingBranchState
+    })
+
+    $enabledBuildBranches = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled })
+    $wizardState.BuildValidationEnabled = ($enabledBuildBranches.Count -gt 0)
+    $wizardState.BuildValidationEnvironmentName = if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationEnvironmentName } else { '' }
+    $wizardState.BuildValidationBaselineRelease = if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationBaselineRelease } else { '' }
+    $wizardState.BuildValidationEnvironmentConfiguration = if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null }
+
+    $incompleteDeploymentEnvironments = @(
+        foreach ($branchState in @($wizardState.BranchStates)) {
+            foreach ($environmentConfiguration in @($branchState.DeploymentEnvironments)) {
+                if ($null -eq $environmentConfiguration) {
+                    continue
+                }
+
+                $missingParts = @()
+                if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ShortName'))) {
+                    $missingParts += 'target name'
+                }
+                if ([bool]$wizardState.Cmr.RequiresDataverse) {
+                    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url'))) {
+                        $missingParts += 'Dataverse environment'
+                    }
+                }
+                elseif (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')))) {
+                    $missingParts += 'Power Platform environment'
+                }
+                if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Credentials')) {
+                    $missingParts += 'credentials'
+                }
+                if ([bool]$wizardState.Cmr.RequiresDataverse -and [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountUPN'))) {
+                    $missingParts += 'service account'
+                }
+                if (
+                    [bool](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ConfigurationPending') -and
+                    $missingParts.Count -eq 0
+                ) {
+                    $missingParts += 'provider configuration'
+                }
+
+                if ($missingParts.Count -gt 0) {
+                    $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ShortName')
+                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
+                        $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'FriendlyName')
+                    }
+                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
+                        $environmentName = 'unnamed environment'
+                    }
+                    [pscustomobject]@{
+                        BranchName    = [string]$branchState.BranchName
+                        EnvironmentName = $environmentName
+                        MissingParts  = @($missingParts)
+                    }
+                }
+            }
+        }
+    )
+
+    if ($incompleteDeploymentEnvironments.Count -gt 0) {
+        $incompleteEnvironmentSummary = @($incompleteDeploymentEnvironments | ForEach-Object {
+            "$($_.BranchName)/$($_.EnvironmentName): $($_.MissingParts -join ', ')"
+        }) -join '; '
+        Write-Host "Complete these GitHub deployment environment settings before applying changes: $incompleteEnvironmentSummary. Select each listed environment under 'Choose branches and environments'." -ForegroundColor Yellow
+        # Return to the navigation menu without completing this step; each environment remains directly selectable.
+        & $requestSetupWizardBackCommand
+    }
+}
+
+function Invoke-GitHubBranchAwareSetupSolutionsStep {
+    <#
+    .SYNOPSIS
+        Runs the Configure solutions step action for the GitHub branch-aware wizard.
+    .DESCRIPTION
+        Handles solution sub-item actions, discovers an eligible DEV branch, selects
+        solutions with the shared solution selector and refreshes component-mapping
+        candidates. Updates WizardState solution and candidate properties; discovery
+        failures remain non-fatal so existing solution configuration can be preserved.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$DocumentationRef,
+        [Parameter()][AllowNull()][object]$MenuTarget,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter(Mandatory)][object]$WizardState
+    )
+
+    $menuTarget = $MenuTarget
+    $menuTargetKind = [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind')
+    $initialSolutionAction = if ($menuTargetKind -eq 'AddSolution') { 'Add' } else { '' }
+    $initialSolutionName = if ($menuTargetKind -eq 'Solution') {
+        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'SolutionName')
+    }
+    else { '' }
+    Write-Section `
+        -Message 'Configure solutions'
+
+    if (-not [bool]$wizardState.Cmr.RequiresDataverse) {
+        Write-Host 'Solutions are not available when requiresDataverse is $false. Configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
+        return
+    }
+
+    if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
+                -SolutionData $wizardState.SolutionResult `
+                -SolutionName $initialSolutionName `
+                -RepositoryRoot $CloneRoot `
+                -HelpRef $documentationRef)) {
+        return
+    }
+
+    $candidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
+    if ($candidateBranches.Count -eq 0) {
+        Write-Host 'No branch currently has a DEV environment configured, so solution selection will be skipped for now.' -ForegroundColor Yellow
+        $wizardState.SolutionSourceBranch = $null
+        return
+    }
+
+    $sourceBranchState = $null
+    $solutionDiscovery = $null
+    foreach ($candidateBranchState in $candidateBranches) {
+        $candidateEnvironment = $candidateBranchState.DevEnvironmentConfiguration
+        $candidateEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $candidateEnvironment -PropertyName 'Url')
+        if ([string]::IsNullOrWhiteSpace($candidateEnvironmentUrl)) {
+            continue
+        }
+
+        try {
+            $candidateDiscovery = Get-DataverseSolutionsSelection `
+                -ExistingEnvironmentUrl $candidateEnvironmentUrl `
+                -ExistingEnvironmentConfiguration $candidateEnvironment `
+                -UseConfiguredEnvironment `
+                -DiscoveryOnly
+        }
+        catch {
+            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                throw
+            }
+            Write-Host "Could not check the DEV environment for branch '$($candidateBranchState.BranchName)' ($candidateEnvironmentUrl): $($_.Exception.Message) Trying the next configured DEV environment." -ForegroundColor Yellow
+            continue
+        }
+
+        if (-not (Get-OptionalObjectPropertyValue -InputObject $candidateDiscovery -PropertyName 'HasEligibleSolutions')) {
+            Write-Host "No user-created unmanaged solutions were found for branch '$($candidateBranchState.BranchName)'. Checking the next configured DEV environment..." -ForegroundColor DarkGray
+            continue
+        }
+
+        $sourceBranchState = $candidateBranchState
+        $solutionDiscovery = $candidateDiscovery
+        break
+    }
+
+    if (-not $sourceBranchState) {
+        Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
+        $wizardState.SolutionSourceBranch = $null
+        $wizardState.ComponentCandidates = @()
+        return
+    }
+
+    $wizardState.SolutionSourceBranch = $sourceBranchState.BranchName
+    $existingConfigPath = Join-Path $CloneRoot 'alm-config.psd1'
+    $wizardState.SolutionResult = Invoke-WithErrorHandling -OperationName 'Selecting solutions' -ScriptBlock {
+        Get-DataverseSolutionsSelection `
+            -ExistingConfigPath $existingConfigPath `
+            -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
+            -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
+            -UseConfiguredEnvironment `
+            -AvailableSolutions $solutionDiscovery.AvailableSolutions `
+            -DiscoveredConnection $solutionDiscovery.Connection `
+            -InitialAction $initialSolutionAction `
+            -InitialSolutionName $initialSolutionName `
+            -RepositoryRoot $CloneRoot
+    }
+    $wizardState.ComponentCandidates = @()
+    $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
+    $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
+    if ($solutionRecords.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
+        try {
+            $wizardState.ComponentCandidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
+                    -EnvironmentUrl $solutionEnvironmentUrl `
+                    -TenantId $TenantId `
+                    -SolutionRecords $solutionRecords)
+        }
+        catch {
+            Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
+        }
+    }
+}
+
+function Invoke-GitHubBranchAwareSetupAdvancedStep {
+    <#
+    .SYNOPSIS
+        Runs the Advanced submenu action for the GitHub branch-aware wizard.
+    .DESCRIPTION
+        Binds the nested advanced editors, creates the security-assignment, environment
+        value source, runner and OIDC subject steps, then opens the nested wizard with
+        the shared dependency, tuning and module steps. Updated runner and immutable
+        subject choices are copied back into ProviderOptions.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ApplyConfig', Justification = 'Captured by the nested CMR warning action.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CloneRoot', Justification = 'Captured by nested advanced editor actions.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DefaultBranch', Justification = 'Captured by the nested environment value source action.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested OIDC subject action.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TenantId', Justification = 'Captured by nested advanced editor actions.')]
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$ApplyConfig,
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][string]$DocumentationRef,
+        [Parameter(Mandatory)][object]$EnvironmentValueSourceGate,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
+        [Parameter(Mandatory)][string]$RepoFullName,
+        [Parameter(Mandatory)][object]$RepoIdentity,
+        [Parameter(Mandatory)][object]$RunnerGate,
+        [Parameter()][AllowEmptyCollection()][object[]]$RuntimeDependencySteps = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$BuildExportTuningSteps = @(),
+        [Parameter(Mandatory)][object]$ModuleStep,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter(Mandatory)][object]$WizardState
+    )
+
+    # Re-deriving from the repository identity on every revisit discarded an
+    # explicit earlier choice, so only initialize until the user decides.
+    if (-not $wizardState.UseImmutableWifSubjectChosen) {
+        $wizardState.UseImmutableWifSubject = [bool](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject')
+        $wizardState.UseImmutableWifSubjectChosen = $true
+    }
+
+    $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
+    $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
+    $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
+    $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+    $securityAssignmentStep = [pscustomobject]@{
+        Name = 'Security assignments'
+        IsComplete = $true
+        IsOptional = $true
+        Summary = {
+            $roleCount = @($wizardState.SecurityAssignments.securityRoles).Count
+            $profileCount = @($wizardState.SecurityAssignments.columnSecurityProfiles).Count
+            $membershipCount = @($wizardState.SecurityAssignments.teamMemberships).Count
+            $excludeCount = @($wizardState.SecurityAssignments.excludeEnvironments).Count
+            "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
+        }.GetNewClosure()
+        Warning = {
+            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+        }.GetNewClosure()
+        Action = {
+            $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                    $state = $_
+                    $devEnvironment = $state.ExistingDevEnvironment
+                    if ($null -eq $devEnvironment) {
+                        $devEnvironment = $state.DevEnvironmentConfiguration
+                    }
+                    [string]$devEnvironment.Url
+                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+            $result = & $securityAssignmentEditorCommand `
+                -Configuration $wizardState.SecurityAssignments `
+                -EnvironmentUrl $devEnvironmentUrl `
+                -TenantId $TenantId `
+                -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+                -HelpRef $documentationRef
+            if ($null -eq $result) { return }
+            $wizardState.SecurityAssignments = $result.Configuration
+            $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
+        }.GetNewClosure()
+    }
+    $environmentValueSourcesStep = [pscustomobject]@{
+        Name = 'Configure environment value sources'
+        Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
+        HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
+        IsComplete = $true
+        IsOptional = $true
+        UnavailableReason = $environmentValueSourceGate.Reason
+        UnavailableWarning = $environmentValueSourceGate.Warning
+        Summary = {
+            Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
+        }
+        Action = {
+            $initialSources = if ($wizardState.ConfigurationSettings.Contains('environmentValueSources')) { $wizardState.ConfigurationSettings['environmentValueSources'] } else { @{} }
+            $environmentNames = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) |
+                    ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
+                    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                    Sort-Object -Unique)
+            $secretVariableNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+                    Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
+                ))
+            $updatedSources = Invoke-SetupEnvironmentValueSourceEditor `
+                -InitialSources $initialSources `
+                -EnvironmentNames $environmentNames `
+                -SecretVariableNames $secretVariableNames `
+                -DefaultBranch $DefaultBranch `
+                -TenantId $TenantId `
+                -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+                -HelpRef $documentationRef
+            if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
+                Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
+            }
+        }
+    }
+    $advancedSteps = @(
+        [pscustomobject]@{
+            Name = 'Configure job runners'
+            IsComplete = $true
+            IsOptional = $true
+            UnavailableReason = $runnerGate.Reason
+            UnavailableWarning = $runnerGate.Warning
+            Summary = {
+                & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
+            }.GetNewClosure()
+            Action = {
+                $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                    -Provider GitHub `
+                    -InitialConfiguration $wizardState.RunnerConfiguration `
+                    -HelpDocRelativePath 'docs/config/alm-config.md' `
+                    -HelpRef $documentationRef
+            }.GetNewClosure()
+        }
+    ) + @(
+        [pscustomobject]@{
+            Name = 'GitHub OIDC subject format'
+            IsComplete = $true
+            IsOptional = $true
+            Summary = {
+                if ($wizardState.UseImmutableWifSubject) { 'Immutable subjects' } else { 'Legacy subjects' }
+            }.GetNewClosure()
+            Action = {
+                $selection = Select-FromMenu `
+                    -Title "GitHub OIDC subject format for '$RepoFullName'" `
+                    -Items @(
+                        'Immutable subjects (recommended)'
+                        'Legacy subjects'
+                    ) `
+                    -PromptGuidanceLines @(
+                        'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
+                        'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
+                        'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
+                        "Changelog: $immutableSubjectChangelogUrl"
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                    -PromptGuidanceRef $documentationRef
+                if ($null -eq $selection) { return }
+                $wizardState.UseImmutableWifSubject = ($selection -eq 0)
+                $wizardState.UseImmutableWifSubjectChosen = $true
+                if (-not $wizardState.UseImmutableWifSubject) {
+                    Write-Host 'Keeping legacy GitHub OIDC subjects. Federated credentials will use the existing repository format.' -ForegroundColor Yellow
+                }
+            }
+        }
+    ) + @(
+        [pscustomobject]@{
+            Name = 'Configuration ownership'
+            IsComplete = $true
+            IsOptional = $true
+            Summary = {
+                Get-SetupConfigurationOwnershipSummary -Ownership @(
+                    Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+                )
+            }
+            Action = {
+                Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+            }
+        }
+    ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
+
+    $null = Invoke-SetupWizard `
+        -Title 'Advanced GitHub settings' `
+        -Steps $advancedSteps `
+        -ApplyAction { return $true } `
+        -ApplyActionName 'Back to setup' `
+        -ReturnToCaller `
+        -HelpDocRelativePath 'docs/config/github-secrets.md' `
+        -HelpRef $documentationRef
+    if ($null -ne $ProviderOptions) {
+        $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
+    }
+    $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
+}
+
+function Test-GitHubBranchAwareSetupPreviewConfiguration {
+    <#
+    .SYNOPSIS
+        Validates branch-aware selections before building the setup preview.
+    .DESCRIPTION
+        Checks Advanced dependency, module, data scheduling, build/export tuning,
+        security assignment, CMR, Fabric, deployment-assurance and unsupported
+        configuration values. Displays the first error reason and returns false
+        for invalid selections; returns true when preview may continue. Does not
+        write files, sync cloud configuration or provision provider resources.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][object]$SetupVersionProfile
+    )
+
+    $setupVersionProfile = $SetupVersionProfile
+
+    # Preview cannot report a thrown validation error the way Apply does,
+    # so an invalid hand-edited dependency or tuning value returns to the
+    # menu instead.
+    $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
+            -Configuration $wizardState.RuntimeDependencies `
+            -Defaults $wizardState.RuntimeDependencyDefaults |
+            Where-Object { $_.Severity -eq 'Error' })
+    if ($runtimeDependencyErrors.Count -gt 0) {
+        Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
+    if ($moduleErrors.Count -gt 0) {
+        Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
+    if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
+        Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
+        return $false
+    }
+    $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
+    if ($tuningErrors.Count -gt 0) {
+        Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
+    if ($securityAssignmentErrors.Count -gt 0) {
+        Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $cmrErrors = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq 'Error')
+    if ($cmrErrors.Count -gt 0) {
+        Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $fabricErrors = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq 'Error')
+    if ($fabricErrors.Count -gt 0) {
+        Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $assuranceErrors = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates)) | Where-Object Severity -eq 'Error')
+    if ($assuranceErrors.Count -gt 0) {
+        Write-Host "Fix the deployment assurance configuration before previewing: $($assuranceErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+
+    $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
+            -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
+            -VersionProfile $setupVersionProfile)
+    if ($unsupportedSetupKeys.Count -gt 0) {
+        Write-Host "The configuration contains settings unsupported by ALM4Dataverse $($setupVersionProfile.Label): $(@($unsupportedSetupKeys | ForEach-Object { $_.Key }) -join ', '). Upgrade the ALM4Dataverse version or remove those settings before previewing." -ForegroundColor Yellow
+        return $false
+    }
+
+    return $true
+}
+
+function Invoke-GitHubBranchAwareSetupPreview {
+    <#
+    .SYNOPSIS
+        Validates branch-aware GitHub selections and produces the setup preview.
+    .DESCRIPTION
+        Rejects invalid Advanced, data, security, CMR, Fabric, deployment-assurance,
+        unsupported configuration or invalid dependency values with a displayed reason
+        and returns false. Otherwise syncs cloud configuration, builds file and resource
+        change previews, stores preview data in WizardState, displays the change review
+        and returns true. Preview-only runs do not provision provider resources.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$ApplyConfig,
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$CopyRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][object]$ExistingSetupState,
+        [Parameter()][switch]$IsNewRepository,
+        [Parameter()][switch]$PreviewOnly,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
+        [Parameter(Mandatory)][string]$RepoFullName,
+        [Parameter(Mandatory)][object]$RepoIdentity,
+        [Parameter()][AllowEmptyCollection()][int[]]$RequiredReviewerIds = @(),
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SharedWorkflowRepositoryState,
+        [Parameter(Mandatory)][object]$SetupVersionProfile,
+        [Parameter()][switch]$SkipChangeReview,
+        [Parameter(Mandatory)][scriptblock]$SyncCloudConfigurationSetting,
+        [Parameter(Mandatory)][object]$WizardState
+    )
+
+    $syncCloudConfigurationSetting = $SyncCloudConfigurationSetting
+
+    if (-not (Test-GitHubBranchAwareSetupPreviewConfiguration `
+                -WizardState $wizardState `
+                -CloneRoot $CloneRoot `
+                -SetupVersionProfile $SetupVersionProfile)) {
+        return $false
+    }
+
+    Show-SetupConfigurationOwnershipForPath `
+        -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
+        -Heading 'Configuration ownership'
+
+    & $syncCloudConfigurationSetting
+    $artifactPreview = Get-GitHubSetupArtifactsPreview `
+        -RepoRoot $CloneRoot `
+        -CopyRoot $copyRoot `
+        -DefaultBranch $DefaultBranch `
+        -Repository $SharedWorkflowRepositoryState.Repository `
+        -Ref $SharedWorkflowRepositoryState.Reference `
+        -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
+        -ExistingSetupState $ExistingSetupState `
+        -BranchStates @($wizardState.BranchStates) `
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
+            -Settings $wizardState.ConfigurationSettings `
+            -D365Apps @($wizardState.D365Apps) `
+            -PersistD365Apps:$wizardState.D365AppsChanged `
+            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
+            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
+        -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) + @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $wizardState.Playwright) | Select-Object -Unique) `
+        -SolutionResult $wizardState.SolutionResult `
+        -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
+        -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
+        -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
+        -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
+        -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
+        -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
+        -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
+        -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
+        -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null }) `
+        -Playwright $wizardState.Playwright
+
+    $resourceChanges = @()
+    $resourceChangeNote = if ($ApplyConfig) {
+        'ApplyConfig only modifies repository files; it does not provision GitHub, Entra ID, or Dataverse resources.'
+    }
+    else {
+        $resourceChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates @($wizardState.BranchStates) `
+                -RepoIdentity $RepoIdentity `
+                -RepoFullName $RepoFullName `
+                -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
+                -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix']) `
+                -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
+                -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
+                -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
+                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
+                -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                -PlaywrightConfiguration $wizardState.Playwright `
+                -PlaywrightAccounts @($wizardState.Playwright.accounts) `
+                -IsNewRepository:$IsNewRepository `
+                -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
+        'The list shows only changes that remain to be made.'
+    }
+
+    $wizardState.PreviewFileChanges = @($artifactPreview.FileChanges)
+    $wizardState.PreviewResourceChanges = @($resourceChanges)
+    $wizardState.PreviewEnvironments = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
+    $wizardState.PreviewPublicationTarget = Get-SetupReviewPublicationTarget `
+        -RepositoryName $RepoFullName `
+        -RepositoryUrl "https://github.com/$RepoFullName" `
+        -PublishPlan $wizardState.PublishPlan
+
+    $summaryAction = {
+        Write-Section -Message 'Review setup changes'
+        # The same environment can serve as a deployment target and the
+        # BUILD validation target, so show each short name once.
+        $allConfiguredEnvironments = @()
+        $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($branchState in @($wizardState.BranchStates)) {
+            $environmentCandidates = @()
+            if ($branchState.DevEnvironmentConfiguration) {
+                $environmentCandidates += $branchState.DevEnvironmentConfiguration
+            }
+            $environmentCandidates += @($branchState.DeploymentEnvironments)
+            if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
+                $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
+            }
+            foreach ($environmentCandidate in $environmentCandidates) {
+                if ($null -eq $environmentCandidate) { continue }
+                $candidateName = [string]$environmentCandidate.ShortName
+                if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
+                    $allConfiguredEnvironments += $environmentCandidate
+                }
+            }
+        }
+
+        $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
+            [pscustomobject]@{
+                BranchName                     = [string]$_.BranchName
+                DevEnvironmentConfiguration    = $_.DevEnvironmentConfiguration
+                Environments                   = @($_.DeploymentEnvironments)
+                BuildValidationEnabled         = [bool]$_.BuildValidationEnabled
+                BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
+                BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
+            }
+        })
+        $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {
+            "$($_.BranchName): $($_.BuildValidationEnvironmentName)"
+        })
+        $buildBaselineSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled -and -not [string]::IsNullOrWhiteSpace([string]$_.BuildValidationBaselineRelease) } | ForEach-Object {
+            "$($_.BranchName): $($_.BuildValidationBaselineRelease)"
+        })
+        $fileChanges = @($artifactPreview.FileChanges)
+        Show-KeyValueSummaryTable -Heading 'Setup summary' -Values ([ordered]@{
+            'Setup type'              = $(if ($IsNewRepository) { 'Complete setup for a new repository' } else { 'Changes to existing repository setup' })
+            'Repository'              = $RepoFullName
+            'Shared workflow source'  = $SharedWorkflowRepositoryState.Repository
+            'Shared workflow ref'     = $SharedWorkflowRepositoryState.Reference
+            'Credential storage'      = $(if ([bool]$ProviderOptions['GitHubUseEnvironments']) { 'GitHub environments' } else { 'Repository variables + environment secrets' })
+            'Immutable OIDC subject'  = $(if ($wizardState.UseImmutableWifSubject) { 'Enabled' } else { 'Disabled' })
+            'Promotion mode'          = [string]$ProviderOptions['GitHubDeploymentPromotionMode']
+            'Configured branches'     = [string]$wizardState.BranchStates.Count
+            'BUILD validation'        = $(if ($buildValidationSummaries.Count -gt 0) { $buildValidationSummaries -join '; ' } else { 'Disabled' })
+            'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
+            'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
+            'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
+            'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
+            'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Deployment assurance'    = "$(Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance)$(if ($wizardState.AssuranceChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
+            'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
+            'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
+            'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Infrastructure modules'  = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
+            'Build and export tuning' = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
+            'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
+            'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
+            'Deferred resource changes' = [string]$resourceChanges.Count
+        })
+
+        Show-BranchEnvironmentMappingTable -BranchMappings $branchMappingsForReview
+        Write-Host ''
+        foreach ($branchState in @($wizardState.BranchStates)) {
+            Show-KeyValueSummaryTable -Heading "Branch '$($branchState.BranchName)'" -Values ([ordered]@{
+                'DEV environment'          = $(if ($branchState.DevEnvironmentConfiguration) { $branchState.DevEnvironmentConfiguration.ShortName } else { '<none>' })
+                'Deployment environments'  = [string]@($branchState.DeploymentEnvironments).Count
+                'BUILD validation'         = $(if ($branchState.BuildValidationEnabled) { [string]$branchState.BuildValidationEnvironmentName } else { 'Disabled' })
+                'BUILD validation baseline' = $(if ([string]::IsNullOrWhiteSpace([string]$branchState.BuildValidationBaselineRelease)) { '<none>' } else { [string]$branchState.BuildValidationBaselineRelease })
+            })
+        }
+
+        if ($allConfiguredEnvironments.Count -gt 0) {
+            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments
+        }
+        Show-SetupSolutionCheckerSettings `
+            -GlobalSettings $wizardState.SolutionCheckerSettings `
+            -SolutionEntries @(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions) } else { @() })
+        Show-SetupRuntimeDependencyTable `
+            -Configuration $wizardState.RuntimeDependencies `
+            -Defaults $wizardState.RuntimeDependencyDefaults
+        Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
+        Show-SetupCmrConfigurationTable -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults
+    }
+    Show-SetupChangeReview `
+        -FileChanges @($artifactPreview.FileChanges) `
+        -ResourceChanges $resourceChanges `
+        -ResourceChangeNote $resourceChangeNote `
+        -PublicationTarget $wizardState.PreviewPublicationTarget `
+        -SummaryAction $summaryAction `
+        -PreviewOnly:$PreviewOnly `
+        -SkipReview:$SkipChangeReview
+    return $true
+}
+
+function Invoke-GitHubBranchAwareSetupPublication {
+    <#
+    .SYNOPSIS
+        Applies the reviewed GitHub branch-aware setup configuration and runs post-apply.
+    .DESCRIPTION
+        Synchronizes cloud configuration, builds the configuration write settings and
+        calls Invoke-GitHubBranchAwareSetupApply for the shared workflow repository and
+        branch states. When PostApplyAction is supplied it runs after publication with
+        the apply result; publication is not transactional.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$CopyRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][object]$ExistingSetupState,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SharedWorkflowRepositoryState,
+        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter(Mandatory)][scriptblock]$SyncCloudConfigurationSetting,
+        [Parameter()][scriptblock]$PostApplyAction
+    )
+
+    & $SyncCloudConfigurationSetting
+    $applyResult = Invoke-GitHubBranchAwareSetupApply `
+        -CloneRoot $CloneRoot `
+        -CopyRoot $CopyRoot `
+        -DefaultBranch $DefaultBranch `
+        -ExistingSetupState $ExistingSetupState `
+        -SharedWorkflowRepository ([string]$SharedWorkflowRepositoryState.Repository) `
+        -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
+        -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
+        -WizardState $WizardState `
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
+            -Settings $WizardState.ConfigurationSettings `
+            -D365Apps @($WizardState.D365Apps) `
+            -PersistD365Apps:$WizardState.D365AppsChanged `
+            -SecurityAssignments $(if ($WizardState.SecurityAssignmentsChanged) { $WizardState.SecurityAssignments } else { $null }) `
+            -PersistSecurityAssignments:$WizardState.SecurityAssignmentsChanged `
+            -Playwright $(if ($WizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $WizardState.Playwright } else { $null }))
+    if ($PostApplyAction) {
+        & $PostApplyAction $applyResult
+    }
+    return $applyResult
+}
+
+function Invoke-GitHubBranchAwareSetupCommit {
+    <#
+    .SYNOPSIS
+        Publishes committed ApplyConfig settings as a pull request in unattended mode.
+    .DESCRIPTION
+        Requires ApplyConfig and Configured Commit mode. Creates a timestamped pull
+        request publish plan, then runs the shared publication helper and optional
+        post-apply action. Returns the publication result.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$ApplyConfig,
+        [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$CopyRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][object]$ExistingSetupState,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SharedWorkflowRepositoryState,
+        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter(Mandatory)][scriptblock]$SyncCloudConfigurationSetting,
+        [Parameter()][scriptblock]$PostApplyAction
+    )
+
+    if (-not $ApplyConfig) {
+        throw 'Commit requires ApplyConfig.'
+    }
+
+    # Unattended publication opens a pull request from a timestamped branch so
+    # the default token can be used. The apply-config run artifact carries any
+    # workflow files that GitHub refuses to accept from that token.
+    $applyConfigTitle = 'Apply alm-config.psd1 settings for all configured branches'
+    $WizardState.PublishPlan = [pscustomobject]@{
+        Mode                   = 'PullRequest'
+        TargetBranch           = $DefaultBranch
+        BranchName             = Get-DefaultSetupBranchName -BaseBranch $DefaultBranch -Context 'apply-config'
+        CommitMessage          = $applyConfigTitle
+        PullRequestTitle       = $applyConfigTitle
+        PullRequestDescription = 'This pull request regenerates the GitHub workflow files from the committed alm-config.psd1 settings for all configured branches.'
+    }
+
+    return Invoke-GitHubBranchAwareSetupPublication `
+        -CloneRoot $CloneRoot `
+        -CopyRoot $CopyRoot `
+        -DefaultBranch $DefaultBranch `
+        -ExistingSetupState $ExistingSetupState `
+        -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState `
+        -ProviderOptions $ProviderOptions `
+        -WizardState $WizardState `
+        -SyncCloudConfigurationSetting $SyncCloudConfigurationSetting `
+        -PostApplyAction $PostApplyAction
+}
+
 function Invoke-GitHubBranchAwareSetup {
     <#
     .SYNOPSIS
@@ -30,8 +1619,6 @@ function Invoke-GitHubBranchAwareSetup {
         ApplyConfig limits the menu to publication planning and preview, using committed
         config. Publication and provider configuration are not transactional.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'allMappings', Justification = 'Required first positional argument in the nested branch-editor callback contracts.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested template-fetch callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested branch publication and Apply actions.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequiredReviewerIds', Justification = 'Captured by the nested review action.')]
@@ -66,9 +1653,7 @@ function Invoke-GitHubBranchAwareSetup {
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
-    $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
     $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
-    $selectBuildValidationBaselineEnvironmentCommand = Get-SetupCommandBinding -Name Select-BuildValidationBaselineEnvironment
     $setSetupCloudConfigurationSettingCommand = Get-SetupCommandBinding -Name Set-SetupCloudConfigurationSetting
 
     if ($null -eq $SharedWorkflowRepositoryState) {
@@ -109,8 +1694,6 @@ function Invoke-GitHubBranchAwareSetup {
     $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
     $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
 
-    $cachedCredentials = @()
-    $cachedServiceAccounts = @()
     $repoOwnerId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'OwnerId')
     $repoId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'RepositoryId')
     $copyRoot = $null
@@ -163,106 +1746,17 @@ function Invoke-GitHubBranchAwareSetup {
     }
 
     try {
-        $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
-        $existingCloudName = if ($existingConfiguration.Contains('cloud')) {
-            Resolve-AlmCloudName -Cloud ([string]$existingConfiguration['cloud'])
-        }
-        else {
-            'public'
-        }
-        # The committed setting wins, then ALM_CLOUD/public from the setup cache. The
-        # committed value is kept separately so Preview and Apply can write only an
-        # actual change.
-        $initialCloudName = if ($existingConfiguration.Contains('cloud')) {
-            $existingCloudName
-        }
-        else {
-            (Get-SetupCloudConfiguration).Name
-        }
-        $null = Initialize-SetupCloudConfiguration -Config @{ cloud = $initialCloudName }
-        $initialSolutionResult = if ($existingConfiguration.Contains('solutions')) {
-            [pscustomobject]@{
-                Solutions = @($existingConfiguration['solutions'])
-            }
-        }
-        else {
-            $null
-        }
-
-        # Keep editable choices separate from reconstructed remote state. One BUILD
-        # validation environment is shared by every branch; DEV/deploy selections are not.
-        $d365AppConfigurationEditorScript = (Get-Command -Name Invoke-SetupD365AppConfigurationEditor -CommandType Function).ScriptBlock
-        $wizardState = [pscustomobject]@{
-            RepositoryRoot      = $CloneRoot
-            RepositoryBranch    = [string]$DefaultBranch
-            BranchStates        = @($branchStates)
-            SolutionResult      = $initialSolutionResult
-            LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'LegacyConfigurationConversion')
-            SolutionSourceBranch = $null
-            BuildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'BuildValidationEnabled')
-            BuildValidationEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'BuildValidationEnvironmentName')
-            BuildValidationBaselineRelease = ''
-            BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
-            UseImmutableWifSubject = $(if ($ApplyConfig) { [bool]$ProviderOptions['GitHubUseImmutableWifSubject'] } else { [bool](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject') })
-            UseImmutableWifSubjectChosen = [bool]$ApplyConfig
-            DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            DataEntriesChanged = $false
-            SecurityAssignments = Get-SetupSecurityAssignmentConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            SecurityAssignmentsChanged = $false
-            D365Apps = @(Get-SetupD365AppConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
-            D365AppsChanged = $false
-            D365AppSourceBranch = $null
-            DataJobSettings = Get-SetupDataJobSettingsFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
-            DataJobSettingsChanged = $false
-            AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            AssetsAndHooksChanged = $false
-            Playwright = Get-SetupPlaywrightTestConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            PlaywrightChanged = $false
-            SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            SharePointPnpChanged = $false
-            ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
-            ClassicPowerPagesSitesChanged = $false
-            BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            BuildExportTuningChanged = $false
-            RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
-            ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            CmrChanged = $false
-            Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            FabricChanged = $false
-            Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            AssuranceChanged = $false
-            RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
-            RuntimeDependenciesChanged = $false
-            Modules = Get-SetupModuleConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-            ModulesChanged = $false
-            # Checker rows are explicit global overrides read from the same config as
-            # the other editors. The configured flag keeps the BUILD-validation default
-            # in charge of solutionCheck.enabled until the user deliberately reviews it.
-            SolutionCheckerSettings = Get-SolutionCheckerExplicitSettings -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) -PropertyName 'solutionCheck')
-            SolutionCheckerSettingsConfigured = $false
-            ComponentCandidates = @()
-            ComponentMappingsChanged = $false
-            PublishPlan = $null
-            PreviewFileChanges = @()
-            PreviewResourceChanges = @()
-            PreviewEnvironments = @()
-            PreviewPublicationTarget = $null
-            PullRequestCreationPolicyUpdatedDuringSetup = $false
-        }
-        if ($existingConfiguration.Contains('sharepointpnp')) {
-            $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
-        }
-        if ($existingConfiguration.Contains('fabric') -or $existingConfiguration.Contains('fabricCliVersion')) {
-            Set-SetupFabricConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Fabric
-        }
-        if ($existingConfiguration.Contains('deploymentAssurance')) {
-            Set-SetupDeploymentAssuranceConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Assurance
-        }
-        # Preview must see the committed or default subject format even when the
-        # Advanced step has not been opened in this run.
-        $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
+        $setupContext = Get-GitHubBranchAwareSetupContext `
+            -CloneRoot $CloneRoot `
+            -DefaultBranch $DefaultBranch `
+            -ExistingSetupState $ExistingSetupState `
+            -RepoIdentity $RepoIdentity `
+            -ProviderOptions $ProviderOptions `
+            -BranchStates @($branchStates) `
+            -ApplyConfig:$ApplyConfig
+        $existingCloudName = $setupContext.ExistingCloudName
+        $wizardState = $setupContext.WizardState
+        $d365AppConfigurationEditorScript = $setupContext.D365AppConfigurationEditorScript
         # The settings writer leaves unrelated root keys and comments untouched, so a
         # cloud change is written only when the guided selection differs from the
         # committed value. Capture it at preview/apply because the cloud step runs
@@ -272,42 +1766,15 @@ function Invoke-GitHubBranchAwareSetup {
                     -Settings $wizardState.ConfigurationSettings `
                     -CommittedCloudName $existingCloudName)
         }
-        $runtimeDependencySteps = @(
-            foreach ($dependencyItem in @(
-                    [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
-                    [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
-                    [pscustomobject]@{ Name = 'Azure CLI version'; Item = 'AzureCliVersion' }
-                    [pscustomobject]@{ Name = 'Bicep CLI version'; Item = 'BicepCliVersion' }
-                    [pscustomobject]@{ Name = 'Terraform CLI version'; Item = 'TerraformCliVersion' }
-                    [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
-                    [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
-                )) {
-                New-SetupRuntimeDependencyWizardStep `
-                    -Item $dependencyItem.Item `
-                    -Name $dependencyItem.Name `
-                    -WizardState $wizardState `
-                    -HelpRef $documentationRef
-            }
-        )
-
-        $buildExportTuningSteps = @(
-            New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $documentationRef
-            New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $documentationRef
-            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $wizardState -HelpRef $documentationRef
-            New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $documentationRef
-        )
-        $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $documentationRef
-
-        foreach ($runtimeDependencyStep in @($runtimeDependencySteps)) {
-            $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $runtimeDependenciesGate.Reason -Force
-            $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $runtimeDependenciesGate.Warning -Force
-        }
-        foreach ($buildExportTuningStep in @($buildExportTuningSteps)) {
-            $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $buildExportTuningGate.Reason -Force
-            $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $buildExportTuningGate.Warning -Force
-        }
-        $moduleStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $modulesGate.Reason -Force
-        $moduleStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $modulesGate.Warning -Force
+        $advancedSubSteps = Get-GitHubBranchAwareSetupAdvancedStepSet `
+            -WizardState $wizardState `
+            -DocumentationRef $documentationRef `
+            -RuntimeDependenciesGate $runtimeDependenciesGate `
+            -BuildExportTuningGate $buildExportTuningGate `
+            -ModulesGate $modulesGate
+        $runtimeDependencySteps = @($advancedSubSteps.RuntimeDependencySteps)
+        $buildExportTuningSteps = @($advancedSubSteps.BuildExportTuningSteps)
+        $moduleStep = $advancedSubSteps.ModuleStep
 
         # Existing repositories do not need to visit this step when the saved mappings
         # already contain every value it would prompt for; new repositories start empty.
@@ -388,656 +1855,23 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Action = {
                     param($menuTarget)
-                    $initialEditTarget = $menuTarget
-
-                    $currentBranchMappings = @($wizardState.BranchStates | ForEach-Object {
-                        [pscustomobject]@{
-                            BranchName                  = [string]$_.BranchName
-                            DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
-                            ExistingDevEnvironment      = $_.ExistingDevEnvironment
-                            Environments                = @($_.DeploymentEnvironments)
-                            BuildValidationEnabled = [bool]$_.BuildValidationEnabled
-                            BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
-                            BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
-                            BuildValidationEnvironmentConfiguration = $_.BuildValidationEnvironmentConfiguration
-                            ExistingBuildValidationEnvironment = $_.ExistingBuildValidationEnvironment
-                            PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
-                        }
-                    })
-                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
-
-                    Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
-                    $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
-                        Select-BranchEnvironmentMapping `
-                            -InitialBranchMappings $currentBranchMappings `
-                            -Title 'Manage deployment branches' `
-                            -DocRelativePath 'docs/setup/automated-setup.md' `
-                            -Ref $documentationRef `
-                            -InitialEditTarget $initialEditTarget `
-                            -DataverseRuntimeValueRequirements $runtimeValueRequirements `
-                            -IsNewRepository:$IsNewRepository `
-                            -PullRequestsRequired $pullRequestsRequired `
-                            -DefaultBranch $DefaultBranch `
-                            -EditDevEnvironmentScriptBlock {
-                                param($allMappings, $mappingToEdit, $environmentNameToEdit)
-
-                                $branchName = [string]$mappingToEdit.BranchName
-                                $existingDevEnvironment = $mappingToEdit.ExistingDevEnvironment
-                                $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
-                                $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
-
-                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
-                                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
-                                    Write-Host "Preparing GitHub environment 'Dev-$branchName' for the DEV environment." -ForegroundColor Green
-                                }
-                                else {
-                                    Write-Host "Preparing repo-level credentials for DEV environment 'Dev-$branchName'." -ForegroundColor Green
-                                }
-                                Write-Host ''
-
-                                $existingDevEnvironmentSummary = if ($currentDevConfiguration) {
-                                    Get-GitHubExistingEnvironmentSelectionSummary -ExistingEnvironment $currentDevConfiguration
-                                }
-                                else {
-                                    Get-GitHubExistingEnvironmentSelectionSummary -ExistingEnvironment $existingDevEnvironment
-                                }
-
-                                $updatedDevConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
-                                    -Title "Configure DEV environment for branch '$branchName'" `
-                                    -RequiresDataverse $requiresDataverse `
-                                    -DataverseEnvironmentPrompt "Select the DEV Dataverse environment for branch '$branchName'" `
-                                    -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$branchName'" `
-                                    -InitialConfiguration $initialConfiguration `
-                                    -InitialTargetName "Dev-$branchName" `
-                                    -TargetNameStepName 'Target name' `
-                                    -TargetNameIsFixed `
-                                    -OptionalConfiguration:(-not $currentDevConfiguration) `
-                                    -PreferredSelectionSummary $existingDevEnvironmentSummary `
-                                    -ExistingCredentials $cachedCredentials `
-                                    -ExistingServiceAccounts $cachedServiceAccounts `
-                                    -TenantId $TenantId `
-                                    -RepoName $RepoName `
-                                    -RepoOwner $RepoOwner `
-                                    -RepoFullName $RepoFullName `
-                                    -RepoOwnerId $repoOwnerId `
-                                    -RepoId $repoId `
-                                    -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                    -PromptGuidanceLines @(
-                                        $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
-                                        $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
-                                    ) `
-                                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -PromptGuidanceRef $documentationRef `
-                                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -HelpRef $documentationRef
-                                if ($updatedDevConfiguration -and $initialConfiguration) {
-                                    $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
-                                        -Source $initialConfiguration `
-                                        -Destination $updatedDevConfiguration
-                                }
-                                if ($null -eq $updatedDevConfiguration) {
-                                    return $currentDevConfiguration
-                                }
-
-                                if ($updatedDevConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $updatedDevConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $updatedDevConfiguration.Credentials.TenantId })) {
-                                    $cachedCredentials += $updatedDevConfiguration.Credentials
-                                }
-                                if (-not [string]::IsNullOrWhiteSpace($updatedDevConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $updatedDevConfiguration.ServiceAccountUPN) {
-                                    $cachedServiceAccounts += $updatedDevConfiguration.ServiceAccountUPN
-                                }
-
-                                return $updatedDevConfiguration
-                            } `
-                            -EditDeploymentEnvironmentsScriptBlock {
-                                param($allMappings, $mappingToEdit, $environmentNameToEdit, $deploymentMode)
-
-                                $initialAddEnvironment = $deploymentMode -eq 'Add'
-                                $branchName = [string]$mappingToEdit.BranchName
-                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
-                                $excludedDevEnvironment = if ($mappingToEdit.DevEnvironmentConfiguration) {
-                                    $mappingToEdit.DevEnvironmentConfiguration
-                                }
-                                elseif ($mappingToEdit.ExistingDevEnvironment) {
-                                    $mappingToEdit.ExistingDevEnvironment
-                                }
-                                else {
-                                    $null
-                                }
-                                $excludedDevUrl = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'Url') } else { $null }
-                                $excludedDevEnvironmentId = if ($excludedDevEnvironment) { [string](Get-OptionalObjectPropertyValue -InputObject $excludedDevEnvironment -PropertyName 'PowerPlatformEnvironmentId') } else { '' }
-                                $selectedDeploymentEnvironments = @(Select-ConfiguredDeploymentEnvironment `
-                                    -InitialEnvironments @($mappingToEdit.Environments) `
-                                    -InitialEditEnvironmentName $environmentNameToEdit `
-                                    -InitialAddEnvironment:$initialAddEnvironment `
-                                    -Heading "Target deployment environments for branch '$branchName'" `
-                                    -Title "Manage deployment environments for branch '$branchName'" `
-                                    -GuidanceLines @(
-                                        $(if ($requiresDataverse) { "Select the Dataverse targets branch '$branchName' should promote through." } else { "Select the Power Platform targets branch '$branchName' should promote through." }),
-                                        'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
-                                    ) `
-                                    -DocRelativePath 'docs/setup/automated-setup.md' `
-                                    -Ref $documentationRef `
-                                    -AddEnvironmentScriptBlock {
-                                        param($currentSelections)
-
-                                        $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
-                                        $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
-                                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
-
-                                        $currentCredentials = @($cachedCredentials)
-                                        $currentCredentials += @($currentSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
-                                        $currentServiceAccounts = @($cachedServiceAccounts)
-                                        $currentServiceAccounts += @($currentSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                                        $selectTargetName = {
-                                            param($environmentState)
-                                            $duplicate = if ($requiresDataverse) {
-                                                $currentSelections | Where-Object { $_.Url -ieq $environmentState.Url }
-                                            }
-                                            else {
-                                                $currentSelections | Where-Object {
-                                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
-                                                }
-                                            }
-                                            if ($duplicate) {
-                                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            $shortName = & $readTextWithDefaultCommand `
-                                                -Prompt 'Enter a short name for this environment' `
-                                                -DefaultValue $environmentState.ShortName `
-                                                -PromptGuidanceLines @(
-                                                    'Use a concise name such as TEST, UAT, or PROD.',
-                                                    'This label appears in setup summaries and must be unique within the branch.'
-                                                ) `
-                                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
-                                                -PromptGuidanceRef $documentationRef
-                                            if ([string]::IsNullOrWhiteSpace($shortName)) {
-                                                Write-Host 'An environment short name is required.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            if ($currentSelections | Where-Object { $_.ShortName -ieq $shortName }) {
-                                                Write-Host 'An environment with that short name is already selected for this branch.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            return $shortName.Trim()
-                                        }.GetNewClosure()
-
-                                        $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
-                                            -Title "Configure deployment environment for branch '$branchName'" `
-                                            -RequiresDataverse $requiresDataverse `
-                                            -DataverseEnvironmentPrompt "Select a Dataverse environment for branch '$branchName'" `
-                                            -PowerPlatformEnvironmentPrompt "Select a Power Platform environment for branch '$branchName'" `
-                                            -InitialTargetName '' `
-                                            -TargetNameStepName 'Short name' `
-                                            -SelectTargetNameAction $selectTargetName `
-                                            -ExcludedUrl $excludedDevUrl `
-                                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
-                                            -ExistingCredentials $currentCredentials `
-                                            -ExistingServiceAccounts $currentServiceAccounts `
-                                            -TenantId $TenantId `
-                                            -RepoName $RepoName `
-                                            -RepoOwner $RepoOwner `
-                                            -RepoFullName $RepoFullName `
-                                            -RepoOwnerId $repoOwnerId `
-                                            -RepoId $repoId `
-                                            -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                            -PromptGuidanceLines @(
-                                                $(if ($requiresDataverse) { "Select the Dataverse target that branch '$branchName' should promote through." } else { "Select the Power Platform target that branch '$branchName' should promote through." }),
-                                                'The branch DEV environment cannot be selected as a deployment target.'
-                                            ) `
-                                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -PromptGuidanceRef $documentationRef `
-                                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -HelpRef $documentationRef
-                                        if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
-                                            $cachedCredentials += $environmentConfiguration.Credentials
-                                        }
-                                        if ($environmentConfiguration -and -not [string]::IsNullOrWhiteSpace($environmentConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $environmentConfiguration.ServiceAccountUPN) {
-                                            $cachedServiceAccounts += $environmentConfiguration.ServiceAccountUPN
-                                        }
-
-                                        return $environmentConfiguration
-                                    } `
-                                    -EditEnvironmentScriptBlock {
-                                        param($currentSelections, $environmentToEdit, $environmentIndex)
-
-                                        $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
-                                        $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
-                                        $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
-
-                                        $otherSelections = @()
-                                        for ($selectionIndex = 0; $selectionIndex -lt $currentSelections.Count; $selectionIndex++) {
-                                            if ($selectionIndex -ne $environmentIndex) {
-                                                $otherSelections += $currentSelections[$selectionIndex]
-                                            }
-                                        }
-
-                                        $currentCredentials = @($cachedCredentials)
-                                        $currentCredentials += @($otherSelections | ForEach-Object { $_.Credentials } | Where-Object { $null -ne $_ })
-                                        $currentServiceAccounts = @($cachedServiceAccounts)
-                                        $currentServiceAccounts += @($otherSelections | ForEach-Object { $_.ServiceAccountUPN } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                                        $selectTargetName = {
-                                            param($environmentState)
-                                            $duplicate = if ($requiresDataverse) {
-                                                $otherSelections | Where-Object { $_.Url -ieq $environmentState.Url }
-                                            }
-                                            else {
-                                                $otherSelections | Where-Object {
-                                                    [string]$_.PowerPlatformEnvironmentId -ieq [string]$environmentState.PowerPlatformEnvironmentId
-                                                }
-                                            }
-                                            if ($duplicate) {
-                                                Write-Host 'An environment with that target is already selected for this branch.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            $shortName = & $readTextWithDefaultCommand `
-                                                -Prompt 'Enter a short name for this environment' `
-                                                -DefaultValue $environmentState.ShortName `
-                                                -PromptGuidanceLines @(
-                                                    'Use a concise name such as TEST, UAT, or PROD.',
-                                                    'This label appears in setup summaries and must be unique within the branch.'
-                                                ) `
-                                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
-                                                -PromptGuidanceRef $documentationRef
-                                            if ([string]::IsNullOrWhiteSpace($shortName)) {
-                                                Write-Host 'An environment short name is required.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            if ($otherSelections | Where-Object { $_.ShortName -ieq $shortName }) {
-                                                Write-Host 'An environment with that short name is already selected for this branch.' -ForegroundColor Red
-                                                & $requestSetupWizardBackCommand
-                                            }
-                                            return $shortName.Trim()
-                                        }.GetNewClosure()
-                                        $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
-                                            -Title "Configure deployment environment '$($environmentToEdit.ShortName)' in branch '$branchName'" `
-                                            -RequiresDataverse $requiresDataverse `
-                                            -DataverseEnvironmentPrompt "Select the Dataverse environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
-                                            -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
-                                            -InitialConfiguration $environmentToEdit `
-                                            -TargetNameStepName 'Short name' `
-                                            -SelectTargetNameAction $selectTargetName `
-                                            -ExcludedUrl $excludedDevUrl `
-                                            -ExcludedPowerPlatformEnvironmentId $excludedDevEnvironmentId `
-                                            -ExistingCredentials $currentCredentials `
-                                            -ExistingServiceAccounts $currentServiceAccounts `
-                                            -TenantId $TenantId `
-                                            -RepoName $RepoName `
-                                            -RepoOwner $RepoOwner `
-                                            -RepoFullName $RepoFullName `
-                                            -RepoOwnerId $repoOwnerId `
-                                            -RepoId $repoId `
-                                            -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                            -PromptGuidanceLines @(
-                                                $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
-                                                'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
-                                            ) `
-                                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -PromptGuidanceRef $documentationRef `
-                                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                            -HelpRef $documentationRef
-                                        if ($environmentConfiguration) {
-                                            $environmentConfiguration = Copy-SetupDataverseRuntimeValueState `
-                                                -Source $environmentToEdit `
-                                                -Destination $environmentConfiguration
-                                        }
-                                        if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
-                                            $cachedCredentials += $environmentConfiguration.Credentials
-                                        }
-                                        if ($environmentConfiguration -and -not [string]::IsNullOrWhiteSpace($environmentConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $environmentConfiguration.ServiceAccountUPN) {
-                                            $cachedServiceAccounts += $environmentConfiguration.ServiceAccountUPN
-                                        }
-                                        return $environmentConfiguration
-                                    })
-
-                                return @($selectedDeploymentEnvironments)
-                            } `
-                            -EditBuildValidationScriptBlock {
-                                param($allMappings, $mappingToEdit, $environmentNameToEdit)
-
-                                $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
-                                $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
-                                $selectBuildValidationBaselineEnvironmentCommand = Get-SetupCommandBinding -Name Select-BuildValidationBaselineEnvironment
-
-                                $branchName = [string]$mappingToEdit.BranchName
-                                Write-Section -Message "BUILD validation for branch '$branchName'"
-                                $buildValidationGuidanceLines = @(
-                                    'BUILD validation is configured independently for each branch.',
-                                    'A branch can deploy its generated artifacts to a validation environment and optionally use a separate deployment environment as its baseline source.'
-                                )
-
-                                $existingBuildValidationEnvironment = if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
-                                    $mappingToEdit.BuildValidationEnvironmentConfiguration
-                                }
-                                else {
-                                    $mappingToEdit.ExistingBuildValidationEnvironment
-                                }
-                                $existingBuildValidationEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $existingBuildValidationEnvironment -PropertyName 'ShortName')
-                                if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) {
-                                    $existingBuildValidationEnvironmentName = [string]$mappingToEdit.BuildValidationEnvironmentName
-                                }
-
-                                if (
-                                    [string]::IsNullOrWhiteSpace($environmentNameToEdit) -and
-                                    -not [bool]$mappingToEdit.BuildValidationEnabled
-                                ) {
-                                    # Already-enabled validation opens the detail editor directly;
-                                    # disabling is the branch menu's separate explicit action.
-                                    $enableBuildValidation = Read-YesNo `
-                                        -Prompt "Enable Dataverse deployment validation during BUILD for branch '$branchName'?" `
-                                        -PromptGuidanceLines $buildValidationGuidanceLines `
-                                        -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
-                                        -PromptGuidanceRef $documentationRef `
-                                        -DefaultNo
-                                    if (-not $enableBuildValidation) {
-                                        return [pscustomobject]@{
-                                            BuildValidationEnabled = $false
-                                            BuildValidationEnvironmentName = ''
-                                            BuildValidationBaselineRelease = ''
-                                            BuildValidationEnvironmentConfiguration = $null
-                                            ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
-                                        }
-                                    }
-                                }
-
-                                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
-                                    Write-Host "Preparing GitHub environment credentials for BUILD validation on '$branchName'." -ForegroundColor Green
-                                }
-                                else {
-                                    Write-Host "Preparing repo-level credentials for BUILD validation on '$branchName'." -ForegroundColor Green
-                                }
-
-                                $selectTargetName = {
-                                    param($environmentState)
-                                    $environmentName = & $readTextWithDefaultCommand `
-                                        -Prompt "Enter the GitHub environment name for BUILD validation on branch '$branchName'" `
-                                        -DefaultValue $environmentState.ShortName `
-                                        -PromptGuidanceLines @(
-                                            'This GitHub environment stores the credentials used for BUILD-time deployment validation.',
-                                            'Use a stable name; the suggested default is branch-specific.'
-                                        ) `
-                                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                                        -PromptGuidanceRef $documentationRef
-                                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
-                                        Write-Host 'A GitHub environment name is required for BUILD validation.' -ForegroundColor Red
-                                        & $requestSetupWizardBackCommand
-                                    }
-                                    return $environmentName.Trim()
-                                }.GetNewClosure()
-                                $selectBaseline = {
-                                    param($environmentState)
-                                    $baselineEnvironments = @($allMappings | ForEach-Object { @($_.Environments) })
-                                    $baselineParameters = @{
-                                        DeploymentEnvironments = $baselineEnvironments
-                                        ExcludedEnvironmentName = [string]$environmentState.ShortName
-                                        ExcludedEnvironmentUrl = [string]$environmentState.Url
-                                    }
-                                    if ([bool]$environmentState.BaselineConfigured) {
-                                        $baselineParameters['CurrentBaselineRelease'] = [string]$environmentState.BaselineRelease
-                                    }
-                                    & $selectBuildValidationBaselineEnvironmentCommand @baselineParameters
-                                }.GetNewClosure()
-                                $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
-                                $buildValidationConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
-                                    -Title "Configure BUILD validation for branch '$branchName'" `
-                                    -RequiresDataverse $requiresDataverse `
-                                    -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
-                                    -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
-                                    -InitialConfiguration $existingBuildValidationEnvironment `
-                                    -InitialTargetName $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { "Build-$branchName" } else { $existingBuildValidationEnvironmentName }) `
-                                    -TargetNameStepName 'GitHub environment name' `
-                                    -SelectTargetNameAction $selectTargetName `
-                                    -SelectBaselineAction $selectBaseline `
-                                    -InitialBaselineRelease ([string]$mappingToEdit.BuildValidationBaselineRelease) `
-                                    -BaselineConfigured:([bool]$mappingToEdit.BuildValidationEnabled) `
-                                    -ExistingCredentials $cachedCredentials `
-                                    -ExistingServiceAccounts $cachedServiceAccounts `
-                                    -TenantId $TenantId `
-                                    -RepoName $RepoName `
-                                    -RepoOwner $RepoOwner `
-                                    -RepoFullName $RepoFullName `
-                                    -RepoOwnerId $repoOwnerId `
-                                    -RepoId $repoId `
-                                    -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                    -PromptGuidanceLines @(
-                                        $(if ($requiresDataverse) { 'Choose the Dataverse environment that BUILD should validate deployments against.' } else { 'Choose the Power Platform environment that BUILD should validate deployments against.' }),
-                                        'A separate deployment environment can be selected as the baseline source.'
-                                    ) `
-                                    -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
-                                    -PromptGuidanceRef $documentationRef `
-                                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
-                                    -HelpRef $documentationRef
-                                if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
-                                    $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
-                                        -Source $existingBuildValidationEnvironment `
-                                        -Destination $buildValidationConfiguration
-                                }
-                                if ($null -eq $buildValidationConfiguration) {
-                                    if ([bool]$mappingToEdit.BuildValidationEnabled) {
-                                        return [pscustomobject]@{
-                                            BuildValidationEnabled = $true
-                                            BuildValidationEnvironmentName = $(if ([string]::IsNullOrWhiteSpace($existingBuildValidationEnvironmentName)) { [string]$mappingToEdit.BuildValidationEnvironmentName } else { $existingBuildValidationEnvironmentName })
-                                            BuildValidationBaselineRelease = [string]$mappingToEdit.BuildValidationBaselineRelease
-                                            BuildValidationEnvironmentConfiguration = $mappingToEdit.BuildValidationEnvironmentConfiguration
-                                            ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
-                                        }
-                                    }
-                                    return [pscustomobject]@{
-                                        BuildValidationEnabled = $false
-                                        BuildValidationEnvironmentName = ''
-                                        BuildValidationBaselineRelease = ''
-                                        BuildValidationEnvironmentConfiguration = $null
-                                        ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
-                                    }
-                                }
-
-                                if ($buildValidationConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $buildValidationConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $buildValidationConfiguration.Credentials.TenantId })) {
-                                    $cachedCredentials += $buildValidationConfiguration.Credentials
-                                }
-                                if (-not [string]::IsNullOrWhiteSpace($buildValidationConfiguration.ServiceAccountUPN) -and $cachedServiceAccounts -notcontains $buildValidationConfiguration.ServiceAccountUPN) {
-                                    $cachedServiceAccounts += $buildValidationConfiguration.ServiceAccountUPN
-                                }
-
-                                return [pscustomobject]@{
-                                    BuildValidationEnabled = $true
-                                    BuildValidationEnvironmentName = [string]$buildValidationConfiguration.ShortName
-                                    BuildValidationBaselineRelease = [string]$buildValidationConfiguration.BaselineRelease
-                                    BuildValidationEnvironmentConfiguration = $buildValidationConfiguration
-                                    ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
-                                }
-                            } `
-                            -EditDataverseRuntimeValuesScriptBlock {
-                                param($allMappings, $mappingToEdit, $environmentKind, $environmentName)
-
-                                $environmentConfiguration = switch ($environmentKind) {
-                                    'Dev' { $mappingToEdit.DevEnvironmentConfiguration }
-                                    'BuildValidation' {
-                                        if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
-                                            $mappingToEdit.BuildValidationEnvironmentConfiguration
-                                        }
-                                        else {
-                                            $mappingToEdit.ExistingBuildValidationEnvironment
-                                        }
-                                    }
-                                    'Deployment' {
-                                        @($mappingToEdit.Environments | Where-Object { [string]$_.ShortName -ieq $environmentName } | Select-Object -First 1)
-                                    }
-                                    default { $null }
-                                }
-                                if ($environmentConfiguration -is [array]) {
-                                    $environmentConfiguration = $environmentConfiguration | Select-Object -First 1
-                                }
-                                if ($null -eq $environmentConfiguration) {
-                                    throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
-                                }
-
-                                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
-                                Initialize-GitHubDataverseRuntimeValueState `
-                                    -EnvironmentConfiguration $environmentConfiguration `
-                                    -Requirements $runtimeValueRequirements `
-                                    -Owner $RepoOwner `
-                                    -Repo $RepoName `
-                                    -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
-                                    -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
-                                Invoke-SetupDataverseRuntimeValueEditor `
-                                    -EnvironmentConfiguration $environmentConfiguration `
-                                    -Requirements $runtimeValueRequirements `
-                                    -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
-                                    -HelpRef $documentationRef
-                            }
-                    })
-
-                    $existingStateByBranch = @{}
-                    foreach ($branchState in @($wizardState.BranchStates)) {
-                        $existingStateByBranch[$branchState.BranchName.ToLowerInvariant()] = $branchState
-                    }
-
-                    $updatedBranchStates = @()
-                    foreach ($selectedBranchMapping in $selectedBranchMappings) {
-                        $branchName = [string]$selectedBranchMapping.BranchName
-                        $branchKey = $branchName.ToLowerInvariant()
-                        if ($existingStateByBranch.ContainsKey($branchKey)) {
-                            $existingBranchState = $existingStateByBranch[$branchKey]
-                            $existingBranchState.DevEnvironmentConfiguration = $selectedBranchMapping.DevEnvironmentConfiguration
-                            $existingBranchState.DeploymentEnvironments = @($selectedBranchMapping.Environments)
-                            $existingBranchState.ExistingBuildValidationEnvironment = $selectedBranchMapping.ExistingBuildValidationEnvironment
-                            $existingBranchState.BuildValidationEnabled = [bool]$selectedBranchMapping.BuildValidationEnabled
-                            $existingBranchState.BuildValidationEnvironmentName = [string]$selectedBranchMapping.BuildValidationEnvironmentName
-                            $existingBranchState.BuildValidationBaselineRelease = [string]$selectedBranchMapping.BuildValidationBaselineRelease
-                            $existingBranchState.BuildValidationEnvironmentConfiguration = $selectedBranchMapping.BuildValidationEnvironmentConfiguration
-                            $existingBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $selectedBranchMapping -PropertyName 'PublishPlan'
-                            $updatedBranchStates += $existingBranchState
-                            continue
-                        }
-
-                        $existingDevEnvironment = if ($branchName -ieq $DefaultBranch) {
-                            $ExistingSetupState.DevEnvironment
-                        }
-                        else {
-                            Get-GitHubExistingEnvironmentState -Owner $RepoOwner -Repo $RepoName -EnvironmentName "Dev-$branchName" -TenantId $TenantId
-                        }
-
-                        $existingBranchState = $wizardState.BranchStates | Where-Object { $_.BranchName -ieq $branchName } | Select-Object -First 1
-                        $newBranchState = New-GitHubBranchSetupState `
-                            -BranchName $branchName `
-                            -ExistingDevEnvironment $existingDevEnvironment `
-                            -DeploymentEnvironments @() `
-                            -ExistingBuildValidationEnvironment (Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'ExistingBuildValidationEnvironment') `
-                            -BuildValidationEnvironmentName ([string](Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'BuildValidationEnvironmentName')) `
-                            -BuildValidationBaselineRelease ([string](Get-OptionalObjectPropertyValue -InputObject $existingBranchState -PropertyName 'BuildValidationBaselineRelease'))
-                        $newBranchState.DevEnvironmentConfiguration = $selectedBranchMapping.DevEnvironmentConfiguration
-                        $newBranchState.DeploymentEnvironments = @($selectedBranchMapping.Environments)
-                        $newBranchState.ExistingBuildValidationEnvironment = $selectedBranchMapping.ExistingBuildValidationEnvironment
-                        $newBranchState.BuildValidationEnabled = [bool]$selectedBranchMapping.BuildValidationEnabled
-                        $newBranchState.BuildValidationEnvironmentName = [string]$selectedBranchMapping.BuildValidationEnvironmentName
-                        $newBranchState.BuildValidationBaselineRelease = [string]$selectedBranchMapping.BuildValidationBaselineRelease
-                        $newBranchState.BuildValidationEnvironmentConfiguration = $selectedBranchMapping.BuildValidationEnvironmentConfiguration
-                        $newBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $selectedBranchMapping -PropertyName 'PublishPlan'
-                        $updatedBranchStates += $newBranchState
-                    }
-
-                    $wizardState.BranchStates = @($updatedBranchStates | Sort-Object BranchName)
-
-                    $branchMappingsForValidation = @($wizardState.BranchStates | ForEach-Object {
-                        [pscustomobject]@{
-                            BranchName   = [string]$_.BranchName
-                            Environments = @($_.DeploymentEnvironments)
-                        }
-                    })
-                    if (Test-BranchEnvironmentMappingDuplicate -BranchMappings $branchMappingsForValidation) {
-                        throw 'Each deployment environment can only be assigned to one branch. Resolve duplicate environment assignments before continuing.'
-                    }
-
-                    $branchesWithNoEnvironments = @($selectedBranchMappings | Where-Object {
-                        ($null -eq $_.DevEnvironmentConfiguration) -and (@($_.Environments).Count -eq 0)
-                    } | ForEach-Object { $_.BranchName })
-                    if ($branchesWithNoEnvironments.Count -gt 0) {
-                        $branchList = ($branchesWithNoEnvironments -join ', ')
-                        throw "Each configured branch must have at least one mapped environment (DEV or deployment). Remove unused branches or configure environments for: $branchList"
-                    }
-
-                    $wizardState.BranchStates = @($selectedBranchMappings | ForEach-Object {
-                        $mappedBranch = $_
-                        $existingBranchState = $updatedBranchStates | Where-Object { $_.BranchName -ieq $mappedBranch.BranchName } | Select-Object -First 1
-                        if (-not $existingBranchState) {
-                            $existingBranchState = New-GitHubBranchSetupState -BranchName ([string]$mappedBranch.BranchName) -ExistingDevEnvironment $null -DeploymentEnvironments @()
-                        }
-
-                        $existingBranchState.DevEnvironmentConfiguration = $mappedBranch.DevEnvironmentConfiguration
-                        $existingBranchState.DeploymentEnvironments = @($mappedBranch.Environments)
-                        $existingBranchState.ExistingBuildValidationEnvironment = $mappedBranch.ExistingBuildValidationEnvironment
-                        $existingBranchState.BuildValidationEnabled = [bool]$mappedBranch.BuildValidationEnabled
-                        $existingBranchState.BuildValidationEnvironmentName = [string]$mappedBranch.BuildValidationEnvironmentName
-                        $existingBranchState.BuildValidationBaselineRelease = [string]$mappedBranch.BuildValidationBaselineRelease
-                        $existingBranchState.BuildValidationEnvironmentConfiguration = $mappedBranch.BuildValidationEnvironmentConfiguration
-                        $existingBranchState.PublishPlan = Get-OptionalObjectPropertyValue -InputObject $mappedBranch -PropertyName 'PublishPlan'
-                        $existingBranchState
-                    })
-
-                    $enabledBuildBranches = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled })
-                    $wizardState.BuildValidationEnabled = ($enabledBuildBranches.Count -gt 0)
-                    $wizardState.BuildValidationEnvironmentName = if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationEnvironmentName } else { '' }
-                    $wizardState.BuildValidationBaselineRelease = if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationBaselineRelease } else { '' }
-                    $wizardState.BuildValidationEnvironmentConfiguration = if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null }
-
-                    $incompleteDeploymentEnvironments = @(
-                        foreach ($branchState in @($wizardState.BranchStates)) {
-                            foreach ($environmentConfiguration in @($branchState.DeploymentEnvironments)) {
-                                if ($null -eq $environmentConfiguration) {
-                                    continue
-                                }
-
-                                $missingParts = @()
-                                if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ShortName'))) {
-                                    $missingParts += 'target name'
-                                }
-                                if ([bool]$wizardState.Cmr.RequiresDataverse) {
-                                    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url'))) {
-                                        $missingParts += 'Dataverse environment'
-                                    }
-                                }
-                                elseif (-not (Test-SetupPowerPlatformEnvironmentId -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'PowerPlatformEnvironmentId')))) {
-                                    $missingParts += 'Power Platform environment'
-                                }
-                                if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Credentials')) {
-                                    $missingParts += 'credentials'
-                                }
-                                if ([bool]$wizardState.Cmr.RequiresDataverse -and [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountUPN'))) {
-                                    $missingParts += 'service account'
-                                }
-                                if (
-                                    [bool](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ConfigurationPending') -and
-                                    $missingParts.Count -eq 0
-                                ) {
-                                    $missingParts += 'provider configuration'
-                                }
-
-                                if ($missingParts.Count -gt 0) {
-                                    $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ShortName')
-                                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
-                                        $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'FriendlyName')
-                                    }
-                                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
-                                        $environmentName = 'unnamed environment'
-                                    }
-                                    [pscustomobject]@{
-                                        BranchName    = [string]$branchState.BranchName
-                                        EnvironmentName = $environmentName
-                                        MissingParts  = @($missingParts)
-                                    }
-                                }
-                            }
-                        }
-                    )
-
-                    if ($incompleteDeploymentEnvironments.Count -gt 0) {
-                        $incompleteEnvironmentSummary = @($incompleteDeploymentEnvironments | ForEach-Object {
-                            "$($_.BranchName)/$($_.EnvironmentName): $($_.MissingParts -join ', ')"
-                        }) -join '; '
-                        Write-Host "Complete these GitHub deployment environment settings before applying changes: $incompleteEnvironmentSummary. Select each listed environment under 'Choose branches and environments'." -ForegroundColor Yellow
-                        # Return to the navigation menu without completing this step; each environment remains directly selectable.
-                        & $requestSetupWizardBackCommand
-                    }
+                    Invoke-GitHubBranchEnvironmentSelection `
+                        -CloneRoot $CloneRoot `
+                        -DefaultBranch $DefaultBranch `
+                        -DocumentationRef $documentationRef `
+                        -ExistingSetupState $ExistingSetupState `
+                        -IsNewRepository:$IsNewRepository `
+                        -MenuTarget $menuTarget `
+                        -ProviderOptions $ProviderOptions `
+                        -PullRequestsRequired $pullRequestsRequired `
+                        -RepoFullName $RepoFullName `
+                        -RepoId $repoId `
+                        -RepoName $RepoName `
+                        -RepoOwner $RepoOwner `
+                        -RepoOwnerId $repoOwnerId `
+                        -TenantId $TenantId `
+                        -WizardState $wizardState `
+                        -RequestSetupWizardBackCommand $requestSetupWizardBackCommand
                 }
             },
             [pscustomobject]@{
@@ -1088,104 +1922,12 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Action = {
                     param($menuTarget)
-                    $menuTargetKind = [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind')
-                    $initialSolutionAction = if ($menuTargetKind -eq 'AddSolution') { 'Add' } else { '' }
-                    $initialSolutionName = if ($menuTargetKind -eq 'Solution') {
-                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'SolutionName')
-                    }
-                    else { '' }
-                    Write-Section `
-                        -Message 'Configure solutions'
-
-                    if (-not [bool]$wizardState.Cmr.RequiresDataverse) {
-                        Write-Host 'Solutions are not available when requiresDataverse is $false. Configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
-                        return
-                    }
-
-                    if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
-                                -SolutionData $wizardState.SolutionResult `
-                                -SolutionName $initialSolutionName `
-                                -RepositoryRoot $CloneRoot `
-                                -HelpRef $documentationRef)) {
-                        return
-                    }
-
-                    $candidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
-                    if ($candidateBranches.Count -eq 0) {
-                        Write-Host 'No branch currently has a DEV environment configured, so solution selection will be skipped for now.' -ForegroundColor Yellow
-                        $wizardState.SolutionSourceBranch = $null
-                        return
-                    }
-
-                    $sourceBranchState = $null
-                    $solutionDiscovery = $null
-                    foreach ($candidateBranchState in $candidateBranches) {
-                        $candidateEnvironment = $candidateBranchState.DevEnvironmentConfiguration
-                        $candidateEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $candidateEnvironment -PropertyName 'Url')
-                        if ([string]::IsNullOrWhiteSpace($candidateEnvironmentUrl)) {
-                            continue
-                        }
-
-                        try {
-                            $candidateDiscovery = Get-DataverseSolutionsSelection `
-                                -ExistingEnvironmentUrl $candidateEnvironmentUrl `
-                                -ExistingEnvironmentConfiguration $candidateEnvironment `
-                                -UseConfiguredEnvironment `
-                                -DiscoveryOnly
-                        }
-                        catch {
-                            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
-                                throw
-                            }
-                            Write-Host "Could not check the DEV environment for branch '$($candidateBranchState.BranchName)' ($candidateEnvironmentUrl): $($_.Exception.Message) Trying the next configured DEV environment." -ForegroundColor Yellow
-                            continue
-                        }
-
-                        if (-not (Get-OptionalObjectPropertyValue -InputObject $candidateDiscovery -PropertyName 'HasEligibleSolutions')) {
-                            Write-Host "No user-created unmanaged solutions were found for branch '$($candidateBranchState.BranchName)'. Checking the next configured DEV environment..." -ForegroundColor DarkGray
-                            continue
-                        }
-
-                        $sourceBranchState = $candidateBranchState
-                        $solutionDiscovery = $candidateDiscovery
-                        break
-                    }
-
-                    if (-not $sourceBranchState) {
-                        Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
-                        $wizardState.SolutionSourceBranch = $null
-                        $wizardState.ComponentCandidates = @()
-                        return
-                    }
-
-                    $wizardState.SolutionSourceBranch = $sourceBranchState.BranchName
-                    $existingConfigPath = Join-Path $CloneRoot 'alm-config.psd1'
-                    $wizardState.SolutionResult = Invoke-WithErrorHandling -OperationName 'Selecting solutions' -ScriptBlock {
-                        Get-DataverseSolutionsSelection `
-                            -ExistingConfigPath $existingConfigPath `
-                            -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
-                            -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
-                            -UseConfiguredEnvironment `
-                            -AvailableSolutions $solutionDiscovery.AvailableSolutions `
-                            -DiscoveredConnection $solutionDiscovery.Connection `
-                            -InitialAction $initialSolutionAction `
-                            -InitialSolutionName $initialSolutionName `
-                            -RepositoryRoot $CloneRoot
-                    }
-                    $wizardState.ComponentCandidates = @()
-                    $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
-                    $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
-                    if ($solutionRecords.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
-                        try {
-                            $wizardState.ComponentCandidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
-                                    -EnvironmentUrl $solutionEnvironmentUrl `
-                                    -TenantId $TenantId `
-                                    -SolutionRecords $solutionRecords)
-                        }
-                        catch {
-                            Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
-                        }
-                    }
+                    Invoke-GitHubBranchAwareSetupSolutionsStep `
+                        -CloneRoot $CloneRoot `
+                        -DocumentationRef $documentationRef `
+                        -MenuTarget $menuTarget `
+                        -TenantId $TenantId `
+                        -WizardState $wizardState
                 }
             },
             [pscustomobject]@{
@@ -1720,162 +2462,21 @@ function Invoke-GitHubBranchAwareSetup {
                     $warnings -join ' '
                 }
                 Action = {
-                    # Re-deriving from the repository identity on every revisit discarded an
-                    # explicit earlier choice, so only initialize until the user decides.
-                    if (-not $wizardState.UseImmutableWifSubjectChosen) {
-                        $wizardState.UseImmutableWifSubject = [bool](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject')
-                        $wizardState.UseImmutableWifSubjectChosen = $true
-                    }
-
-                    $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
-                    $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
-                    $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
-                    $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
-                    $securityAssignmentStep = [pscustomobject]@{
-                        Name = 'Security assignments'
-                        IsComplete = $true
-                        IsOptional = $true
-                        Summary = {
-                            $roleCount = @($wizardState.SecurityAssignments.securityRoles).Count
-                            $profileCount = @($wizardState.SecurityAssignments.columnSecurityProfiles).Count
-                            $membershipCount = @($wizardState.SecurityAssignments.teamMemberships).Count
-                            $excludeCount = @($wizardState.SecurityAssignments.excludeEnvironments).Count
-                            "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
-                        }.GetNewClosure()
-                        Warning = {
-                            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
-                        }.GetNewClosure()
-                        Action = {
-                            $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
-                                    $state = $_
-                                    $devEnvironment = $state.ExistingDevEnvironment
-                                    if ($null -eq $devEnvironment) {
-                                        $devEnvironment = $state.DevEnvironmentConfiguration
-                                    }
-                                    [string]$devEnvironment.Url
-                                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
-                            $result = & $securityAssignmentEditorCommand `
-                                -Configuration $wizardState.SecurityAssignments `
-                                -EnvironmentUrl $devEnvironmentUrl `
-                                -TenantId $TenantId `
-                                -HelpDocRelativePath 'docs/setup/security-assignments.md' `
-                                -HelpRef $documentationRef
-                            if ($null -eq $result) { return }
-                            $wizardState.SecurityAssignments = $result.Configuration
-                            $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
-                        }.GetNewClosure()
-                    }
-                    $environmentValueSourcesStep = [pscustomobject]@{
-                        Name = 'Configure environment value sources'
-                        Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
-                        HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
-                        IsComplete = $true
-                        IsOptional = $true
-                        UnavailableReason = $environmentValueSourceGate.Reason
-                        UnavailableWarning = $environmentValueSourceGate.Warning
-                        Summary = {
-                            Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
-                        }
-                        Action = {
-                            $initialSources = if ($wizardState.ConfigurationSettings.Contains('environmentValueSources')) { $wizardState.ConfigurationSettings['environmentValueSources'] } else { @{} }
-                            $environmentNames = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) |
-                                    ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
-                                    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-                                    Sort-Object -Unique)
-                            $secretVariableNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-                                    Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
-                                ))
-                            $updatedSources = Invoke-SetupEnvironmentValueSourceEditor `
-                                -InitialSources $initialSources `
-                                -EnvironmentNames $environmentNames `
-                                -SecretVariableNames $secretVariableNames `
-                                -DefaultBranch $DefaultBranch `
-                                -TenantId $TenantId `
-                                -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
-                                -HelpRef $documentationRef
-                            if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
-                                Assert-SetupEnvironmentValueSources -Sources $updatedSources
-                                $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
-                            }
-                        }
-                    }
-                    $advancedSteps = @(
-                        [pscustomobject]@{
-                            Name = 'Configure job runners'
-                            IsComplete = $true
-                            IsOptional = $true
-                            UnavailableReason = $runnerGate.Reason
-                            UnavailableWarning = $runnerGate.Warning
-                            Summary = {
-                                & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
-                            }.GetNewClosure()
-                            Action = {
-                                $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
-                                    -Provider GitHub `
-                                    -InitialConfiguration $wizardState.RunnerConfiguration `
-                                    -HelpDocRelativePath 'docs/config/alm-config.md' `
-                                    -HelpRef $documentationRef
-                            }.GetNewClosure()
-                        }
-                    ) + @(
-                        [pscustomobject]@{
-                            Name = 'GitHub OIDC subject format'
-                            IsComplete = $true
-                            IsOptional = $true
-                            Summary = {
-                                if ($wizardState.UseImmutableWifSubject) { 'Immutable subjects' } else { 'Legacy subjects' }
-                            }.GetNewClosure()
-                            Action = {
-                                $selection = Select-FromMenu `
-                                    -Title "GitHub OIDC subject format for '$RepoFullName'" `
-                                    -Items @(
-                                        'Immutable subjects (recommended)'
-                                        'Legacy subjects'
-                                    ) `
-                                    -PromptGuidanceLines @(
-                                        'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
-                                        'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
-                                        'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
-                                        "Changelog: $immutableSubjectChangelogUrl"
-                                    ) `
-                                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                                    -PromptGuidanceRef $documentationRef
-                                if ($null -eq $selection) { return }
-                                $wizardState.UseImmutableWifSubject = ($selection -eq 0)
-                                $wizardState.UseImmutableWifSubjectChosen = $true
-                                if (-not $wizardState.UseImmutableWifSubject) {
-                                    Write-Host 'Keeping legacy GitHub OIDC subjects. Federated credentials will use the existing repository format.' -ForegroundColor Yellow
-                                }
-                            }
-                        }
-                    ) + @(
-                        [pscustomobject]@{
-                            Name = 'Configuration ownership'
-                            IsComplete = $true
-                            IsOptional = $true
-                            Summary = {
-                                Get-SetupConfigurationOwnershipSummary -Ownership @(
-                                    Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
-                                )
-                            }
-                            Action = {
-                                Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
-                            }
-                        }
-                    ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
-
-                    $null = Invoke-SetupWizard `
-                        -Title 'Advanced GitHub settings' `
-                        -Steps $advancedSteps `
-                        -ApplyAction { return $true } `
-                        -ApplyActionName 'Back to setup' `
-                        -ReturnToCaller `
-                        -HelpDocRelativePath 'docs/config/github-secrets.md' `
-                        -HelpRef $documentationRef
-                    if ($null -ne $ProviderOptions) {
-                        $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
-                    }
-                    $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
+                    Invoke-GitHubBranchAwareSetupAdvancedStep `
+                        -ApplyConfig:$ApplyConfig `
+                        -CloneRoot $CloneRoot `
+                        -DefaultBranch $DefaultBranch `
+                        -DocumentationRef $documentationRef `
+                        -EnvironmentValueSourceGate $environmentValueSourceGate `
+                        -ProviderOptions $ProviderOptions `
+                        -RepoFullName $RepoFullName `
+                        -RepoIdentity $RepoIdentity `
+                        -RunnerGate $runnerGate `
+                        -RuntimeDependencySteps @($runtimeDependencySteps) `
+                        -BuildExportTuningSteps @($buildExportTuningSteps) `
+                        -ModuleStep $moduleStep `
+                        -TenantId $TenantId `
+                        -WizardState $wizardState
                 }
             },
             [pscustomobject]@{
@@ -1883,230 +2484,23 @@ function Invoke-GitHubBranchAwareSetup {
                 Help = Get-SetupStepHelpText -Name 'Preview changes'
                 HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 Action = {
-                    # Preview cannot report a thrown validation error the way Apply does,
-                    # so an invalid hand-edited dependency or tuning value returns to the
-                    # menu instead.
-                    $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
-                            -Configuration $wizardState.RuntimeDependencies `
-                            -Defaults $wizardState.RuntimeDependencyDefaults |
-                            Where-Object { $_.Severity -eq 'Error' })
-                    if ($runtimeDependencyErrors.Count -gt 0) {
-                        Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
-                    if ($moduleErrors.Count -gt 0) {
-                        Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
-                    if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
-                        Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
-                    if ($tuningErrors.Count -gt 0) {
-                        Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
-                    if ($securityAssignmentErrors.Count -gt 0) {
-                        Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $cmrErrors = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq 'Error')
-                    if ($cmrErrors.Count -gt 0) {
-                        Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $fabricErrors = @(Test-SetupFabricConfiguration -Configuration $wizardState.Fabric -RepositoryRoot $CloneRoot | Where-Object Severity -eq 'Error')
-                    if ($fabricErrors.Count -gt 0) {
-                        Write-Host "Fix the Power BI and Fabric configuration before previewing: $($fabricErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-                    $assuranceErrors = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $wizardState.Assurance -KnownEnvironments @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates)) | Where-Object Severity -eq 'Error')
-                    if ($assuranceErrors.Count -gt 0) {
-                        Write-Host "Fix the deployment assurance configuration before previewing: $($assuranceErrors[0].Message)" -ForegroundColor Yellow
-                        return $false
-                    }
-
-                    $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
-                            -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
-                            -VersionProfile $setupVersionProfile)
-                    if ($unsupportedSetupKeys.Count -gt 0) {
-                        Write-Host "The configuration contains settings unsupported by ALM4Dataverse $($setupVersionProfile.Label): $(@($unsupportedSetupKeys | ForEach-Object { $_.Key }) -join ', '). Upgrade the ALM4Dataverse version or remove those settings before previewing." -ForegroundColor Yellow
-                        return $false
-                    }
-
-                    Show-SetupConfigurationOwnershipForPath `
-                        -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
-                        -Heading 'Configuration ownership'
-
-                    & $syncCloudConfigurationSetting
-                    $artifactPreview = Get-GitHubSetupArtifactsPreview `
-                        -RepoRoot $CloneRoot `
+                    Invoke-GitHubBranchAwareSetupPreview `
+                        -ApplyConfig:$ApplyConfig `
+                        -CloneRoot $CloneRoot `
                         -CopyRoot $copyRoot `
                         -DefaultBranch $DefaultBranch `
-                        -Repository $SharedWorkflowRepositoryState.Repository `
-                        -Ref $SharedWorkflowRepositoryState.Reference `
-                        -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
                         -ExistingSetupState $ExistingSetupState `
-                        -BranchStates @($wizardState.BranchStates) `
-                        -ProviderOptions $ProviderOptions `
-                        -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
-                            -Settings $wizardState.ConfigurationSettings `
-                            -D365Apps @($wizardState.D365Apps) `
-                            -PersistD365Apps:$wizardState.D365AppsChanged `
-                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
-                            -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
-                        -DataverseRuntimeSecretNames @(@(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)) + @(Get-SetupPlaywrightEnabledSecretVariableNames -Configuration $wizardState.Playwright) | Select-Object -Unique) `
-                        -SolutionResult $wizardState.SolutionResult `
-                        -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
-                        -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
-                        -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
-                        -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
-                        -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
-                        -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
-                        -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
-                        -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
-                        -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null }) `
-                        -Playwright $wizardState.Playwright
-
-                    $resourceChanges = @()
-                    $resourceChangeNote = if ($ApplyConfig) {
-                        'ApplyConfig only modifies repository files; it does not provision GitHub, Entra ID, or Dataverse resources.'
-                    }
-                    else {
-                        $resourceChanges = @(Get-GitHubSetupResourceChange `
-                                -BranchStates @($wizardState.BranchStates) `
-                                -RepoIdentity $RepoIdentity `
-                                -RepoFullName $RepoFullName `
-                                -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
-                                -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix']) `
-                                -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
-                                -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
-                                -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
-                                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot) `
-                                -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
-                                -PlaywrightConfiguration $wizardState.Playwright `
-                                -PlaywrightAccounts @($wizardState.Playwright.accounts) `
-                                -IsNewRepository:$IsNewRepository `
-                                -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
-                        'The list shows only changes that remain to be made.'
-                    }
-
-                    $wizardState.PreviewFileChanges = @($artifactPreview.FileChanges)
-                    $wizardState.PreviewResourceChanges = @($resourceChanges)
-                    $wizardState.PreviewEnvironments = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
-                    $wizardState.PreviewPublicationTarget = Get-SetupReviewPublicationTarget `
-                        -RepositoryName $RepoFullName `
-                        -RepositoryUrl "https://github.com/$RepoFullName" `
-                        -PublishPlan $wizardState.PublishPlan
-
-                    $summaryAction = {
-                        Write-Section -Message 'Review setup changes'
-                        # The same environment can serve as a deployment target and the
-                        # BUILD validation target, so show each short name once.
-                        $allConfiguredEnvironments = @()
-                        $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-                        foreach ($branchState in @($wizardState.BranchStates)) {
-                            $environmentCandidates = @()
-                            if ($branchState.DevEnvironmentConfiguration) {
-                                $environmentCandidates += $branchState.DevEnvironmentConfiguration
-                            }
-                            $environmentCandidates += @($branchState.DeploymentEnvironments)
-                            if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-                                $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
-                            }
-                            foreach ($environmentCandidate in $environmentCandidates) {
-                                if ($null -eq $environmentCandidate) { continue }
-                                $candidateName = [string]$environmentCandidate.ShortName
-                                if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
-                                    $allConfiguredEnvironments += $environmentCandidate
-                                }
-                            }
-                        }
-
-                        $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
-                            [pscustomobject]@{
-                                BranchName                     = [string]$_.BranchName
-                                DevEnvironmentConfiguration    = $_.DevEnvironmentConfiguration
-                                Environments                   = @($_.DeploymentEnvironments)
-                                BuildValidationEnabled         = [bool]$_.BuildValidationEnabled
-                                BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
-                                BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
-                            }
-                        })
-                        $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {
-                            "$($_.BranchName): $($_.BuildValidationEnvironmentName)"
-                        })
-                        $buildBaselineSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled -and -not [string]::IsNullOrWhiteSpace([string]$_.BuildValidationBaselineRelease) } | ForEach-Object {
-                            "$($_.BranchName): $($_.BuildValidationBaselineRelease)"
-                        })
-                        $fileChanges = @($artifactPreview.FileChanges)
-                        Show-KeyValueSummaryTable -Heading 'Setup summary' -Values ([ordered]@{
-                            'Setup type'              = $(if ($IsNewRepository) { 'Complete setup for a new repository' } else { 'Changes to existing repository setup' })
-                            'Repository'              = $RepoFullName
-                            'Shared workflow source'  = $SharedWorkflowRepositoryState.Repository
-                            'Shared workflow ref'     = $SharedWorkflowRepositoryState.Reference
-                            'Credential storage'      = $(if ([bool]$ProviderOptions['GitHubUseEnvironments']) { 'GitHub environments' } else { 'Repository variables + environment secrets' })
-                            'Immutable OIDC subject'  = $(if ($wizardState.UseImmutableWifSubject) { 'Enabled' } else { 'Disabled' })
-                            'Promotion mode'          = [string]$ProviderOptions['GitHubDeploymentPromotionMode']
-                            'Configured branches'     = [string]$wizardState.BranchStates.Count
-                            'BUILD validation'        = $(if ($buildValidationSummaries.Count -gt 0) { $buildValidationSummaries -join '; ' } else { 'Disabled' })
-                            'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
-                            'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
-                            'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
-                            'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
-                            'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
-                            'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
-                            'Deployment assurance'    = "$(Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance)$(if ($wizardState.AssuranceChanged) { ' (changed)' } else { ' (unchanged)' })"
-                            'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
-                            'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
-                            'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
-                            'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
-                            'Infrastructure modules'  = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
-                            'Build and export tuning' = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
-                            'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
-                            'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
-                            'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
-                            'Deferred resource changes' = [string]$resourceChanges.Count
-                        })
-
-                        Show-BranchEnvironmentMappingTable -BranchMappings $branchMappingsForReview
-                        Write-Host ''
-                        foreach ($branchState in @($wizardState.BranchStates)) {
-                            Show-KeyValueSummaryTable -Heading "Branch '$($branchState.BranchName)'" -Values ([ordered]@{
-                                'DEV environment'          = $(if ($branchState.DevEnvironmentConfiguration) { $branchState.DevEnvironmentConfiguration.ShortName } else { '<none>' })
-                                'Deployment environments'  = [string]@($branchState.DeploymentEnvironments).Count
-                                'BUILD validation'         = $(if ($branchState.BuildValidationEnabled) { [string]$branchState.BuildValidationEnvironmentName } else { 'Disabled' })
-                                'BUILD validation baseline' = $(if ([string]::IsNullOrWhiteSpace([string]$branchState.BuildValidationBaselineRelease)) { '<none>' } else { [string]$branchState.BuildValidationBaselineRelease })
-                            })
-                        }
-
-                        if ($allConfiguredEnvironments.Count -gt 0) {
-                            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments
-                        }
-                        Show-SetupSolutionCheckerSettings `
-                            -GlobalSettings $wizardState.SolutionCheckerSettings `
-                            -SolutionEntries @(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions) } else { @() })
-                        Show-SetupRuntimeDependencyTable `
-                            -Configuration $wizardState.RuntimeDependencies `
-                            -Defaults $wizardState.RuntimeDependencyDefaults
-                        Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
-                        Show-SetupCmrConfigurationTable -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults
-                    }
-                    Show-SetupChangeReview `
-                        -FileChanges @($artifactPreview.FileChanges) `
-                        -ResourceChanges $resourceChanges `
-                        -ResourceChangeNote $resourceChangeNote `
-                        -PublicationTarget $wizardState.PreviewPublicationTarget `
-                        -SummaryAction $summaryAction `
+                        -IsNewRepository:$IsNewRepository `
                         -PreviewOnly:$PreviewOnly `
-                        -SkipReview:$SkipChangeReview
-                    return $true
+                        -ProviderOptions $ProviderOptions `
+                        -RepoFullName $RepoFullName `
+                        -RepoIdentity $RepoIdentity `
+                        -RequiredReviewerIds @($RequiredReviewerIds) `
+                        -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState `
+                        -SetupVersionProfile $setupVersionProfile `
+                        -SkipChangeReview:$SkipChangeReview `
+                        -SyncCloudConfigurationSetting $syncCloudConfigurationSetting `
+                        -WizardState $wizardState
                 }
             }
         )
@@ -2188,44 +2582,17 @@ function Invoke-GitHubBranchAwareSetup {
         }
 
         if ($Commit) {
-            if (-not $ApplyConfig) {
-                throw 'Commit requires ApplyConfig.'
-            }
-
-            # Unattended publication opens a pull request from a timestamped branch so
-            # the default token can be used. The apply-config run artifact carries any
-            # workflow files that GitHub refuses to accept from that token.
-            $applyConfigTitle = 'Apply alm-config.psd1 settings for all configured branches'
-            $wizardState.PublishPlan = [pscustomobject]@{
-                Mode                   = 'PullRequest'
-                TargetBranch           = $DefaultBranch
-                BranchName             = Get-DefaultSetupBranchName -BaseBranch $DefaultBranch -Context 'apply-config'
-                CommitMessage          = $applyConfigTitle
-                PullRequestTitle       = $applyConfigTitle
-                PullRequestDescription = 'This pull request regenerates the GitHub workflow files from the committed alm-config.psd1 settings for all configured branches.'
-            }
-            & $syncCloudConfigurationSetting
-            $applyResult = Invoke-GitHubBranchAwareSetupApply `
+            return Invoke-GitHubBranchAwareSetupCommit `
+                -ApplyConfig:$ApplyConfig `
                 -CloneRoot $CloneRoot `
                 -CopyRoot $copyRoot `
                 -DefaultBranch $DefaultBranch `
                 -ExistingSetupState $ExistingSetupState `
-                -SharedWorkflowRepository ([string]$SharedWorkflowRepositoryState.Repository) `
-                -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
-                -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
-                -WizardState $wizardState `
+                -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState `
                 -ProviderOptions $ProviderOptions `
-                -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
-                    -Settings $wizardState.ConfigurationSettings `
-                    -D365Apps @($wizardState.D365Apps) `
-                    -PersistD365Apps:$wizardState.D365AppsChanged `
-                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
-                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
-            if ($PostApplyAction) {
-                & $PostApplyAction $applyResult
-            }
-            return $applyResult
+                -WizardState $wizardState `
+                -SyncCloudConfigurationSetting $syncCloudConfigurationSetting `
+                -PostApplyAction $PostApplyAction
         }
 
         $setupResult = Invoke-SetupWizard `
@@ -2249,28 +2616,16 @@ function Invoke-GitHubBranchAwareSetup {
             -HelpRef $documentationRef `
             -PreApplyAction $PreApplyAction `
             -ApplyAction {
-            & $syncCloudConfigurationSetting
-            $applyResult = Invoke-GitHubBranchAwareSetupApply `
+            return Invoke-GitHubBranchAwareSetupPublication `
                 -CloneRoot $CloneRoot `
                 -CopyRoot $copyRoot `
                 -DefaultBranch $DefaultBranch `
                 -ExistingSetupState $ExistingSetupState `
-                -SharedWorkflowRepository ([string]$SharedWorkflowRepositoryState.Repository) `
-                -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
-                -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
-                -WizardState $wizardState `
+                -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState `
                 -ProviderOptions $ProviderOptions `
-                -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
-                    -Settings $wizardState.ConfigurationSettings `
-                    -D365Apps @($wizardState.D365Apps) `
-                    -PersistD365Apps:$wizardState.D365AppsChanged `
-                    -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
-                    -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged `
-                    -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null }))
-            if ($PostApplyAction) {
-                & $PostApplyAction $applyResult
-            }
-            return $applyResult
+                -WizardState $wizardState `
+                -SyncCloudConfigurationSetting $syncCloudConfigurationSetting `
+                -PostApplyAction $PostApplyAction
         } -IsNewRepository:$IsNewRepository
         return $setupResult
     }

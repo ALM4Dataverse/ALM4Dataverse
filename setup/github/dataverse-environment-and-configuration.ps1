@@ -1070,7 +1070,8 @@ function Set-GitHubEnvironmentConfiguration {
                 -ApplicationObjectId $applicationObjectId `
                 -TenantId $TenantId `
                 -Subject $wifSubject `
-                -CredentialName $credName)
+                -CredentialName $credName `
+                -Provider GitHub)
         }
         else {
             Write-Warning "Could not resolve the Entra application object ID for '$($creds.ApplicationId)'. The GitHub federated credential was not added; verify it exists for this repository and environment, or ask an Entra administrator to add it."
@@ -1086,6 +1087,7 @@ function Set-GitHubEnvironmentConfiguration {
             -RequiredReviewerIds $RequiredReviewerIds)
     }
 
+    $environmentPrefix = Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName
     if ($UseGitHubEnvironments) {
         Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
             -VariableName 'AZURE_CLIENT_ID' -VariableValue $creds.ApplicationId
@@ -1104,8 +1106,33 @@ function Set-GitHubEnvironmentConfiguration {
 
             Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
                 -VariableName 'DATAVERSESERVICEACCOUNTUPN' -VariableValue $serviceAccountUPN
-            Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
-                -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -VariableValue $serviceAccountBusinessUnit
+            # GitHub rejects empty variable values. Empty means the root business unit,
+            # so remove stale scoped and fallback variables instead of trying to store
+            # an empty value. Non-empty values also remove inactive storage scopes.
+            $businessUnitRemovalTargets = @(
+                [pscustomobject]@{ Scope = 'Repository'; Name = "${environmentPrefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" }
+                [pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+                [pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+            )
+            if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
+                    -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -VariableValue $serviceAccountBusinessUnit
+            }
+            else {
+                $businessUnitRemovalTargets = @([pscustomobject]@{ Scope = 'Environment'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }) + $businessUnitRemovalTargets
+            }
+            $removedBusinessUnitTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($removalTarget in $businessUnitRemovalTargets) {
+                if (-not $removedBusinessUnitTargets.Add("$($removalTarget.Scope)|$($removalTarget.Name)")) {
+                    continue
+                }
+                if ($removalTarget.Scope -eq 'Environment') {
+                    Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName -VariableName ([string]$removalTarget.Name)
+                }
+                else {
+                    Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$removalTarget.Name)
+                }
+            }
         }
         else {
             Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
@@ -1124,6 +1151,29 @@ function Set-GitHubEnvironmentConfiguration {
             -ServiceAccountUPN $serviceAccountUPN `
             -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
+        # Set-GitHubPrefixedEnvironmentCredential writes or removes the active
+        # repository variable. Also remove stale variables from the other storage
+        # scopes so discovery cannot prefer an older non-root override.
+        if ($RequiresDataverse) {
+            $staleBusinessUnitVariables = @(
+                [pscustomobject]@{ Scope = 'Environment'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+                [pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+            )
+            if ($UseRepositoryVariablePrefix) {
+                $staleBusinessUnitVariables += [pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+            }
+            else {
+                $staleBusinessUnitVariables += [pscustomobject]@{ Scope = 'Repository'; Name = "${environmentPrefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" }
+            }
+            foreach ($removalTarget in $staleBusinessUnitVariables) {
+                if ($removalTarget.Scope -eq 'Environment') {
+                    Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName -VariableName ([string]$removalTarget.Name)
+                }
+                else {
+                    Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$removalTarget.Name)
+                }
+            }
+        }
     }
 
     if (-not $PreserveProviderValues -and -not $variablesFileBranchMismatch) {

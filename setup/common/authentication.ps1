@@ -811,12 +811,16 @@ function Initialize-EntraIdServicePrincipalForSetupCredential {
         Skips the redundant lookup when validation already confirmed the service principal.
         If validation could not determine whether it exists, warn and continue without trying
         a Graph read or write that the account may not be allowed to perform.
+    .PARAMETER Provider
+        Provider behavior forwarded to Initialize-EntraIdServicePrincipal. GitHub is
+        the default; Azure DevOps callers pass AzureDevOps explicitly.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$SetupResult,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][object]$ApplicationManagementState
+        [Parameter()][object]$ApplicationManagementState,
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
     )
 
     $validation = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Validation'
@@ -837,7 +841,8 @@ function Initialize-EntraIdServicePrincipalForSetupCredential {
     $servicePrincipal = Initialize-EntraIdServicePrincipal `
         -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'ApplicationId')) `
         -TenantId $TenantId `
-        -CreateIfMissing:$createServicePrincipal
+        -CreateIfMissing:$createServicePrincipal `
+        -Provider $Provider
     if ([bool](Get-OptionalObjectPropertyValue -InputObject $servicePrincipal -PropertyName 'CreatedDuringSetup')) {
         $SetupResult | Add-Member -NotePropertyName ServicePrincipalCreatedDuringSetup -NotePropertyValue $true -Force
     }

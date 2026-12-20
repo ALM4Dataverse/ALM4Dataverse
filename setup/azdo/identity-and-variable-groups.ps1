@@ -1,282 +1,3 @@
-function Initialize-EntraIdServicePrincipal {
-    # Return the first appId match in the tenant or create its enterprise application.
-    # Lookup failure warns but still attempts creation; creation failure propagates.
-    # CreateIfMissing false throws with remediation guidance instead of attempting a
-    # write the signed-in account was already detected not to be allowed to make.
-    param(
-        [Parameter(Mandatory)][string]$ApplicationId,
-        [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][bool]$CreateIfMissing = $true,
-        [Parameter()][bool]$SkipConfirmation = $false
-    )
-
-    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
-    $headers = @{
-        Authorization = "Bearer $($graphToken.AccessToken)"
-        "Content-Type" = "application/json"
-    }
-
-    # Check if SP exists
-    $uri = "$(Get-SetupGraphApiBaseUrl)/servicePrincipals?`$filter=appId eq '$ApplicationId'"
-    try {
-        $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
-        if ($existing.value.Count -gt 0) {
-            Write-Host "Service Principal for App '$ApplicationId' already exists."
-            return $existing.value[0]
-        }
-    }
-    catch {
-        Write-Warning "Failed to check for existing Service Principal: $($_.Exception.Message)"
-    }
-
-    if (-not $CreateIfMissing) {
-        throw "Service Principal for App '$ApplicationId' does not exist and the signed-in account cannot create one. Ask an Entra administrator to create the enterprise application, then run setup again."
-    }
-
-    if (-not $SkipConfirmation -and -not (Read-YesNo `
-                -Prompt "Create Entra service principal for application '$ApplicationId' in tenant '$TenantId' now?" `
-                -PromptGuidanceLines @(
-                    'This creates an enterprise application (service principal) immediately, before preview.',
-                    'The service principal remains if setup is later stopped.'
-                ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                -PromptGuidanceRef $ALM4DataverseRef `
-                -DefaultNo)) {
-        throw "Creation of the Entra service principal for '$ApplicationId' was not confirmed."
-    }
-
-    # Create SP
-    Write-Host "Creating Service Principal for App '$ApplicationId'..." -ForegroundColor Yellow
-    $body = @{
-        appId = $ApplicationId
-    }
-
-    try {
-        $sp = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
-        Write-Host "Created Service Principal ($($sp.id))."
-        $sp | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
-        start-sleep -Seconds 10 # Wait a bit for SP to be fully available
-        return $sp
-    }
-    catch {
-        Write-Error "Failed to create Service Principal: $($_.Exception.Message) Ensure the signed-in account is allowed to create applications and service principals."
-        throw
-    }
-}
-
-function Add-EntraIdFederatedCredential {
-    <#
-    .SYNOPSIS
-        Adds a federated identity credential to an Entra ID application for Workload Identity Federation.
-
-    .DESCRIPTION
-        Creates a federated identity credential that allows Azure DevOps to authenticate to Azure
-        using Workload Identity Federation (WIF) without requiring client secrets.
-        Reuses the first issuer/subject match, regardless of credential name.
-        A failed lookup warns and proceeds to creation; a failed creation throws.
-    .PARAMETER ApplicationObjectId
-        Directory object ID of the application, not its client/application ID.
-    #>
-    param(
-        [Parameter(Mandatory)][string]$ApplicationObjectId,
-        [Parameter(Mandatory)][string]$TenantId,
-        [Parameter(Mandatory)][string]$Issuer,
-        [Parameter(Mandatory)][string]$Subject,
-        [Parameter(Mandatory)][string]$CredentialName
-    )
-
-    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
-    $headers = @{
-        Authorization = "Bearer $($graphToken.AccessToken)"
-        "Content-Type" = "application/json"
-    }
-
-    $issuer = $Issuer
-    $subject = $Subject
-    $credentialName = $CredentialName
-
-    Write-Host "Adding federated identity credential '$credentialName'..." -ForegroundColor Yellow
-
-    # Check if credential already exists
-    $listUri = "$(Get-SetupGraphApiUrl)/beta/applications/$ApplicationObjectId/federatedIdentityCredentials"
-    try {
-        $existing = Invoke-RestMethod -Uri $listUri -Headers $headers -Method Get
-        $existingCred = $existing.value | Where-Object {
-            $_.issuer -eq $issuer -and $_.subject -eq $subject
-        } | Select-Object -First 1
-
-        if ($existingCred) {
-            Write-Host "Federated identity credential already exists for this issuer and subject."
-            return $existingCred
-        }
-    }
-    catch {
-        Write-Warning "Failed to check for existing federated credentials: $($_.Exception.Message)"
-    }
-
-    # Create the federated credential
-    $body = @{
-        name = $credentialName
-        issuer = $issuer
-        subject = $subject
-        audiences = @("api://AzureADTokenExchange")
-        description = "Workload Identity Federation for Azure DevOps service connection"
-    }
-
-    try {
-        $credential = Invoke-RestMethod -Uri $listUri -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
-        Write-Host "Created federated identity credential successfully."
-        return $credential
-    }
-    catch {
-        Write-Error "Failed to create federated identity credential: $($_.Exception.Message) Ensure the signed-in account owns the App Registration or has an Entra application administrator role."
-        throw
-    }
-}
-
-function New-EntraIdApplication {
-    <#
-    .SYNOPSIS
-    Reuses the first display-name match unless CreateNew is specified, and ensures its service principal.
-    .OUTPUTS
-    System.Management.Automation.PSCustomObject. Credential metadata including client ID,
-    application object ID, tenant, auth type, CreatedDuringSetup and optional plaintext
-    ClientSecret.
-    .NOTES
-    WIF leaves ClientSecret null; other auth types create a new secret even for an
-    existing application. CreatedDuringSetup is true only when this call created the
-    application. WhatIf returns nothing. Graph/secret failures propagate.
-    #>
-    [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-        [Parameter(Mandatory)][string]$DisplayName,
-        [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'Secret',
-        [Parameter()][switch]$CreateNew
-    )
-
-    if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
-
-    # Get token for Graph
-    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
-    $headers = @{
-        Authorization = "Bearer $($graphToken.AccessToken)"
-        "Content-Type" = "application/json"
-    }
-
-    # Check if app exists
-    $escapedDisplayName = $DisplayName.Replace("'", "''")
-    $filter = [Uri]::EscapeDataString("displayName eq '$escapedDisplayName'")
-    $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=$filter"
-
-    $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
-
-    if ($CreateNew -and $existing.value.Count -gt 0) {
-        $originalDisplayName = $DisplayName
-        $DisplayName = Get-UniqueEntraIdApplicationDisplayName -DisplayName $DisplayName -Headers $headers
-        Write-Host "An App Registration named '$originalDisplayName' already exists. Creating a new one as '$DisplayName'." -ForegroundColor Yellow
-        $existing = [pscustomobject]@{ value = @() }
-    }
-
-    $app = $null
-    $createdApplication = $false
-    $applicationWriteConfirmed = $false
-    if ($existing.value.Count -gt 0) {
-        $app = $existing.value[0]
-        Write-Host "Found existing App Registration '$DisplayName' ($($app.appId))."
-    }
-    else {
-        $secretWillBeCreated = $AuthType -ne 'WIF'
-        $operationDescription = if ($secretWillBeCreated) {
-            "Create Entra app registration '$DisplayName', its service principal, and a client secret"
-        }
-        else {
-            "Create Entra app registration '$DisplayName' and its service principal"
-        }
-        $guidance = @(
-            "Tenant: $TenantId.",
-            'These Entra resources are created immediately, before preview, and remain if setup is later stopped.'
-        )
-        if ($secretWillBeCreated) {
-            $guidance += 'A client secret will be generated; its value cannot be read back or backed up.'
-        }
-        if (-not (Read-YesNo `
-                    -Prompt "$operationDescription now?" `
-                    -PromptGuidanceLines $guidance `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                    -PromptGuidanceRef $ALM4DataverseRef `
-                    -DefaultNo)) {
-            throw "Creation of Entra application '$DisplayName' was not confirmed."
-        }
-        $applicationWriteConfirmed = $true
-
-        Write-Host "Creating App Registration '$DisplayName'..." -ForegroundColor Yellow
-        # Request the Dataverse delegated scope used by the deployment token; an Entra
-        # administrator must still grant consent for the tenant.
-        $body = @{
-            displayName = $DisplayName
-            signInAudience = "AzureADMyOrg"
-            requiredResourceAccess = @(
-                @{
-                    resourceAppId = '00000007-0000-0000-c000-000000000000'
-                    resourceAccess = @(
-                        @{
-                            id = '78ce3f0f-a1ce-49c2-8cde-64b5c0896db4'
-                            type = 'Scope'
-                        }
-                    )
-                }
-            )
-        }
-        $app = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/applications" -Headers $headers -Method Post -Body ($body | ConvertTo-Json -Depth 5)
-        $createdApplication = $true
-        Write-Host "Created App Registration '$DisplayName' ($($app.appId))."
-    }
-
-    $secretWillBeCreated = $AuthType -ne 'WIF'
-    if (-not $createdApplication -and $secretWillBeCreated) {
-        if (-not (Read-YesNo `
-                    -Prompt "Create a new client secret for Entra application '$DisplayName' ($($app.appId)) in tenant '$TenantId' now?" `
-                    -PromptGuidanceLines @(
-                        'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
-                        'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
-                    ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-                    -PromptGuidanceRef $ALM4DataverseRef `
-                    -DefaultNo)) {
-            throw "Client-secret creation for Entra application '$DisplayName' was not confirmed."
-        }
-        $applicationWriteConfirmed = $true
-    }
-
-    $servicePrincipal = Initialize-EntraIdServicePrincipal `
-        -ApplicationId $app.appId `
-        -TenantId $TenantId `
-        -SkipConfirmation:$applicationWriteConfirmed
-
-    $result = [pscustomobject]@{
-        Name = $DisplayName
-        ApplicationId = $app.appId
-        ApplicationObjectId = $app.id
-        ClientSecret = $null
-        TenantId = $TenantId
-        AuthType = $AuthType
-        IsExistingServiceConnection = $false
-        CreatedDuringSetup = $createdApplication
-        ServicePrincipalCreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $servicePrincipal -PropertyName 'CreatedDuringSetup')
-        SecretCreatedDuringSetup = $false
-    }
-
-    if ($secretWillBeCreated) {
-        # Create secret for traditional authentication
-        Write-Host "Creating client secret..." -ForegroundColor Yellow
-        $result.ClientSecret = New-EntraIdApplicationSecret -ApplicationObjectId $app.id -TenantId $TenantId
-        $result.SecretCreatedDuringSetup = $true
-    }
-
-    return $result
-}
-
 function Get-PowerPlatformSCCredential {
     <#
     .SYNOPSIS
@@ -648,14 +369,16 @@ function Get-PowerPlatformSCCredential {
                     -DisplayName $appName `
                     -TenantId $TenantId `
                     -AuthType 'WIF' `
-                    -CreateNew
+                    -CreateNew `
+                    -Provider AzureDevOps
             }
             else {
                 return New-EntraIdApplication `
                     -DisplayName $appName `
                     -TenantId $TenantId `
                     -AuthType 'Secret' `
-                    -CreateNew
+                    -CreateNew `
+                    -Provider AzureDevOps
             }
         }
         elseif ($action.Type -eq 'ExistingSCApp') {
@@ -700,7 +423,8 @@ function Get-PowerPlatformSCCredential {
             Initialize-EntraIdServicePrincipalForSetupCredential `
                 -SetupResult $credential `
                 -TenantId $TenantId `
-                -ApplicationManagementState $entraState
+                -ApplicationManagementState $entraState `
+                -Provider AzureDevOps
             return $credential
         }
         elseif ($action.Type -eq 'ManualWithInstructions') {
@@ -723,7 +447,8 @@ function Get-PowerPlatformSCCredential {
             Initialize-EntraIdServicePrincipalForSetupCredential `
                 -SetupResult $credential `
                 -TenantId $TenantId `
-                -ApplicationManagementState $entraState
+                -ApplicationManagementState $entraState `
+                -Provider AzureDevOps
             return $credential
         }
         elseif ($action.Type -eq 'Search') {
@@ -754,7 +479,8 @@ function Get-PowerPlatformSCCredential {
             Initialize-EntraIdServicePrincipalForSetupCredential `
                 -SetupResult $credential `
                 -TenantId $TenantId `
-                -ApplicationManagementState $entraState
+                -ApplicationManagementState $entraState `
+                -Provider AzureDevOps
             return $credential
         }
     }
@@ -982,8 +708,8 @@ function Initialize-AzDoDataverseRuntimeValueState {
 }
 
 function Get-AzDoDataverseVariableGroupSeedVariables {
-    # ServiceAccountBusinessUnit is stored even when empty because setup treats an
-    # empty value as the root business unit; deployment does not read it.
+    # ServiceAccountBusinessUnit is omitted when empty because setup treats an
+    # empty value as the root business unit and must not write the variable.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the variable map used to seed a new group.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -992,12 +718,15 @@ function Get-AzDoDataverseVariableGroupSeedVariables {
         [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
     )
 
-    return @{
+    $variables = @{
         'DATAVERSECONNREF_example_uniquename' = 'connectionid'
         'DATAVERSEENVVAR_example_uniquename'  = 'value'
         'DataverseServiceAccountUPN'          = $ServiceAccountUPN
-        'DataverseServiceAccountBusinessUnit' = $ServiceAccountBusinessUnit
     }
+    if (-not [string]::IsNullOrWhiteSpace($ServiceAccountBusinessUnit)) {
+        $variables['DataverseServiceAccountBusinessUnit'] = $ServiceAccountBusinessUnit
+    }
+    return $variables
 }
 
 function Initialize-AzDoVariableGroup {

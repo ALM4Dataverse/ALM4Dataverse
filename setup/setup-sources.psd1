@@ -38,6 +38,7 @@
         'common/cloud-configuration.ps1'
         'common/power-platform-environment-selection.ps1'
         'common/authentication.ps1'
+        'common/identity-provisioning.ps1'
         'common/service-account-business-unit.ps1'
         'common/service-account-validation.ps1'
         'common/web-setup-assets.ps1'

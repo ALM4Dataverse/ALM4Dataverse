@@ -636,7 +636,7 @@ function Invoke-Alm4dIdentityBind {
     param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
     $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
     $name = [string]$Payload['name']; $environment = [string]$Payload['environment']; $serviceAccount = [string]$Payload['serviceAccount']
-    $serviceAccountBusinessUnit = [string]$Payload['serviceAccountBusinessUnit']
+    $serviceAccountBusinessUnit = ([string]$Payload['serviceAccountBusinessUnit']).Trim()
     $setServiceAccountBusinessUnit = [bool]$Payload['setServiceAccountBusinessUnit']
     $graph = Invoke-Alm4dGraphEnsureIdentity -Name $name
     $tenant = ''
@@ -649,9 +649,15 @@ function Invoke-Alm4dIdentityBind {
     if ($setServiceAccountBusinessUnit -or -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
         # Setup stores the business unit under provider-specific names: the GitHub
         # environment variable uses the compact runtime-style name, while Azure DevOps
-        # uses the variable-group key that guided setup discovers.
+        # uses the variable-group key that guided setup discovers. An explicit empty
+        # value clears the override so the root business unit is used instead.
         $businessUnitVariableName = if ($p.Provider -eq 'GitHub') { 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' } else { 'DataverseServiceAccountBusinessUnit' }
-        Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name $businessUnitVariableName -Value $serviceAccountBusinessUnit
+        if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+            Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name $businessUnitVariableName -Remove
+        }
+        else {
+            Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name $businessUnitVariableName -Value $serviceAccountBusinessUnit
+        }
     }
     if ($p.Provider -eq 'GitHub' -and $graph.ObjectId) {
         $issuer = 'https://token.actions.githubusercontent.com'

@@ -6,6 +6,21 @@ BeforeAll {
     . (Join-Path $script:repoRoot 'setup/common/config-data-configuration.ps1')
     . (Join-Path $script:repoRoot 'setup/common/alm-config-reading-and-settings.ps1')
 
+    function Restore-TestEnvironmentVariable {
+        param(
+            [Parameter(Mandatory)][string]$Name,
+            [Parameter()][AllowNull()][object]$Value
+        )
+        # SetEnvironmentVariable leaves an empty process variable when passed null
+        # on Windows, so explicitly remove variables that were originally absent.
+        if ($null -eq $Value) {
+            Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue
+        }
+        else {
+            [Environment]::SetEnvironmentVariable($Name, [string]$Value)
+        }
+    }
+
     function Get-TestObjectPropertyValue {
         param($InputObject, [string]$PropertyName)
         if ($null -eq $InputObject) { return $null }
@@ -204,7 +219,7 @@ Describe 'Resolve environment values' {
             $env:GITHUB_ENV = $oldGithubEnv
             $env:GITHUB_ACTIONS = $oldGithubActions
             $env:TF_BUILD = $oldTfBuild
-            foreach ($name in $oldValues.Keys) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+            foreach ($name in $oldValues.Keys) { Restore-TestEnvironmentVariable -Name $name -Value $oldValues[$name] }
         }
     }
 
@@ -249,7 +264,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+            foreach ($name in $names) { Restore-TestEnvironmentVariable -Name $name -Value $oldValues[$name] }
         }
     }
 
@@ -298,7 +313,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+            foreach ($name in $names) { Restore-TestEnvironmentVariable -Name $name -Value $oldValues[$name] }
         }
     }
 
@@ -333,7 +348,7 @@ Describe 'Resolve environment values' {
             Resolve-AlmEnvironmentValues -ConfigRoot $root -RepositoryRoot $root -EnvironmentName 'TEST' | Out-Null
             [Environment]::GetEnvironmentVariable('BRANCH_VAR') | Should -Be 'branch'
         }
-        finally { [Environment]::SetEnvironmentVariable('BRANCH_VAR', $oldValue) }
+        finally { Restore-TestEnvironmentVariable -Name 'BRANCH_VAR' -Value $oldValue }
     }
 
     It 'loads secrets from Key Vault by configurable convention and explicit mappings' {
@@ -383,7 +398,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+            foreach ($name in $names) { Restore-TestEnvironmentVariable -Name $name -Value $oldValues[$name] }
         }
     }
 
@@ -423,8 +438,8 @@ Describe 'Resolve environment values' {
             [Environment]::GetEnvironmentVariable('UNPREFIXED_ONLY') | Should -BeNullOrEmpty
         }
         finally {
-            [Environment]::SetEnvironmentVariable('ALLOWED_SECRET', $oldAllowed)
-            [Environment]::SetEnvironmentVariable('UNPREFIXED_ONLY', $oldUnprefixed)
+            Restore-TestEnvironmentVariable -Name 'ALLOWED_SECRET' -Value $oldAllowed
+            Restore-TestEnvironmentVariable -Name 'UNPREFIXED_ONLY' -Value $oldUnprefixed
         }
     }
 
@@ -435,7 +450,7 @@ Describe 'Resolve environment values' {
             [Environment]::GetEnvironmentVariable('MULTILINE_SECRET') | Should -Be $oldValue
         }
         finally {
-            [Environment]::SetEnvironmentVariable('MULTILINE_SECRET', $oldValue)
+            Restore-TestEnvironmentVariable -Name 'MULTILINE_SECRET' -Value $oldValue
         }
     }
 
@@ -454,7 +469,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            [Environment]::SetEnvironmentVariable('MASKED_TEST_SECRET', $oldValue)
+            Restore-TestEnvironmentVariable -Name 'MASKED_TEST_SECRET' -Value $oldValue
         }
     }
 
@@ -471,7 +486,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            [Environment]::SetEnvironmentVariable('MASKED_PERCENT_SECRET', $oldValue)
+            Restore-TestEnvironmentVariable -Name 'MASKED_PERCENT_SECRET' -Value $oldValue
         }
     }
 
@@ -504,7 +519,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            [Environment]::SetEnvironmentVariable('UNPREFIXED_VAR', $oldValue)
+            Restore-TestEnvironmentVariable -Name 'UNPREFIXED_VAR' -Value $oldValue
         }
     }
 
@@ -589,7 +604,7 @@ Describe 'Resolve environment values' {
         finally {
             $env:GITHUB_REPOSITORY = $oldRepo
             $env:GITHUB_TOKEN = $oldToken
-            [Environment]::SetEnvironmentVariable('BRANCH_CONTEXT_VAR', $oldValue)
+            Restore-TestEnvironmentVariable -Name 'BRANCH_CONTEXT_VAR' -Value $oldValue
         }
     }
 
