@@ -756,6 +756,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Mock Set-GitHubEnvironmentVariable {}
         Mock Set-GitHubEnvironmentSecret {}
         Mock Set-GitHubPrefixedEnvironmentCredential {}
+        Mock Remove-GitHubActionsVariable {}
         Mock Initialize-DataverseApplicationUser {}
         Mock Initialize-DataverseServiceAccountUser {}
         Mock Add-EntraIdFederatedCredential {}
