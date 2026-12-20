@@ -46,8 +46,8 @@ regular expressions when you configure entries.
 Each app has:
 
 - **Key** (`key`): a stable repository name using letters, digits, `.`, `_` or `-` and
-  starting with a letter or digit. It names `cmr-apps/<key>` and the app's
-  `CMR_CONNECTION_REF_<key>` provider variable. The key stays the same across
+  starting with a letter or digit. It names `cmr-apps/<key>` and the app's GitHub or
+  Azure DevOps variable `CMR_CONNECTION_REF_<key>`. The key stays the same across
   environments even when their platform app IDs differ.
 - **Source name pattern** (`sourceNamePattern`): optional case-insensitive regular
   expression matched against app display names in the connected DEV environment. EXPORT
@@ -117,7 +117,7 @@ Paths cannot point outside the app project or build output or at
 `ms.config.json`. In source mode, a source path cannot be inside `buildPath` because
 source artifacts exclude build output. Add or update the files in the CMR source
 repository so EXPORT keeps them. DEPLOY resolves `$(ENV_VAR)` and filtered placeholders from the target
-environment's provider variables or secrets before packaging or pushing.
+environment's GitHub or Azure DevOps variables or secrets before packaging or pushing.
 
 
 ## Role assignment rules
@@ -131,7 +131,8 @@ Each app can have role assignment rules. A rule needs:
 - **Principals**: comma-separated email addresses, Microsoft Entra object IDs, or
   `$(ENV_VAR)` placeholders. Missing placeholder variables fail DEPLOY with a clear
   error; an existing empty variable is valid and contributes no principals. Place
-  placeholder values in each target environment's provider variables or secrets.
+  placeholder values in each target environment's GitHub or Azure DevOps variables or
+  secrets.
 
 Each role may appear only once per app. Omit `roleAssignments` to leave existing
 assignments untouched.
@@ -139,25 +140,25 @@ assignments untouched.
 ## Per-environment prerequisites
 
 Every configured DEV, BUILD validation and deployment target needs the values in
-this section. Setup and deployment check provider storage where they can and warn
-when a prerequisite is missing:
+this section. Setup and deployment check GitHub or Azure DevOps storage where they can
+and warn when a prerequisite is missing:
 
 - Each `$(ENV_VAR)` placeholder used in `roleAssignments`, `displayName`,
   `connectionReferenceOverrides`, `appSettings` or a declared `configurationFiles`
-  source file is required per environment. Setup detects both ordinary provider
-  variables and existing provider secrets.
+  source file is required per environment. Setup detects both ordinary variables and
+  existing secrets in GitHub or Azure DevOps.
 - `CMR_CONNECTION_REF_<app-key>` is required when the exported source app metadata
   (`cmr-apps/<key>/ms.config.json`) uses shared connections. Its JSON value maps
   connection reference names to target connection IDs. Setup can only check this after
   the source metadata is in the repository; the CMR step warns while it is absent.
   Characters outside letters, digits and underscores in the app key are replaced with
   underscores in the variable name.
-- When the provider check cannot run, setup reports that prerequisites could not be
+- When the platform check cannot run, setup reports that prerequisites could not be
   checked instead of blocking configuration.
 
 Configured CMR prerequisite runtime names are included in generated GitHub
-`secrets-json` bindings and Azure DevOps caller `secretVariables` lists, so storing a CMR
-prerequisite as a normal variable or a secret both work.
+`secrets-json` bindings and generated Azure DevOps pipeline `secretVariables` lists, so
+storing a CMR prerequisite as a normal variable or a secret both work.
 
 ## Deployment preflight
 
@@ -206,14 +207,14 @@ BUILD, DEPLOY and guided setup validate the same rules, including:
 - `configurationFiles` entries use safe relative source and build output paths with no
   duplicates.
 
-Setup still discovers and configures provider environment resources for each branch.
+Setup still discovers and configures Azure DevOps or GitHub environment resources for each branch.
 When `requiresDataverse = $false`, each environment's selected or manually entered
 Power Platform environment ID is stored as `POWER_PLATFORM_ENVIRONMENT_ID` in the
 GitHub environment/repository variables or Azure DevOps variable group. Dataverse
 service-account steps, user provisioning and Azure DevOps service connections are
 skipped. `CMR_CONNECTION_REF_<app-key>` and placeholder values used by display names,
 role assignments, connection reference overrides, app settings or configuration files
-remain ordinary provider environment variables or secrets and are checked and listed
+remain ordinary GitHub or Azure DevOps environment variables or secrets and are checked and listed
 under each environment's **Environment values** item. Setup warns while a declared
 configuration file is absent from the repository, because it cannot check that file's
 placeholders until it is present. See

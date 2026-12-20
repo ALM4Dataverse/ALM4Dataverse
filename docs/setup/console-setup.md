@@ -16,7 +16,7 @@ choices to get guidance or return to an earlier prompt. Preview and Apply have t
 effects and limitations as in browser mode.
 
 For unattended runs, `-PreviewOnly` shows the changes without publishing and `-Commit`
-publishes them without interactive prompts; both need the provider parameters described
+publishes them without interactive prompts; both need the setup script parameters described
 in [setup script parameters](../config/pipelines.md#setup-script-parameters). Setup also
 uses the console automatically for a remote shell without a local browser, or if the
 browser page cannot start. Azure Cloud Shell and Dev Containers can open the browser

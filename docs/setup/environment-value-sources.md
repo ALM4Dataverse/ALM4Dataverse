@@ -1,6 +1,6 @@
 # Environment Value Sources
 
-Provider variables and provider secrets are the recommended default for per-environment
+GitHub and Azure DevOps variables and secrets are the recommended default for per-environment
 values. On GitHub they live in environment variables and secrets (or prefixed repository
 variables and explicitly mapped repository secrets); on Azure DevOps they live in encrypted
 variable groups. Guided setup and the shared runtime also let you configure **variables**
@@ -12,7 +12,7 @@ precedence, reserved names and runtime loading — is in
 In guided setup, open **Advanced** and select **Configure environment value sources**,
 or use `alm4d value-source show/set/remove` from the CLI. The main screen shows the
 default variables source, the default secrets source, and any environment overrides in a
-form and table. Default provider storage is marked as recommended.
+form and table. Default GitHub or Azure DevOps storage is marked as recommended.
 
 ![Advanced settings with Configure environment value sources](./screenshots/github-advanced-settings.png)
 

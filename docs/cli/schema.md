@@ -6,7 +6,7 @@ Read the schema before generating scripts or agent calls instead of guessing fla
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d schema` | Session | Not required | Not required | No | Return the machine-readable command catalog. |
 

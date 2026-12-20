@@ -4,7 +4,7 @@ Show or set temporary workarounds for upstream platform defects.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d workaround set` | Configuration | Required | Not required | Yes | Set build workaround settings. |
 | `alm4d workaround show` | Read | Required | Not required | No | Show build workaround settings. |

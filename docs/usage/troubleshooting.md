@@ -109,7 +109,7 @@ patching them by hand.
 | Symptom | Check |
 |---|---|
 | Deployment stops before changing security | A principal, role, profile, or business unit is missing or ambiguous. The error names the rule index. |
-| `ALM_ENVIRONMENT_NAME` is required | `excludeEnvironments` is configured but the operation has no environment name. Use the generated caller or set the name explicitly. |
+| `ALM_ENVIRONMENT_NAME` is required | `excludeEnvironments` is configured but the operation has no environment name. Use the generated workflow or pipeline, or set the name explicitly. |
 | A default team was rejected | Set `principal.systemManaged = $true`. `Replace` is not supported on a default team. |
 | Replace removed `Basic User` | Include `Basic User` in `roles` when it should stay. |
 | Team membership was rejected | Only regular owner teams are supported. Manage Entra group-team membership in Entra ID. |

@@ -17,7 +17,7 @@ by the screenshot capture tool.
 - PowerShell 7.2 or newer for the harness itself.
 - Azure Artifacts access for the pinned `Rnwood.Dataverse.Data.PowerShell` module on the
   first run, plus `git`, an authenticated `gh`, and network access to both platforms.
-  `gh` is also required for the shared-resource lock for both providers.
+  `gh` is also required for the shared-resource lock for both GitHub and Azure DevOps.
 - `setupPowerShellPath` in the configuration when the current host runtime cannot load
   the pinned Dataverse module. PowerShell 7.7/.NET 11 currently fails to construct the
   Dataverse organization client; PowerShell 7.6 works. See
@@ -27,11 +27,11 @@ by the screenshot capture tool.
 
 ## Mandatory live E2E gate
 
-Changes affecting setup flows, Entra/identity provisioning, generated callers,
-deployment/import/export/build/dependency runtime, templates, GitHub actions, or shared
-runtime scripts must be exercised through the real harness against a real application
-repository and real test environments under the shared-resource lock before they are
-reported complete or merged. Offline Pester suites, mocks, analyzer checks, documentation
+Changes affecting setup flows, Entra/identity provisioning, generated workflow and
+pipeline files, deployment/import/export/build/dependency runtime, templates, GitHub
+actions, or shared runtime scripts must be exercised through the real harness against a
+real application repository and real test environments under the shared-resource lock
+before they are reported complete or merged. Offline Pester suites, mocks, analyzer checks, documentation
 validation and hosted CI are necessary but do not satisfy this gate.
 
 Record the PR number/commit, scenario name(s), run directory and events/transcript
@@ -87,8 +87,8 @@ The run protocol is:
 Expiry is advisory and never allows automatic takeover: a long interactive run may be
 legitimately active past `expiresAt`, while an abandoned dirty run must be inspected
 before its lock is cleared. Use distinct `lock.name` values only for truly independent
-resource pools; if providers share any repository or Dataverse environment, keep the same
-`shared` lock. The reusable agent instructions are in the
+resource pools; if the two platforms share any repository or Dataverse environment, keep
+the same `shared` lock. The reusable agent instructions are in the
 [E2E testing skill](../../.github/skills/e2e-testing/SKILL.md).
 
 ## Configuration
@@ -158,7 +158,7 @@ assets and hooks were preserved. Run `github-build-export-tuning-reset` next to 
 override; confirm the supported keys are removed, unknown sibling keys remain, and the
 shared defaults apply again.
 
-Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
+Each run writes to `TestResults/setup-e2e/<timestamp>-<platform>-<mode>/`:
 
 | File | Content |
 | --- | --- |
@@ -249,11 +249,11 @@ against the wrong prompt.
   `<repository>-IMPORT` and `<repository>-DEPLOY-<branch>`. Pipeline completion triggers
   resolve the BUILD resource by name, so a project with two application repositories must
   not contain two pipelines named `BUILD`. Setup adopts and renames older unqualified
-  definitions that point at the same repository, and rewrites generated DEPLOY callers to
-  the qualified name.
+  definitions that point at the same repository, and rewrites generated DEPLOY pipelines
+  to the qualified name.
 - Pipeline completion triggers are registered from the YAML that exists on each
   definition's branch when the definition is created. Setup now seeds a new repository's
-  default branch with the first direct-commit publication, so main's generated callers
+  default branch with the first direct-commit publication, so main's generated pipelines
   exist before its `DEPLOY-<branch>` definition is created. Without that seeding, a
   deployment configured for a branch that is only created later never fires from BUILD
   completion until its YAML changes; regenerate or apply configuration again after such a

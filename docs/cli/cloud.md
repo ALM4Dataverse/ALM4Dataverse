@@ -6,7 +6,7 @@ The cloud affects authentication authorities, API URLs and deployment endpoints.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d cloud set` | Configuration | Required | Not required | Yes | Set the Microsoft cloud. |
 | `alm4d cloud show` | Read | Required | Not required | No | Show the configured Microsoft cloud. |

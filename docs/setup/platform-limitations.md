@@ -1,4 +1,4 @@
-# Provider Limitations
+# Platform Limitations
 
 - GitHub environment and approval availability depends on your plan; see
   [GitHub plan limitations](github-manual-setup.md#github-licence-limitations).

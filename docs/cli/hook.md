@@ -6,7 +6,7 @@ Hooks are trusted code executed with pipeline credentials. Review changes before
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d hook list` | Read | Required | Not required | No | List hooks. |
 | `alm4d hook remove` | Configuration | Required | Not required | Yes | Remove hooks for a stage. |

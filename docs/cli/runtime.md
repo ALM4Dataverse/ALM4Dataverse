@@ -4,7 +4,7 @@ Show or update runtime dependency versions and remove overrides such as CLI tool
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d runtime list` | Read | Required | Not required | No | Show runtime dependency versions. |
 | `alm4d runtime remove` | Configuration | Required | Not required | Yes | Remove a runtime dependency override. |

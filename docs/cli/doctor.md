@@ -1,12 +1,12 @@
 # Doctor commands
 
-Check local tools, provider authentication, configuration, provider readiness and PAC availability in one read-only report.
+Check local tools, platform authentication, configuration, platform readiness and PAC availability in one read-only report.
 
 A doctor finding is a readiness result, not an exit failure. Inspect `data.healthy` and the findings table.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d doctor` | Read | Not required | Not required | No | Check tools, authentication and configuration. |
 

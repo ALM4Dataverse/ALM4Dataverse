@@ -225,8 +225,8 @@ writes changes. The **Managed identities** editor and the solutions step warn wh
 - the solution source contains a managed identity while `managedIdentities` is absent, or
   `@()` is asserted while a record exists.
 
-Setup cannot verify provider variable values or Entra resources; it lists the values you
-must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
+Setup cannot verify GitHub or Azure DevOps variable values or Entra resources; it lists
+the values you must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
 environment values and warnings** in the editor to see the full list.
 
 ## Step 7: Build and deploy

@@ -6,7 +6,7 @@ Open the project dashboard interactively or return its current state as structur
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d dashboard` | Read | Required | Required | No | Open the project dashboard for the selected target. |
 | `alm4d dashboard open` | Read | Required | Required | No | Open the project dashboard in a separate PowerShell process. |

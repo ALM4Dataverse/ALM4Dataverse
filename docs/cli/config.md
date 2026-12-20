@@ -2,11 +2,11 @@
 
 Inspect, validate, diff, explain and classify the settings in `alm-config.psd1` without editing them.
 
-Unknown and preserved keys stay visible. Validation is client-side and does not replace provider or Dataverse checks performed during plan and apply.
+Unknown and preserved keys stay visible. Validation is client-side and does not replace platform or Dataverse checks performed during plan and apply.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d config diff` | Read | Required | Not required | No | Show uncommitted configuration changes. |
 | `alm4d config explain` | Read | Required | Not required | No | Explain one configuration key. |

@@ -14,7 +14,7 @@ invoked directly from `jobs`. Only `CLEANUP-RELEASES` is copied as-is from the s
 repository's `copy-to-your-repo` scaffold.
 
 Job placement is configured in the `runner` section of
-[`alm-config.psd1`](alm-config.md#job-runners). Setup resolves the provider default
+[`alm-config.psd1`](alm-config.md#job-runners). Setup resolves the platform default
 and any job-scope override into the generated workflow. The shared action or template
 does not choose a different runner at runtime.
 
@@ -206,7 +206,7 @@ actions and identifiers or Terraform addresses, but not parameter values or raw
 command output. A failed plan is marked as not assessed. Azure What-If `Ignore`
 results and `Deploy` results from resource-ID-only output are also marked as not
 assessed because they cannot confirm whether a resource will change. Terraform can
-read remote state and run configured providers and data sources while planning, so
+read remote state and run configured Terraform plug-ins and data sources while planning, so
 only use this analysis with trusted module code. It may briefly acquire Terraform's
 normal state lock, but does not apply the plan.
 
@@ -226,7 +226,7 @@ pattern and is not treated as unassessed. Analysis never changes security.
 
 Source: [run-tests action](../../.github/actions/run-tests/action.yml). Used only by
 the generated `TEST.yml` workflow. It runs Playwright against the selected development
-environment without exporting or changing solutions. The caller must check out the
+environment without exporting or changing solutions. The calling workflow must check out the
 application at `self` and ALM4Dataverse at `alm`.
 
 | Input | Required | Default | Meaning |
@@ -249,11 +249,11 @@ Each generated workflow starts with a notice that it comes from
 commit it, and apply it again (the APPLY-CONFIG workflow or `-ApplyConfig`) to
 regenerate the workflow.
 
-Both providers write a Markdown run summary for BUILD, EXPORT, IMPORT and DEPLOY
+GitHub Actions and Azure DevOps both write a Markdown run summary for BUILD, EXPORT, IMPORT and DEPLOY
 with the result, target, build identity, artifacts or tags, and next action. COMPARE
 writes its environment comparison report as the summary. Warnings and errors use each
-provider's native annotations, and configuration dumps and debug details stay hidden
-unless debug logging is enabled (`ALM_CI_DEBUG=true` for local runs, or the provider's
+platform's native annotations, and configuration dumps and debug details stay hidden
+unless debug logging is enabled (`ALM_CI_DEBUG=true` for local runs, or the platform's
 own debug option).
 
 | Workflow | Trigger | Declared token permissions |
@@ -312,7 +312,7 @@ downloads and all CMR API calls). Idempotent GET and HEAD requests, including CM
 GET calls, retry transient network, timeout, 408, 425, 429 and selected 5xx failures up
 to three total attempts; token endpoint POST requests explicitly opt into the same small
 bounded retry. Other mutations are attempted once and are never replayed implicitly. This
-retry policy does not wrap interactive `alm4d` CLI provider calls, setup authentication
+retry policy does not wrap interactive `alm4d` CLI calls to GitHub or Azure DevOps, setup authentication
 helpers or the upstream-release fork automation, which rely on their command or platform
 timeouts.
 
@@ -481,14 +481,14 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `SharedRepositoryRef` | String | Repository default | Preselect the branch, tag or commit used by `SharedRepository`. Requires `SharedRepository`; the wizard can still change this selection. |
 | `PreferredUsername` | String | Empty | Azure DevOps only: reuse the selected cached Azure account for setup, `ListRepositories`, and `ListSharedRefs`. Full setup carries the identity through later token requests and rejects authentication as a different account. |
 | `SwitchAccount` | Switch | Off | GitHub only: with `LauncherMode SignIn`, offer cached GitHub CLI accounts and the option to sign in with another account before returning the selected account. |
-| `LauncherMode` | String | `Full` | `Full` runs the normal setup wizard. `SignIn` starts the browser host, connects the provider account and exits. `ListRepositories` reports cached sign-in state and accessible repositories without prompting. Azure DevOps `ListSharedRefs` returns branches and tags for one repository using cached sign-in. `PreferredUsername` keeps Azure DevOps discovery on the selected account. Launcher modes require `LauncherResultPath` and cannot be combined with apply/commit options. |
+| `LauncherMode` | String | `Full` | `Full` runs the normal setup wizard. `SignIn` starts the browser host, connects the GitHub or Azure DevOps account and exits. `ListRepositories` reports cached sign-in state and accessible repositories without prompting. Azure DevOps `ListSharedRefs` returns branches and tags for one repository using cached sign-in. `PreferredUsername` keeps Azure DevOps discovery on the selected account. Launcher modes require `LauncherResultPath` and cannot be combined with apply/commit options. |
 | `LauncherResultPath` | String | Empty | File that receives the JSON result for `SignIn`, `ListRepositories` or Azure DevOps `ListSharedRefs`. It is separate from the browser setup handshake and contains no access tokens. |
-| `ApplyConfig` | Switch | Off | Select an existing repository and review then regenerate/publish workflow or pipeline files from its committed `alm-config.psd1`; skips settings editors and provider-resource provisioning. Branch, environment, solution, BUILD validation and OIDC changes are made only by editing and committing `alm-config.psd1`. Its external-resource plan is empty. Requires provider, repository, ref, and a non-empty branches map. |
+| `ApplyConfig` | Switch | Off | Select an existing repository and review then regenerate/publish workflow or pipeline files from its committed `alm-config.psd1`; skips settings editors and platform-resource provisioning. Branch, environment, solution, BUILD validation and OIDC changes are made only by editing and committing `alm-config.psd1`. Its external-resource plan is empty. Requires `provider`, `repository`, `ref`, and a non-empty `branches` map. |
 | `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG workflow's preview option uses this. |
 | `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG workflow; it requires the headless parameters below. |
 | `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository. Supplying it without an apply/commit mode targets that existing repository in guided setup and clones it into a temporary working tree. For unattended `-Commit` and `-PreviewOnly` runs it is resolved from the running workflow's repository by the APPLY-CONFIG action. |
 | `Dashboard` | Switch | Off | **PREVIEW:** Authenticate, select an existing application repository, and open the project dashboard. The browser dashboard is used by default; add `Console` for the terminal view. See [Project dashboard](../setup/automated-setup.md#project-dashboard-preview) for its branch lanes, deployment approvals, release-coverage matrix and settings actions. |
-| `DashboardDemo` | Switch | Off | **PREVIEW:** Open a disconnected browser dashboard example without provider authentication or repository access. The example contains realistic `main`, `develop` and `hotfix` branches, active jobs, deployment failures and an approval state. Use it to review the dashboard layout. |
+| `DashboardDemo` | Switch | Off | **PREVIEW:** Open a disconnected browser dashboard example without platform authentication or repository access. The example contains realistic `main`, `develop` and `hotfix` branches, active jobs, deployment failures and an approval state. Use it to review the dashboard layout. |
 | `AllowRemoteConnections` | Switch | Off | Direct remote HTTP browser access is disabled because it exposes the setup token without encryption. Set this switch only if you need to see the explicit unsupported-access error; use Azure Cloud Shell Web preview or VS Code port forwarding instead. |
 | `RemoteAddress` | String | Automatic | Retained for compatibility, but direct remote browser access is disabled and this address is not advertised. |
 | `AccessToken` | String | Empty | Azure DevOps only: bearer token for unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `System.AccessToken`. |
@@ -525,14 +525,14 @@ and the handshake. Launcher modes return machine-readable results:
 To regenerate files from configuration that has already been committed to the
 application repository, run `.\setup-github.ps1 -ApplyConfig` or
 `.\setup-azdo.ps1 -ApplyConfig`. The scripts require an existing repository and do not
-create provider resources in this mode. Branches, environments, solutions,
+create platform resources in this mode. Branches, environments, solutions,
 BUILD validation and OIDC settings are not editable in this mode: change them in
 `alm-config.psd1`, commit it, then run the command again.
 
 Add `-PreviewOnly` to either command to show the generated change summary and select
 individual file diffs without publishing; the selected file is written without paging.
 It is available only with `-ApplyConfig`.
-Normal guided setup also lists deferred provider, Entra ID, and Dataverse operations
+Normal guided setup also lists deferred platform, Entra ID, and Dataverse operations
 separately from repository-file changes. This is an intent plan, not a live resource
 diff; it excludes prerequisites already applied during setup and never prints secret
 values. `-ApplyConfig` remains repository-file-only.
@@ -616,7 +616,7 @@ environment-specific record IDs. File and image columns are compared by content
 hashes; neither data nor file contents are included in the report. Ambiguous data
 matches, unavailable content, and dynamic scriptblocks or custom parameters are
 reported as unassessed rather than guessed.
-Both providers render a Markdown report in the job summary, including record-level
+GitHub Actions and Azure DevOps both render a Markdown report in the job summary, including record-level
 impact and the unsupported inventory; the full JSON report remains a pipeline
 artifact. Package-file differences are advisory because exports can contain
 environment-specific metadata. The analyzer never imports, publishes, or writes

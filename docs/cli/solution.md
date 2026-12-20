@@ -6,7 +6,7 @@ Component mappings belong to their parent solution. Use `solution mapping add` w
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d solution add` | Configuration | Required | Not required | Yes | Add a solution to process. |
 | `alm4d solution list` | Read | Required | Not required | No | List solutions in order. |

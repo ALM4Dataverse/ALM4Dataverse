@@ -10,7 +10,7 @@ matching target when applied.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d plan diff` | Lifecycle | Not required | Not required | No | Show a plan with file diffs. |
 | `alm4d plan export` | Lifecycle | Not required | Not required | No | Write a portable plan bundle. |

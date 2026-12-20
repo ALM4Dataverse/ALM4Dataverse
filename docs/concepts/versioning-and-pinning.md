@@ -4,7 +4,7 @@ Four different "versions" decide what runs your delivery pipeline, and confusing
 is how repositories end up silently following a moving branch or, just as often,
 stranded on an old one. This page explains the model in one place: the shared ref your
 configuration names, the compatibility profile that version maps to, the shared
-template version your generated callers must match, and what BUILD freezes into an
+template version your generated workflows and pipelines must match, and what BUILD freezes into an
 artifact. For the update procedure itself, see
 [Updating And Customizing ALM4Dataverse](../usage/updating.md).
 
@@ -21,7 +21,7 @@ Your `alm-config.psd1` names the shared implementation by `repository` and `ref`
 - A **floating ref** (`main`, `stable`, `latest` or `current`) advances over time.
   Builds always use the current shared implementation, so fixes arrive without an
   explicit change — and so do breaking template changes, until a build rejects your
-  outdated callers (see below).
+  outdated workflows and pipelines (see below).
 - A **pinned ref** (a release tag such as `v1.49.0`, or a full commit SHA for the
   strongest reproducibility) stays fixed until you change it deliberately. Pinned
   production repositories update on your schedule, after testing; floating refs suit
@@ -53,8 +53,8 @@ from an older shared version to make this judgement.
 
 ## Template Versions And Regeneration
 
-Generated callers embed a **shared template version**. When following a moving branch
-crosses a template-version change, outdated workflows and pipelines stop with an
+Generated workflows and pipelines embed a **shared template version**. When following a
+moving branch crosses a template-version change, outdated workflows and pipelines stop with an
 upgrade message until you regenerate them with `APPLY-CONFIG` (or
 `setup --apply-config`) using the new shared tooling. Fixed versions never meet this
 mid-flight: they change template version only when you explicitly move the pin.
@@ -69,14 +69,15 @@ $tag = 'vX.Y.Z'
 # Upgrade and pin a fixed version (also possible while following a branch)
 ./alm4d.ps1 setup --upgrade-to $tag --yes --local $repo
 
-# Pin a fixed version before setup, then regenerate callers
+# Pin a fixed version before setup, then regenerate workflows and pipelines
 ./alm4d.ps1 setup --pin-to $tag --yes --local $repo
 ./alm4d.ps1 setup --apply-config --local $repo
 ```
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
 moving branch names; it changes only `alm-config.psd1`, so regenerate and publish the
-caller files afterwards. Without `--upgrade-to` or `--pin-to`, interactive setup shows
+workflows and pipelines afterwards. Without `--upgrade-to` or `--pin-to`, interactive
+setup shows
 the keep, upgrade and pin choices and requires an explicit choice when following a
 branch or using an unrecognized version. When `setup --pin-to` or `--upgrade-to`
 moves to a newer template version than the running CLI checkout, guided setup fetches
@@ -88,13 +89,14 @@ for the command reference.
 
 - **Production:** pin a release tag (or commit SHA). Update deliberately: review the
   [upgrade notes](../usage/upgrade-notes.md), test with representative solutions, data,
-  hooks and authentication, then move the pin and regenerate callers (see
+  hooks and authentication, then move the pin and regenerate the workflows and pipelines (see
   [Update An Application](../usage/updating.md#update-an-application)).
 - **Trial or platform-owned repositories:** following `stable` is reasonable while you
   evaluate new behaviour immediately — but say so in the repository, because
   "automatic updates" is a policy, not an accident.
-- **Everyone:** never hand-edit generated callers to chase a template change.
-  Regenerate them from configuration so the pin, the templates and the callers agree.
+- **Everyone:** never hand-edit generated workflows and pipelines to chase a template
+  change. Regenerate them from configuration so the pin, the templates and the generated
+  files agree.
 
 ## What An Update Does Not Change
 

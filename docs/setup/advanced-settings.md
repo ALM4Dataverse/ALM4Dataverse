@@ -15,7 +15,7 @@ The setup map's **Advanced** step lets you configure:
   which it does not manage. Preview shows the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
 - **Environment value sources**: read non-sensitive variables from a repository JSON file
-  and secrets from Azure Key Vault instead of provider storage. See
+  and secrets from Azure Key Vault instead of GitHub or Azure DevOps storage. See
   [environment value sources](environment-value-sources.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
@@ -37,7 +37,7 @@ See [Automated Setup](automated-setup.md) for the first-run journey.
 ## Job runners
 
 The Advanced setup menu also includes **Configure job runners**. It sets the
-provider default and optional overrides for build, export, import, and
+platform default and optional overrides for build, export, import, and
 deployment jobs. GitHub supports hosted or self-hosted labels and optional
 container images. Azure DevOps supports hosted images, self-hosted pools,
 demands, and optional container images.

@@ -20,7 +20,7 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   `Dev-<branch>` by convention. See
   [branch and environment names](../usage/branching-strategies.md#branch-and-environment-names).
 - **Environment value source**: where a per-environment value is read from at deployment —
-  provider variables/secrets, a repository JSON file (variables), or Azure Key Vault
+  GitHub or Azure DevOps variables/secrets, a repository JSON file (variables), or Azure Key Vault
   (secrets) — declared in `environmentValueSources`. See
   [Environment value sources](../usage/environment-value-sources.md).
 - **BUILD validation environment**: an optional non-production Dataverse environment that
@@ -98,8 +98,9 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   [Versioning and pinning](versioning-and-pinning.md).
 - **Compatibility profile**: the version-profile capability set a pinned shared version
   supports. Setup gates features the selected version cannot understand.
-- **Shared template version**: the generated-caller contract version. Bump it when
-  templates change incompatibly, and regenerate callers with `-ApplyConfig`.
+- **Shared template version**: the generated workflow and pipeline contract version. Bump
+  it when templates change incompatibly, and regenerate the workflows and pipelines with
+  `-ApplyConfig`.
 
 ## Tools And Acronyms
 

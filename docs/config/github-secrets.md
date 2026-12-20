@@ -225,7 +225,7 @@ For each non-sensitive Dataverse environment variable, provide a value for
 
 Selected environments can instead use the optional `environmentValueSources` setting to
 read non-sensitive variables from a repository JSON file and secrets from Azure Key Vault
-by configurable convention or per-variable mapping. Provider storage above remains the
+by configurable convention or per-variable mapping. GitHub variable and secret storage above remains the
 recommended default; see [Environment value sources](../setup/environment-value-sources.md).
 
 Store sensitive values as secrets and map each one explicitly to its
@@ -252,7 +252,7 @@ for how selected secrets, environment values, and fallbacks are applied.
 
 ### CMR app connection references and role assignments
 
-Experimental CMR apps use one non-sensitive provider variable per app instead of the
+Experimental CMR apps use one non-sensitive GitHub variable per app instead of the
 solution connection-reference variables. Configure it per environment, either directly
 with the runtime name or with the environment prefix, for example
 `TEST_MAIN_CMR_CONNECTION_REF_customer_contacts`:
@@ -280,7 +280,7 @@ and [configuration files](../config/alm-config.md#configuration-files).
 
 Role assignment principal values, display-name placeholders, connection reference
 override placeholders, app setting placeholders and configuration file placeholders are
-configured in each `cmrApps` entry. Supply each placeholder name as an ordinary provider
+configured in each `cmrApps` entry. Supply each placeholder name as an ordinary GitHub
 variable or explicitly selected secret mapped to that exact runtime name (for example
 `CONTOSO_CMR_ADMINS`). Missing placeholder variables fail DEPLOY; an existing empty
 variable contributes no principals. Guided setup checks each environment's

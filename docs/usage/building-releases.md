@@ -39,9 +39,9 @@ branches need distinct version lines. See
 > this branch suffix; there is no stable build promotion workflow or pipeline.
 >
 > Every successful BUILD artifact includes `build-version.json`, which records
-> the version, source branch and commit, provider, and exact run ID. DEPLOY and
+> the version, source branch and commit, platform, and exact run ID. DEPLOY and
 > baseline validation consume the selected successful BUILD and its exact
-> provider-specific artifacts; they do not change or rebuild the package.
+> platform-specific artifacts; they do not change or rebuild the package.
 
 ## Prerequisites And Outputs
 
@@ -309,7 +309,7 @@ or workspace dependencies stay sequential, as do all validation-deployment mutat
 below — parallelism speeds up producing the artifact, never the ordered deployment
 of it. Each phase, parallel or not, gets its own timing entry above.
 
-For local runs without a caller-provided timing file, BUILD writes `build-timings.json`
+For local runs without a provided timing file, BUILD writes `build-timings.json`
 inside the staging directory, and deployment writes `deployment-timings.json` beside the
 artifact. CI runs keep timing data in the runner temporary directory and include it in
 the operation summary instead of changing the published artifact.

@@ -1,6 +1,6 @@
 # Power BI and Fabric workspaces
 
-Both provider choices include an optional **Configure Power BI and Fabric
+Both platform choices include an optional **Configure Power BI and Fabric
 workspaces** step. Use it to version and deploy workspace-scoped Microsoft Fabric
 and Power BI items, such as semantic models, reports, notebooks, lakehouses and data
 pipelines, without storing workspace GUIDs or connection values in the repository.
@@ -24,7 +24,7 @@ fabric/sales/
 
 Put each workspace under the repository path you will configure. Add a `parameter.yml`
 inside the workspace folder when values differ between environments, and use
-`$ENV:VARIABLE_NAME` tokens for values supplied by the provider.
+`$ENV:VARIABLE_NAME` tokens for values supplied by the platform.
 
 ## Open the step
 
@@ -52,7 +52,7 @@ names, invalid or duplicate item types, and `unpublish = $true` without an expli
 item-type scope. Closing the step without changes leaves the committed values in
 place; nothing is written until you preview and apply the repository change.
 
-## Configure provider values per environment
+## Configure platform values per environment
 
 Every configured workspace needs its workspace ID variable in each environment that
 deploys it, plus any `$ENV:NAME` variables used by `parameter.yml`. The normal
@@ -64,10 +64,10 @@ prerequisites (tenant setting, Contributor access, pinned CLI) are in
 
 ## Validation and apply
 
-Preview and apply validate the same rules as BUILD and DEPLOY. Both providers write the
+Preview and apply validate the same rules as BUILD and DEPLOY. GitHub and Azure DevOps both write the
 same `fabric` and `fabricCliVersion` values while preserving unrelated keys, comments
 and unknown properties inside the Fabric block.
 
 See [GitHub variables and secrets](../config/github-secrets.md) and
 [Azure DevOps variable groups](../config/azdo-environment-variable-group.md) for
-provider value storage.
+platform value storage.

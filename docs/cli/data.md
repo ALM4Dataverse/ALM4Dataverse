@@ -10,7 +10,7 @@ The CLI reaches the same conversion as guided setup, so automation can produce i
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d data add` | Configuration | Required | Not required | Yes | Add a configuration data entry. |
 | `alm4d data convert-cmt` | Configuration | Required | Not required | Yes | Convert a Configuration Migration Tool schema into data entries. |

@@ -4,7 +4,7 @@ Show or record publication preferences such as target branch, direct commit or p
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d publication set` | Configuration | Required | Not required | Yes | Record publication preferences for planning. |
 | `alm4d publication show` | Read | Required | Not required | No | Show publication and promotion settings. |

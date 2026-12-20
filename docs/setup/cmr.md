@@ -1,6 +1,6 @@
 # Configure Copilot Managed Runtime apps in guided setup
 
-Both provider choices in [automated setup](automated-setup.md) include the optional
+Both platform choices in [automated setup](automated-setup.md) include the optional
 **Configure Copilot Managed Runtime apps** step. The experimental Copilot Managed
 Runtime (CMR) settings control whether your environments include Dataverse, which CMR
 apps are exported, built and deployed, each app's deployment mode and role assignment
@@ -71,14 +71,14 @@ The editor shows validation errors inline and blocks **Done** until the draft is
 Preview and apply validate the same rules BUILD and DEPLOY enforce; see
 [Validation rules](../usage/copilot-managed-runtime-apps.md#validation-rules).
 
-Setup still discovers and configures provider environment resources for each branch.
+Setup still discovers and configures platform environment resources for each branch.
 When `requiresDataverse = $false`, each environment's selected or manually entered
 Power Platform environment ID is stored as `POWER_PLATFORM_ENVIRONMENT_ID` in the
 GitHub environment/repository variables or Azure DevOps variable group. Dataverse
 service-account steps, user provisioning and Azure DevOps service connections are
 skipped. `CMR_CONNECTION_REF_<app-key>` and placeholder values used by display names,
 role assignments, connection reference overrides, app settings or configuration files
-remain ordinary provider environment variables or secrets and are checked and listed
+remain ordinary platform environment variables or secrets and are checked and listed
 under each environment's **Environment values** item. Setup warns while a declared
 configuration file is absent from the repository, because it cannot check that file's
 placeholders until it is present. See

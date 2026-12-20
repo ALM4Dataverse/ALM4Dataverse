@@ -174,8 +174,8 @@ pwsh ./pipelines/scripts/run-playwright-tests.ps1 `
 ## Security
 
 - Use dedicated test accounts with the least privilege your tests need.
-- Store passwords, TOTP seeds, certificates and PFX passwords only in provider secret
-  storage.
+- Store passwords, TOTP seeds, certificates and PFX passwords only in GitHub or Azure
+  DevOps secret storage.
 - Never log, screenshot or commit `.auth` files, credentials, certificates or TOTP
   seeds.
 - Exclude production unless the team explicitly accepts the risk; opt-in is the

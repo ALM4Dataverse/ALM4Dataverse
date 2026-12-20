@@ -6,7 +6,7 @@ COMPARE never changes Dataverse. The generated report is marked PREVIEW and may 
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d compare request` | Action | Required | Not required | Yes | Plan a COMPARE operation. |
 

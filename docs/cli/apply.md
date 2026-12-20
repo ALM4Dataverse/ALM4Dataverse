@@ -6,7 +6,7 @@ Use `--resume` only for a plan whose earlier apply stopped with retryable failed
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d apply` | Lifecycle | Not required | Not required | Yes | Execute an immutable plan. |
 

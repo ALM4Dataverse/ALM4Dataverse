@@ -4,7 +4,7 @@ Generate shell completion scripts for `alm4d`.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d completion` | Session | Not required | Not required | No | Generate shell completion. |
 

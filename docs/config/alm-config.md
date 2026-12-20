@@ -7,7 +7,7 @@ The `alm-config.psd1` file in your application repository configures both Azure 
 > `./alm4d.ps1 setup` in a clone of your application repository. The launcher opens
 > guided setup from the shared ALM4Dataverse version the file already uses, writes
 > supported settings with validation, reports which keys setup preserves, and
-> regenerates the caller workflows or pipelines.
+> regenerates the workflow and pipeline files.
 > See [Re-Running Setup](../setup/automated-setup.md#re-running-setup) for prerequisites
 > and cautions, and [Apply a Committed Configuration](../setup/apply-committed-config.md)
 > to regenerate files from configuration you already committed with
@@ -111,7 +111,7 @@ Terraform modules receive the resolved scope through the reserved
 `TF_VAR_alm_resource_group`, `TF_VAR_alm_location`, and
 `TF_VAR_alm_management_group_id` inputs. Use the corresponding Terraform
 variables when the module needs the declared target; `ARM_SUBSCRIPTION_ID` and
-the authenticated `ARM_TENANT_ID` are also set for the Azure provider.
+the authenticated `ARM_TENANT_ID` are also set for Azure.
 The names `alm_scope_type`, `alm_subscription_id`, `alm_resource_group`,
 `alm_location`, and `alm_management_group_id` are reserved and cannot be used
 as module parameter names.
@@ -181,9 +181,9 @@ modules = @(
 | `GitHubUseRepositoryVariablePrefix` | Boolean | `$true`; prefix repository-level variables by environment. |
 | `GitHubUseImmutableWifSubject` | Boolean | `$false`; use immutable owner/repository IDs in GitHub OIDC subjects. |
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
-| `runner` | Hashtable | Optional provider defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
+| `runner` | Hashtable | Optional platform defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
-| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. Provider storage is the default. |
+| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. GitHub or Azure DevOps storage is the default. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
@@ -244,16 +244,16 @@ without Dataverse:
   Platform environments from the Power Platform admin API, including environments
   without Dataverse, and also accepts a manually entered environment ID. Setup stores
   the selected or entered ID as `POWER_PLATFORM_ENVIRONMENT_ID` directly in the
-  provider environment configuration, skips service-account and Dataverse role steps,
-  and keeps CMR role-assignment placeholder variables in provider variables or secrets.
+  GitHub or Azure DevOps environment configuration, skips service-account and Dataverse role steps,
+  and keeps CMR role-assignment placeholder variables in platform variables or secrets.
 
 ### Job runners
 
 The optional `runner` setting controls where generated build, export, import,
-deployment jobs run. It is provider-specific because GitHub
+deployment jobs run. It is platform-specific because GitHub
 Actions uses runner labels while Azure DevOps uses agent pools and demands.
 
-Each provider can define a `default`, then override only selected job scopes in
+Each platform can define a `default`, then override only selected job scopes in
 `jobs`. Supported scopes are `build`, `export`, `import`, and `deployment`. A
 missing setting preserves the existing hosted-runner defaults.
 
@@ -292,15 +292,15 @@ DevOps uses either `pool.vmImage` for a Microsoft-hosted agent or `pool.name`
 for a self-hosted pool; do not specify both. `pool.demands` restricts which
 agents in a self-hosted pool may run the job.
 
-Both providers also accept an optional `container.image` in a default or job
+Both platforms also accept an optional `container.image` in a default or job
 override. This selects a job container; it does not replace the host runner or
-agent pool. The image must be available to the selected provider and runner,
+agent pool. The image must be available to the selected platform and runner,
 and must include the tools required by the jobs it runs, such as PowerShell,
 Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
 
 ### Environment Value Sources
 
-Provider variables and provider secrets remain the default and recommended storage for
+GitHub or Azure DevOps variables and secrets remain the default and recommended storage for
 every environment. The optional top-level `environmentValueSources` map configures
 non-sensitive **variables** and **secrets** separately, either as global defaults or with
 per-environment overrides:
@@ -387,32 +387,32 @@ secrets = @{
   `TEST-MAIN-DataverseEnvVar-contoso-ApiKey`. Setup writes sensitive values it manages
   using the configured convention and explicit mappings.
 - The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
-  access) on the vault. Provider authentication credentials stay in provider storage so
+  access) on the vault. Authentication credentials stay in GitHub or Azure DevOps storage so
   Azure login can run before Key Vault secrets are read.
 - Guided setup offers this under **Advanced** > **Configure environment value sources**,
-  recommends provider storage, offers accessible vaults and secrets as selectable lists
+  recommends GitHub or Azure DevOps storage, offers accessible vaults and secrets as selectable lists
   with manual entry when needed, and writes repository file changes through the normal
   direct-commit or pull-request publication choice. See
   [Environment value sources](../setup/environment-value-sources.md).
 
 ### Setup Metadata and Branch Environments
 
-The setup scripts store provider and repository-generation settings in
+The setup scripts store platform and repository-generation settings in
 `alm-config.psd1`. They use these values to seed future edits and generate the
-provider workflow and pipeline files. GitHub and Azure DevOps share `provider`, `repository`, and
-`ref`; provider-specific options remain flat and use the `GitHub` or `azDO` prefix.
+GitHub Actions workflow and Azure DevOps pipeline files. GitHub and Azure DevOps share `provider`, `repository`, and
+`ref`; platform-specific options remain flat and use the `GitHub` or `azDO` prefix.
 
 `repository` identifies the shared ALM4Dataverse source repository, not the
 application repository. For GitHub it is an `owner/repository` name; for Azure
 DevOps it is the shared repository name. `ref` is the shared source branch/ref.
 The exact branch names under `branches` identify application branches and must
-match the branches used by the provider.
+match the branches used by the platform.
 
 Each `branches.<branch>` entry can set:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `developmentEnvironment` | String | Provider environment used by DEV/EXPORT for that branch; `''` disables it. |
+| `developmentEnvironment` | String | Platform environment used by DEV/EXPORT for that branch; `''` disables it. |
 | `deploymentEnvironments` | Array of strings | Ordered deployment stages for that branch; `@()` means no DEPLOY workflow/pipeline. |
 | `scheduledAnalysisEnvironments` | Array of strings | Subset of deployment environments checked by scheduled COMPARE runs; omitted or `@()` disables scheduled analysis. Manual COMPARE runs can still select any deployment environment. |
 | `buildValidation.environmentName` | String | BUILD validation environment for that branch; `''` disables validation there. |
@@ -455,9 +455,9 @@ For Azure DevOps, set `provider = 'azDO'`, use the shared Azure DevOps repositor
 name in `repository`, set its branch in `ref`, and use
 `azDOUseAlm4DataverseExtension` instead of the GitHub-specific options. Do not put
 credentials, tenant IDs, or environment URLs in this metadata; setup stores
-credential values in the provider's environment configuration.
+credential values in the platform's environment configuration.
 
-Setup uses `alm-config.psd1` as the source for shared-source settings, provider options,
+Setup uses `alm-config.psd1` as the source for shared-source settings, platform options,
 branches, and environment mappings. It does not infer missing settings from existing
 workflow or pipeline files. An existing repository without configured branches starts
 with its default branch and empty environment mappings; configure those values in the
@@ -466,14 +466,14 @@ guided editor and commit the config before applying it.
 Run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` to regenerate and
 publish workflow and pipeline files from the config committed on the repository's default branch. This
 mode requires `provider`, non-empty `repository` and `ref` strings, and a non-empty
-`branches` map. It skips settings editors and provider-resource provisioning; it still
+`branches` map. It skips settings editors and platform-resource provisioning; it still
 previews the config and generated files and asks how to publish each branch. Its
 external-resource plan is empty by design: this mode only applies repository files.
 Branches, deployment environments, solutions, BUILD validation and OIDC settings can be
 changed only by editing and committing `alm-config.psd1`, then running `-ApplyConfig`
 again; this mode offers no editor for them.
 Normal guided setup also previews the serialized config and generated workflow/pipeline
-files and lists deferred provider, Entra ID, and Dataverse operations before
+files and lists deferred platform, Entra ID, and Dataverse operations before
 **Apply changes**. That list is a plan based on the selected setup, not a live
 before/after resource diff; prerequisites already created to let setup proceed are
 excluded, and secret values are never displayed. Previewing writes only to a temporary
@@ -707,7 +707,7 @@ values and validates branch names and version formats before Apply; see
 > solution's `Major.Build` components. The solution's `Minor` component remains
 > the non-additive upgrade counter used by DEPLOY.
 >
-> `build-version.json` in each artifact records its version, branch, provider,
+> `build-version.json` in each artifact records its version, branch, platform,
 > source commit, and exact CI run ID. Azure DevOps and GitHub keep the original
 > branch-suffixed build identity for deployment and baseline selection.
 
@@ -1039,7 +1039,7 @@ Each item is a key string or a hashtable:
 
 - **Key** (`key`, required): a stable name using letters, digits, `.`, `_` or `-`
   and starting with a letter or digit. It names `cmr-apps/<key>` and the app's
-  `CMR_CONNECTION_REF_<key>` provider variable. Keys must be unique. A string item is
+  `CMR_CONNECTION_REF_<key>` platform variable. Keys must be unique. A string item is
   shorthand for a key whose `sourceNamePattern` matches that key exactly.
 - **Source name pattern** (`sourceNamePattern`, optional): a case-insensitive
   regular expression matched against app `displayName` values in the currently
@@ -1090,7 +1090,7 @@ app IDs for the same key.
 
 When `displayName` is omitted, the matched source app display name plus
 `(ALM4Dataverse)` is used. When `displayName` contains placeholders, DEPLOY resolves
-them from the target environment's provider variables or secrets before matching or
+them from the target environment's platform variables or secrets before matching or
 creating the target app. BUILD records the display-name template and deployment mode
 in the artifact manifest, so target configuration does not need to repeat them.
 
@@ -1140,7 +1140,7 @@ the development environment's `sharedConnectionId`. DEPLOY writes the target
 `ms.config.json` directly without using the CMR CLI or a client secret. This works with
 WIF for all connectors.
 
-Each app whose source metadata uses shared connections has one non-sensitive provider
+Each app whose source metadata uses shared connections has one non-sensitive platform
 variable named:
 
 ```text
@@ -1185,7 +1185,7 @@ CMR uses its own `CMR_CONNECTION_REF_<app-key>` variables instead of the solutio
 Use `connectionReferenceOverrides` and `appSettings` to vary CMR metadata per target
 environment while keeping the exported source `ms.config.json` authoritative for
 defaults. Override values may contain `$(ENV_VAR)` and filtered
-`$(ENV_VAR | filter)` placeholders resolved from the target environment's provider
+`$(ENV_VAR | filter)` placeholders resolved from the target environment's platform
 variables or secrets at DEPLOY. BUILD validates the override shape against the
 exported source metadata and records it in the artifact manifest; changing an override
 requires a rebuild. DEPLOY resolves and validates the values before creating or
@@ -1267,7 +1267,7 @@ because source artifacts exclude build output. BUILD validates that each declare
 exists for the configured deployment mode and records the declarations in the artifact
 manifest. DEPLOY reads
 the file from the artifact, resolves placeholders from the target environment's
-provider variables or secrets, and writes the resolved file into the deployment
+platform variables or secrets, and writes the resolved file into the deployment
 payload before packaging or pushing. Missing variables, missing files or changes to
 the declarations after BUILD fail clearly. Files are not changed by EXPORT; add or
 update them in the CMR source repository so the next export keeps them.
@@ -1311,7 +1311,7 @@ cmrApps = @(
   `RepositoryOwner`. A principal is an email address or Microsoft Entra object ID.
   Use an object ID for groups, teams, and service principals.
 - `$(ENV_VAR)` placeholders use the same configuration placeholder rules as other
-  settings. DEPLOY fails with an error when a referenced provider variable or secret is
+  settings. DEPLOY fails with an error when a referenced platform variable or secret is
   missing. An existing empty variable is valid and contributes no principals. A
   placeholder may also expand to several principals separated by commas, semicolons,
   or newlines (surrounding whitespace is ignored).
@@ -1320,7 +1320,7 @@ cmrApps = @(
 - Repository roles apply only to `deploymentMode = 'source'`; an artifact target has no
   source repository and rejects repository rules.
 - Place the placeholder variables or secrets in each target environment using the
-  normal provider variable and secret configuration. Do not store real principal IDs in
+  normal platform variable and secret configuration. Do not store real principal IDs in
   committed configuration when they vary by environment.
 - Each configured role is managed as desired state after deployment: missing assignments
   are added and existing assignments for that role that are not in the target list are
@@ -2093,13 +2093,13 @@ DEPLOY checks every set, the PnP.PowerShell module and commands, and the selecte
 federation context. Configure the required identity variables and refreshable
 token file in the pipeline environment rather than creating them in a deployment hook.
 
-The provider environment must define the selected variable for each EXPORT or
+The platform environment must define the selected variable for each EXPORT or
 DEPLOY target. Azure DevOps values belong in the target variable group; GitHub
 values belong in the target environment or repository variable configuration.
 GitHub Actions must allow the workflow to request an ID token (`id-token:
 write`) and provide `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. PnP PowerShell
 requests fresh GitHub federation assertions as needed. Azure DevOps can use its
-provider-native federation context when available; the workload-identity file
+native federation context when available; the workload-identity file
 fallback requires `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, and `AZURE_AUTHORITY_HOST`. For Azure public cloud, set
 `AZURE_AUTHORITY_HOST` to `https://login.microsoftonline.com/`. Any token-file
@@ -2114,7 +2114,7 @@ use Microsoft Graph may need additional Graph application permissions; grant
 only the permissions required by the handlers in use.
 
 The workflow also needs `PnP.PowerShell` 3.4.0 or later for renewable,
-provider-native federation. Add a pinned `'PnP.PowerShell'` entry to
+platform-native federation. Add a pinned `'PnP.PowerShell'` entry to
 `scriptDependencies` so BUILD records and later EXPORT, DEPLOY, and IMPORT runs
 install the same version.
 
@@ -2128,7 +2128,7 @@ that is bundled into the BUILD artifact and deployed with the pinned Fabric CLI
 (`fab deploy`, backed by `fabric-cicd`). The repository configuration stores only
 workspace labels, repository paths, item-type scopes and environment-variable names.
 Target workspace GUIDs and environment-specific parameter values belong in each
-target's provider environment configuration.
+target's platform environment configuration.
 
 ```powershell
 fabric = @{
@@ -2179,16 +2179,16 @@ solutions, data, Power Pages and CMR apps, and before `postDeploy` hooks. IMPORT
 BUILD validation also run it, and repositories with `requiresDataverse = $false` can
 deploy Fabric workspaces without a Dataverse connection.
 
-#### Per-environment provider values
+#### Per-environment platform values
 
-Keep target-specific values in the provider environment for each configured target:
+Keep target-specific values in the platform environment for each configured target:
 
-- `workspaceIdEnvironmentVariable` names a provider variable or secret holding the
+- `workspaceIdEnvironmentVariable` names a platform variable or secret holding the
   target workspace GUID (GitHub environment variables/secrets or Azure DevOps
   `Environment-<name>` variable groups).
 - `parameter.yml` supports fabric-cicd `$ENV:NAME` tokens. ALM4Dataverse enables the
   `enable_environment_variable_replacement` feature for you; each `$ENV:NAME` token
-  resolves from the plain environment variable `NAME`, which the provider supplies for
+  resolves from the plain environment variable `NAME`, which the platform supplies for
   that target environment. Only tokens in mappings for the target environment or an
   `_ALL_` mapping need values in that target. Missing or empty active variables fail
   deployment before any workspace changes. For example:
@@ -2201,7 +2201,7 @@ find_replace:
       PROD: "$ENV:FABRIC_SALES_LAKEHOUSE_ID"
 ```
 
-The same `NAME` may be used in each environment mapping when the provider supplies a
+The same `NAME` may be used in each environment mapping when the platform supplies a
 different value for each target, or distinct variable names can be used. Guided setup
 lists the workspace GUID variables and `$ENV:` variable names as required environment
 values for every configured DEV, validation and deployment environment. Variable names
@@ -2266,12 +2266,12 @@ playwright = @{
 | `accounts` | Array of slot names | `@()` | Named test accounts. Each slot becomes `ALM_TEST_<SLOT>_USERNAME` plus the credential names for the selected method. |
 | `accountAuthentication` | String | `'Password'` | `Password` signs in with a password and, when available, a TOTP seed. `Certificate` uses Microsoft Entra ID certificate-based authentication with a Base64 PFX certificate. Both methods need a username. See [Set up test accounts](#set-up-test-accounts). |
 | `environmentMode` | String | `'OptIn'` | `OptIn` runs only `environments`. `All` runs every environment except `excludedEnvironments`. |
-| `environments` | Array | `@()` | Provider environment names included in `OptIn` mode. Matching is case-insensitive. DEV names are `Dev-<branch>`. |
-| `excludedEnvironments` | Array | `@()` | Provider environment names skipped in `All` mode. |
+| `environments` | Array | `@()` | Platform environment names included in `OptIn` mode. Matching is case-insensitive. DEV names are `Dev-<branch>`. |
+| `excludedEnvironments` | Array | `@()` | Platform environment names skipped in `All` mode. |
 | `devWorkflow` | Boolean | `$true` | Generates the manual DEV test workflow or pipeline. Requires at least one account slot. |
 
-Setup fills the account values per environment. Usernames are provider variables;
-credentials are provider secrets and are never written to `alm-config.psd1` or logs.
+Setup fills the account values per environment. Usernames are platform variables;
+credentials are platform secrets and are never written to `alm-config.psd1` or logs.
 The scaffolded `alm/auth.setup.ts` signs in each slot, saves token state under
 `.auth/<slot>.json`, and reuses it for the test projects.
 
@@ -2304,7 +2304,7 @@ report as the `playwright-report` artifact and publishes JUnit results; see
 > [OATH/TOTP token setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
 > and
 > [certificate-based authentication setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
-> Use dedicated non-production test accounts, keep their secrets in provider secret
+> Use dedicated non-production test accounts, keep their secrets in platform secret
 > storage, and exclude production with `environmentMode = 'OptIn'` or
 > `excludedEnvironments` unless you deliberately accept the risk.
 
@@ -2366,7 +2366,7 @@ limitation, not an ALM4Dataverse requirement. See
 [CBA limitations](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication-limitations).
 
 Guided setup adds **Configure UI tests** to the setup map. It edits these settings,
-prompts for each environment's slot values, writes provider variables and secrets,
+prompts for each environment's slot values, writes platform variables and secrets,
 and can scaffold a working Playwright project. See
 [Playwright UI tests](../setup/playwright-tests.md). The same settings are available
 from the CLI with `alm4d playwright show` and `alm4d playwright set`; see
@@ -2513,7 +2513,7 @@ authentication context available to it, see [Writing hooks](../usage/writing-hoo
 
 When `requiresDataverse = $false`, hooks run without a default Dataverse connection, a
 per-solution `Connection` or `DATAVERSE_URL`. Provide Dataverse-independent hooks with
-target configuration through provider environment variables. Mark hooks that need the
+target configuration through platform environment variables. Mark hooks that need the
 Dataverse connection with `skipWhenDataverseDisabled = $true` as described above.
 
 Each hook script receives a `$Context` parameter containing:
@@ -2591,7 +2591,7 @@ PowerShell modules required by the scripts, with optional version pinning.
 
 ```powershell
 scriptDependencies = @{
-    'PnP.PowerShell' = '3.4.0'      # Minimum for renewable provider-native federation
+    'PnP.PowerShell' = '3.4.0'      # Minimum for renewable platform-native federation
     'PSFramework'    = ''           # Latest stable
     'MyModule'       = 'prerelease' # Latest prerelease
 }
@@ -2711,7 +2711,7 @@ parameters:
     timeoutInMinutes: 120
 ```
 
-For GitHub, set `timeout-minutes` beside `runs-on` on a manual workflow job, **not** under the composite action's `with`. Generated caller workflows are regenerated from setup and restore their generated timeouts; change the shared generator for a permanent change. See [GitHub limits](https://docs.github.com/en/actions/reference/limits) and [Microsoft-hosted agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations) before changing runner or timeout settings.
+For GitHub, set `timeout-minutes` beside `runs-on` on a manual workflow job, **not** under the composite action's `with`. Generated workflows are regenerated from setup and restore their generated timeouts; change the shared generator for a permanent change. See [GitHub limits](https://docs.github.com/en/actions/reference/limits) and [Microsoft-hosted agent limits](https://learn.microsoft.com/en-us/azure/devops/pipelines/agents/hosted#capabilities-and-limitations) before changing runner or timeout settings.
 
 #### What to do after a timeout
 

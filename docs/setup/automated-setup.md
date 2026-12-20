@@ -32,7 +32,7 @@ Have the following ready:
 
 ### Tools
 
-Setup needs network access to your provider and Microsoft services.
+Setup needs network access to your Git platform and Microsoft services.
 
 | Where you run setup | What you need |
 | --- | --- |
@@ -42,9 +42,9 @@ Setup needs network access to your provider and Microsoft services.
 | [Azure Cloud Shell](https://shell.azure.com) | Nothing to install; choose PowerShell. |
 | Dev Container | Open the provided container and read the device code shown in the terminal. |
 
-### Provider Permissions
+### Platform Permissions
 
-| Provider | What you need |
+| Platform | What you need |
 | --- | --- |
 | GitHub Actions | Permission to create or configure a repository with Actions enabled, including its workflows, variables, secrets and environments. Check [GitHub plan limitations](github-manual-setup.md#github-licence-limitations). Setup uses the GitHub CLI and requests its `workflow` scope; on Windows it can download a temporary CLI if needed. |
 | Azure DevOps | An organization that can run Microsoft-hosted pipelines, and project administrator rights (or collection administrator rights to create a project). The organization and Dataverse environments must use the same Entra tenant. See [organization requirements](azdo-organisation-requirements.md). |
@@ -86,7 +86,7 @@ waiting for approval. Until it is approved, you can
 ### With the Released PowerShell Script
 
 On Linux, in Azure Cloud Shell or a Dev Container, or when you prefer the command line,
-download and review the released script for your provider, then run it in PowerShell.
+download and review the released script for your platform, then run it in PowerShell.
 Choose a reviewed release tag and replace `vX.Y.Z`; the download URL is pinned to that
 tag instead of a moving latest release. The examples also verify the download against
 the release's `SHA256SUMS` file before running it.
@@ -326,8 +326,8 @@ branch.
 
 ![Selecting multiple deployment environments for a branch](./screenshots/branch-environment-selection.png)
 
-Keep client secrets in the provider's secret store, never in `alm-config.psd1` or source
-control. For existing identities, manual creation, validation and provider-specific
+Keep client secrets in the platform's secret store, never in `alm-config.psd1` or source
+control. For existing identities, manual creation, validation and platform-specific
 permissions, see [authentication options](authentication-options.md). For optional
 repository-file variables and Azure Key Vault secret sources, see
 [environment value sources](environment-value-sources.md) under **Advanced**.
@@ -401,8 +401,8 @@ installing an Azure DevOps extension, and enabling GitHub Actions to create and 
 pull requests. Secret values are never shown and cannot be recovered. Preview marks
 completed early actions as **Already applied** and leaves them out of the remaining plan.
 
-Choose **Preview changes** to review generated files, configuration diffs, and provider
-or Dataverse changes that remain. Changes are grouped by provider repository or project
+Choose **Preview changes** to review generated files, configuration diffs, and platform
+or Dataverse changes that remain. Changes are grouped by platform repository or project
 and target, and selecting a file action opens its exact diff. Unchanged lines in long
 diffs start collapsed. Preview itself does not change the repository or environments. A
 successful preview is required before **Apply changes** is enabled; any edit after
@@ -438,7 +438,7 @@ access** item with the error and the requirements instead of its Dataverse user 
 changes.
 
 Choose **Apply changes** to publish the reviewed files and perform the remaining
-provider and Dataverse changes. Apply asks for a separate default-No confirmation naming
+platform and Dataverse changes. Apply asks for a separate default-No confirmation naming
 the repository or project, Entra tenant, affected environments, file changes and planned
 operations. If warnings remain, such as an application identity or service account
 shared by several environments, setup lists them first so you can go back or continue.
@@ -447,7 +447,7 @@ shared by several environments, setup lists them first so you can go back or con
 
 GitHub asks about a backup branch for a shared-repository Rebase or Reset before Preview
 and creates it during Apply; Azure DevOps asks during repository selection and creates it
-immediately before the history rewrite. Neither provider backs up application-repository
+immediately before the history rewrite. Neither platform backs up application-repository
 commits or pull requests. A backup preserves only the shared repository's history, not
 secrets, Entra changes, Dataverse users or role assignments.
 
@@ -458,7 +458,7 @@ are never rolled back automatically. If Apply fails, fix the problem and retry, 
 any pull request before continuing.
 
 The unattended `-ApplyConfig` path only regenerates and publishes repository files from
-committed configuration; it does not provision provider or Dataverse resources. See
+committed configuration; it does not provision platform or Dataverse resources. See
 [Apply a Committed Configuration](apply-committed-config.md).
 
 ## After Setup

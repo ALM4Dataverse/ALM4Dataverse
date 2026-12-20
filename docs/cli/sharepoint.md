@@ -4,7 +4,7 @@ Manage SharePoint PnP provisioning template sets used for deployment.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d sharepoint add` | Configuration | Required | Not required | Yes | Add a SharePoint PnP template set. |
 | `alm4d sharepoint list` | Read | Required | Not required | No | List SharePoint PnP sets. |

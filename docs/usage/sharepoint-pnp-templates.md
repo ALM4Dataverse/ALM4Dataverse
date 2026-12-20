@@ -49,15 +49,15 @@ never a site URL. Each set resolves its site URL from its own
 
 ## Per-Environment Values
 
-The provider environment must define the selected variable for each EXPORT and DEPLOY
-target: the target variable group on Azure DevOps, or the target environment or
-repository variables on GitHub. Configure the required identity variables and any
-refreshable token file in the pipeline environment rather than creating them in a
+Your GitHub or Azure DevOps configuration must define the selected variable for each
+EXPORT and DEPLOY target: the target variable group on Azure DevOps, or the target
+environment or repository variables on GitHub. Configure the required identity variables
+and any refreshable token file in the pipeline environment rather than creating them in a
 deployment hook.
 
 On GitHub Actions the workflow must allow `id-token: write` and provide
 `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`; PnP PowerShell requests fresh federation
-assertions as needed. On Azure DevOps, provider-native federation works where
+assertions as needed. On Azure DevOps, native federation works where
 available; the workload-identity file fallback requires `AZURE_FEDERATED_TOKEN_FILE`,
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_AUTHORITY_HOST` (for Azure public
 cloud, `https://login.microsoftonline.com/`). Any token-file producer must refresh
@@ -67,7 +67,7 @@ the assertion during long-running provisioning.
 
 - **PnP.PowerShell 3.4.0 or later**, pinned: add a `'PnP.PowerShell'` entry to
   `scriptDependencies` so BUILD records it and EXPORT, DEPLOY and IMPORT install the
-  same version, for renewable provider-native federation.
+  same version, for renewable native federation.
 - **SharePoint permissions for the Entra application.** Dataverse access alone is not
   sufficient. For templates using all handlers, grant the application permission
   `Sites.FullControl.All` with admin consent. With `Sites.Selected`, grant the

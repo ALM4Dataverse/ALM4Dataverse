@@ -17,7 +17,7 @@ specific environment before deployment, start a manual run and select its branch
 environment. The report compares the proposed build with the build last deployed
 there, if one is recorded.
 
-Read the report in the run summary. Download the analysis artifact whose name includes the branch and environment (for example `environment-analysis-main-TEST` on GitHub Actions or `environment-analysis-report-main_TEST` on Azure Pipelines). Long names are shortened with a deterministic hash suffix so identifiers stay within provider limits, for the full JSON report. The report has two main sections:
+Read the report in the run summary. Download the analysis artifact whose name includes the branch and environment (for example `environment-analysis-main-TEST` on GitHub Actions or `environment-analysis-report-main_TEST` on Azure Pipelines). Long names are shortened with a deterministic hash suffix so identifiers stay within platform limits, for the full JSON report. The report has two main sections:
 
 - **Environment drift** shows differences between the environment and its last deployed build,
   such as solution versions, components, and customizations. Without a recorded
@@ -56,7 +56,7 @@ the build or resolve outside the build artifact are marked **Not assessed**.
 Classic Power Pages files are compared, but a deployment profile selected for the
 environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
-plans. Terraform planning can read remote state and run configured providers and data
+plans. Terraform planning can read remote state and run configured integrations and data
 sources, and may briefly acquire its normal state lock. Only use it with trusted
 Terraform code. SharePoint PnP template files are listed but are not compared with a
 live SharePoint site. Fabric workspace item folders are listed but are not compared
@@ -250,7 +250,8 @@ Some comparisons need extra setup or permissions:
 
 - To compare environment variables and connection references, provide their values
   for the selected environment. The report does not use solution-package defaults to
-  guess them. Store sensitive values as secrets; see the provider guides below.
+  guess them. Store sensitive values as secrets; see the GitHub and Azure DevOps guidance
+  below.
 - Comparing Power Platform settings requires the
   `EnvironmentManagement.Settings.Read` permission.
 - Configured Dynamics 365 app versions require

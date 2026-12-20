@@ -6,7 +6,7 @@ A saved context is only a shorthand for a target selector. Plans and change sets
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d context list` | Session | Not required | Not required | No | List saved targets. |
 | `alm4d context remove` | Session | Not required | Not required | No | Remove a saved target. |

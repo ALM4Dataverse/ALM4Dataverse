@@ -1,6 +1,6 @@
 # Setup commands
 
-Open guided setup for the selected application repository. Guided setup edits configuration interactively; `--apply-config` regenerates callers from committed configuration.
+Open guided setup for the selected application repository. Guided setup edits configuration interactively; `--apply-config` regenerates workflow and pipeline files from committed configuration.
 
 Version checks show keep, optional upgrade and pin choices when relevant. A moving
 branch (such as `main` or `stable`) receives updates over time, while a pinned version
@@ -10,7 +10,7 @@ appropriate. Add `--preview` to inspect ApplyConfig changes without publishing.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d setup` | Action | Required | Not required | Yes | Open guided setup for the selected application repository. |
 
@@ -18,7 +18,7 @@ appropriate. Add `--preview` to inspect ApplyConfig changes without publishing.
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d setup` | none | `--console` (switch): use the terminal setup menu instead of the browser wizard. `--apply-config` (switch): regenerate callers from committed configuration without editing settings. `--preview` (switch): show ApplyConfig changes without publishing; requires `--apply-config`. `--keep-floating` (switch): keep following the current moving shared branch in non-interactive setup. `--pin-to <version>`: pin the shared version to a supported release tag or commit. `--upgrade-to <version>`: upgrade the shared version to a supported release. |
+| `alm4d setup` | none | `--console` (switch): use the terminal setup menu instead of the browser wizard. `--apply-config` (switch): regenerate workflow and pipeline files from committed configuration without editing settings. `--preview` (switch): show ApplyConfig changes without publishing; requires `--apply-config`. `--keep-floating` (switch): keep following the current moving shared branch in non-interactive setup. `--pin-to <version>`: pin the shared version to a supported release tag or commit. `--upgrade-to <version>`: upgrade the shared version to a supported release. |
 
 ## Shared Options And Behavior
 

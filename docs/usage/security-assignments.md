@@ -169,9 +169,9 @@ securityAssignments = @{
 ```
 
 Patterns are case-insensitive PowerShell wildcards matched against
-`ALM_ENVIRONMENT_NAME`. The generated BUILD, DEPLOY, and IMPORT callers already set that
-name. An empty list means no environment is excluded. Setting `*` disables assignments
-everywhere.
+`ALM_ENVIRONMENT_NAME`. The generated BUILD, DEPLOY, and IMPORT workflows and pipelines
+already set that name. An empty list means no environment is excluded. Setting `*`
+disables assignments everywhere.
 
 If exclusions are configured and the environment name is empty, deployment fails instead
 of guessing. This protects direct script runs. When no exclusions are configured, the

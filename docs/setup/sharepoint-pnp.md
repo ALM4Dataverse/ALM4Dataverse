@@ -28,7 +28,7 @@ configured set folder to contain at least one top-level XML file.
 Your Entra application needs SharePoint permissions as well as Dataverse access:
 `Sites.FullControl.All` with admin consent supports templates that use all handlers, or
 `Sites.Selected` requires separate access granted for every target site. Some handlers
-may also need Microsoft Graph application permissions. Your CI provider must also be able
+may also need Microsoft Graph application permissions. Your CI platform must also be able
 to supply a federated token for the application. Use PnP.PowerShell 3.4.0 or later.
 
 See the [SharePoint PnP template sets reference](../config/alm-config.md#sharepoint-pnp-template-sets)

@@ -4,7 +4,7 @@ Manage Dynamics 365 app installation and minimum-version requirements in the con
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d d365-app add` | Configuration | Required | Not required | Yes | Add a Dynamics 365 app requirement. |
 | `alm4d d365-app list` | Read | Required | Not required | No | List Dynamics 365 apps. |

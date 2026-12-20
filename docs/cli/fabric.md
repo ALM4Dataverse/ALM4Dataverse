@@ -4,7 +4,7 @@ Manage workspace-scoped Power BI and Fabric items used for deployment.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d fabric add` | Configuration | Required | Not required | Yes | Add a Power BI and Fabric workspace. |
 | `alm4d fabric list` | Read | Required | Not required | No | List Power BI and Fabric workspaces. |
@@ -23,7 +23,7 @@ Manage workspace-scoped Power BI and Fabric items used for deployment.
 | `alm4d fabric show` | `<name>` (required): configured workspace label to show. | none |
 
 Use `alm4d runtime set --kind fabric --version <version>` to set
-`fabricCliVersion`. Workspace GUIDs and `$ENV:` parameter values remain provider
+`fabricCliVersion`. Workspace GUIDs and `$ENV:` parameter values remain platform
 variables for each target environment and are not stored by these commands.
 
 ## Shared Options And Behavior

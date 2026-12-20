@@ -1,6 +1,6 @@
 # Configure runtime and dependency versions in guided setup
 
-Both provider choices in [automated setup](automated-setup.md) include an **Advanced**
+Both platform choices in [automated setup](automated-setup.md) include an **Advanced**
 step for the runtime versions and dependencies that jobs install: PAC CLI, Node.js,
 Azure CLI, Bicep CLI, Terraform CLI, PowerShell modules and NuGet packages.
 

@@ -4,7 +4,7 @@ Request an EXPORT operation that downloads solutions, configuration data and met
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d export request` | Action | Required | Not required | Yes | Plan an EXPORT operation. |
 

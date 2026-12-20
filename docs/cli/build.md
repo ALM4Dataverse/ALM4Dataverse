@@ -2,11 +2,11 @@
 
 Request a BUILD pipeline or workflow operation for a configured branch.
 
-BUILD packs configured solutions, data folders, assets and modules into release artifacts. Dispatch options are validated against the generated caller before any run is requested.
+BUILD packs configured solutions, data folders, assets and modules into release artifacts. Dispatch options are validated against the generated workflow or pipeline before any run is requested.
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d build request` | Action | Required | Not required | Yes | Plan a BUILD operation. |
 

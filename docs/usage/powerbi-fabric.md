@@ -23,11 +23,11 @@ Dataverse solutions.
 
 ## Per-environment configuration
 
-Keep target-specific values in the provider environment for each target:
+Store target-specific values in GitHub or Azure DevOps for each target:
 
-- `workspaceIdEnvironmentVariable` names a provider variable containing the target
-  workspace GUID (for example `FABRIC_WORKSPACE_SALES`).
-- `parameter.yml` uses `$ENV:VARIABLE_NAME` tokens for values supplied by the provider.
+- `workspaceIdEnvironmentVariable` names a GitHub or Azure DevOps variable containing the
+  target workspace GUID (for example `FABRIC_WORKSPACE_SALES`).
+- `parameter.yml` uses `$ENV:VARIABLE_NAME` tokens for values supplied by the platform.
   ALM4Dataverse enables environment-variable replacement automatically.
 - `ALM_ENVIRONMENT_NAME` must match the keys in `parameter.yml` and is passed to the
   Fabric CLI as `--target_env`.
@@ -39,7 +39,7 @@ or Azure Key Vault as the source.
 
 For example, with workspace variable `FABRIC_WORKSPACE_SALES`:
 
-| Target | Provider value |
+| Target | Platform value |
 | --- | --- |
 | Development | `FABRIC_WORKSPACE_SALES=<development workspace GUID>` |
 | Test | `FABRIC_WORKSPACE_SALES=<test workspace GUID>` |

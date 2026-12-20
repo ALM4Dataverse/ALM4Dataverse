@@ -73,7 +73,7 @@ and PFX password variables instead of the password and TOTP variables.
 
 ![Playwright UI test editor with certificate authentication selected](./screenshots/playwright-tests-certificate-editor.png)
 
-The environment values are stored in provider storage, not `alm-config.psd1`. Names use
+The environment values are stored in platform storage, not `alm-config.psd1`. Names use
 the slot name (`ALM_TEST_<slot>_USERNAME`, `ALM_TEST_<slot>_PASSWORD` and so on); the
 full naming scheme and slot semantics are single-sourced in
 [Set up test accounts](../config/alm-config.md#set-up-test-accounts).
@@ -88,9 +88,9 @@ full naming scheme and slot semantics are single-sourced in
 - A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
   exporting. It maps only the credential secrets for the selected authentication
   method.
-- Provider variables and secrets for every configured environment.
+- Platform variables and secrets for every configured environment.
 
-The generated test caller is owned by setup. Apply again after changing account slots
+The generated test workflow or pipeline is owned by setup. Apply again after changing account slots
 or environments. Removing the feature removes only a generated `TEST.yml` that carries
 the setup notice.
 
@@ -105,8 +105,8 @@ the setup notice.
 
 `alm4d` exposes the same settings and account slots without the interactive wizard.
 Use `alm4d value set` to store each slot's username, password, TOTP seed or
-certificate in provider storage. See the
-[Playwright CLI commands](../cli/playwright.md) for every option and provider variable name.
+certificate in platform storage. See the
+[Playwright CLI commands](../cli/playwright.md) for every option and platform variable name.
 
 ## Run locally
 

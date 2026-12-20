@@ -6,7 +6,7 @@ Approving and rejecting are planned actions and follow the normal confirmation r
 
 ## Commands
 
-| Command | Kind | Target | Provider auth | Mutating | Purpose |
+| Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d approval approve` | Action | Required | Not required | Yes | Plan approval of a pending deployment. |
 | `alm4d approval list` | Read | Required | Required | No | List pending deployment approvals. |

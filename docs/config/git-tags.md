@@ -19,7 +19,7 @@ catalog.
 | `alm4dataverse/metadata/<release-tag>` | GitHub Release cleanup workflow | Durable annotated metadata record created before a managed Release is deleted. Preserves the build name, branch, source commit, run ID, and original Release tag, but **does not preserve Release assets**. |
 
 The `alm4dv/...` and BUILD identity patterns are shared by both pipeline
-providers. GitHub deployment gates and Release-metadata tags are GitHub-specific.
+platforms. GitHub deployment gates and Release-metadata tags are GitHub-specific.
 Azure DevOps does not create GitHub Releases or per-BUILD promotion gates.
 
 ## Solution version reservation
@@ -71,7 +71,7 @@ source tag, but does not create a GitHub Release.
 
 ## Deployment pointers and gates
 
-After a deployment succeeds, each provider moves the annotated
+After a deployment succeeds, GitHub and Azure DevOps each move the annotated
 `deployed/<environment>` pointer to the deployed BUILD source commit. Its
 message records the build identity, run ID, and source commit; GitHub also
 records the BUILD Release tag. This pointer is used by BUILD validation's

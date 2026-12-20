@@ -3,8 +3,8 @@
 ## Commenting Standard
 
 Review every entry point, helper and embedded program when changing documented behavior.
-Comments are written individually after reading the implementation, callers and
-tests. Do not generate help blocks from names, bulk-insert comments, or use scripts
+Comments are written individually after reading the implementation, the code that calls
+it and the tests. Do not generate help blocks from names, bulk-insert comments, or use scripts
 to draft prose. Automated inventories and validation are useful; automated comment
 authorship is not part of this repository's workflow.
 
@@ -12,7 +12,7 @@ authorship is not part of this repository's workflow.
   parameters, prerequisites, side effects, outputs and errors. Examples must match
   actual usage and must not include credentials.
 - Document shared and non-trivial helpers where their behavior is not evident:
-  return shape, sentinel/null behavior, ordering, caller-owned state, failure
+  return shape, sentinel/null behavior, ordering, state owned by the calling code, failure
   propagation and mutation/confirmation boundaries.
 - Use short inline comments for non-obvious reasons, invariants and compatibility
   constraints. Do not narrate assignments, loops, assertions or readable names.
@@ -130,8 +130,8 @@ Suites live under `tests/`, grouped by the behaviour they own:
     `Coverage`, `Validation`, and `Release`.
 - Documentation links, examples and configuration reference coverage: `Documentation`.
 - Shared setup prompts, rendering, configuration and selectors: `SetupCommon`.
-- Provider identity, Dataverse users, solutions and environments: `SetupEnvironment`.
-- Provider authentication, lookup failures, mutation guards and generated files:
+- Platform identity, Dataverse users, solutions and environments: `SetupEnvironment`.
+- Platform authentication, lookup failures, mutation guards and generated files:
     `SetupProviders`.
 - Repository selection, synchronization, publication and cleanup: `SetupRepository`.
 - Branch-aware setup wizard decisions and editor callbacks: `SetupWizard`.
@@ -166,8 +166,8 @@ changed two mock behaviours that test authors must account for:
 `tests/helpers/PesterMockHelpers.ps1` provides both: `Get-PesterRealCommand` captures a
 command, and a catch-all mock delegates with
 `Invoke-PesterRealCommand -Name <command> -Parameters $PesterBoundParameters`. The capture
-lives in a process-wide static because a mock body runs in the scope of its caller, and
-production scripts invoked with `&` get their own script scope. A mock body also runs once
+lives in a process-wide static because a mock body runs in the scope of the code that
+calls it, and production scripts invoked with `&` get their own script scope. A mock body also runs once
 per pipeline item, so a command that must receive the whole pipeline, such as the real
 `ForEach-Object -Parallel` cases, cannot be mocked and delegated; keep those tests in a
 suite that does not mock that command.
@@ -279,8 +279,8 @@ standalone installers.
 
 Setup tests cover prompt and rendering behavior, configuration editing, wizard
 steps, branch/environment mapping, identity reuse and creation, service-account
-ownership, Dataverse solution discovery, provider permissions, generated files,
-repository publication, cleanup and mutation guards. Service and native-command
+ownership, Dataverse solution discovery, GitHub and Azure DevOps permissions, generated
+files, repository publication, cleanup and mutation guards. Service and native-command
 boundaries are mocked; configuration and workflow files are generated in temporary
 directories. Both generated standalone installers are syntax-checked.
 
@@ -305,13 +305,13 @@ target-specific compatibility checks, are not enabled by this setting alone.
 
 The only global exclusion is `PSAvoidUsingWriteHost`. Host output is intentional
 for Azure DevOps logging commands, GitHub workflow commands, and interactive
-setup progress. Data returned to callers should still use the success output stream.
+setup progress. Data returned to calling code should still use the success output stream.
 
 Rules that resolve command metadata, such as `PSAvoidUsingCmdletAliases` and
 `PSShouldProcess`, treat every project-local function and test stub as an unresolved
 command name. PowerShell answers each miss by scanning `PSModulePath` for a module
 that might export it, which dominated a full-repository run. The validator therefore
-analyzes with `PSModulePath` limited to `$PSHOME/Modules` and restores the caller's
+analyzes with `PSModulePath` limited to `$PSHOME/Modules` and restores the previous
 value afterward, so findings and runtime do not depend on which modules a developer
 or runner has installed. A rule that needs installed modules for its own profile must
 not be added as a default rule while this restriction applies.
@@ -345,7 +345,7 @@ command stubs; a regression test enforces that boundary. Two naming suppressions
 preserve external Dataverse cmdlet names in their corresponding test stubs.
 
 Internal helpers use approved verbs and singular nouns, even when they return
-collections. Dead internal parameters and their callers have been removed.
+collections. Dead internal parameters and their call sites have been removed.
 Regression tests require zero findings for unused parameters, singular nouns,
 and approved verbs without adding global rule exclusions.
 

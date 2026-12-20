@@ -274,7 +274,7 @@ refactor or module upgrade can't change behaviour silently:
    ```
 
 3. **Run tests in the pull request.** `Invoke-Pester` locally and as a CI step (for
-   example from a mapped `buildCommand` or a provider test step) so hook changes are
+   example from a mapped `buildCommand` or a platform test step) so hook changes are
    gated like application code. Keep the manual local run above as the integration
    check against a real non-production environment — mocked tests prove your logic,
    not Dataverse.

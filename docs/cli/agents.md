@@ -116,7 +116,7 @@ Errors use the same envelope with `data: null` and an `errors` array. Each error
 - `hint` — suggested next action, possibly empty.
 - `retryable` — whether repeating the same invocation could succeed. Never repeat an
   action whose status is `unconfirmed`.
-- `details` — optional provider status, URI or outcome metadata.
+- `details` — optional platform status, URI or outcome metadata.
 
 Use the process exit code for control flow and `status`/`errors` for explanation.
 Read-only checks such as `config validate` and `doctor` return exit code `0` when the
@@ -131,7 +131,7 @@ Each action result has one of:
 - `failed` — action did not complete and its outcome is known. A failed action with
   `retryable: true` can be retried with `apply <plan-id> --yes --resume`.
 - `not_run` — an earlier failure stopped the plan before this action.
-- `unconfirmed` — the provider or remote did not confirm the outcome. Investigate the
+- `unconfirmed` — the platform or remote did not confirm the outcome. Investigate the
   target before doing anything else. Apply never retries this action automatically and
   returns exit code `5`.
 
@@ -150,7 +150,7 @@ values with `--secret-file <path>` or `--secret-stdin`. The change set and plan
 contain only a secret slot ID. Apply reads the protected slot, and a successful apply
 deletes it.
 
-`git` prompts, browser sign-in and interactive provider CLIs must be completed before
+`git` prompts, browser sign-in and interactive GitHub and Azure CLI sign-in must be completed before
 an unattended run. Check `auth status` or use environment tokens (`GH_TOKEN`,
 `GITHUB_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, `AZURE_DEVOPS_TOKEN`). `doctor --scope
 tools,auth,config` gives a structured readiness report.
@@ -170,13 +170,13 @@ from another unless exported with `plan export` and imported with `plan import`.
 ## Boundaries To Respect
 
 - `generate request`, `shared update` and `shared history backup` currently produce
-  blocked plans. Caller regeneration and shared history updates remain with the setup
+  blocked plans. Regeneration of generated workflow and pipeline files and shared history updates remain with the setup
   scripts and the `APPLY-CONFIG` pipeline or workflow. Treat blockers as a stop
   signal, not as an invitation to edit generated files directly.
 - `run watch` reports one state snapshot; use `run show` or `run logs` when polling
   from an automation loop.
 - `dashboard` (and `dashboard open`) launches an interactive process for a person.
   Agents should use `dashboard snapshot`, `run`, and `approval` commands instead.
-- Client-side configuration validation cannot replace provider or Dataverse checks
+- Client-side configuration validation cannot replace platform or Dataverse checks
   performed during plan and apply. A `ready` plan is reviewable, not a guarantee that
-  every provider precondition remains true at apply time.
+  every platform precondition remains true at apply time.
