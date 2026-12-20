@@ -4,6 +4,9 @@
 /.github/workflows/ @alm4dataverse/maintainers
 /.github/actions/ @alm4dataverse/maintainers
 /.github/scripts/ @alm4dataverse/maintainers
+/.github/agents/ @alm4dataverse/maintainers
+/.github/skills/ @alm4dataverse/maintainers
+/.agents/skills/ @alm4dataverse/maintainers
 /.github/CODEOWNERS @alm4dataverse/maintainers
 /.github/dependabot.yml @alm4dataverse/maintainers
 /.gitleaks.toml @alm4dataverse/maintainers

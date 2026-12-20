@@ -55,6 +55,11 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   rebuild instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
+- **Shared setup E2E resources.** Before using `tools/SetupE2e`, follow the
+  [E2E testing skill](.github/skills/e2e-testing/SKILL.md) and the shared-resource lock
+  protocol in [setup end-to-end harness](docs/development/setup-e2e.md#shared-resource-lock).
+  Only one PR or run may use the shared test repositories and environments at a time;
+  clean up under the lock and release it only after verification.
 - **Configuration format changes require guided setup and CLI exposure.** A new,
   renamed or removed `alm-config.psd1` key is not complete until setup can read,
   validate and write it and the `alm4d` CLI exposes the matching read/edit commands,

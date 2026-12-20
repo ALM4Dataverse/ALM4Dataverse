@@ -30,4 +30,16 @@
         develop = @('TEST')
         main    = @('PROD')
     }
+    # Exclusive lease for the shared test repositories and environments. Leave
+    # repository blank to use this checkout's GitHub origin repository, or set it
+    # to a dedicated coordination repository accessible to every operator/agent.
+    # Only one run can hold the lock for a given name, so PRs cannot cross-talk.
+    lock                = @{
+        repository   = ''
+        name         = 'shared'
+        leaseMinutes = 120
+        # Zero fails immediately when another run holds the lock; a positive value waits.
+        waitSeconds  = 0
+        pollSeconds  = 10
+    }
 }

@@ -17,6 +17,9 @@ Describe 'Repository security automation' {
         foreach ($requiredPattern in @(
             '/.github/workflows/'
             '/.github/actions/'
+            '/.github/agents/'
+            '/.github/skills/'
+            '/.agents/skills/'
             '/setup-*'
             '/setup/'
             '/pipelines/scripts/'
