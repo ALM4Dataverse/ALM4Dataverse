@@ -173,7 +173,7 @@ modules = @(
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 | `fabricCliVersion` | String | `'1.9.0'`; exact Fabric CLI (`ms-fabric-cli`) version, `''` for latest stable, or `'prerelease'`. Exact pins are recommended. |
 | `fabric` | Hashtable | `@{ workspaces = @() }`; workspace-scoped Power BI and Fabric items. See [Power BI and Fabric workspaces](#power-bi-and-fabric-workspaces). |
-| `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation, and for bounded parallel export, hook and configuration-data worker waits. |
+| `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation, and for bounded parallel export, hook, operation-budget and configuration-data worker waits. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
 | `GitHubUseEnvironments` | Boolean | `$true`; use GitHub environments for credential scoping. |
@@ -2693,7 +2693,7 @@ Increase this value if solution imports time out in large or complex environment
 guided setup **Advanced** step edits it; see
 [configure build, export and deployment tuning](../setup/build-export-tuning.md).
 
-The CI job also has a timeout covering installation, all imports, and hooks. Shipped jobs request 360 minutes, but your platform's lower limit still applies. Token and API REST requests use an explicit per-request timeout (30 seconds for normal API calls and 120 seconds for file downloads) with a small bounded retry for idempotent GET/HEAD calls and token requests so a stalled connection fails before the job timeout. Mutating calls are not retried automatically.
+The CI job also has a timeout covering installation, all imports, and hooks. Shipped jobs request 360 minutes, but your platform's lower limit still applies. Token and API REST requests use an explicit per-request timeout (30 seconds for normal API calls; 120 seconds for file downloads and all CMR API calls) with a small bounded retry for idempotent GET/HEAD calls and token requests so a stalled connection fails before the job timeout. Mutating calls are not retried automatically.
 
 | Platform | Job timeout configuration | Capacity considerations |
 | --- | --- | --- |

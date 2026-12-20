@@ -383,10 +383,7 @@ Describe 'Resolve environment values' {
         }
         finally {
             $env:GITHUB_ENV = $oldGithubEnv
-            foreach ($name in $names) {
-                if ($null -eq $oldValues[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
-                else { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
-            }
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
         }
     }
 

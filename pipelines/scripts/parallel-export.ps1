@@ -657,32 +657,41 @@ function Stop-AlmExportPipeline {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory teardown cancels owned jobs and releases clients, synchronization handles and temporary files; prompting must not strand resources after an export failure.')]
     param([Parameter(Mandatory)][hashtable]$State)
 
-    $State.Cancellation.Cancel()
-    $stillRunning = [System.Collections.Generic.List[object]]::new()
+    try { $State.Cancellation.Cancel() }
+    catch { Write-Host "Could not cancel export pipeline jobs: $([string]$_)" }
     $jobs = @($State.Jobs)
     try {
         foreach ($job in $jobs) {
             if ($job.State -in @('Completed', 'Failed', 'Stopped')) { continue }
-            $stopAsyncMethod = $job.GetType().GetMethod('StopJobAsync', [Type[]]@())
+            $stopAsyncMethod = $null
+            try {
+                $stopAsyncMethod = $job.GetType().GetMethod('StopJobAsync', [Type[]]@())
+            }
+            catch {
+                Write-Host "Could not inspect stop support for export job $($job.Id): $([string]$_)"
+            }
             if ($null -ne $stopAsyncMethod) {
-                # Request stop without blocking teardown on a worker stuck inside
-                # a .NET/native wait; the job signals completion when it can stop.
-                $job.StopJobAsync($true, 'Export pipeline stopped.')
+                try {
+                    # Request stop without blocking teardown on a worker stuck inside
+                    # a .NET/native wait; the job signals completion when it can stop.
+                    $job.StopJobAsync($true, 'Export pipeline stopped.')
+                }
+                catch {
+                    Write-Host "Could not request stop for export job $($job.Id): $([string]$_)"
+                }
             }
             else {
                 try { Stop-Job -Job $job -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
-                catch { Write-Host ([string]$_) }
+                catch { Write-Host "Could not stop export job $($job.Id): $([string]$_)" }
             }
         }
         $runningJobs = @($jobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
         if ($runningJobs.Count -gt 0) {
-            $null = Wait-Job -Job $runningJobs -Timeout 1 -ErrorAction SilentlyContinue
+            try { $null = Wait-Job -Job $runningJobs -Timeout 1 -ErrorAction SilentlyContinue }
+            catch { Write-Host "Waiting for stopped export jobs failed: $([string]$_)" }
         }
         foreach ($job in $jobs) {
-            if ($job.State -notin @('Completed', 'Failed', 'Stopped')) {
-                $stillRunning.Add($job)
-                continue
-            }
+            if ($job.State -notin @('Completed', 'Failed', 'Stopped')) { continue }
             if ($job.HasMoreData) {
                 try {
                     $result = Receive-AlmExportJob -Job $job -LogDirectory $State.LogDirectory
@@ -696,13 +705,21 @@ function Stop-AlmExportPipeline {
         Write-AlmExportEvent -State $State
     }
     finally {
+        # Derive from job state directly so a failed reflection/stop call cannot
+        # leave an empty "still running" set and dispose objects a worker uses.
+        $stillRunning = @($jobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
         if ($stillRunning.Count -eq 0) {
             $State.CleanupDeferred = $false
-            foreach ($client in $State.Clients) { $client.Dispose() }
-            $State.OperationBudget.Dispose()
-            $State.Cancellation.Dispose()
-            $State.LogEvents.Signal.Dispose()
-            Remove-Item -LiteralPath $State.WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+            foreach ($client in $State.Clients) {
+                try { $client.Dispose() }
+                catch { Write-Host "Could not dispose an export connection clone: $([string]$_)" }
+            }
+            foreach ($resource in @($State.OperationBudget, $State.Cancellation, $State.LogEvents.Signal)) {
+                try { $resource.Dispose() }
+                catch { Write-Host "Could not dispose export synchronization resource: $([string]$_)" }
+            }
+            try { Remove-Item -LiteralPath $State.WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue }
+            catch { Write-Host "Could not remove export work directory: $([string]$_)" }
         }
         else {
             # A worker that ignored cancellation still owns references to these

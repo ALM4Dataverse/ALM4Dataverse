@@ -91,7 +91,7 @@ function Get-SetupBuildExportTuningDefinition {
             Kind        = 'Integer'
             Minimum     = 1
             Maximum     = 2147483647
-            Description = 'Timeout for each solution import, Dynamics 365 app installation and bounded parallel export/configuration-data worker waits.'
+            Description = 'Timeout for each solution import and Dynamics 365 app installation; also bounds parallel export, hook, operation-budget and configuration-data worker waits.'
         }
         [pscustomobject]@{
             Path        = 'buildValidation.baselineRelease'
@@ -1027,7 +1027,7 @@ function Invoke-SetupBuildExportTuningEditor {
         Version edits buildVersion. Export edits export. Build edits build.
         Import edits the shared operation timeout (importTimeoutSeconds), which
         applies to solution imports, Dynamics 365 app installations and parallel
-        worker waits.
+        export, hook, operation-budget and configuration-data worker waits.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the settings scope as one value.')]
     [CmdletBinding()]
@@ -1081,7 +1081,7 @@ function Invoke-SetupBuildExportTuningEditor {
         }
         'Import' {
             @(
-                'importTimeoutSeconds applies to each solution import, each Dynamics 365 app installation and bounded parallel export/configuration-data worker waits.'
+                'importTimeoutSeconds applies to each solution import and Dynamics 365 app installation, and bounds parallel export, hook, operation-budget and configuration-data worker waits.'
                 'A client-side timeout does not stop the server-side operation. Increase it for large or complex environments; the default suits most projects.'
             )
         }

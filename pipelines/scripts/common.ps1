@@ -5616,8 +5616,9 @@ function Get-AlmOperationTimeout {
         Reads the shared operation timeout from configuration.
     .DESCRIPTION
         importTimeoutSeconds bounds each solution import and Dynamics 365 app
-        installation and is also the bounded wait used by parallel export workers,
-        operation-budget waits and configuration-data workers. Missing, null or
+        installation and is also the bounded wait used by parallel export
+        workers, hook workers, operation-budget waits and configuration-data
+        workers. Missing, null or
         blank values use 10800 seconds (3 hours). Otherwise the value must be an
         integer from 1 to 2147483647.
     .PARAMETER Config
@@ -5721,7 +5722,9 @@ function Invoke-AlmDataJobPhase {
         session state from another thread. ReverseDependencies inverts the edges for
         deletion, so dependents are removed before their dependencies.
         A failure stops pending work, removes jobs, disposes clones and throws;
-        completed jobs are not rolled back.
+        completed jobs are not rolled back. Teardown requests stop asynchronously
+        and waits at most briefly; when a worker is still non-terminal, its cloned
+        connection is retained instead of being disposed under the running worker.
     .PARAMETER Jobs
         Normalized job records. Action is called as & Action $Job $Connection.
     .PARAMETER Phase
@@ -5883,12 +5886,53 @@ function Invoke-AlmDataJobPhase {
         }
     }
     finally {
-        foreach ($activeEntry in @($active)) {
-            Stop-Job -Job $activeEntry.Job -ErrorAction SilentlyContinue
-            Remove-Job -Job $activeEntry.Job -Force -ErrorAction SilentlyContinue
+        try {
+            foreach ($activeEntry in @($active)) {
+                if ($activeEntry.Job.State -in @('Completed', 'Failed', 'Stopped')) { continue }
+                $stopAsyncMethod = $null
+                try {
+                    $stopAsyncMethod = $activeEntry.Job.GetType().GetMethod('StopJobAsync', [Type[]]@())
+                }
+                catch {
+                    Write-Host "Could not inspect stop support for data job '$($activeEntry.Task.Name)': $([string]$_)"
+                }
+                if ($null -ne $stopAsyncMethod) {
+                    try {
+                        # ThreadJob async stop avoids blocking cleanup on a worker
+                        # stuck inside a non-interruptible .NET or native wait.
+                        $activeEntry.Job.StopJobAsync($true, 'Configuration data phase stopped.')
+                    }
+                    catch {
+                        Write-Host "Could not request stop for data job '$($activeEntry.Task.Name)': $([string]$_)"
+                    }
+                }
+                else {
+                    try { Stop-Job -Job $activeEntry.Job -ErrorAction SilentlyContinue }
+                    catch { Write-Host "Could not stop data job '$($activeEntry.Task.Name)': $([string]$_)" }
+                }
+            }
+            $runningJobs = @($active | ForEach-Object { $_.Job } | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+            if ($runningJobs.Count -gt 0) {
+                try { $null = Wait-Job -Job $runningJobs -Timeout 1 -ErrorAction SilentlyContinue }
+                catch { Write-Host "Waiting for stopped data jobs failed: $([string]$_)" }
+            }
+            foreach ($activeEntry in @($active)) {
+                if ($activeEntry.Job.State -in @('Completed', 'Failed', 'Stopped')) {
+                    try { Remove-Job -Job $activeEntry.Job -Force -ErrorAction SilentlyContinue }
+                    catch { Write-Host "Could not remove data job '$($activeEntry.Task.Name)': $([string]$_)" }
+                }
+            }
         }
-        foreach ($client in $clones) {
-            $client.Dispose()
+        finally {
+            # Compute from active jobs in finally so a reflection or stop failure
+            # before an earlier assignment cannot dispose a clone still in use.
+            $stillRunning = @($active | Where-Object { $_.Job.State -notin @('Completed', 'Failed', 'Stopped') })
+            if ($stillRunning.Count -eq 0) {
+                foreach ($client in $clones) {
+                    try { $client.Dispose() }
+                    catch { Write-Host "Could not dispose a configuration data connection clone: $([string]$_)" }
+                }
+            }
         }
     }
 }

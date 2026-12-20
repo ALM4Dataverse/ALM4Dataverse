@@ -307,13 +307,14 @@ normally, so long multi-step phases are bounded per completed operation rather t
 one fixed phase duration.
 
 REST calls in pipeline runtime scripts, GitHub composite action helpers and generated
-workflow actions pass an explicit timeout (30 seconds by default; file downloads use a
-longer timeout). Idempotent GET and HEAD requests, including CMR API GET calls, retry
-transient network, timeout, 408, 425, 429 and selected 5xx failures up to three total
-attempts; token endpoint POST requests explicitly opt into the same small bounded retry.
-Other mutations are attempted once and are never replayed implicitly. This retry policy
-does not wrap interactive `alm4d` CLI provider calls, setup authentication helpers or
-the upstream-release fork automation, which rely on their command or platform timeouts.
+workflow actions pass an explicit timeout (30 seconds by default; 120 seconds for file
+downloads and all CMR API calls). Idempotent GET and HEAD requests, including CMR API
+GET calls, retry transient network, timeout, 408, 425, 429 and selected 5xx failures up
+to three total attempts; token endpoint POST requests explicitly opt into the same small
+bounded retry. Other mutations are attempted once and are never replayed implicitly. This
+retry policy does not wrap interactive `alm4d` CLI provider calls, setup authentication
+helpers or the upstream-release fork automation, which rely on their command or platform
+timeouts.
 
 The cleanup workflow invokes a **reusable workflow**, unlike the five composite actions. Its `max-releases-per-branch` number input defaults to `10`. Use a positive retention count; the workflow treats zero as the default. Active deployment-pointer Releases may be retained beyond the cap. See [cleanup behavior](../usage/building-releases.md#github-release-cleanup).
 

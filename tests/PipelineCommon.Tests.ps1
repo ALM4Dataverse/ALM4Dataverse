@@ -1592,8 +1592,13 @@ Describe 'Data job scheduling' {
             Add-Type -TypeDefinition @'
 public class AlmDataSchedulerTestConnection : System.IDisposable
 {
+    public static int DisposedCount;
     public AlmDataSchedulerTestConnection Clone(object ignored) { return new AlmDataSchedulerTestConnection(); }
-    public void Dispose() { }
+    public void Dispose() { System.Threading.Interlocked.Increment(ref DisposedCount); }
+}
+public static class AlmDataSchedulerHangSignal
+{
+    public static System.Threading.ManualResetEventSlim WaitGate = new System.Threading.ManualResetEventSlim(false);
 }
 '@
         }
@@ -1717,6 +1722,42 @@ public class AlmDataSchedulerTestConnection : System.IDisposable
         )
         { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 2147483647 } |
             Should -Not -Throw
+    }
+
+    It 'returns promptly without disposing clones when a worker is non-interruptible' {
+        [AlmDataSchedulerTestConnection]::DisposedCount = 0
+        [AlmDataSchedulerHangSignal]::WaitGate.Reset()
+        $jobs = @(
+            [pscustomobject]@{
+                Name              = 'blocked-a'
+                Label             = 'blocked-a'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; [AlmDataSchedulerHangSignal]::WaitGate.Wait() }
+            }
+            [pscustomobject]@{
+                Name              = 'blocked-b'
+                Label             = 'blocked-b'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; [AlmDataSchedulerHangSignal]::WaitGate.Wait() }
+            }
+        )
+        try {
+            $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 1 } |
+                Should -Throw "*Configuration data Export jobs timed out after 1 seconds*'blocked-a'*"
+            # Async stop plus one-second bounded wait; synchronous Stop-Job would
+            # remain blocked in WaitGate until the test releases it below.
+            $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 4
+            [AlmDataSchedulerTestConnection]::DisposedCount | Should -Be 0
+        }
+        finally {
+            [AlmDataSchedulerHangSignal]::WaitGate.Set()
+            Start-Sleep -Milliseconds 200
+        }
     }
 
     It 'reports the failing job and stops remaining work' {
