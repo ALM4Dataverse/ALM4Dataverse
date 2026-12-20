@@ -333,7 +333,7 @@ Store the following in each GitHub environment (Settings > Environments > {Envir
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
 | `POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
-| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. Guided setup writes and reads this value and does not require it at deployment runtime. | `Contoso Sales` |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; unset means the root business unit. Guided setup writes this value only when non-empty, removes stale values when empty, and does not require it at deployment runtime. | `Contoso Sales` |
 
 BUILD only resolves these action inputs when `environment-name` is nonempty.
 EXPORT requires the client ID, tenant ID, and URL. IMPORT, DEPLOY, and authenticated
@@ -461,7 +461,7 @@ in each location that supplies them and validate the new credential before delet
 | `DATAVERSE_URL` | URL of the target Dataverse environment | `https://yourorg-test.crm.dynamics.com` |
 | `POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
 | `DATAVERSESERVICEACCOUNTUPN` | UPN of the Dataverse service account | `svc-dataverse@contoso.com` |
-| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; empty or unset means the root business unit. | `Contoso Sales` |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Optional Dataverse business unit name for the service account; unset means the root business unit. Guided setup does not write empty values and removes stale values. | `Contoso Sales` |
 
 ### Per-solution connection references and environment variables
 
@@ -518,7 +518,7 @@ Examples in the tables below use `TEST_MAIN_` (for `TEST-main` environment) and
 | `{PREFIX}AZURE_CLIENT_ID` | Azure app registration (client) ID | `00000000-0000-0000-0000-000000000001` |
 | `{PREFIX}AZURE_TENANT_ID` | Entra ID tenant (directory) ID | `00000000-0000-0000-0000-000000000002` |
 | `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_UPN` | Dataverse service account UPN | `svc-dataverse@contoso.com` |
-| `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT` | Optional Dataverse business unit name for the service account; empty means the root business unit | `Contoso Sales` |
+| `{PREFIX}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT` | Optional Dataverse business unit name for the service account; unset means the root business unit and guided setup removes stale values | `Contoso Sales` |
 | `{PREFIX}DATAVERSE_URL` | Dataverse environment URL | `https://yourorg-test.crm.dynamics.com` |
 | `{PREFIX}POWER_PLATFORM_ENVIRONMENT_ID` | Target Power Platform environment ID used instead of `DATAVERSE_URL` when `requiresDataverse = $false` | `00000000-0000-0000-0000-000000000000` |
 | `{PREFIX}DATAVERSE_CONN_REFS` | JSON - connection reference values | See below |
@@ -640,7 +640,7 @@ The ALM4Dataverse PowerShell scripts use the following OS environment variables:
 | `DATAVERSE_URL` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `POWER_PLATFORM_ENVIRONMENT_ID` | GitHub environment variable or prefixed repository variable written by guided setup for `requiresDataverse = $false`; auto-mapped from an unprefixed or environment-prefixed repository variable. Shipped pipelines for non-Dataverse repositories use this instead of `DATAVERSE_URL`. |
 | `DATAVERSESERVICEACCOUNTUPN` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
-| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Guided setup environment variable, or discovered from an unprefixed or environment-prefixed repository variable. Deployment scripts do not require it; setup uses it to place the service account and assign its business-unit role. |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Guided setup environment or repository variable, written only when non-empty; unset means the root business unit and setup removes stale values. Deployment scripts do not require it; setup uses it to place the service account and assign its business-unit role. |
 | `DataverseConnRef_<name>` | GitHub environment variable (direct), repository variable auto-mapped, **or** expanded from connection-reference JSON |
 | `DataverseEnvVar_<name>` | Direct or repository variable (unprefixed or environment-prefixed), or explicitly selected secret |
 

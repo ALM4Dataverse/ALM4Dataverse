@@ -1345,14 +1345,19 @@ function Get-GitHubSetupResourceChange {
 
         $desiredVariables = [ordered]@{}
         $variableEnvironmentName = ''
+        $businessUnitVariableName = ''
+        $environmentPrefix = Get-GitHubEnvironmentPrefix -EnvironmentName $environmentName
         if ($UseGitHubEnvironments) {
             $variableEnvironmentName = $environmentName
+            $businessUnitVariableName = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT'
             $desiredVariables['AZURE_CLIENT_ID'] = [string]$applicationId
             $desiredVariables['AZURE_TENANT_ID'] = [string]$tenantId
             if ($RequiresDataverse) {
                 $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
                 $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
-                $desiredVariables['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = $serviceAccountBusinessUnit
+                if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                    $desiredVariables[$businessUnitVariableName] = $serviceAccountBusinessUnit
+                }
             }
             else {
                 $desiredVariables['POWER_PLATFORM_ENVIRONMENT_ID'] = $powerPlatformEnvironmentId
@@ -1363,7 +1368,7 @@ function Get-GitHubSetupResourceChange {
         }
         else {
             $prefix = if ($UseRepositoryVariablePrefix) {
-                [string](Get-GitHubEnvironmentPrefix -EnvironmentName $environmentName)
+                [string]$environmentPrefix
             }
             else {
                 ''
@@ -1371,9 +1376,12 @@ function Get-GitHubSetupResourceChange {
             $desiredVariables["${prefix}AZURE_CLIENT_ID"] = [string]$applicationId
             $desiredVariables["${prefix}AZURE_TENANT_ID"] = [string]$tenantId
             if ($RequiresDataverse) {
+                $businessUnitVariableName = "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"
                 $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
                 $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
-                $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"] = $serviceAccountBusinessUnit
+                if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                    $desiredVariables[$businessUnitVariableName] = $serviceAccountBusinessUnit
+                }
             }
             else {
                 $desiredVariables["${prefix}POWER_PLATFORM_ENVIRONMENT_ID"] = $powerPlatformEnvironmentId
@@ -1396,8 +1404,6 @@ function Get-GitHubSetupResourceChange {
                 $variableParameters.EnvironmentName = $variableEnvironmentName
             }
             $existingValue = Get-GitHubActionsVariableValue @variableParameters
-            # A missing variable must still be created when the desired value is empty
-            # (for example the root business-unit override that shadows a stale fallback).
             if ($null -eq $existingValue -or -not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
                 $valueDisplay = ConvertTo-Json -InputObject ([string]$desiredVariables[$variableName]) -Compress
                 $changes.Add([pscustomobject]@{
@@ -1406,6 +1412,63 @@ function Get-GitHubSetupResourceChange {
                         Target   = $variableTarget
                         Details  = "Set variable '$variableName' to $valueDisplay."
                     })
+            }
+        }
+
+        # GitHub rejects empty variable values. An empty business unit means the root
+        # business unit, so setup removes the active and fallback variables instead
+        # of trying to store an empty value. Even for a non-empty value, remove stale
+        # variables from inactive storage scopes so discovery cannot prefer an old
+        # environment, prefixed or unprefixed override.
+        if ($RequiresDataverse) {
+            $businessUnitRemovalTargets = [System.Collections.Generic.List[object]]::new()
+            if ($UseGitHubEnvironments) {
+                if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                    $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Environment'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' })
+                }
+                $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = "${environmentPrefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" })
+                $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' })
+                $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' })
+            }
+            else {
+                $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Environment'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' })
+                if ($UseRepositoryVariablePrefix) {
+                    if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                        $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = "${environmentPrefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" })
+                    }
+                    $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' })
+                }
+                else {
+                    if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                        $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' })
+                    }
+                    $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = "${environmentPrefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" })
+                }
+                $businessUnitRemovalTargets.Add([pscustomobject]@{ Scope = 'Repository'; Name = 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' })
+            }
+            $plannedBusinessUnitRemovals = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($removalTarget in $businessUnitRemovalTargets) {
+                if (-not $plannedBusinessUnitRemovals.Add("$($removalTarget.Scope)|$($removalTarget.Name)")) {
+                    continue
+                }
+                $businessUnitRemovalParameters = @{
+                    Owner        = $repoOwner
+                    Repo         = $repoName
+                    VariableName = [string]$removalTarget.Name
+                }
+                $isEnvironmentScope = $removalTarget.Scope -eq 'Environment'
+                if ($isEnvironmentScope) {
+                    $businessUnitRemovalParameters.EnvironmentName = $environmentName
+                }
+                $existingBusinessUnitValue = Get-GitHubActionsVariableValue @businessUnitRemovalParameters
+                if ($null -ne $existingBusinessUnitValue) {
+                    $changes.Add([pscustomobject]@{
+                            Action   = 'Remove'
+                            Resource = if ($isEnvironmentScope) { 'GitHub environment variable' } else { 'GitHub repository variable' }
+                            Target   = if ($isEnvironmentScope) { "$RepoFullName/$environmentName" } else { $RepoFullName }
+                            Details  = "Remove variable '$($removalTarget.Name)' so the service account uses the root business unit."
+                        })
+                }
             }
         }
 

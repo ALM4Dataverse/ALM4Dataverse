@@ -301,22 +301,34 @@ function Set-AzDoEnvironmentConfiguration {
             $runtimeValueWriteSet.SecretVariables['AZURE_CLIENT_SECRET'] = $clientSecret
         }
     }
+    $businessUnitVariableToDelete = ''
     if ($RequiresDataverse -and $null -ne $varGroup -and $varGroup.PSObject.Properties.Name -contains 'variables') {
         $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $varGroup -VariableName 'DataverseServiceAccountBusinessUnit'
         $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
         $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
-        $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
-            -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+        if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+            $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+                $true
+            }
+            else {
+                $existingBusinessUnitIsSecret -or
+                -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+            }
+            if ($businessUnitVariableChanged) {
+                $variableUpdates['DataverseServiceAccountBusinessUnit'] = $serviceAccountBusinessUnit
+            }
         }
-        else {
-            $existingBusinessUnitIsSecret -or
-            -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
-        }
-        if ($businessUnitVariableChanged) {
-            $variableUpdates['DataverseServiceAccountBusinessUnit'] = $serviceAccountBusinessUnit
+        elseif (
+            $null -ne $existingBusinessUnitVariable -and
+            ($existingBusinessUnitIsSecret -or -not [string]::IsNullOrWhiteSpace([string]$existingBusinessUnitValue))
+        ) {
+            # An empty business unit means the root unit. Remove a stale non-root or
+            # secret value rather than writing an empty string into the group.
+            $businessUnitVariableToDelete = 'DataverseServiceAccountBusinessUnit'
         }
     }
-    $variableGroupDeletions = @(@($runtimeValueWriteSet.VariablesToDelete) + @($runtimeValueWriteSet.SecretsToDelete) | Sort-Object -Unique)
+    $businessUnitDeletions = if ([string]::IsNullOrWhiteSpace($businessUnitVariableToDelete)) { @() } else { @($businessUnitVariableToDelete) }
+    $variableGroupDeletions = @(@($runtimeValueWriteSet.VariablesToDelete) + @($runtimeValueWriteSet.SecretsToDelete) + @($businessUnitDeletions) | Sort-Object -Unique)
     if (
         $variableUpdates.Count -gt 0 -or
         $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
@@ -1408,20 +1420,33 @@ function Get-AzDoSetupResourceChange {
             $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName 'DataverseServiceAccountBusinessUnit'
             $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
             $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
-            $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
-                -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+            if (-not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+                $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+                    $true
+                }
+                else {
+                    $existingBusinessUnitIsSecret -or
+                    -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+                }
+                if ($businessUnitVariableChanged) {
+                    $valueDisplay = ConvertTo-Json -InputObject ([string]$serviceAccountBusinessUnit) -Compress
+                    $changes.Add([pscustomobject]@{
+                            Action   = if ($null -eq $existingBusinessUnitVariable) { 'Create' } else { 'Update' }
+                            Resource = 'Azure DevOps variable group variable'
+                            Target   = "$($SelectedProject.Name)/$variableGroupName"
+                            Details  = "Set variable 'DataverseServiceAccountBusinessUnit' to $valueDisplay."
+                        })
+                }
             }
-            else {
-                $existingBusinessUnitIsSecret -or
-                -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
-            }
-            if ($businessUnitVariableChanged) {
-                $valueDisplay = ConvertTo-Json -InputObject ([string]$serviceAccountBusinessUnit) -Compress
+            elseif (
+                $null -ne $existingBusinessUnitVariable -and
+                ($existingBusinessUnitIsSecret -or -not [string]::IsNullOrWhiteSpace([string]$existingBusinessUnitValue))
+            ) {
                 $changes.Add([pscustomobject]@{
-                        Action   = if ($null -eq $existingBusinessUnitVariable) { 'Create' } else { 'Update' }
+                        Action   = 'Remove'
                         Resource = 'Azure DevOps variable group variable'
                         Target   = "$($SelectedProject.Name)/$variableGroupName"
-                        Details  = "Set variable 'DataverseServiceAccountBusinessUnit' to $valueDisplay."
+                        Details  = "Remove variable 'DataverseServiceAccountBusinessUnit' so the service account uses the root business unit."
                     })
             }
         }

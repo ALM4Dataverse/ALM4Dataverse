@@ -366,6 +366,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Set-GitHubEnvironmentVariable {}
             Mock Set-GitHubEnvironmentSecret {}
             Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
             Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true
             Should -Invoke Set-GitHubEnvironmentVariable -Times 5 -Exactly
             Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter {
@@ -392,6 +393,137 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Should -Invoke Initialize-DataverseServiceAccountUser -Times 2 -Exactly -ParameterFilter { $BusinessUnitName -eq 'Contoso' }
         if ($AuthType -eq 'WIF') { Should -Invoke Add-EntraIdFederatedCredential -Times 2 -Exactly }
         else { Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly }
+    }
+
+    It 'removes stale GitHub environment business-unit variables when the business unit is empty' -Skip:($Provider -ne 'GitHub') {
+        $environment = [pscustomobject]@{
+            ShortName                    = 'TEST'
+            Url                          = 'https://test.example.com'
+            Credentials                  = $script:environmentCredential
+            ServiceAccountUPN            = 'service@example.com'
+            ServiceAccountBusinessUnit   = ''
+            IsDevelopmentEnvironment     = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Initialize-GitHubEnvironment {}
+        Mock Set-GitHubEnvironmentVariable {}
+        Mock Set-GitHubEnvironmentSecret {}
+        Mock Remove-GitHubActionsVariable {}
+        Mock Set-GitHubPrefixedEnvironmentCredential {}
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId example.com `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject $true
+
+        Should -Invoke Set-GitHubEnvironmentVariable -Times 0 -Exactly -ParameterFilter { $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $EnvironmentName -eq 'TEST' -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'TEST_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 4 -Exactly
+        Should -Invoke Initialize-DataverseServiceAccountUser -Times 1 -Exactly -ParameterFilter { $BusinessUnitName -eq '' }
+    }
+
+    It 'removes stale GitHub repository business-unit variables when the business unit is empty' -Skip:($Provider -ne 'GitHub') {
+        $environment = [pscustomobject]@{
+            ShortName                    = 'TEST'
+            Url                          = 'https://test.example.com'
+            Credentials                  = $script:environmentCredential
+            ServiceAccountUPN            = 'service@example.com'
+            ServiceAccountBusinessUnit   = ''
+            IsDevelopmentEnvironment     = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Initialize-GitHubEnvironment {}
+        Mock Set-GitHubEnvironmentVariable {}
+        Mock Set-GitHubEnvironmentSecret {}
+        Mock Remove-GitHubActionsVariable {}
+        Mock Set-GitHubPrefixedEnvironmentCredential {}
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId example.com `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject $true `
+            -UseGitHubEnvironments $false `
+            -UseRepositoryVariablePrefix $true
+
+        Should -Invoke Set-GitHubPrefixedEnvironmentCredential -Times 1 -Exactly -ParameterFilter { $UseEnvironmentPrefix -and $ServiceAccountBusinessUnit -eq '' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $EnvironmentName -eq 'TEST' -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 3 -Exactly
+    }
+
+    It 'removes stale GitHub business-unit variables from inactive scopes when a named unit is selected' -Skip:($Provider -ne 'GitHub') {
+        $environment = [pscustomobject]@{
+            ShortName                    = 'TEST'
+            Url                          = 'https://test.example.com'
+            Credentials                  = $script:environmentCredential
+            ServiceAccountUPN            = 'service@example.com'
+            ServiceAccountBusinessUnit   = 'Contoso'
+            IsDevelopmentEnvironment     = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Initialize-GitHubEnvironment {}
+        Mock Set-GitHubEnvironmentVariable {}
+        Mock Set-GitHubEnvironmentSecret {}
+        Mock Remove-GitHubActionsVariable {}
+        Mock Set-GitHubPrefixedEnvironmentCredential {}
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId example.com `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject $true
+
+        Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and $VariableValue -eq 'Contoso' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly -ParameterFilter { $EnvironmentName -eq 'TEST' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'TEST_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 3 -Exactly
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId example.com `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject $true `
+            -UseGitHubEnvironments $false `
+            -UseRepositoryVariablePrefix $true
+
+        Should -Invoke Set-GitHubPrefixedEnvironmentCredential -Times 1 -Exactly -ParameterFilter { $UseEnvironmentPrefix -and $ServiceAccountBusinessUnit -eq 'Contoso' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $EnvironmentName -eq 'TEST' -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 2 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 2 -Exactly -ParameterFilter { [string]::IsNullOrWhiteSpace($EnvironmentName) -and $VariableName -eq 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 6 -Exactly
     }
 
     It 'retains provider variables when a configured variables file branch differs from the publication branch' {
@@ -469,7 +601,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 0 -Exactly
             Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
             Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' }
-            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly -ParameterFilter { $VariableName -like 'DataverseEnvVar_*' }
             Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly
         }
         else {
@@ -566,7 +698,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main -PreserveProviderValues
             Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' -and $VariableValue -eq 'https://api.test.invalid' }
             Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
-            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly -ParameterFilter { $VariableName -like 'DataverseEnvVar_*' }
             Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly
         }
         else {
@@ -1860,6 +1992,21 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $script:writtenGitHubVariableNames | Should -Contain DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT
         $script:writtenGitHubVariables['DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'] | Should -Be 'Contoso'
         $script:writtenGitHubVariableNames | Should -Not -Contain TEST_MAIN_AZURE_CLIENT_ID
+    }
+
+    It 'removes the active repository business-unit variable when empty' -Skip:($Provider -ne 'GitHub') {
+        Mock Set-GitHubRepoVariable {}
+        Mock Remove-GitHubActionsVariable {}
+        $credentials = [pscustomobject]@{ ApplicationId = 'app-id'; TenantId = 'example.com'; AuthType = 'WIF'; ClientSecret = $null }
+
+        Set-GitHubPrefixedEnvironmentCredential -Owner owner -Repo repo -EnvironmentName 'TEST-main' -Credentials $credentials -DataverseUrl 'https://test.example.com' -ServiceAccountUPN 'service@example.com' -ServiceAccountBusinessUnit '' -UseEnvironmentPrefix $true
+        Should -Invoke Set-GitHubRepoVariable -Times 0 -Exactly -ParameterFilter { $VariableName -like '*BUSINESS_UNIT*' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' -and [string]::IsNullOrWhiteSpace($EnvironmentName) }
+
+        Set-GitHubPrefixedEnvironmentCredential -Owner owner -Repo repo -EnvironmentName 'TEST-main' -Credentials $credentials -DataverseUrl 'https://test.example.com' -ServiceAccountUPN 'service@example.com' -ServiceAccountBusinessUnit '' -UseEnvironmentPrefix $false
+        Should -Invoke Set-GitHubRepoVariable -Times 0 -Exactly -ParameterFilter { $VariableName -like '*BUSINESS_UNIT*' }
+        Should -Invoke Remove-GitHubActionsVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' -and [string]::IsNullOrWhiteSpace($EnvironmentName) }
+        Should -Invoke Remove-GitHubActionsVariable -Times 2 -Exactly
     }
 
     It 'writes only the Power Platform environment ID for Dataverse-independent prefixed repository storage' -Skip:($Provider -ne 'GitHub') {

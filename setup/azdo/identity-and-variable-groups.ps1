@@ -708,8 +708,8 @@ function Initialize-AzDoDataverseRuntimeValueState {
 }
 
 function Get-AzDoDataverseVariableGroupSeedVariables {
-    # ServiceAccountBusinessUnit is stored even when empty because setup treats an
-    # empty value as the root business unit; deployment does not read it.
+    # ServiceAccountBusinessUnit is omitted when empty because setup treats an
+    # empty value as the root business unit and must not write the variable.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the variable map used to seed a new group.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -718,12 +718,15 @@ function Get-AzDoDataverseVariableGroupSeedVariables {
         [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
     )
 
-    return @{
+    $variables = @{
         'DATAVERSECONNREF_example_uniquename' = 'connectionid'
         'DATAVERSEENVVAR_example_uniquename'  = 'value'
         'DataverseServiceAccountUPN'          = $ServiceAccountUPN
-        'DataverseServiceAccountBusinessUnit' = $ServiceAccountBusinessUnit
     }
+    if (-not [string]::IsNullOrWhiteSpace($ServiceAccountBusinessUnit)) {
+        $variables['DataverseServiceAccountBusinessUnit'] = $ServiceAccountBusinessUnit
+    }
+    return $variables
 }
 
 function Initialize-AzDoVariableGroup {

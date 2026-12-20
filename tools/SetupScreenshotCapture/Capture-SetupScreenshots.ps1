@@ -3594,12 +3594,6 @@ switch ($scene) {
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
-                    Action = 'Create'
-                    Resource = 'GitHub environment variable'
-                    Target = 'example-org/sample-app/PROD'
-                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
-                }
-                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = 'example-org/sample-app/PROD'
@@ -3709,7 +3703,7 @@ switch ($scene) {
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -5873,12 +5867,6 @@ IsOptional = $true
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
-                    Action = 'Create'
-                    Resource = 'GitHub environment variable'
-                    Target = "$targetName/PROD"
-                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
-                }
-                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = "$targetName/PROD"
@@ -5982,7 +5970,7 @@ IsOptional = $true
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'

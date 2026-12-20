@@ -968,6 +968,52 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
         }
     }
 
+    It 'omits the empty service account business unit from variable group seeds' {
+        $rootSeed = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN 'service@example.invalid' -ServiceAccountBusinessUnit ''
+        $rootSeed.ContainsKey('DataverseServiceAccountBusinessUnit') | Should -BeFalse
+        $rootSeed['DataverseServiceAccountUPN'] | Should -Be 'service@example.invalid'
+
+        $namedSeed = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN 'service@example.invalid' -ServiceAccountBusinessUnit 'Contoso'
+        $namedSeed['DataverseServiceAccountBusinessUnit'] | Should -Be 'Contoso'
+    }
+
+    It 'removes a stale service account business unit variable when the desired value is empty' {
+        $environment = [pscustomobject]@{
+            ShortName                  = 'DEV'
+            Url                        = 'https://dev.example.invalid'
+            ServiceAccountUPN          = 'service@example.invalid'
+            ServiceAccountBusinessUnit = ''
+            IsDevelopmentEnvironment   = $true
+            Credentials                = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType                    = 'WIF'
+                ApplicationId               = 'example-application-id'
+                TenantId                    = 'example-tenant-id'
+            }
+        }
+        Mock Initialize-AzDoVariableGroup {
+            [pscustomobject]@{
+                id        = 7
+                variables = [pscustomobject]@{
+                    DataverseServiceAccountBusinessUnit = [pscustomobject]@{ value = 'Contoso'; isSecret = $false }
+                }
+            }
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter {
+            $Variables.Count -eq 0 -and
+            @($Variables.Keys) -notcontains 'DataverseServiceAccountBusinessUnit' -and
+            @($VariablesToDelete) -contains 'DataverseServiceAccountBusinessUnit'
+        }
+    }
+
     It 'leaves an existing root business unit variable group value unchanged when both are empty' {
         $environment = [pscustomobject]@{
             ShortName                  = 'DEV'
@@ -3178,6 +3224,7 @@ Describe 'GitHub Dataverse runtime value storage' {
             ShortName = 'TEST'
             Url = 'https://test.example.invalid'
             ServiceAccountUPN = 'service@example.invalid'
+            ServiceAccountBusinessUnit = 'Contoso'
             Credentials = [pscustomobject]@{
                 AuthType = 'WIF'
                 ApplicationId = 'example-application-id'
@@ -3217,7 +3264,7 @@ Describe 'GitHub Dataverse runtime value storage' {
             $SecretName -eq 'DataverseEnvVar_contoso_APIKey' -and
             $SecretValue -eq 'example-secret-value'
         }
-        Should -Invoke Invoke-GhApi -Times 3 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-GhApi -Times 6 -Exactly -ParameterFilter {
             $Method -eq 'DELETE' -and $AllowNotFound
         }
         Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
@@ -3390,6 +3437,7 @@ Describe 'GitHub Dataverse runtime value storage' {
             ShortName = 'TEST'
             Url = 'https://test.example.invalid'
             ServiceAccountUPN = 'service@example.invalid'
+            ServiceAccountBusinessUnit = 'Contoso'
             Credentials = [pscustomobject]@{
                 AuthType = 'WIF'
                 ApplicationId = 'example-application-id'
@@ -3416,7 +3464,7 @@ Describe 'GitHub Dataverse runtime value storage' {
             -UseImmutableWifSubject:$false `
             -Confirm:$false
 
-        Should -Invoke Invoke-GhApi -Times 2 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-GhApi -Times 5 -Exactly -ParameterFilter {
             $Method -eq 'DELETE' -and $AllowNotFound
         }
         Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {

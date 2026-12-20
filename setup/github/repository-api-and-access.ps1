@@ -519,8 +519,9 @@ function Set-GitHubPrefixedEnvironmentCredential {
         environment, which this helper creates even in repository-variable mode.
         An absent ClientSecret leaves any existing secret untouched, except that a
         rotation requested during environment configuration is generated here.
-        ServiceAccountBusinessUnit is stored even when empty because empty means
-        the root business unit.
+        ServiceAccountBusinessUnit is stored only when non-empty; an empty value
+        removes the scoped variable because GitHub rejects empty values and unset
+        means the root business unit.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -555,7 +556,12 @@ function Set-GitHubPrefixedEnvironmentCredential {
     if ($RequiresDataverse) {
         Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_URL" -VariableValue $DataverseUrl
         Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN" -VariableValue $ServiceAccountUPN
-        Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" -VariableValue $ServiceAccountBusinessUnit
+        if (-not [string]::IsNullOrWhiteSpace($ServiceAccountBusinessUnit)) {
+            Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT" -VariableValue $ServiceAccountBusinessUnit
+        }
+        else {
+            Remove-GitHubActionsVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"
+        }
     }
     else {
         Set-GitHubRepoVariable -Owner $Owner -Repo $Repo -VariableName "${prefix}POWER_PLATFORM_ENVIRONMENT_ID" -VariableValue $PowerPlatformEnvironmentId

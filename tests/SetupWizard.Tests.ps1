@@ -426,8 +426,6 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     'DATAVERSE_URL' { if ($EnvironmentName -eq 'Dev-main') { 'https://dev.example.com' } else { 'https://test.example.com' } }
                     'DATAVERSESERVICEACCOUNTUPN' { 'service@example.com' }
                     'DATAVERSE_SERVICE_ACCOUNT_UPN' { 'service@example.com' }
-                    'DATAVERSESERVICEACCOUNTBUSINESSUNIT' { '' }
-                    'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' { '' }
                     default { $null }
                 }
             }
@@ -2178,7 +2176,12 @@ Describe 'Provider setup artifact preview scopes' {
         $script:githubEnvironmentState = $null
         $script:githubVariableValues = @{}
         Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
-        Mock Get-GitHubActionsVariableValue { return $script:githubVariableValues[$VariableName] }
+        Mock Get-GitHubActionsVariableValue {
+            if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
+                return $script:githubVariableValues[$VariableName]
+            }
+            return $null
+        }
         Mock Test-GitHubActionSecretExistence { return $false }
         $script:previewServiceAccountBusinessUnits = @()
         Mock Get-SetupDataversePrincipalChanges {
@@ -2394,13 +2397,18 @@ Describe 'Provider setup artifact preview scopes' {
                 -UseRepositoryVariablePrefix $true `
                 -EnableEnvironmentApprovals $false)
         $singleVariableChanges = @($singleVariableChange | Where-Object { $_.Resource -eq 'GitHub environment variable' })
-        $singleVariableChanges | Should -HaveCount 1
-        $singleVariableChanges[0].Action | Should -Be 'Update'
-        $singleVariableChanges[0].Details |
+        $singleVariableChanges | Should -HaveCount 2
+        $singleVariableUpdate = @($singleVariableChanges | Where-Object { $_.Action -eq 'Update' })
+        $singleVariableUpdate | Should -HaveCount 1
+        $singleVariableUpdate[0].Details |
             Should -Be 'Set variable ''DATAVERSE_URL'' to "https://changed.example.invalid".'
-        $singleVariablePlan = Get-SetupReviewActionPlan -ResourceChanges @($singleVariableChanges)
+        $singleBusinessUnitRemoval = @($singleVariableChanges | Where-Object { $_.Action -eq 'Remove' })
+        $singleBusinessUnitRemoval | Should -HaveCount 1
+        $singleBusinessUnitRemoval[0].Details |
+            Should -Be 'Remove variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' so the service account uses the root business unit.'
+        $singleVariablePlan = Get-SetupReviewActionPlan -ResourceChanges @($singleVariableUpdate)
         $singleVariablePlan.Items[0].OperationName | Should -Be 'Update variable DATAVERSE_URL'
-        $singleVariablePlan.Items[0].Summary | Should -Be $singleVariableChanges[0].Details
+        $singleVariablePlan.Items[0].Summary | Should -Be $singleVariableUpdate[0].Details
 
         $sharedRepositoryChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates $branchStates `
@@ -2496,6 +2504,215 @@ Describe 'Provider setup artifact preview scopes' {
                 }))
         @($upstreamRepositoryChanges | ForEach-Object { $_.Resource }) |
             Should -Not -Contain 'GitHub shared-workflow Actions access policy'
+    }
+
+    It 'plans removal of stale GitHub business-unit variables instead of writing empty values' {
+        $script:githubEnvironmentState = [pscustomobject]@{ protection_rules = @() }
+        $script:githubPreviewVariables = @{
+            'env|Dev-main|DATAVERSESERVICEACCOUNTBUSINESSUNIT'  = 'Contoso'
+            'repo|DEV_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' = 'Contoso'
+            'repo|DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'       = 'Fabrikam'
+            'repo|DATAVERSESERVICEACCOUNTBUSINESSUNIT'           = 'Legacy'
+        }
+        Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
+        Mock Get-GitHubActionsVariableValue {
+            if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
+                return $script:githubPreviewVariables["env|$EnvironmentName|$VariableName"]
+            }
+            return $script:githubPreviewVariables["repo|$VariableName"]
+        }
+        Mock Test-GitHubActionSecretExistence { return $false }
+        Mock Get-SetupDataversePrincipalChanges { return @() }
+        $credentials = [pscustomobject]@{
+            AuthType            = 'WIF'
+            ApplicationId       = 'example-client'
+            ApplicationObjectId = 'example-object'
+            TenantId            = 'example.invalid'
+        }
+        $branchStates = @([pscustomobject]@{
+                BranchName               = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName                  = 'Dev-main'
+                    Url                        = 'https://dev.example.invalid'
+                    Credentials                = $credentials
+                    ServiceAccountUPN          = 'automation@example.invalid'
+                    ServiceAccountBusinessUnit = ''
+                }
+                BuildValidationEnabled   = $false
+                DeploymentEnvironments   = @()
+            })
+
+        foreach ($useEnvironments in @($true, $false)) {
+            $changes = @(Get-GitHubSetupResourceChange `
+                    -BranchStates $branchStates `
+                    -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                    -RepoFullName owner/repo `
+                    -UseImmutableWifSubject $true `
+                    -UseGitHubEnvironments $useEnvironments `
+                    -UseRepositoryVariablePrefix $true `
+                    -EnableEnvironmentApprovals $false)
+            $removals = @($changes | Where-Object {
+                    $_.Action -eq 'Remove' -and $_.Details -like 'Remove variable ''*'' so the service account uses the root business unit.'
+                })
+            $removalKeys = @($removals | ForEach-Object { "$($_.Resource)|$($_.Target)|$($_.Details)" })
+            $removalKeys | Should -Contain "GitHub environment variable|owner/repo/Dev-main|Remove variable 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' so the service account uses the root business unit."
+            $removalKeys | Should -Contain "GitHub repository variable|owner/repo|Remove variable 'DEV_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' so the service account uses the root business unit."
+            $removalKeys | Should -Contain "GitHub repository variable|owner/repo|Remove variable 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' so the service account uses the root business unit."
+            $removalKeys | Should -Contain "GitHub repository variable|owner/repo|Remove variable 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' so the service account uses the root business unit."
+            ($changes | Where-Object { $_.Details -like '*Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT''*' }) | Should -BeNullOrEmpty
+            ($changes | Where-Object { $_.Details -like '*Set variable ''DEV_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT''*' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'plans cleanup of inactive GitHub business-unit scopes for a named unit' {
+        $script:githubEnvironmentState = [pscustomobject]@{ protection_rules = @() }
+        $script:githubPreviewVariables = @{
+            'env|Dev-main|DATAVERSESERVICEACCOUNTBUSINESSUNIT'      = 'OldEnv'
+            'repo|DEV_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' = 'OldPrefixed'
+            'repo|DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'          = 'OldUnprefixed'
+            'repo|DATAVERSESERVICEACCOUNTBUSINESSUNIT'              = 'OldLegacy'
+        }
+        Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
+        Mock Get-GitHubActionsVariableValue {
+            if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
+                return $script:githubPreviewVariables["env|$EnvironmentName|$VariableName"]
+            }
+            return $script:githubPreviewVariables["repo|$VariableName"]
+        }
+        Mock Test-GitHubActionSecretExistence { return $false }
+        Mock Get-SetupDataversePrincipalChanges { return @() }
+        $credentials = [pscustomobject]@{
+            AuthType            = 'WIF'
+            ApplicationId       = 'example-client'
+            ApplicationObjectId = 'example-object'
+            TenantId            = 'example.invalid'
+        }
+        $branchStates = @([pscustomobject]@{
+                BranchName                  = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName                  = 'Dev-main'
+                    Url                        = 'https://dev.example.invalid'
+                    Credentials                = $credentials
+                    ServiceAccountUPN          = 'automation@example.invalid'
+                    ServiceAccountBusinessUnit = 'Contoso'
+                }
+                BuildValidationEnabled      = $false
+                DeploymentEnvironments      = @()
+            })
+
+        $environmentChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $true `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false)
+        ($environmentChanges | Where-Object { $_.Resource -eq 'GitHub environment variable' -and $_.Details -like '*Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "Contoso"*' }) | Should -HaveCount 1
+        $environmentRemovals = @($environmentChanges | Where-Object { $_.Action -eq 'Remove' -and $_.Details -like '*root business unit*' })
+        $environmentRemovals | Should -HaveCount 3
+        @($environmentRemovals | Where-Object { $_.Resource -eq 'GitHub repository variable' }) | Should -HaveCount 3
+        @($environmentRemovals | Where-Object { $_.Details -like '*OldEnv*' }) | Should -BeNullOrEmpty
+
+        $repositoryChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $false `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false)
+        ($repositoryChanges | Where-Object { $_.Resource -eq 'GitHub repository variable' -and $_.Details -like '*Set variable ''DEV_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'' to "Contoso"*' }) | Should -HaveCount 1
+        $repositoryRemovals = @($repositoryChanges | Where-Object { $_.Action -eq 'Remove' -and $_.Details -like '*root business unit*' })
+        $repositoryRemovals | Should -HaveCount 3
+        @($repositoryRemovals | Where-Object { $_.Resource -eq 'GitHub environment variable' }) | Should -HaveCount 1
+        @($repositoryRemovals | Where-Object { $_.Resource -eq 'GitHub repository variable' }) | Should -HaveCount 2
+        @($repositoryRemovals | Where-Object { $_.Details -like '*DEV_MAIN_*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'omits empty business-unit variables from Azure DevOps variable-group previews and plans stale removal' {
+        $script:azdoVariableGroup = [pscustomobject]@{
+            id        = '7'
+            variables = [pscustomobject]@{
+                DataverseServiceAccountBusinessUnit = [pscustomobject]@{ value = 'Contoso'; isSecret = $false }
+            }
+        }
+        $script:azdoVariableGroupChecks = @(
+            [pscustomobject]@{ type = [pscustomobject]@{ name = 'ExclusiveLock' } }
+        )
+        $script:azdoPipelineEnvironments = @()
+        $script:azdoServiceEndpoints = @()
+        Mock Get-VSTeamServiceEndpoint { return @($script:azdoServiceEndpoints) }
+        Mock Get-AzDoVariableGroupByName { return $script:azdoVariableGroup }
+        Mock Get-AzDoVariableGroupChecks { return @($script:azdoVariableGroupChecks) }
+        Mock Get-AzDoEnvironmentByName { return @() }
+        Mock Get-AzDoBuildServiceIdentity { 'build-descriptor' }
+        Mock Get-AzDoSecurityNamespaceByName { [pscustomobject]@{ Id = 'git-repositories' } }
+        Mock Get-AzDoSecurityNamespaceActionBit { 1 }
+        Mock Get-AzDoAccessControlEntry { $null }
+        Mock Test-AzDoPipelinePermissionAuthorized { $true }
+        Mock Get-AzDoSetupPipelineDefinitionPlan {
+            $definitions = @(foreach ($yamlFile in $YamlFiles) {
+                    [pscustomobject]@{
+                        Name     = Get-AzDoPipelineDefinitionName -RepositoryName $Repository.Name -PipelineName ([System.IO.Path]::GetFileNameWithoutExtension($yamlFile))
+                        Id       = 10
+                        YamlPath = $yamlFile
+                    }
+                })
+            [pscustomobject]@{ Definitions = $definitions; Changes = @() }
+        }
+        Mock Get-SetupDataversePrincipalChanges { return @() }
+        $credentials = [pscustomobject]@{
+            AuthType                    = 'WIF'
+            ApplicationId               = 'example-client'
+            ApplicationObjectId         = 'example-object'
+            TenantId                    = 'example.invalid'
+            IsExistingServiceConnection = $true
+        }
+        $branchStates = @([pscustomobject]@{
+                BranchName               = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName                  = 'DEV'
+                    Url                        = 'https://dev.example.invalid'
+                    Credentials                = $credentials
+                    ServiceAccountUPN          = 'automation@example.invalid'
+                    ServiceAccountBusinessUnit = ''
+                }
+                BuildValidationEnabled   = $false
+                DeploymentEnvironments   = @()
+            })
+        $changes = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject ([pscustomobject]@{ Name = 'example-project'; Id = '1' }) `
+                -MainRepo ([pscustomobject]@{ Name = 'sample-app'; Id = '10'; defaultBranch = 'refs/heads/main' }) `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                }))
+        $removal = @($changes | Where-Object {
+                $_.Action -eq 'Remove' -and $_.Details -like '*DataverseServiceAccountBusinessUnit*'
+            })
+        $removal | Should -HaveCount 1
+        $removal[0].Details | Should -Be 'Remove variable ''DataverseServiceAccountBusinessUnit'' so the service account uses the root business unit.'
+
+        $script:azdoVariableGroup = $null
+        $seedChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject ([pscustomobject]@{ Name = 'example-project'; Id = '1' }) `
+                -MainRepo ([pscustomobject]@{ Name = 'sample-app'; Id = '10'; defaultBranch = 'refs/heads/main' }) `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                }))
+        $seedChange = @($seedChanges | Where-Object { $_.Resource -eq 'Azure DevOps variable group' })
+        $seedChange | Should -HaveCount 1
+        $seedChange[0].Details | Should -Not -Match 'DataverseServiceAccountBusinessUnit'
     }
 
     It 'plans Azure DevOps pipelines, permissions, service connections, checks, and Dataverse roles' {
