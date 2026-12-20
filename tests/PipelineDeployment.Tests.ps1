@@ -1055,6 +1055,7 @@ Describe 'Deployment assurance verification context' {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         foreach ($packageName in @('Example_managed.zip', 'Example.zip')) {
             $packagePath = Join-Path $TestDrive "solutions/$packageName"
+            if (Test-Path -LiteralPath $packagePath -PathType Leaf) { Remove-Item -LiteralPath $packagePath -Force }
             $zip = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
             try {
                 $entry = $zip.CreateEntry('solution.xml')
@@ -1101,5 +1102,16 @@ Describe 'Deployment assurance verification context' {
         $receipt = Get-Content -LiteralPath $receiptFile.FullName -Raw | ConvertFrom-Json
         ($receipt.verification.findings | Where-Object id -eq 'verification.processes.Example').status | Should -Be 'Passed'
         ($receipt.verification.findings | Where-Object id -eq "verification.hook.$($script:verificationHookPath)").status | Should -Be 'Passed'
+    }
+
+    It 'rejects a missing service account UPN before staging solutions or applying upgrades with preflight disabled' {
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+
+        { & $script:deployScript -ArtifactsPath $TestDrive -UseUnmanagedSolutions -Operation IMPORT } |
+            Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
+
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
+        Should -Invoke Publish-DataverseCustomizations -Times 0 -Exactly
     }
 }

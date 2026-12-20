@@ -130,21 +130,27 @@ verification failed" outcome; record cleanup or other side effects as repeatable
 See the
 [deployment smoke-test example](../config/example-hooks/deployment-smoke-test.md).
 
-Every connected operation signs in before its hooks run:
+Every connected operation signs in before its hooks run. Azure DevOps
+`requiresDataverse = $false` deployments and analyses only sign in when an operation
+needs an Azure session, such as Key Vault secret loading or infrastructure modules:
 
 | Available | EXPORT | BUILD | DEPLOY | IMPORT |
 | --- | --- | --- | --- | --- |
 | Default Dataverse connection (`Rnwood.Dataverse.Data.PowerShell` cmdlets work without `-Connection`) | Yes | When BUILD validation is configured | Yes | Yes |
 | `$env:DATAVERSE_URL`, the connected environment's URL | Yes | When BUILD validation is configured | Yes | Yes |
 | PAC CLI authenticated to that environment | Yes | When BUILD validation is configured | Yes | Yes |
-| Azure CLI signed in as the application identity | GitHub only | GitHub, when BUILD validation is configured | Yes | GitHub only |
-| Az PowerShell signed in as the application identity | No | No | Yes | No |
+| Azure CLI signed in as the application identity | GitHub only | GitHub, when BUILD validation is configured | Yes when an Azure session is needed | GitHub only |
+| Az PowerShell signed in as the application identity | No | No | Yes when `requiresDataverse` is `$true` or an Azure session is needed | No |
 
 Az PowerShell and Azure CLI sessions have no subscription selected. Select one
 explicitly if a hook calls subscription-scoped commands. Without BUILD validation, BUILD
 build hooks run with no Dataverse or Azure connection. When `requiresDataverse = $false`
 the pipeline also runs without a Dataverse connection; mark hooks that need Dataverse
-with `skipWhenDataverseDisabled = $true`.
+with `skipWhenDataverseDisabled = $true`. On Azure DevOps, a `requiresDataverse = $false`
+deployment hook that depends on an Az PowerShell or Azure CLI session must perform its
+own sign-in, because the pipeline skips Azure sign-in unless an enabled Key Vault secret
+source or infrastructure module operation needs it (and `requiresDataverse = $false`
+deployments reject configured infrastructure modules).
 
 Extra PowerShell modules come from [`scriptDependencies`](../config/alm-config.md#script-dependencies);
 they are installed and version-locked with the build.

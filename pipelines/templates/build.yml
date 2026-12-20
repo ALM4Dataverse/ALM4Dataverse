@@ -218,6 +218,11 @@ stages:
                 -ConfigRoot "$(Pipeline.Workspace)/self" `
                 -RepositoryRoot "$(Pipeline.Workspace)/self" `
                 -EnvironmentName $env:BUILD_VALIDATION_ENVIRONMENT_NAME | Out-Null
+              $validateDeploymentScript = "$(Pipeline.Workspace)/alm/pipelines/scripts/validate-deployment-inputs.ps1"
+              if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+                throw 'The ALM4Dataverse checkout does not include pipelines/scripts/validate-deployment-inputs.ps1. Update the shared ALM4Dataverse ref and retry.'
+              }
+              & $validateDeploymentScript -ConfigRoot "$(Pipeline.Workspace)/self" -EnvironmentUrl $environmentUrl -RequireServiceAccount
               $connectTiming = Start-AlmCiTimingPhase -Name 'Connect to validation environment' -Category 'Setup' -Path $timingPath -Scope 'Build'
               try {
                 & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
@@ -462,16 +467,21 @@ stages:
                 }
               }
 
-              # Authenticate with the current helper even for older baselines that
-              # do not contain it. Module-free deployments do not require Azure CLI.
-              if ($baselineHasModules -or $candidateHasModules) {
-                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
-              }
               . "$(Pipeline.Workspace)/alm/pipelines/scripts/environment-values.ps1"
               Resolve-AlmEnvironmentValues `
                 -ConfigRoot "$(Build.ArtifactStagingDirectory)" `
                 -RepositoryRoot "$(Pipeline.Workspace)/self" `
                 -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
+              $validateDeploymentScript = "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/validate-deployment-inputs.ps1"
+              if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+                throw "The selected candidate artifact does not include pipelines/scripts/validate-deployment-inputs.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version."
+              }
+              & $validateDeploymentScript -ConfigRoot "$(Build.ArtifactStagingDirectory)" -EnvironmentUrl $environmentUrl -RequireServiceAccount
+              # Authenticate with the current helper even for older baselines that
+              # do not contain it. Module-free deployments do not require Azure CLI.
+              if ($baselineHasModules -or $candidateHasModules) {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+              }
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
               $timingPath = Get-AlmCiTimingPath
               $env:ALM_TIMING_SCOPE = 'Build validation (candidate)'

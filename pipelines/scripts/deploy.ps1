@@ -59,8 +59,11 @@
     and AppManagement.ApplicationPackages.Install access, plus permission to
     administer apps in the target environment.
     Service-account UPN comes from the configured environment-variable key (default
-    DataverseServiceAccountUpn); missing users/values fail after any earlier imports.
-    Deployment is not transactional and does not roll back earlier side effects.
+    DataverseServiceAccountUpn); missing or syntactically invalid UPNs and malformed
+    runtime-value maps fail before any solution staging or upgrade, even when full
+    deployment preflight is disabled. Target user lookup and process activation
+    happen after staging unless full preflight is enabled. Deployment is not
+    transactional and does not roll back earlier side effects.
     Code apps are patched into existing solution components by default before imports.
     Setting codeAppPublishMethod to 'pac' retains the PAC push path and its Power
     Platform API RBAC requirements.

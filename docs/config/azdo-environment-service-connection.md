@@ -23,17 +23,27 @@ WIF depends on the service connection.
 WIF is preferred when available because it avoids a long-lived client secret. Both methods require an Entra app registration and a Dataverse application user with permission to perform the solution operations. The separate service-account UPN used for process ownership belongs in the [variable group](azdo-environment-variable-group.md).
 
 For DEPLOY with the ALM4Dataverse extension, the Set Connection Variables task
-provides the client-secret or WIF token-file values. The deployment template uses
-those values to log in to both Azure CLI and Az PowerShell before running the
-deployment script and its `postDeploy` hook. The client-secret and WIF login
-methods use their corresponding service-connection credentials. Az PowerShell
-skips automatic subscription-context population; hooks that need subscription-
-scoped cmdlets must select a subscription explicitly. The CLI login uses
-`--allow-no-subscriptions`, so an Azure subscription is not required for login.
-`useAlm4DataverseExtension: false` supports client-secret connections only and
-uses the Build Tools task's secret output for both Azure logins.
+provides the client-secret or WIF token-file values. Before connecting or staging
+solutions, the deployment stage validates the authentication inputs, required
+service-account UPNs and runtime-value maps; BUILD validation, IMPORT, EXPORT and
+Environment Analysis perform the same validation before their connected work.
+Missing or malformed values stop the run without target changes. When the target
+configuration requires Dataverse, the deployment template uses those values to log
+in to both Azure CLI and Az PowerShell before running the deployment script and its
+`postDeploy` hook. The client-secret and WIF login methods use their corresponding
+service-connection credentials. Az PowerShell skips automatic subscription-context
+population; hooks that need subscription-scoped cmdlets must select a subscription
+explicitly. The CLI login uses `--allow-no-subscriptions`, so an Azure subscription
+is not required for login. `useAlm4DataverseExtension: false` supports client-secret
+connections only and uses the Build Tools task's secret output for both Azure logins.
 DEPLOY checks that the selected build artifact contains the login helper; if it
 does not, the error instructs you to rebuild the artifact with the updated shared version.
+
+With `requiresDataverse = $false`, a module-free deployment does not require an Azure
+CLI/Az PowerShell sign-in or a federated-token file. Azure DevOps deploys and analyses
+still sign in with the variable-group credentials when the operation needs an Azure
+session, such as loading Key Vault secrets or deploying or planning configured
+infrastructure modules. See [Azure DevOps environment variable groups](azdo-environment-variable-group.md#dataverse-independent-environments).
 
 For detailed steps on creating service principals and service connections, see the [Manual Setup Guide](../setup/azdo-manual-setup.md#4-service-principal-setup).
 

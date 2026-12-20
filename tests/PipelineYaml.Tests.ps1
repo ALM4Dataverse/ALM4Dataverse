@@ -252,6 +252,68 @@ Describe 'Workflow and pipeline YAML validation' {
             Should -BeLessThan $deploymentTemplate.IndexOf('deploy.ps1')
     }
 
+    It 'validates authentication and deployment inputs before login, staging or mutation on both providers' {
+        foreach ($actionName in @('build', 'deploy', 'import')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $validateIndex = $action.IndexOf('validate-auth.ps1" -RequireServiceAccount')
+            $validateIndex | Should -BeGreaterThan -1
+            $validateIndex | Should -BeLessThan $action.IndexOf('Log in to Azure')
+            $mutationMarker = switch ($actionName) {
+                'build' { 'Build artifacts and validate deployment' }
+                'deploy' { 'Install dependencies, connect, and deploy' }
+                'import' { 'Install dependencies, connect, and import' }
+            }
+            $validateIndex | Should -BeLessThan $action.IndexOf($mutationMarker)
+        }
+        foreach ($actionName in @('export', 'analyze-environment')) {
+            $action = Get-Content -LiteralPath (Join-Path $repoRoot ".github/actions/$actionName/action.yml") -Raw
+            $validateIndex = $action.IndexOf('validate-auth.ps1"')
+            $validateIndex | Should -BeGreaterThan -1
+            $validateIndex | Should -BeLessThan $action.IndexOf('Log in to Azure')
+        }
+
+        $deploymentTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/deploy-environment.yml') -Raw
+        $deployValidate = $deploymentTemplate.IndexOf('& $validateDeploymentScript')
+        $deployValidate | Should -BeGreaterThan -1
+        $deployValidate | Should -BeLessThan $deploymentTemplate.IndexOf('& $connectAzScript')
+        $deployValidate | Should -BeLessThan $deploymentTemplate.IndexOf('deploy.ps1')
+        $deploymentTemplate | Should -Match 'validate-deployment-inputs\.ps1'
+        $deploymentTemplate | Should -Match '\$requiresAzureSession = \$requiresDataverse'
+        $deploymentTemplate | Should -Match 'if \(-not \$requiresAzureSession\)'
+        $deploymentTemplate | Should -Match 'if \(\$requiresAzureSession\)'
+
+        $analyzeTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+        $analyzeValidate = $analyzeTemplate.IndexOf('& $validateDeploymentScript')
+        $analyzeValidate | Should -BeGreaterThan -1
+        $analyzeValidate | Should -BeLessThan $analyzeTemplate.IndexOf('& $connectAzScript')
+        $analyzeValidate | Should -BeLessThan $analyzeTemplate.IndexOf('& $analyzerScript')
+        $analyzeTemplate | Should -Match 'validate-deployment-inputs\.ps1'
+        $analyzeTemplate | Should -Match '\$requiresAzureSession = \$requiresDataverse'
+        $analyzeTemplate | Should -Match 'if \(-not \$requiresAzureSession\)'
+        $analyzeTemplate | Should -Match 'if \(\$requiresAzureSession\)'
+
+        $buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+        ([regex]::Matches($buildTemplate, '& \$validateDeploymentScript')).Count | Should -Be 2
+        $buildTemplate.IndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $buildTemplate.IndexOf('& "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1"')
+        $buildTemplate.LastIndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $buildTemplate.LastIndexOf('connect-az.ps1')
+        $buildTemplate.LastIndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $buildTemplate.IndexOf('-Operation BUILD_VALIDATION')
+
+        $importTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/import.yml') -Raw
+        $importTemplate.IndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $importTemplate.IndexOf('connect-az.ps1')
+        $importTemplate.IndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $importTemplate.IndexOf('import.ps1')
+
+        $exportTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/export.yml') -Raw
+        $exportTemplate.IndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $exportTemplate.IndexOf('connect.ps1')
+        $exportTemplate.IndexOf('& $validateDeploymentScript') |
+            Should -BeLessThan $exportTemplate.IndexOf('export.ps1')
+    }
+
     It 'passes the export default branch through the environment and ignores unresolved macros' {
         $exportTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/export.yml') -Raw
 
