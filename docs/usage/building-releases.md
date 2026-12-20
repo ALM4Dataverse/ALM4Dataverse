@@ -276,9 +276,11 @@ Code App and code site builds run concurrently up to `build.maxParallel` with ou
 replayed in configuration order; see
 [Build Processing](../config/alm-config.md#build-processing). Validation deployment
 mutations remain ordered: solutions import in dependency order, hooks run in configured
-order, baseline always precedes candidate, and Power Pages sites upload one at a time
-because they share the target environment and PAC profile. PAC uploads records in
-concurrent batches within each classic site upload.
+order, baseline always precedes candidate, Power Pages sites upload one at a time
+because they share the target environment and PAC profile, and Playwright projects or
+account test groups are not split across parallel runs because they sign in and mutate
+the same target environment. PAC uploads records in concurrent batches within each
+classic site upload.
 
 For local runs without a caller-provided timing file, BUILD writes `build-timings.json`
 inside the staging directory, and deployment writes `deployment-timings.json` beside the
