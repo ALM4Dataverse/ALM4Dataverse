@@ -57,13 +57,18 @@ outside that budget are not counted.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Build in parallel | `$true` | Runs eligible build commands and solution packing concurrently. `$false` runs both stages sequentially. |
-| Maximum parallel build tasks | `2` | Limits concurrent build commands or solution packs within each stage. |
+| Build in parallel | `$true` | Runs eligible code app/site builds, build commands and solution packing concurrently. `$false` runs each stage sequentially. |
+| Maximum parallel build tasks | `2` | Limits concurrent code project builds, build commands or solution packs within each stage. |
 | Version collision guard | `$true` | Rejects different solution content that shares one solution version. |
 | Agent file attachment path workaround | `$true` | Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment. |
 
-All build commands finish before packing starts. Build-command and packing limits apply
-independently of Solution Checker concurrency.
+Independent code app and code site projects build concurrently up to **Maximum parallel
+build tasks**; projects that share a project or output path or declare an npm or
+workspace dependency remain sequential. All code projects and build commands finish
+before packing starts. These limits apply independently of Solution Checker concurrency.
+BUILD prints a per-phase timing breakdown, including each project build and validation
+deployment phase, and appends it to CI run summaries. See
+[BUILD phase timings](../usage/building-releases.md#build-phase-timings).
 
 The version collision guard prevents two different packages from sharing one version.
 Disabling it saves a content comparison but permits silent overwrites in the artifact.

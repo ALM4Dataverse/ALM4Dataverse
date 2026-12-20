@@ -42,6 +42,93 @@ public static class AlmBuildMappingTestCapture
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($RepositoryPath, $SolutionName, $Version, $Fingerprint)
     }
+
+    function New-CodeBuildTestProject {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper creates disposable project fixture files under the test drive.')]
+        param(
+            [Parameter(Mandatory)][string]$Root,
+            [Parameter(Mandatory)][string]$RelativePath,
+            [Parameter(Mandatory)][ValidateSet('CodeApp', 'CodeSite')][string]$Kind,
+            [Parameter(Mandatory)][string]$PackageName,
+            [hashtable]$Dependencies = @{},
+            [string[]]$Workspaces = @()
+        )
+        $projectPath = Join-Path $Root $RelativePath
+        New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+        $package = [ordered]@{
+            name    = $PackageName
+            version = '1.0.0'
+            scripts = @{ build = 'fake' }
+        }
+        if ($Dependencies.Count -gt 0) { $package.dependencies = $Dependencies }
+        if (@($Workspaces).Count -gt 0) { $package.workspaces = @{ packages = @($Workspaces) } }
+        Set-Content -LiteralPath (Join-Path $projectPath 'package.json') -Value ($package | ConvertTo-Json -Depth 8)
+        Set-Content -LiteralPath (Join-Path $projectPath 'package-lock.json') -Value '{"lockfileVersion":3,"packages":{}}'
+        if ($Kind -eq 'CodeApp') {
+            Set-Content -LiteralPath (Join-Path $projectPath 'power.config.json') -Value (@{ appDisplayName = $PackageName; buildPath = 'dist' } | ConvertTo-Json)
+        }
+        else {
+            Set-Content -LiteralPath (Join-Path $projectPath 'powerpages.config.json') -Value (@{ siteName = $PackageName; compiledPath = 'dist' } | ConvertTo-Json)
+        }
+        return $projectPath
+    }
+
+    function New-CodeBuildFakeNpm {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper creates a disposable fake npm executable under the test drive.')]
+        param([string]$ToolDirectory)
+        New-Item -ItemType Directory -Path $ToolDirectory -Force | Out-Null
+        $helperPath = Join-Path $ToolDirectory 'fake-npm.ps1'
+        Set-Content -LiteralPath $helperPath -Value @'
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$NpmArguments)
+$project = Split-Path -Leaf (Get-Location).Path
+$action = $NpmArguments -join ' '
+$logRoot = $env:ALM_TEST_NPM_LOG
+$startedAt = [DateTime]::UtcNow.ToString('o')
+Add-Content -LiteralPath (Join-Path $logRoot 'events.log') -Value "$project|$action|$startedAt|start"
+if ($env:ALM_TEST_NPM_FAIL_PROJECT -eq $project) {
+    [Console]::Error.WriteLine("forced failure for $project")
+    exit 3
+}
+if ($action -eq 'ci' -and $env:ALM_TEST_NPM_BARRIER -eq 'true') {
+    Set-Content -LiteralPath (Join-Path $logRoot "ready-$project") -Value $project
+    $expected = @($env:ALM_TEST_NPM_BARRIER_PROJECTS -split ',')
+    $allReady = $false
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $allReady = $true
+        foreach ($expectedProject in $expected) {
+            if (-not (Test-Path -LiteralPath (Join-Path $logRoot "ready-$expectedProject"))) {
+                $allReady = $false
+                break
+            }
+        }
+        if ($allReady) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $allReady) {
+        [Console]::Error.WriteLine("barrier timeout for $project")
+        exit 2
+    }
+}
+if ($action -eq 'run build') {
+    New-Item -ItemType Directory -Path (Join-Path (Get-Location) 'dist') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path (Get-Location) 'dist/index.html') -Value "built-$project"
+}
+Add-Content -LiteralPath (Join-Path $logRoot 'events.log') -Value "$project|$action|$([DateTime]::UtcNow.ToString('o'))|end"
+exit 0
+'@
+        $pwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        if ($IsWindows) {
+            Set-Content -LiteralPath (Join-Path $ToolDirectory 'npm.cmd') -Value "@echo off`r`n`"$pwshPath`" -NoProfile -File `"$helperPath`" %*`r`n"
+        }
+        else {
+            $npmPath = Join-Path $ToolDirectory 'npm'
+            Set-Content -LiteralPath $npmPath -Value "#!/bin/sh`nexec `"$pwshPath`" -NoProfile -File `"$helperPath`" `"`$@`"`n"
+            $mode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute -bor
+                [System.IO.UnixFileMode]::GroupRead -bor [System.IO.UnixFileMode]::GroupExecute -bor [System.IO.UnixFileMode]::OtherRead -bor [System.IO.UnixFileMode]::OtherExecute
+            [System.IO.File]::SetUnixFileMode($npmPath, $mode)
+        }
+    }
 }
 
 Describe 'Module configuration validation' {
@@ -1358,4 +1445,179 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         }
     }
 
+}
+
+Describe 'Code project build parallelism' {
+    BeforeEach {
+        Initialize-BuildArtifactsFixture
+        $script:savedCodeBuildEnvironment = @{}
+        foreach ($name in @('PATH', 'ALM_TEST_NPM_LOG', 'ALM_TEST_NPM_BARRIER', 'ALM_TEST_NPM_BARRIER_PROJECTS', 'ALM_TEST_NPM_FAIL_PROJECT', 'ALM_TIMING_FILE', 'ALM_TIMING_SCOPE')) {
+            $script:savedCodeBuildEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $script:codeBuildToolDirectory = Join-Path $TestDrive "npm-tools-$([guid]::NewGuid().ToString('N'))"
+        New-CodeBuildFakeNpm -ToolDirectory $script:codeBuildToolDirectory
+        $env:PATH = "$($script:codeBuildToolDirectory)$([System.IO.Path]::PathSeparator)$env:PATH"
+        $script:codeBuildPackModulePath = Join-Path $TestDrive "pack-module-$([guid]::NewGuid().ToString('N')).psm1"
+        Set-Content -LiteralPath $script:codeBuildPackModulePath -Value @'
+function Compress-DataverseSolutionFile {
+    param($Path, $OutputPath, $PackageType, $MappingFile)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try { $archive.CreateEntry('Other/Solution.xml') | Out-Null } finally { $archive.Dispose() }
+}
+Export-ModuleMember -Function Compress-DataverseSolutionFile
+'@
+        $env:ALM_BUILD_TEST_MODULE_PATH = $script:codeBuildPackModulePath
+        $script:codeBuildLogDirectory = Join-Path $TestDrive "npm-log-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $script:codeBuildLogDirectory -Force | Out-Null
+        $env:ALM_TEST_NPM_LOG = $script:codeBuildLogDirectory
+        $env:ALM_TEST_NPM_BARRIER = $null
+        $env:ALM_TEST_NPM_BARRIER_PROJECTS = $null
+        $env:ALM_TEST_NPM_FAIL_PROJECT = $null
+        $env:ALM_TIMING_FILE = $null
+        $env:ALM_TIMING_SCOPE = $null
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedCodeBuildEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedCodeBuildEnvironment[$name])
+        }
+        Restore-BuildArtifactsFixture
+    }
+
+    It 'builds independent code apps and code sites concurrently and records artifacts and timings' {
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/First' -Kind CodeApp -PackageName 'first-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'sites/Third' -Kind CodeSite -PackageName 'third-site' | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{
+        name = 'Example'
+        codeApps = @('apps/First')
+        codeAppPublishMethod = 'pac'
+        codeSites = @('sites/Third')
+        solutionCheck = @{}
+    })
+    build = @{ parallel = $true; maxParallel = 2; versionCollisionGuard = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        $env:ALM_TEST_NPM_BARRIER = 'true'
+        $env:ALM_TEST_NPM_BARRIER_PROJECTS = 'First,Third'
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'apps/First/dist/index.html') -Raw).Trim() | Should -Be 'built-First'
+        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'sites/Third/dist/index.html') -Raw).Trim() | Should -Be 'built-Third'
+        $timings = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'build-timings.json') -Raw | ConvertFrom-Json
+        $entries = @($timings.entries)
+        @($entries | Where-Object { $_.name -match '^Code app build:.*First$' -and $_.status -eq 'Succeeded' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -match '^Code site build:.*Third$' -and $_.status -eq 'Succeeded' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -eq 'Code app and code site builds' -and $_.status -eq 'Succeeded' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -eq 'Packing solution packages' -and $_.status -eq 'Succeeded' }).Count | Should -Be 1
+    }
+
+    It 'stops queued code project builds after the first failure' {
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/First' -Kind CodeApp -PackageName 'first-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Second' -Kind CodeApp -PackageName 'second-app' | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{
+        name = 'Example'
+        codeApps = @('apps/First', 'apps/Second')
+        codeAppPublishMethod = 'pac'
+        solutionCheck = @{}
+    })
+    build = @{ parallel = $true; maxParallel = 1; versionCollisionGuard = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        $env:ALM_TEST_NPM_FAIL_PROJECT = 'First'
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*Failed to build code app*First*'
+
+        $eventLog = Get-Content -LiteralPath (Join-Path $script:codeBuildLogDirectory 'events.log') -Raw
+        $eventLog | Should -Match 'First\|ci\|'
+        $eventLog | Should -Not -Match 'Second\|'
+        $timings = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'build-timings.json') -Raw | ConvertFrom-Json
+        $entries = @($timings.entries)
+        @($entries | Where-Object { $_.name -match '^Code app build:.*First$' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -eq 'Build' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+    }
+
+    It 'marks projects with declared dependencies, workspaces or shared paths as sequential' {
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Base' -Kind CodeApp -PackageName 'base-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Dependent' -Kind CodeApp -PackageName 'dependent-app' -Dependencies @{ 'base-app' = '1.0.0' } | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/WorkspaceChild' -Kind CodeApp -PackageName 'workspace-child-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'sites/Independent' -Kind CodeSite -PackageName 'independent-site' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Root' -Kind CodeApp -PackageName 'root-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Root/Child' -Kind CodeApp -PackageName 'root-child-app' | Out-Null
+
+        . $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $basePackagePath = Join-Path $script:sourceDirectory 'apps/Base/package.json'
+        $basePackage = Get-Content -LiteralPath $basePackagePath -Raw | ConvertFrom-Json -AsHashtable
+        $basePackage['workspaces'] = @{ packages = @('../Workspace*') }
+        $basePackage | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $basePackagePath
+
+        $plans = @(Get-AlmCodeProjectBuildPlan -Config @{
+                solutions = @(@{
+                        name = 'Example'
+                        codeApps = @('apps/Base', 'apps/Dependent', 'apps/WorkspaceChild')
+                        codeSites = @('sites/Independent')
+                    })
+            } -SourceDirectory $script:sourceDirectory)
+        $plans.Count | Should -Be 4
+        $basePlan = @($plans | Where-Object { $_.RelativePath -like '*apps*Base' })[0]
+        $dependentPlan = @($plans | Where-Object { $_.RelativePath -like '*apps*Dependent' })[0]
+        $workspacePlan = @($plans | Where-Object { $_.RelativePath -like '*apps*WorkspaceChild' })[0]
+        $independentPlan = @($plans | Where-Object { $_.RelativePath -like '*sites*Independent' })[0]
+        $basePlan.Parallel | Should -BeFalse
+        $basePlan.SequentialReason | Should -Match 'dependency'
+        $dependentPlan.Parallel | Should -BeFalse
+        $dependentPlan.SequentialReason | Should -Match 'dependency'
+        $workspacePlan.Parallel | Should -BeFalse
+        $workspacePlan.SequentialReason | Should -Match 'dependency'
+        $independentPlan.Parallel | Should -BeTrue
+
+        $sharedPlans = @(Get-AlmCodeProjectBuildPlan -Config @{
+                solutions = @(@{ name = 'Example'; codeApps = @('apps/Root', 'apps/Root/Child') })
+            } -SourceDirectory $script:sourceDirectory)
+        $sharedPlans.Count | Should -Be 2
+        @($sharedPlans | Where-Object { $_.Parallel }).Count | Should -Be 0
+        @($sharedPlans | Where-Object { $_.SequentialReason -match 'shared project or output path' }).Count | Should -Be 2
+    }
+
+    It 'stops sequential code project builds after the first failure when build parallelization is disabled' {
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/First' -Kind CodeApp -PackageName 'first-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Second' -Kind CodeApp -PackageName 'second-app' | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{
+        name = 'Example'
+        codeApps = @('apps/First', 'apps/Second')
+        codeAppPublishMethod = 'pac'
+        solutionCheck = @{}
+    })
+    build = @{ parallel = $false; maxParallel = 2; versionCollisionGuard = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        $env:ALM_TEST_NPM_FAIL_PROJECT = 'First'
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*Failed to build code app*First*'
+
+        $eventLog = Get-Content -LiteralPath (Join-Path $script:codeBuildLogDirectory 'events.log') -Raw
+        $eventLog | Should -Match 'First\|ci\|'
+        $eventLog | Should -Not -Match 'Second\|'
+        $timings = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'build-timings.json') -Raw | ConvertFrom-Json
+        $entries = @($timings.entries)
+        @($entries | Where-Object { $_.name -match '^Code app build:.*First$' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -match '^Code app build:.*Second$' }).Count | Should -Be 0
+        @($entries | Where-Object { $_.name -eq 'Build' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+    }
 }

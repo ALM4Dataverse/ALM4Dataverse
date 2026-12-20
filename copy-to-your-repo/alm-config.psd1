@@ -488,16 +488,18 @@
         maxConcurrentOperations = 4
     }
 
-    # Build settings. The command and packing stages each use maxParallel,
-    # independently of solutionCheck.maxParallel. Missing, null or empty values use
-    # the defaults in alm-config-defaults.psd1; invalid types or out-of-range limits
-    # fail.
+    # Build settings. Code app/site builds, build commands and packing each use
+    # maxParallel in their own stage, independently of solutionCheck.maxParallel.
+    # Missing, null or empty values use the defaults in alm-config-defaults.psd1;
+    # invalid types or out-of-range limits fail.
     build = @{
-        # Run eligible commands and packs concurrently within each stage; $false runs
-        # both stages sequentially. An explicit $false is kept.
+        # Run eligible code project builds, commands and packs concurrently within
+        # each stage; $false runs each stage sequentially. An explicit $false is kept.
         parallel = $true
 
-        # (1 to 8) Maximum concurrent commands or packs within each stage.
+        # (1 to 8) Maximum concurrent code project builds, commands or packs within
+        # each stage. Projects that share a path or declare an npm/workspace
+        # dependency remain sequential.
         maxParallel = 2
 
         # Reject different solution package content sharing one version. Set $false

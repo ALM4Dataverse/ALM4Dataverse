@@ -494,8 +494,11 @@ a development environment, and BUILD validation deploys to its validation enviro
     customizations after process activation. Classic Power Pages sites use the deployment
     profile mapped to the environment and apply the deletions recorded in
     `.portalconfig/manifest.yml`; code sites upload with `pac pages upload-code-site`.
-    Code Apps using `codeAppPublishMethod = 'pac'` push built files after customizations
-    are published. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
+    Configured sites upload sequentially, even when several are configured, so they do
+    not race on the same environment and PAC profile; each upload is measured in the
+    deployment phase timings. Code Apps using `codeAppPublishMethod = 'pac'` push built
+    files after customizations are published. See
+    [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
 11. **Deploy configuration data, SharePoint templates and Fabric workspaces.** Configured
     [`data`](versioning-configuration-data.md) records are created or updated, deletion
     markers are processed, configured SharePoint PnP template sets deploy, CMR apps

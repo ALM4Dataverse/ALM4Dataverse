@@ -125,6 +125,10 @@ $startTargetMutation = {
         Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Running'
     }
 }
+$timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $ArtifactsPath 'deployment-timings.json')
+$timingScope = if (-not [string]::IsNullOrWhiteSpace($env:ALM_TIMING_SCOPE)) { [string]$env:ALM_TIMING_SCOPE } else { "Deploy ($Operation)" }
+$deploymentTiming = Start-AlmCiTimingPhase -Name 'Deployment' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+$deploymentStatus = 'Succeeded'
 try {
 # Repositories with requiresDataverse false deploy configured Dataverse-independent apps without requiring a Dataverse
 # connection or any Dataverse-dependent settings.
@@ -218,6 +222,8 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     Write-AlmCiSection "Deployment completed successfully."
     return
 }
+$configValidationTiming = Start-AlmCiTimingPhase -Name 'Resolve deployment configuration and Power Pages' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 # Validate declarative data and security assignments before staging or importing
 # any solution. Security rules are resolved later, after data and the postDeploy
 # hook can create the teams and users they reference.
@@ -266,7 +272,14 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig
 if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
     throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
 }
+}
+finally {
+    $configValidationSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $configValidationTiming -Status $(if ($configValidationSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
+$prepareSolutionsTiming = Start-AlmCiTimingPhase -Name 'Prepare solution packages' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 # Define solutions to deploy before preflight so package selection and
 # service-account requirements can be validated before any mutation.
 $solutions = @()
@@ -313,7 +326,14 @@ if ($workaroundSettings['agentFileAttachmentPaths']) {
         }
     }
 }
+}
+finally {
+    $prepareSolutionsSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $prepareSolutionsTiming -Status $(if ($prepareSolutionsSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
+$preflightTiming = Start-AlmCiTimingPhase -Name 'Deployment preflight' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 $preflightResult = Invoke-AlmDeploymentPreflight -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -EnvironmentContext @{}
 foreach ($finding in @($preflightResult.Findings | Where-Object Status -ne 'Passed')) {
     Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
@@ -324,7 +344,14 @@ if (@($preflightResult.Findings | Where-Object Status -eq 'Blocked').Count -gt 0
     $null = Write-AlmDeploymentReceipt -Context $assuranceContext
     Assert-AlmDeploymentFinding -Findings $preflightResult.Findings -Phase 'Preflight' -EnvironmentName $assuranceContext.TargetEnvironment.Name -ReceiptPath $assuranceContext.ReceiptPath
 }
+}
+finally {
+    $preflightSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $preflightTiming -Status $(if ($preflightSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
+$backupTiming = Start-AlmCiTimingPhase -Name 'Deployment backup' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 $backupResult = Invoke-AlmDeploymentBackup -Context $assuranceContext -Config $solutionsConfig
 if ($backupResult.Status -eq 'Blocked') {
     $assuranceContext.Backup = [ordered]@{ Status = 'Blocked'; Reference = ''; CreatedAt = ''; BackupUrl = ''; Findings = @($backupResult.Finding) }
@@ -336,19 +363,31 @@ if ($backupResult.Status -eq 'Blocked') {
 if ($backupResult.Status -eq 'Succeeded') {
     $assuranceContext.Backup = [ordered]@{ Status = 'Succeeded'; Reference = $backupResult.Reference; CreatedAt = $backupResult.CreatedAt; BackupUrl = $backupResult.BackupUrl; Findings = @($backupResult.Finding) }
 }
+}
+finally {
+    $backupSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $backupTiming -Status $(if ($backupSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # App installs are irreversible, so resolve every requirement and upgrade the
 # required packages before settings, hooks, infrastructure, or solution imports run.
 # Resolve the Dynamics 365 app environment before marking any target change so a
 # validation or authentication failure records changesApplied as false.
 if ($d365Apps.Count -gt 0) {
-    $d365AppEnvironment = Get-AlmD365AppEnvironmentContext
-    & $startTargetMutation
-    Invoke-AlmD365AppDeployment `
-        -Applications $d365Apps `
-        -EnvironmentId $d365AppEnvironment.EnvironmentId `
-        -AccessToken $d365AppEnvironment.AccessToken `
-        -TimeoutSeconds ([int]$solutionsConfig.importTimeoutSeconds)
+    $d365AppTiming = Start-AlmCiTimingPhase -Name 'Install Dynamics 365 apps' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        $d365AppEnvironment = Get-AlmD365AppEnvironmentContext
+        & $startTargetMutation
+        Invoke-AlmD365AppDeployment `
+            -Applications $d365Apps `
+            -EnvironmentId $d365AppEnvironment.EnvironmentId `
+            -AccessToken $d365AppEnvironment.AccessToken `
+            -TimeoutSeconds ([int]$solutionsConfig.importTimeoutSeconds)
+    }
+    finally {
+        $d365AppSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $d365AppTiming -Status $(if ($d365AppSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 $organizationSettingsContext = @{
@@ -366,18 +405,32 @@ $preDeploySettingsConfigured = (
 )
 $powerPlatformEnvironmentContext = @{}
 if ($preDeploySettingsConfigured) {
-    & $startTargetMutation
-    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.organizationSettings -SettingMapName 'organizationSettings' -Context $organizationSettingsContext
-    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.orgDbOrgSettings -SettingMapName 'orgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
-    Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.powerPlatformSettings -SettingMapName 'powerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    $preDeploySettingsTiming = Start-AlmCiTimingPhase -Name 'Apply pre-deploy settings' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.organizationSettings -SettingMapName 'organizationSettings' -Context $organizationSettingsContext
+        Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.orgDbOrgSettings -SettingMapName 'orgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
+        Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.powerPlatformSettings -SettingMapName 'powerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    }
+    finally {
+        $preDeploySettingsSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $preDeploySettingsTiming -Status $(if ($preDeploySettingsSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 $preDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'preDeploy')
 if ($preDeployHookEntries.Count -gt 0) {
-    & $startTargetMutation
-    Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    $preDeployHookTiming = Start-AlmCiTimingPhase -Name 'Pre-deploy hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+    }
+    finally {
+        $preDeployHookSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $preDeployHookTiming -Status $(if ($preDeployHookSucceeded) { 'Succeeded' } else { 'Failed' })
     }
 }
 
@@ -389,14 +442,25 @@ $null = Invoke-AlmPlaywrightTestRun `
     -Stage preDeploy `
     -EnvironmentName $deployEnvironmentName `
     -BaseUrl ([string]$env:DATAVERSE_URL) `
-    -Config $solutionsConfig
+    -Config $solutionsConfig `
+    -TimingPath $timingPath `
+    -TimingScope $timingScope
 
 if (@($resolvedModules).Count -gt 0) {
-    & $startTargetMutation
-    Write-AlmCiSection "Deploying infrastructure modules"
-    Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
+    $infrastructureTiming = Start-AlmCiTimingPhase -Name 'Deploy infrastructure modules' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Write-AlmCiSection "Deploying infrastructure modules"
+        Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
+    }
+    finally {
+        $infrastructureSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $infrastructureTiming -Status $(if ($infrastructureSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
+$prepareCodeAppsTiming = Start-AlmCiTimingPhase -Name 'Prepare Code App solution packages' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 Write-AlmCiSection "Preparing Code App solution packages"
 foreach ($solution in $solutions) {
     if ($solution.CodeAppPublishMethod -ne 'solution') {
@@ -409,10 +473,22 @@ foreach ($solution in $solutions) {
             -SolutionName $solution.Name
     }
 }
+}
+finally {
+    $prepareCodeAppsSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $prepareCodeAppsTiming -Status $(if ($prepareCodeAppsSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
+$managedIdentityTiming = Start-AlmCiTimingPhase -Name 'Prepare managed identities' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 # Managed identities are solution components. Replace the development application
 # and tenant IDs in place before staging so the import keeps a managed layer.
 $managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
+}
+finally {
+    $managedIdentitySucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $managedIdentityTiming -Status $(if ($managedIdentitySucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 $connectionReferences = $preflightResult.ConnectionReferences
 $environmentVariables = $preflightResult.EnvironmentVariables
@@ -442,30 +518,46 @@ foreach ($solution in $solutions) {
         "HoldingSolution"
     }
 
-    Import-DataverseSolution `
-        -Verbose `
-        -InFile $solution.File `
-        -Mode $mode `
-        -TimeoutSeconds $importTimeoutSeconds `
-        -EnvironmentVariables $environmentVariables `
-        -ConnectionReferences $connectionReferences `
-        -OverwriteUnmanagedCustomizations:(-not $solution.DeployUnmanaged) `
-        -SkipIfSameVersion `
-        -UseUpdateIfVersionMajorMinorMatches:(-not $solution.DeployUnmanaged)
-    Stop-AlmCiGroup
+    $importTiming = Start-AlmCiTimingPhase -Name "Import solution: $($solution.Name)" -Category 'Deployment' -Detail "Mode: $mode" -Path $timingPath -Scope $timingScope
+    try {
+        Import-DataverseSolution `
+            -Verbose `
+            -InFile $solution.File `
+            -Mode $mode `
+            -TimeoutSeconds $importTimeoutSeconds `
+            -EnvironmentVariables $environmentVariables `
+            -ConnectionReferences $connectionReferences `
+            -OverwriteUnmanagedCustomizations:(-not $solution.DeployUnmanaged) `
+            -SkipIfSameVersion `
+            -UseUpdateIfVersionMajorMinorMatches:(-not $solution.DeployUnmanaged)
+    }
+    finally {
+        $importSucceeded = $?
+        Stop-AlmCiGroup
+        Stop-AlmCiTimingPhase -Timer $importTiming -Status $(if ($importSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 
 $dataMigrationHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'dataMigrations')
 if ($dataMigrationHookEntries.Count -gt 0) {
-    & $startTargetMutation
-    Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    $dataMigrationsHookTiming = Start-AlmCiTimingPhase -Name 'Data migrations hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+    }
+    finally {
+        $dataMigrationsHookSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $dataMigrationsHookTiming -Status $(if ($dataMigrationsHookSucceeded) { 'Succeeded' } else { 'Failed' })
     }
 }
 
 # Apply upgrades in reverse order (most dependent first)
+$solutionUpgradeTiming = Start-AlmCiTimingPhase -Name 'Apply solution upgrades' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 Write-AlmCiSection "Applying solution upgrades"
 [array]::Reverse($solutions)
 foreach ($solution in $solutions) {
@@ -476,9 +568,16 @@ foreach ($solution in $solutions) {
     Invoke-DataverseSolutionUpgrade -Verbose -SolutionName $solution.Name -IfExists
     Stop-AlmCiGroup
 }
+}
+finally {
+    $solutionUpgradeSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $solutionUpgradeTiming -Status $(if ($solutionUpgradeSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # Activate workflows/flows
 [array]::Reverse($solutions)
+$activateProcessesTiming = Start-AlmCiTimingPhase -Name 'Activate processes' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 Write-AlmCiSection "Activating Processes"
 
 foreach ($solution in $solutions) {
@@ -545,27 +644,64 @@ foreach ($solution in $solutions) {
     }
     Stop-AlmCiGroup
 }
+}
+finally {
+    $activateProcessesSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $activateProcessesTiming -Status $(if ($activateProcessesSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # Publish all customizations
+$publishTiming = Start-AlmCiTimingPhase -Name 'Publish customizations' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 Write-AlmCiSection "Publishing Customizations"
 Publish-DataverseCustomizations
+}
+finally {
+    $publishSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $publishTiming -Status $(if ($publishSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # Power Pages content is uploaded after the solutions it depends on are imported and
-# published, and before data and postDeploy hooks run.
+# published, and before data and postDeploy hooks run. Independent sites still mutate
+# the same target environment through shared PAC state, so uploads remain sequential.
 if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0) { & $startTargetMutation }
+$powerPagesUploadTiming = Start-AlmCiTimingPhase -Name 'Power Pages uploads' -Category 'Power Pages' -Path $timingPath -Scope $timingScope
+try {
 foreach ($codeSitePath in $codeSitePaths) {
+    $relativeCodeSitePath = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($ArtifactsPath), [System.IO.Path]::GetFullPath($codeSitePath))
+    $codeSiteTiming = Start-AlmCiTimingPhase -Name "Upload Power Pages code site: $relativeCodeSitePath" -Category 'Power Pages' -Detail 'pac pages upload-code-site' -Path $timingPath -Scope $timingScope
     Start-AlmCiGroup "Uploading Power Pages code site from '$codeSitePath'"
-    Publish-CodeSite -CodeSitePath $codeSitePath
-    Stop-AlmCiGroup
+    try {
+        Publish-CodeSite -CodeSitePath $codeSitePath
+    }
+    finally {
+        $codeSiteUploadSucceeded = $?
+        Stop-AlmCiGroup
+        Stop-AlmCiTimingPhase -Timer $codeSiteTiming -Status $(if ($codeSiteUploadSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 foreach ($plan in $classicSitePlans) {
-    Start-AlmCiGroup "Uploading classic Power Pages site '$($plan.Site.Name)'"
     $profileText = if ($plan.ProfileName) { "deployment profile '$($plan.ProfileName)'" } else { 'the PAC default deployment profile' }
-    Write-Host "Using $profileText. Records listed in .portalconfig/manifest.yml are deleted from this environment."
-    Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
-    Stop-AlmCiGroup
+    $classicSiteTiming = Start-AlmCiTimingPhase -Name "Upload classic Power Pages site: $($plan.Site.Name)" -Category 'Power Pages' -Detail "pac pages upload ($profileText)" -Path $timingPath -Scope $timingScope
+    Start-AlmCiGroup "Uploading classic Power Pages site '$($plan.Site.Name)'"
+    try {
+        Write-Host "Using $profileText. Records listed in .portalconfig/manifest.yml are deleted from this environment."
+        Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
+    }
+    finally {
+        $classicSiteUploadSucceeded = $?
+        Stop-AlmCiGroup
+        Stop-AlmCiTimingPhase -Timer $classicSiteTiming -Status $(if ($classicSiteUploadSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
+}
+}
+finally {
+    $powerPagesUploadSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $powerPagesUploadTiming -Status $(if ($powerPagesUploadSucceeded) { 'Succeeded' } else { 'Failed' })
 }
 
+$codeAppPushTiming = Start-AlmCiTimingPhase -Name 'Push Code Apps (PAC)' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 foreach ($solution in $solutions) {
     if ($solution.CodeAppPublishMethod -ne 'pac' -or $solution.CodeApps.Count -eq 0) {
         continue
@@ -607,62 +743,109 @@ foreach ($solution in $solutions) {
         }
     }
 }
+}
+finally {
+    $codeAppPushSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $codeAppPushTiming -Status $(if ($codeAppPushSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # Declarative configuration data runs after customizations are published and
 # before postDeploy hooks so hooks and post-deployment settings see the records.
 $dataEntriesConfigured = @(Get-AlmDataEntry -Config $solutionsConfig).Count -gt 0
 if ($dataEntriesConfigured) {
-    & $startTargetMutation
-    Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    $dataDeployTiming = Start-AlmCiTimingPhase -Name 'Deploy configuration data' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+    }
+    finally {
+        $dataDeploySucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $dataDeployTiming -Status $(if ($dataDeploySucceeded) { 'Succeeded' } else { 'Failed' })
     }
 }
 
 if ($sharePointPnpSets.Count -gt 0) {
-    & $startTargetMutation
-    Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
+    $pnpDeployTiming = Start-AlmCiTimingPhase -Name 'Deploy SharePoint PnP templates' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
+    }
+    finally {
+        $pnpDeploySucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $pnpDeployTiming -Status $(if ($pnpDeploySucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 if ($solutionsConfig.Contains('cmrApps') -and @($solutionsConfig['cmrApps']).Count -gt 0) {
-    & $startTargetMutation
-    Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext $powerPlatformEnvironmentContext
+    $cmrDeployTiming = Start-AlmCiTimingPhase -Name 'Deploy CMR apps' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext $powerPlatformEnvironmentContext
+    }
+    finally {
+        $cmrDeploySucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $cmrDeployTiming -Status $(if ($cmrDeploySucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 if ($fabricWorkspaces.Count -gt 0) {
-    & $startTargetMutation
-    Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
+    $fabricDeployTiming = Start-AlmCiTimingPhase -Name 'Deploy Fabric workspaces' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-AlmFabricDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath
+    }
+    finally {
+        $fabricDeploySucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $fabricDeployTiming -Status $(if ($fabricDeploySucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 $postDeployHookEntries = @(Get-AlmHookEntries -Config $solutionsConfig -HookType 'postDeploy')
 if ($postDeployHookEntries.Count -gt 0) {
-    & $startTargetMutation
-    Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
-        ArtifactsPath = $ArtifactsPath
-        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    $postDeployHookTiming = Start-AlmCiTimingPhase -Name 'Post-deploy hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+            ArtifactsPath = $ArtifactsPath
+            UseUnmanagedSolutions = $UseUnmanagedSolutions
+        }
+    }
+    finally {
+        $postDeployHookSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $postDeployHookTiming -Status $(if ($postDeployHookSucceeded) { 'Succeeded' } else { 'Failed' })
     }
 }
 
 if ($securityAssignmentConfiguration.RuleCount -gt 0) {
-    $securityAssignmentExclusion = Test-AlmSecurityAssignmentEnvironmentExcluded `
-        -ExcludeEnvironments $securityAssignmentConfiguration.ExcludeEnvironments `
-        -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
-    $securityConnection = if ($securityAssignmentExclusion.Excluded) {
-        $null
-    }
-    else {
-        $defaultConnection = Get-DataverseConnection -GetDefault
-        if ($null -eq $defaultConnection) {
-            throw 'Security assignments require a default Dataverse connection.'
+    $securityAssignmentsTiming = Start-AlmCiTimingPhase -Name 'Apply security assignments' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        $securityAssignmentExclusion = Test-AlmSecurityAssignmentEnvironmentExcluded `
+            -ExcludeEnvironments $securityAssignmentConfiguration.ExcludeEnvironments `
+            -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
+        $securityConnection = if ($securityAssignmentExclusion.Excluded) {
+            $null
         }
-        $defaultConnection
+        else {
+            $defaultConnection = Get-DataverseConnection -GetDefault
+            if ($null -eq $defaultConnection) {
+                throw 'Security assignments require a default Dataverse connection.'
+            }
+            $defaultConnection
+        }
+        $securityAssignmentPlan = Get-AlmSecurityAssignmentPlan `
+            -Config $solutionsConfig `
+            -Connection $securityConnection `
+            -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
+        & $startTargetMutation
+        Invoke-AlmSecurityAssignmentPlan -Plan $securityAssignmentPlan -Connection $securityConnection
     }
-    $securityAssignmentPlan = Get-AlmSecurityAssignmentPlan `
-        -Config $solutionsConfig `
-        -Connection $securityConnection `
-        -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
-    & $startTargetMutation
-    Invoke-AlmSecurityAssignmentPlan -Plan $securityAssignmentPlan -Connection $securityConnection
+    finally {
+        $securityAssignmentsSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $securityAssignmentsTiming -Status $(if ($securityAssignmentsSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 $organizationSettingsContext.HookType = 'postDeploy'
@@ -672,10 +855,17 @@ $postDeploySettingsConfigured = (
     ($solutionsConfig.Contains('postDeployPowerPlatformSettings') -and $solutionsConfig['postDeployPowerPlatformSettings'] -is [System.Collections.IDictionary] -and $solutionsConfig['postDeployPowerPlatformSettings'].Count -gt 0)
 )
 if ($postDeploySettingsConfigured) {
-    & $startTargetMutation
-    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
-    Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
-    Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    $postDeploySettingsTiming = Start-AlmCiTimingPhase -Name 'Apply post-deploy settings' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        & $startTargetMutation
+        Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
+        Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
+        Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+    }
+    finally {
+        $postDeploySettingsSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $postDeploySettingsTiming -Status $(if ($postDeploySettingsSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
 }
 
 # Mutations are complete before post-deployment checks and verification run.
@@ -688,6 +878,7 @@ if ($mutationStage.Count -gt 0) {
 # change is visible before the deployment is reported as successful. This mandatory
 # managed-identity assertion is independent of deploymentAssurance.verification;
 # when verification is enabled, a failure is recorded as verification failure.
+$managedIdentityVerifyTiming = Start-AlmCiTimingPhase -Name 'Verify managed identities' -Category 'Deployment' -Path $timingPath -Scope $timingScope
 try {
     Assert-AlmManagedIdentityDeployment -State $managedIdentityState -UseUnmanagedSolutions:$UseUnmanagedSolutions
 }
@@ -706,6 +897,10 @@ catch {
     }
     throw
 }
+finally {
+    $managedIdentityVerifySucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $managedIdentityVerifyTiming -Status $(if ($managedIdentityVerifySucceeded) { 'Succeeded' } else { 'Failed' })
+}
 
 # Optional post-deploy UI tests validate the newly imported application version.
 $null = Invoke-AlmPlaywrightTestRun `
@@ -713,8 +908,17 @@ $null = Invoke-AlmPlaywrightTestRun `
     -Stage postDeploy `
     -EnvironmentName $deployEnvironmentName `
     -BaseUrl ([string]$env:DATAVERSE_URL) `
-    -Config $solutionsConfig
+    -Config $solutionsConfig `
+    -TimingPath $timingPath `
+    -TimingScope $timingScope
+$verificationTiming = Start-AlmCiTimingPhase -Name 'Deployment verification' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+try {
 $verificationFindings = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -ServiceAccountUsers $preflightResult.ServiceAccountUsers -ConnectionReferences $preflightResult.ConnectionReferences -EnvironmentVariables $preflightResult.EnvironmentVariables)
+}
+finally {
+    $verificationSucceeded = $?
+    Stop-AlmCiTimingPhase -Timer $verificationTiming -Status $(if ($verificationSucceeded) { 'Succeeded' } else { 'Failed' })
+}
 foreach ($finding in @($verificationFindings | Where-Object Status -ne 'Passed')) {
     Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
 }
@@ -731,6 +935,7 @@ $null = Write-AlmDeploymentReceipt -Context $assuranceContext
 Write-AlmCiSection "Deployment completed successfully."
 }
 catch {
+    $deploymentStatus = 'Failed'
     $assuranceContext.ErrorMessage = ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message)
     if ($assuranceContext.Outcome -eq 'in_progress') {
         $assuranceContext.Outcome = if ($assuranceContext.Preflight.Status -eq 'Blocked') { 'failed_preflight' } else { 'failed_deployment' }
@@ -741,4 +946,8 @@ catch {
         try { $null = Write-AlmDeploymentReceipt -Context $assuranceContext } catch { Write-AlmCiWarning "Could not write deployment receipt: $($_.Exception.Message)" }
     }
     throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $deploymentTiming -Status $deploymentStatus
+    Write-AlmCiTimingSummary -Path $timingPath -Title 'Deployment phase timings'
 }

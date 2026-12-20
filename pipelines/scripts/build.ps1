@@ -255,6 +255,346 @@ function Invoke-SolutionBuildCommand {
     }
 }
 
+function Test-AlmCodeProjectPathOverlap {
+    <#
+    .SYNOPSIS
+        Tests whether two project or output directories share files.
+    .DESCRIPTION
+        Equal paths and one path nested inside the other overlap. Comparison uses
+        the host filesystem case rules so Windows junctions/casing cannot hide a
+        shared project directory.
+    #>
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$FirstPath,
+        [Parameter(Mandatory)][string]$SecondPath
+    )
+
+    $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $alternateSeparator = [System.IO.Path]::AltDirectorySeparatorChar
+    $first = [System.IO.Path]::GetFullPath($FirstPath).TrimEnd($separator, $alternateSeparator)
+    $second = [System.IO.Path]::GetFullPath($SecondPath).TrimEnd($separator, $alternateSeparator)
+    if ($first.Equals($second, $comparison)) { return $true }
+    return $first.StartsWith($second + $separator, $comparison) -or $second.StartsWith($first + $separator, $comparison)
+}
+
+function Get-AlmCodeProjectPackageInfo {
+    <#
+    .SYNOPSIS
+        Reads package name, dependency specs and workspaces for build scheduling.
+    .DESCRIPTION
+        Malformed package.json is left for npm/build validation to report; this
+        helper only extracts metadata for dependency and shared-workspace safety
+        checks and returns empty values when it cannot parse the file.
+    #>
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$PackageJsonPath)
+
+    $name = ''
+    $dependencies = [ordered]@{}
+    $workspaces = [System.Collections.Generic.List[string]]::new()
+    try {
+        $package = Get-Content -LiteralPath $PackageJsonPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        if ($package -is [System.Collections.IDictionary]) {
+            if ($package.Contains('name') -and $null -ne $package['name']) {
+                $name = [string]$package['name']
+            }
+            foreach ($dependencyKind in @('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies')) {
+                if ($package.Contains($dependencyKind) -and $package[$dependencyKind] -is [System.Collections.IDictionary]) {
+                    foreach ($dependencyName in $package[$dependencyKind].Keys) {
+                        $dependencies[[string]$dependencyName] = [string]$package[$dependencyKind][$dependencyName]
+                    }
+                }
+            }
+            if ($package.Contains('workspaces') -and $null -ne $package['workspaces']) {
+                $configuredWorkspaces = $package['workspaces']
+                if ($configuredWorkspaces -is [System.Collections.IDictionary] -and $configuredWorkspaces.Contains('packages')) {
+                    $configuredWorkspaces = $configuredWorkspaces['packages']
+                }
+                foreach ($workspace in @($configuredWorkspaces)) {
+                    if ($workspace -is [string] -and -not [string]::IsNullOrWhiteSpace($workspace)) {
+                        $workspaces.Add($workspace)
+                    }
+                }
+            }
+        }
+    }
+    catch {
+        return [pscustomobject]@{ Name = ''; Dependencies = [ordered]@{}; Workspaces = @() }
+    }
+
+    return [pscustomobject]@{
+        Name         = $name
+        Dependencies = $dependencies
+        Workspaces   = @($workspaces.ToArray())
+    }
+}
+
+function Test-AlmCodeProjectDependsOn {
+    <#
+    .SYNOPSIS
+        Detects a declared npm dependency or workspace relationship between projects.
+    .DESCRIPTION
+        Matches another configured project by package name in dependencies, by a
+        file/link/workspace dependency target that resolves inside that project,
+        or by a workspace glob covering the other project's repository-relative
+        path. Dynamic dependency expressions are intentionally ignored.
+    #>
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$From,
+        [Parameter(Mandatory)][pscustomobject]$To
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace([string]$To.PackageName) -and
+        $From.Dependencies.Contains([string]$To.PackageName)) {
+        return $true
+    }
+
+    foreach ($dependencySpec in @($From.Dependencies.Values)) {
+        $specText = [string]$dependencySpec
+        if ($specText -notmatch '^(?i)(file|link|workspace):(.+)$') { continue }
+        if ($Matches[1] -ieq 'workspace') { continue }
+        $target = $Matches[2].Trim()
+        if ([string]::IsNullOrWhiteSpace($target)) { continue }
+        if (-not [System.IO.Path]::IsPathRooted($target)) {
+            $target = Join-Path $From.Path $target
+        }
+        # A local dependency can point at the project folder or a child file; both
+        # resolve inside the other configured project.
+        if (Test-AlmCodeProjectPathOverlap -FirstPath $target -SecondPath $To.Path) {
+            return $true
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($To.PackageName)) { return $false }
+
+    $relativePath = [System.IO.Path]::GetRelativePath($From.Path, $To.Path).Replace('\', '/')
+    foreach ($workspace in @($From.Workspaces)) {
+        $pattern = ([string]$workspace).Replace('\', '/').Trim()
+        if ([string]::IsNullOrWhiteSpace($pattern) -or $pattern.StartsWith('!')) { continue }
+        $wildcard = [System.Management.Automation.WildcardPattern]::new($pattern.TrimEnd('/'), [System.Management.Automation.WildcardOptions]::IgnoreCase)
+        if ($wildcard.IsMatch($relativePath)) { return $true }
+        if (Test-AlmCodeProjectPathOverlap -FirstPath (Join-Path $From.Path $pattern) -SecondPath $To.Path) { return $true }
+    }
+    return $false
+}
+
+function Get-AlmCodeProjectBuildPlan {
+    <#
+    .SYNOPSIS
+        Validates code app and code site projects and builds their ordered plan.
+    .DESCRIPTION
+        Returns one plan per distinct project in configuration order (code app and
+        code site entries for the same solution in solution order, all apps before
+        sites to preserve previous execution order). Each plan pre-validates the
+        metadata, lock file, build path and npm executable before any npm command
+        runs. Plans that share a project/output path or declare an npm/workspace
+        relationship with another plan are marked Parallel = $false so they remain
+        sequential in configured order.
+    #>
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Config,
+        [Parameter(Mandatory)][string]$SourceDirectory
+    )
+
+    $plans = [System.Collections.Generic.List[object]]::new()
+    $seenApps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($solution in $Config.solutions) {
+        foreach ($codeAppPath in (Get-SolutionCodeAppPath -Solution $solution -BaseDirectory $SourceDirectory)) {
+            if (-not $seenApps.Add($codeAppPath)) { continue }
+
+            $packageJsonPath = Join-Path $codeAppPath 'package.json'
+            if (-not (Test-Path -LiteralPath $packageJsonPath -PathType Leaf)) {
+                throw "Code app '$codeAppPath' must contain package.json to run its build."
+            }
+            $powerConfigPath = Join-Path $codeAppPath 'power.config.json'
+            if (-not (Test-Path -LiteralPath $powerConfigPath -PathType Leaf)) {
+                throw "Code app '$codeAppPath' must contain power.config.json before its build can run."
+            }
+            try {
+                $powerConfig = Get-Content -LiteralPath $powerConfigPath -Raw | ConvertFrom-Json -AsHashtable
+            }
+            catch {
+                throw "Code app '$codeAppPath' power.config.json is invalid JSON. $($_.Exception.Message)"
+            }
+            $configuredBuildPath = if ($powerConfig.ContainsKey('buildPath') -and
+                -not [string]::IsNullOrWhiteSpace([string]$powerConfig.buildPath)) {
+                [string]$powerConfig.buildPath
+            } else {
+                'dist'
+            }
+            $buildRoot = Get-CodeAppBuildRoot -CodeAppPath $codeAppPath -BuildPath $configuredBuildPath -AllowMissing
+            if (-not (Test-Path -LiteralPath (Join-Path $codeAppPath 'package-lock.json') -PathType Leaf) -and
+                -not (Test-Path -LiteralPath (Join-Path $codeAppPath 'npm-shrinkwrap.json') -PathType Leaf)) {
+                throw "Code app '$codeAppPath' must contain package-lock.json or npm-shrinkwrap.json so its dependencies can be installed reproducibly."
+            }
+            $npm = Get-Command npm -ErrorAction SilentlyContinue
+            if (-not $npm) {
+                throw "npm is required to build code app '$codeAppPath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
+            }
+            $metadata = Get-AlmCodeProjectPackageInfo -PackageJsonPath $packageJsonPath
+            $plans.Add([pscustomobject]@{
+                Index            = $plans.Count
+                Kind             = 'CodeApp'
+                SolutionName     = [string]$solution.name
+                Path             = [System.IO.Path]::GetFullPath($codeAppPath)
+                RelativePath     = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceDirectory), [System.IO.Path]::GetFullPath($codeAppPath))
+                OutputPath       = [System.IO.Path]::GetFullPath($buildRoot)
+                NpmPath          = [string]$npm.Source
+                PackageName      = [string]$metadata.Name
+                Dependencies     = $metadata.Dependencies
+                Workspaces       = @($metadata.Workspaces)
+                Parallel         = $true
+                SequentialReason = ''
+                FailureSentinelPath = ''
+            })
+        }
+    }
+
+    $seenSites = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($solution in $Config.solutions) {
+        foreach ($codeSitePath in (Get-SolutionCodeSitePath -Solution $solution -BaseDirectory $SourceDirectory)) {
+            if (-not $seenSites.Add($codeSitePath)) { continue }
+
+            $packageJsonPath = Join-Path $codeSitePath 'package.json'
+            if (-not (Test-Path -LiteralPath $packageJsonPath -PathType Leaf)) {
+                throw "Code site '$codeSitePath' must contain package.json to run its build."
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $codeSitePath 'package-lock.json') -PathType Leaf) -and
+                -not (Test-Path -LiteralPath (Join-Path $codeSitePath 'npm-shrinkwrap.json') -PathType Leaf)) {
+                throw "Code site '$codeSitePath' must contain package-lock.json or npm-shrinkwrap.json so its dependencies can be installed reproducibly."
+            }
+            $siteManifest = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath -AllowMissingOutput
+            $npm = Get-Command npm -ErrorAction SilentlyContinue
+            if (-not $npm) {
+                throw "npm is required to build code site '$codeSitePath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
+            }
+            $metadata = Get-AlmCodeProjectPackageInfo -PackageJsonPath $packageJsonPath
+            $plans.Add([pscustomobject]@{
+                Index            = $plans.Count
+                Kind             = 'CodeSite'
+                SolutionName     = [string]$solution.name
+                Path             = [System.IO.Path]::GetFullPath($codeSitePath)
+                RelativePath     = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceDirectory), [System.IO.Path]::GetFullPath($codeSitePath))
+                OutputPath       = [System.IO.Path]::GetFullPath($siteManifest.CompiledRoot)
+                NpmPath          = [string]$npm.Source
+                PackageName      = [string]$metadata.Name
+                Dependencies     = $metadata.Dependencies
+                Workspaces       = @($metadata.Workspaces)
+                Parallel         = $true
+                SequentialReason = ''
+                FailureSentinelPath = ''
+            })
+        }
+    }
+
+    for ($index = 0; $index -lt $plans.Count; $index++) {
+        for ($otherIndex = $index + 1; $otherIndex -lt $plans.Count; $otherIndex++) {
+            $first = $plans[$index]
+            $second = $plans[$otherIndex]
+            $overlaps = (Test-AlmCodeProjectPathOverlap -FirstPath $first.Path -SecondPath $second.Path) -or
+                (Test-AlmCodeProjectPathOverlap -FirstPath $first.Path -SecondPath $second.OutputPath) -or
+                (Test-AlmCodeProjectPathOverlap -FirstPath $first.OutputPath -SecondPath $second.Path) -or
+                (Test-AlmCodeProjectPathOverlap -FirstPath $first.OutputPath -SecondPath $second.OutputPath)
+            $related = $false
+            if (-not $overlaps) {
+                $related = (Test-AlmCodeProjectDependsOn -From $first -To $second) -or (Test-AlmCodeProjectDependsOn -From $second -To $first)
+            }
+            if ($overlaps -or $related) {
+                $reason = if ($overlaps) { 'shared project or output path' } else { 'declared npm or workspace dependency' }
+                if ($first.Parallel) {
+                    $first.Parallel = $false
+                    $first.SequentialReason = "$reason with '$($second.RelativePath)'"
+                }
+                if ($second.Parallel) {
+                    $second.Parallel = $false
+                    $second.SequentialReason = "$reason with '$($first.RelativePath)'"
+                }
+            }
+        }
+    }
+
+    return $plans.ToArray()
+}
+
+function Invoke-AlmCodeProjectBuild {
+    <#
+    .SYNOPSIS
+        Runs npm ci and npm run build for one sequential code project plan.
+    .DESCRIPTION
+        Mirrors the parallel worker contract so sequential and parallel builds
+        validate and log the same result shape. Captured output is replayed by the
+        caller in plan order.
+    #>
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][pscustomobject]$Plan)
+
+    $output = [System.Collections.Generic.List[string]]::new()
+    $errorMessage = ''
+    $installSeconds = 0.0
+    $buildSeconds = 0.0
+    $totalWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $npmCommand = [string]$Plan.NpmPath
+    try {
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            Push-Location -LiteralPath $Plan.Path
+            try {
+                $installWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $installLines = @(& $npmCommand ci 2>&1 | ForEach-Object { [string]$_ })
+                $installExitCode = $LASTEXITCODE
+                $installWatch.Stop()
+                $installSeconds = $installWatch.Elapsed.TotalSeconds
+                foreach ($line in $installLines) { $output.Add($line) }
+                if ($null -ne $installExitCode -and $installExitCode -ne 0) {
+                    throw "Native command '$($Plan.NpmPath)' failed with exit code $installExitCode."
+                }
+
+                $buildWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $buildLines = @(& $npmCommand run build 2>&1 | ForEach-Object { [string]$_ })
+                $buildExitCode = $LASTEXITCODE
+                $buildWatch.Stop()
+                $buildSeconds = $buildWatch.Elapsed.TotalSeconds
+                foreach ($line in $buildLines) { $output.Add($line) }
+                if ($null -ne $buildExitCode -and $buildExitCode -ne 0) {
+                    throw "Native command '$($Plan.NpmPath)' failed with exit code $buildExitCode."
+                }
+            }
+            finally {
+                Pop-Location
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
+        }
+        finally {
+            if ($ErrorActionPreference -ne $previousErrorActionPreference) { $ErrorActionPreference = $previousErrorActionPreference }
+        }
+    }
+    catch {
+        $errorMessage = [string]$_.Exception.Message
+    }
+    finally {
+        $totalWatch.Stop()
+        if (-not [string]::IsNullOrWhiteSpace($errorMessage) -and -not [string]::IsNullOrWhiteSpace($Plan.FailureSentinelPath)) {
+            try { [System.IO.File]::WriteAllText($Plan.FailureSentinelPath, $Plan.RelativePath) } catch { $null = $_ }
+        }
+    }
+
+    return [pscustomobject]@{
+        Index          = $Plan.Index
+        Kind           = $Plan.Kind
+        Path           = $Plan.Path
+        Output         = @($output.ToArray())
+        ErrorMessage   = $errorMessage
+        InstallSeconds = $installSeconds
+        BuildSeconds   = $buildSeconds
+        TotalSeconds   = $totalWatch.Elapsed.TotalSeconds
+        Skipped        = $false
+    }
+}
+
 function New-SolutionCheckSeverityCount {
     return [ordered]@{
         Critical      = 0
@@ -1042,6 +1382,11 @@ function Invoke-AlmInfrastructureValidation {
     }
 }
 
+$timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $ArtifactStagingDirectory 'build-timings.json')
+$timingScope = if (-not [string]::IsNullOrWhiteSpace($env:ALM_TIMING_SCOPE)) { [string]$env:ALM_TIMING_SCOPE } else { 'Build' }
+$buildTiming = Start-AlmCiTimingPhase -Name 'Build' -Category 'Build' -Path $timingPath -Scope $timingScope
+$buildStatus = 'Succeeded'
+try {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
@@ -1144,9 +1489,20 @@ foreach ($solution in $config.solutions) {
 }
 Write-AlmCiDebug "Loaded configuration from alm-config.psd1"
 
-Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
-    SourceDirectory = $SourceDirectory
-    ArtifactStagingDirectory = $ArtifactStagingDirectory
+$preBuildTiming = Start-AlmCiTimingPhase -Name 'Pre-build hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+$preBuildTimingStatus = 'Succeeded'
+try {
+    Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+}
+catch {
+    $preBuildTimingStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $preBuildTiming -Status $preBuildTimingStatus
 }
 
 # Resolve the command first to trigger module autoload before capturing its path
@@ -1172,96 +1528,193 @@ if ($mappedSolutions.Count -gt 0 -and -not $packSupportsMappingFile) {
     throw "Solution mappings require a version of Rnwood.Dataverse.Data.PowerShell that supports -MappingFile. Update scriptDependencies in alm-config.psd1 to the compatible module version."
 }
 
-$builtCodeApps = @{}
-foreach ($solution in $config.solutions) {
-    foreach ($codeAppPath in (Get-SolutionCodeAppPath -Solution $solution -BaseDirectory $SourceDirectory)) {
-        if ($builtCodeApps.ContainsKey($codeAppPath)) {
-            continue
+$codeBuildPlans = @(Get-AlmCodeProjectBuildPlan -Config $config -SourceDirectory $SourceDirectory)
+$codeBuildBatches = [System.Collections.Generic.List[object]]::new()
+if ($codeBuildPlans.Count -gt 0) {
+    if (-not $buildSettings.parallel) {
+        # Each sequential batch is replayed and checked before the next starts so
+        # a failed project stops remaining work immediately.
+        foreach ($codePlan in $codeBuildPlans) {
+            $codeBuildBatches.Add([pscustomobject]@{ Parallel = $false; Plans = @($codePlan) })
         }
-        $builtCodeApps[$codeAppPath] = $true
-
-        $packageJsonPath = Join-Path $codeAppPath 'package.json'
-        if (-not (Test-Path -LiteralPath $packageJsonPath -PathType Leaf)) {
-            throw "Code app '$codeAppPath' must contain package.json to run its build."
+    }
+    else {
+        $currentBatch = [System.Collections.Generic.List[object]]::new()
+        foreach ($codePlan in $codeBuildPlans) {
+            if ($codePlan.Parallel) {
+                $currentBatch.Add($codePlan)
+                continue
+            }
+            if ($currentBatch.Count -gt 0) {
+                $codeBuildBatches.Add([pscustomobject]@{ Parallel = $true; Plans = @($currentBatch.ToArray()) })
+                $currentBatch.Clear()
+            }
+            $codeBuildBatches.Add([pscustomobject]@{ Parallel = $false; Plans = @($codePlan) })
         }
-        $powerConfigPath = Join-Path $codeAppPath 'power.config.json'
-        if (-not (Test-Path -LiteralPath $powerConfigPath -PathType Leaf)) {
-            throw "Code app '$codeAppPath' must contain power.config.json before its build can run."
-        }
-        try {
-            $powerConfig = Get-Content -LiteralPath $powerConfigPath -Raw | ConvertFrom-Json -AsHashtable
-        }
-        catch {
-            throw "Code app '$codeAppPath' power.config.json is invalid JSON. $($_.Exception.Message)"
-        }
-        $configuredBuildPath = if ($powerConfig.ContainsKey('buildPath') -and
-            -not [string]::IsNullOrWhiteSpace([string]$powerConfig.buildPath)) {
-            [string]$powerConfig.buildPath
-        } else {
-            'dist'
-        }
-        $null = Get-CodeAppBuildRoot -CodeAppPath $codeAppPath -BuildPath $configuredBuildPath -AllowMissing
-        if (-not (Test-Path -LiteralPath (Join-Path $codeAppPath 'package-lock.json') -PathType Leaf) -and
-            -not (Test-Path -LiteralPath (Join-Path $codeAppPath 'npm-shrinkwrap.json') -PathType Leaf)) {
-            throw "Code app '$codeAppPath' must contain package-lock.json or npm-shrinkwrap.json so its dependencies can be installed reproducibly."
-        }
-
-        $npm = Get-Command npm -ErrorAction SilentlyContinue
-        if (-not $npm) {
-            throw "npm is required to build code app '$codeAppPath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
-        }
-
-        Start-AlmCiGroup "Building code app: $codeAppPath"
-        Push-Location -LiteralPath $codeAppPath
-        try {
-            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('ci')
-            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('run', 'build')
-            $null = Get-CodeAppRuntimeManifest -CodeAppPath $codeAppPath
-        }
-        finally {
-            Pop-Location
-            Stop-AlmCiGroup
-
+        if ($currentBatch.Count -gt 0) {
+            $codeBuildBatches.Add([pscustomobject]@{ Parallel = $true; Plans = @($currentBatch.ToArray()) })
         }
     }
 }
+$codePlansByIndex = @{}
+foreach ($codePlan in $codeBuildPlans) { $codePlansByIndex[[int]$codePlan.Index] = $codePlan }
+$codeBuildPhase = Start-AlmCiTimingPhase -Name 'Code app and code site builds' -Category 'Code build' -Path $timingPath -Scope $timingScope
+$codeBuildPhaseStatus = 'Succeeded'
+try {
+    foreach ($codeBatch in $codeBuildBatches) {
+        $batchPlans = @($codeBatch.Plans)
+        if (-not $codeBatch.Parallel -or $batchPlans.Count -le 1) {
+            $batchResults = @(
+                foreach ($singlePlan in $batchPlans) {
+                    Invoke-AlmCodeProjectBuild -Plan $singlePlan
+                }
+            )
+        }
+        else {
+            $failureSentinelPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-code-build-$([guid]::NewGuid().ToString('N')).failed"
+            foreach ($parallelPlan in $batchPlans) {
+                $parallelPlan.FailureSentinelPath = $failureSentinelPath
+            }
+            Write-AlmCiSection "Building $($batchPlans.Count) independent code projects with max parallelism $($buildSettings.maxParallel)"
+            try {
+                # Parallel runspaces cannot call local helpers or stream host output
+                # without interleaving. Capture output and timings, check a shared
+                # failure marker so queued work stops after the first failure, and
+                # replay log groups in configuration order below.
+                $batchResults = @($batchPlans | ForEach-Object -ThrottleLimit $buildSettings.maxParallel -Parallel {
+                    $plan = $_
+                    $output = [System.Collections.Generic.List[string]]::new()
+                    $errorMessage = ''
+                    $installSeconds = 0.0
+                    $buildSeconds = 0.0
+                    $totalWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                    $npmCommand = [string]$plan.NpmPath
+                    $skipped = Test-Path -LiteralPath $plan.FailureSentinelPath
+                    if (-not $skipped) {
+                        try {
+                            $previousErrorActionPreference = $ErrorActionPreference
+                            try {
+                                $ErrorActionPreference = 'Continue'
+                                Push-Location -LiteralPath $plan.Path
+                                try {
+                                    $installWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                                    $installLines = @(& $npmCommand ci 2>&1 | ForEach-Object { [string]$_ })
+                                    $installExitCode = $LASTEXITCODE
+                                    $installWatch.Stop()
+                                    $installSeconds = $installWatch.Elapsed.TotalSeconds
+                                    foreach ($line in $installLines) { $output.Add($line) }
+                                    if ($null -ne $installExitCode -and $installExitCode -ne 0) {
+                                        throw "Native command '$($plan.NpmPath)' failed with exit code $installExitCode."
+                                    }
 
-$builtCodeSites = @{}
-foreach ($solution in $config.solutions) {
-    foreach ($codeSitePath in (Get-SolutionCodeSitePath -Solution $solution -BaseDirectory $SourceDirectory)) {
-        if ($builtCodeSites.ContainsKey($codeSitePath)) {
-            continue
+                                    $buildWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                                    $buildLines = @(& $npmCommand run build 2>&1 | ForEach-Object { [string]$_ })
+                                    $buildExitCode = $LASTEXITCODE
+                                    $buildWatch.Stop()
+                                    $buildSeconds = $buildWatch.Elapsed.TotalSeconds
+                                    foreach ($line in $buildLines) { $output.Add($line) }
+                                    if ($null -ne $buildExitCode -and $buildExitCode -ne 0) {
+                                        throw "Native command '$($plan.NpmPath)' failed with exit code $buildExitCode."
+                                    }
+                                }
+                                finally {
+                                    Pop-Location
+                                    $ErrorActionPreference = $previousErrorActionPreference
+                                }
+                            }
+                            finally {
+                                if ($ErrorActionPreference -ne $previousErrorActionPreference) { $ErrorActionPreference = $previousErrorActionPreference }
+                            }
+                        }
+                        catch {
+                            $errorMessage = [string]$_.Exception.Message
+                        }
+                        finally {
+                            $totalWatch.Stop()
+                            if (-not [string]::IsNullOrWhiteSpace($errorMessage) -and -not [string]::IsNullOrWhiteSpace($plan.FailureSentinelPath)) {
+                                try { [System.IO.File]::WriteAllText($plan.FailureSentinelPath, $plan.RelativePath) } catch { $null = $_ }
+                            }
+                        }
+                    }
+                    else {
+                        $totalWatch.Stop()
+                    }
+                    [pscustomobject]@{
+                        Index          = $plan.Index
+                        Kind           = $plan.Kind
+                        Path           = $plan.Path
+                        Output         = @($output.ToArray())
+                        ErrorMessage   = $errorMessage
+                        InstallSeconds = $installSeconds
+                        BuildSeconds   = $buildSeconds
+                        TotalSeconds   = $totalWatch.Elapsed.TotalSeconds
+                        Skipped        = $skipped
+                    }
+                } | Sort-Object Index)
+            }
+            finally {
+                if (Test-Path -LiteralPath $failureSentinelPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $failureSentinelPath -Force -ErrorAction SilentlyContinue
+                }
+            }
         }
-        $builtCodeSites[$codeSitePath] = $true
 
-        if (-not (Test-Path -LiteralPath (Join-Path $codeSitePath 'package.json') -PathType Leaf)) {
-            throw "Code site '$codeSitePath' must contain package.json to run its build."
-        }
-        if (-not (Test-Path -LiteralPath (Join-Path $codeSitePath 'package-lock.json') -PathType Leaf) -and
-            -not (Test-Path -LiteralPath (Join-Path $codeSitePath 'npm-shrinkwrap.json') -PathType Leaf)) {
-            throw "Code site '$codeSitePath' must contain package-lock.json or npm-shrinkwrap.json so its dependencies can be installed reproducibly."
-        }
-        $null = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath -AllowMissingOutput
-
-        $npm = Get-Command npm -ErrorAction SilentlyContinue
-        if (-not $npm) {
-            throw "npm is required to build code site '$codeSitePath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
-        }
-
-        Start-AlmCiGroup "Building Power Pages code site: $codeSitePath"
-        Push-Location -LiteralPath $codeSitePath
-        try {
-            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('ci')
-            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('run', 'build')
-            $null = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath
-        }
-        finally {
-            Pop-Location
-            Stop-AlmCiGroup
+        foreach ($codeResult in $batchResults) {
+            if ([bool]$codeResult.Skipped) { continue }
+            $codePlan = $codePlansByIndex[[int]$codeResult.Index]
+            $kindLabel = if ($codePlan.Kind -eq 'CodeApp') { 'Code app' } else { 'Code site' }
+            $groupTitle = if ($codePlan.Kind -eq 'CodeApp') { "Building code app: $($codePlan.Path)" } else { "Building Power Pages code site: $($codePlan.Path)" }
+            $failureMessage = [string]$codeResult.ErrorMessage
+            Start-AlmCiGroup $groupTitle
+            try {
+                foreach ($line in @($codeResult.Output)) { Write-Host $line }
+                if (-not [string]::IsNullOrWhiteSpace($failureMessage)) {
+                    Write-AlmCiError $failureMessage
+                }
+                else {
+                    try {
+                        if ($codePlan.Kind -eq 'CodeApp') {
+                            $null = Get-CodeAppRuntimeManifest -CodeAppPath $codePlan.Path
+                        }
+                        else {
+                            $null = Get-CodeSiteRuntimeManifest -CodeSitePath $codePlan.Path
+                        }
+                    }
+                    catch {
+                        $failureMessage = [string]$_.Exception.Message
+                        Write-AlmCiError $failureMessage
+                    }
+                }
+            }
+            finally {
+                Stop-AlmCiGroup
+                $durationDetail = "npm ci $(Format-AlmCiDuration -Seconds ([double]$codeResult.InstallSeconds)); npm run build $(Format-AlmCiDuration -Seconds ([double]$codeResult.BuildSeconds))"
+                if (-not [string]::IsNullOrWhiteSpace([string]$codePlan.SequentialReason)) {
+                    $durationDetail += "; sequential: $($codePlan.SequentialReason)"
+                }
+                Add-AlmCiTimingEntry -Path $timingPath -Name "$kindLabel build: $($codePlan.RelativePath)" -Category 'Code build' -Scope $timingScope `
+                    -Status $(if ([string]::IsNullOrWhiteSpace($failureMessage)) { 'Succeeded' } else { 'Failed' }) `
+                    -Seconds ([double]$codeResult.TotalSeconds) -Detail $durationDetail
+            }
+            if (-not [string]::IsNullOrWhiteSpace($failureMessage)) {
+                $kindDescription = if ($codePlan.Kind -eq 'CodeApp') { 'code app' } else { 'code site' }
+                throw "Failed to build $kindDescription '$($codePlan.Path)': $failureMessage"
+            }
         }
     }
 }
+catch {
+    $codeBuildPhaseStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $codeBuildPhase -Status $codeBuildPhaseStatus
+}
 
+
+$validationAndCommandsTiming = Start-AlmCiTimingPhase -Name 'Validation, infrastructure and build commands' -Category 'Build' -Path $timingPath -Scope $timingScope
+$validationAndCommandsStatus = 'Succeeded'
+try {
 # Fail before packing when a classic site folder or deployment profile mapping is invalid.
 foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDirectory $SourceDirectory)) {
     foreach ($mappedProfile in $classicSite.DeploymentProfiles.Values) {
@@ -1357,8 +1810,17 @@ if ($buildCommandPlans.Count -gt 0) {
         }
     }
 }
+}
+catch {
+    $validationAndCommandsStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $validationAndCommandsTiming -Status $validationAndCommandsStatus
+}
 
 $generatedMappingFiles = [System.Collections.Generic.List[string]]::new()
+$packTiming = Start-AlmCiTimingPhase -Name 'Packing solution packages' -Category 'Build' -Path $timingPath -Scope $timingScope
 try {
     # Commands have finished producing mapped sources before XML validation. Keep the
     # generated files alive until all pack workers finish; they pass paths, not XML text.
@@ -1487,14 +1949,19 @@ else {
 }
 }
 finally {
+    $packSucceeded = $?
     # Mapping files are build scratch, not deployment assets, even on packing failure.
     foreach ($mappingFile in $generatedMappingFiles) {
         if (Test-Path -LiteralPath $mappingFile) {
             Remove-Item -LiteralPath $mappingFile -Force
         }
     }
+    Stop-AlmCiTimingPhase -Timer $packTiming -Status $(if ($packSucceeded) { 'Succeeded' } else { 'Failed' })
 }
 
+$postPackTiming = Start-AlmCiTimingPhase -Name 'Post-pack repair and package checks' -Category 'Build' -Path $timingPath -Scope $timingScope
+$postPackStatus = 'Succeeded'
+try {
 # PAC CLI unpack decodes %2F in botcomponent attachment names into folders.
 # Restore the encoded entry names in both package variants before checks and
 # fingerprinting so Dataverse can resolve the attachment during import.
@@ -1540,9 +2007,31 @@ foreach ($solution in $config.solutions) {
 # Validate managed identity solution components before checking or claiming
 # package fingerprints. The manifest carries certificate hash material to deployment.
 $null = Assert-AlmManagedIdentityBuild -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+}
+catch {
+    $postPackStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $postPackTiming -Status $postPackStatus
+}
 
-Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+$solutionCheckTiming = Start-AlmCiTimingPhase -Name 'Solution check' -Category 'Validation' -Path $timingPath -Scope $timingScope
+$solutionCheckStatus = 'Succeeded'
+try {
+    Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+}
+catch {
+    $solutionCheckStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $solutionCheckTiming -Status $solutionCheckStatus
+}
 
+$collisionGuardTiming = Start-AlmCiTimingPhase -Name 'Solution version collision guard' -Category 'Validation' -Path $timingPath -Scope $timingScope
+$collisionGuardStatus = 'Succeeded'
+try {
 # A solution version may be reused only when every package with that solution
 # unique name has identical normalized ZIP contents. Claim after checks pass and
 # before publishing any artifact so parallel builds cannot publish conflicting
@@ -1583,7 +2072,18 @@ if ($buildSettings.versionCollisionGuard -and -not $SkipVersionCollisionGuard) {
 elseif (-not $SkipVersionCollisionGuard) {
     Write-AlmCiWarning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
 }
+}
+catch {
+    $collisionGuardStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $collisionGuardTiming -Status $collisionGuardStatus
+}
 
+$stageArtifactsTiming = Start-AlmCiTimingPhase -Name 'Stage artifact content and deployment scripts' -Category 'Artifacts' -Path $timingPath -Scope $timingScope
+$stageArtifactsStatus = 'Succeeded'
+try {
 if (Test-AlmBuildAssetCopyRequired -Config $config) {
     Start-AlmCiGroup "Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
@@ -1715,6 +2215,14 @@ Stop-AlmCiGroup
 Start-AlmCiGroup "Copying deployment scripts"
 Copy-AlmSharedRuntime -SourcePath (Join-Path $PSScriptRoot '../..') -DestinationPath (Join-Path $ArtifactStagingDirectory 'alm')
 Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
+}
+catch {
+    $stageArtifactsStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $stageArtifactsTiming -Status $stageArtifactsStatus
+}
 
 # Pin what this process actually loaded/installed, not the requested floating
 # selectors, so deployments can reproduce the build's dependency selection.
@@ -1792,7 +2300,27 @@ Stop-AlmCiGroup
 
 Write-AlmCiSection "Build completed successfully!"
 
-Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
-    SourceDirectory = $SourceDirectory
-    ArtifactStagingDirectory = $ArtifactStagingDirectory
+$postBuildTiming = Start-AlmCiTimingPhase -Name 'Post-build hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+$postBuildTimingStatus = 'Succeeded'
+try {
+    Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+}
+catch {
+    $postBuildTimingStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $postBuildTiming -Status $postBuildTimingStatus
+}
+}
+catch {
+    $buildStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $buildTiming -Status $buildStatus
+    Write-AlmCiTimingSummary -Path $timingPath -Title 'Build phase timings'
 }

@@ -76,7 +76,9 @@ function Invoke-AlmPlaywrightTestRun {
         [Parameter()][AllowEmptyString()][string]$EnvironmentName = '',
         [Parameter()][AllowEmptyString()][string]$BaseUrl = '',
         [Parameter()][AllowEmptyString()][string]$TestFilter = '',
-        [Parameter()][System.Collections.IDictionary]$Config
+        [Parameter()][System.Collections.IDictionary]$Config,
+        [Parameter()][AllowEmptyString()][string]$TimingPath = '',
+        [Parameter()][AllowEmptyString()][string]$TimingScope = ''
     )
 
     if (-not $Config) {
@@ -156,6 +158,9 @@ function Invoke-AlmPlaywrightTestRun {
     foreach ($envName in $envNames) {
         $previousEnvironment[$envName] = [Environment]::GetEnvironmentVariable($envName)
     }
+    $resolvedTimingPath = if (-not [string]::IsNullOrWhiteSpace($TimingPath)) { $TimingPath } else { Get-AlmCiTimingPath }
+    $playwrightTiming = Start-AlmCiTimingPhase -Name "Playwright UI tests ($Stage)" -Category 'Playwright' -Path $resolvedTimingPath -Scope $TimingScope
+    $playwrightTimingStatus = 'Succeeded'
 
     try {
         $env:ALM_TEST_BASE_URL = $BaseUrl.TrimEnd('/')
@@ -180,15 +185,39 @@ function Invoke-AlmPlaywrightTestRun {
             Write-AlmCiWarning "No package-lock.json was found at '$projectPath'; using npm install. Commit the generated lock file so test runs are repeatable."
             @('install', '--no-audit', '--no-fund')
         }
-        $installExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npm' -Arguments $installArguments -WorkingDirectory $projectPath
-        if ($installExitCode -ne 0) {
-            throw "npm dependency installation failed for '$projectPath' with exit code $installExitCode."
+        $installTiming = Start-AlmCiTimingPhase -Name "Install Playwright project ($Stage)" -Category 'Playwright' -Path $resolvedTimingPath -Scope $TimingScope
+        $installTimingStatus = 'Succeeded'
+        try {
+            $installExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npm' -Arguments $installArguments -WorkingDirectory $projectPath
+            if ($installExitCode -ne 0) {
+                $installTimingStatus = 'Failed'
+                throw "npm dependency installation failed for '$projectPath' with exit code $installExitCode."
+            }
+        }
+        catch {
+            $installTimingStatus = 'Failed'
+            throw
+        }
+        finally {
+            Stop-AlmCiTimingPhase -Timer $installTiming -Status $installTimingStatus
         }
 
         if ([string]$env:ALM_TEST_SKIP_BROWSER_INSTALL -ne 'true') {
-            $browserExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npx' -Arguments @('playwright', 'install', 'chromium') -WorkingDirectory $projectPath
-            if ($browserExitCode -ne 0) {
-                throw "Playwright Chromium installation failed with exit code $browserExitCode."
+            $browserTiming = Start-AlmCiTimingPhase -Name "Install Playwright Chromium ($Stage)" -Category 'Playwright' -Path $resolvedTimingPath -Scope $TimingScope
+            $browserTimingStatus = 'Succeeded'
+            try {
+                $browserExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npx' -Arguments @('playwright', 'install', 'chromium') -WorkingDirectory $projectPath
+                if ($browserExitCode -ne 0) {
+                    $browserTimingStatus = 'Failed'
+                    throw "Playwright Chromium installation failed with exit code $browserExitCode."
+                }
+            }
+            catch {
+                $browserTimingStatus = 'Failed'
+                throw
+            }
+            finally {
+                Stop-AlmCiTimingPhase -Timer $browserTiming -Status $browserTimingStatus
             }
         }
 
@@ -196,7 +225,20 @@ function Invoke-AlmPlaywrightTestRun {
         if (-not [string]::IsNullOrWhiteSpace($TestFilter)) {
             $testArguments += @('--grep', $TestFilter)
         }
-        $testExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npx' -Arguments $testArguments -WorkingDirectory $projectPath
+        $testTiming = Start-AlmCiTimingPhase -Name "Run Playwright tests ($Stage)" -Category 'Playwright' -Path $resolvedTimingPath -Scope $TimingScope
+        $testTimingStatus = 'Succeeded'
+        try {
+            $testExitCode = Invoke-AlmPlaywrightNativeCommand -Command 'npx' -Arguments $testArguments -WorkingDirectory $projectPath
+            if ($testExitCode -ne 0) { $testTimingStatus = 'Failed' }
+        }
+        catch {
+            $testTimingStatus = 'Failed'
+            throw
+        }
+        finally {
+            Stop-AlmCiTimingPhase -Timer $testTiming -Status $testTimingStatus
+        }
+        if ($testExitCode -ne 0) { $playwrightTimingStatus = 'Failed' }
         $result.Ran = $true
         $result.ExitCode = $testExitCode
         $result.ReportDirectory = $reportDirectory
@@ -211,9 +253,14 @@ function Invoke-AlmPlaywrightTestRun {
         }
         return $result
     }
+    catch {
+        $playwrightTimingStatus = 'Failed'
+        throw
+    }
     finally {
         foreach ($envName in $envNames) {
             [Environment]::SetEnvironmentVariable($envName, $previousEnvironment[$envName])
         }
+        Stop-AlmCiTimingPhase -Timer $playwrightTiming -Status $playwrightTimingStatus
     }
 }
