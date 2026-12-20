@@ -49,18 +49,16 @@ BeforeAll {
 
         if ($apiPath -match '^repos/[^/]+/[^/]+/git/ref/tags/(?<tag>.+)$') {
             if ($null -eq [SetupE2eLockFakeGitHubState]::RefTagSha -or ([SetupE2eLockFakeGitHubState]::RefTagName -and [SetupE2eLockFakeGitHubState]::RefTagName -ne $Matches.tag)) {
-                Write-Error 'gh: Not Found (HTTP 404)'
                 $global:LASTEXITCODE = 1
-                return
+                return 'gh: Not Found (HTTP 404)'
             }
             $global:LASTEXITCODE = 0
             return ([ordered]@{ ref = "refs/tags/$($Matches.tag)"; object = [ordered]@{ sha = [SetupE2eLockFakeGitHubState]::RefTagSha; type = [SetupE2eLockFakeGitHubState]::RefObjectType } } | ConvertTo-Json -Compress)
         }
         if ($method -eq 'GET' -and $apiPath -match '^repos/[^/]+/[^/]+/git/tags/(?<sha>[0-9a-f]+)$') {
             if (-not [SetupE2eLockFakeGitHubState]::TagMessages.ContainsKey($Matches.sha)) {
-                Write-Error 'gh: Not Found (HTTP 404)'
                 $global:LASTEXITCODE = 1
-                return
+                return 'gh: Not Found (HTTP 404)'
             }
             $global:LASTEXITCODE = 0
             return ([ordered]@{ sha = $Matches.sha; message = [SetupE2eLockFakeGitHubState]::TagMessages[$Matches.sha] } | ConvertTo-Json -Compress)
@@ -74,9 +72,8 @@ BeforeAll {
         }
         if ($method -eq 'POST' -and $apiPath -match '^repos/[^/]+/[^/]+/git/refs$') {
             if ($null -ne [SetupE2eLockFakeGitHubState]::RefTagSha) {
-                Write-Error 'gh: Reference already exists (HTTP 422)'
                 $global:LASTEXITCODE = 1
-                return
+                return 'gh: Reference already exists (HTTP 422)'
             }
             [SetupE2eLockFakeGitHubState]::RefTagName = ([string]$fields['ref'] -replace '^refs/tags/', '')
             [SetupE2eLockFakeGitHubState]::RefTagSha = [string]$fields['sha']
@@ -86,14 +83,12 @@ BeforeAll {
         }
         if ($method -eq 'DELETE' -and $apiPath -match '^repos/[^/]+/[^/]+/git/refs/tags/(?<tag>.+)$') {
             if ($null -eq [SetupE2eLockFakeGitHubState]::RefTagSha) {
-                Write-Error 'gh: Not Found (HTTP 404)'
                 $global:LASTEXITCODE = 1
-                return
+                return 'gh: Not Found (HTTP 404)'
             }
             if ([SetupE2eLockFakeGitHubState]::DeleteFailure) {
-                Write-Error 'gh: Internal Server Error (HTTP 500)'
                 $global:LASTEXITCODE = 1
-                return
+                return 'gh: Internal Server Error (HTTP 500)'
             }
             [SetupE2eLockFakeGitHubState]::RefTagSha = $null
             [SetupE2eLockFakeGitHubState]::RefTagName = $null
@@ -354,13 +349,13 @@ Describe 'Setup E2E lock configuration example' {
         $githubSkill = Get-Content -LiteralPath $githubSkillPath -Raw
         $agentsSkill = Get-Content -LiteralPath $agentsSkillPath -Raw
         $githubSkill | Should -Be $agentsSkill
-        $githubSkill | Should -Match '(?m)^name: e2e-testing$'
+        $githubSkill | Should -Match '(?m)^name: e2e-testing\r?$'
         $githubSkill | Should -Match 'shared-resource lock'
         $githubSkill | Should -Match 'PR verification loop'
 
         $agent = Get-Content -LiteralPath (Join-Path $repositoryRoot '.github/agents/e2e-tester.agent.md') -Raw
-        $agent | Should -Match '(?m)^name: e2e-tester$'
-        $agent | Should -Match '(?m)^\s*-\s+e2e-testing\s*$'
+        $agent | Should -Match '(?m)^name: e2e-tester\r?$'
+        $agent | Should -Match '(?m)^\s*-\s+e2e-testing\s*\r?$'
     }
 }
 
