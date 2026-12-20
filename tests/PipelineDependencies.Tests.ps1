@@ -272,6 +272,42 @@ Describe 'Dependency installation' {
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
     }
 
+    It 'reinstalls PAC CLI when update fails after uninstalling the existing tool' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        Mock dotnet { $global:LASTEXITCODE = 1; 'update failed' } -ParameterFilter { $Operation -eq 'update' }
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'update' }
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'uninstall' }
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'install' }
+    }
+
+    It 'still attempts PAC CLI install after a failed uninstall and succeeds when install succeeds' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        Mock dotnet { $global:LASTEXITCODE = 1; 'update failed' } -ParameterFilter { $Operation -eq 'update' }
+        Mock dotnet { $global:LASTEXITCODE = 1; 'uninstall failed' } -ParameterFilter { $Operation -eq 'uninstall' }
+        Mock dotnet { $global:LASTEXITCODE = 0; 'install succeeded' } -ParameterFilter { $Operation -eq 'install' }
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'install' }
+    }
+
+    It 'reports both uninstall and install failures when PAC CLI fallback reinstall fails' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        Mock dotnet { $global:LASTEXITCODE = 1; 'update failed' } -ParameterFilter { $Operation -eq 'update' }
+        Mock dotnet { $global:LASTEXITCODE = 1; 'uninstall failed' } -ParameterFilter { $Operation -eq 'uninstall' }
+        Mock dotnet { $global:LASTEXITCODE = 1; 'install failed' } -ParameterFilter { $Operation -eq 'install' }
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } |
+            Should -Throw '*Failed to install PAC CLI*uninstall failed*'
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'install' }
+    }
+
+    It 'fails PAC CLI install when the fallback install exits unsuccessfully' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        Mock dotnet { $global:LASTEXITCODE = 1; 'update failed' } -ParameterFilter { $Operation -eq 'update' }
+        Mock dotnet { $global:LASTEXITCODE = 0; 'uninstall succeeded' } -ParameterFilter { $Operation -eq 'uninstall' }
+        Mock dotnet { $global:LASTEXITCODE = 1; 'install failed' } -ParameterFilter { $Operation -eq 'install' }
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*Failed to install PAC CLI*'
+    }
+
     It 'rejects invalid CLI versions before calling dotnet' {
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ pacCliVersion = "invalid" }'
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*pacCliVersion*invalid*'
@@ -286,6 +322,12 @@ Describe 'Dependency installation' {
 
     It 'fails when the installed CLI version cannot be resolved' {
         Mock dotnet { $global:LASTEXITCODE = 0; 'No matching package' }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed package version could not be resolved*'
+    }
+
+    It 'fails when dotnet tool list exits unsuccessfully during PAC version resolution' {
+        Mock dotnet { $global:LASTEXITCODE = 1; 'microsoft.powerapps.cli.tool 2.16.1 pac' } -ParameterFilter { $Operation -eq 'list' }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed package version could not be resolved*'
     }

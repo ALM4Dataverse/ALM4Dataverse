@@ -994,6 +994,131 @@ Set-Content -LiteralPath $OutputPath -Value built
         Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
     }
 
+    It 'fails when a sequential PowerShell script build command reports an error without a native exit code' {
+        $failingBuildScript = Join-Path $TestDrive 'failing-sequential-build-command.ps1'
+        Set-Content -LiteralPath $failingBuildScript -Value @'
+$ErrorActionPreference = 'Continue'
+Write-Output 'script output'
+Write-Error 'simulated sequential script failure'
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ name = 'script command'; executable = '$failingBuildScript'; arguments = @(); parallel = `$false }
+            }
+        )
+    })
+    build = @{ parallel = `$false }
+    assets = @('data')
+    hooks = @{}
+}
+"@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw "*Build command 'script command' failed for solution 'Example'*simulated sequential script failure*"
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
+    It 'fails when a parallel PowerShell script build command reports an error without a native exit code' {
+        $failingBuildScript = Join-Path $TestDrive 'failing-parallel-build-command.ps1'
+        Set-Content -LiteralPath $failingBuildScript -Value @'
+$ErrorActionPreference = 'Continue'
+Write-Output 'parallel script output'
+Write-Error 'simulated parallel script failure'
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ name = 'first script'; executable = '$failingBuildScript'; arguments = @() }
+            }
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Second.dll'
+                destination = 'PluginAssemblies/Second.dll'
+                buildCommand = @{ name = 'second script'; executable = '$failingBuildScript'; arguments = @() }
+            }
+        )
+    })
+    assets = @('data')
+    hooks = @{}
+}
+"@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw "*Build command 'first script' failed for solution 'Example'*simulated parallel script failure*"
+        $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE | Should -Be 'true'
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
+    It 'fails a build command when a PowerShell cmdlet fails without an exit code' {
+        $missingPath = Join-Path $TestDrive "missing-build-command-item-$([guid]::NewGuid().ToString('N'))"
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ name = 'cmdlet command'; executable = 'Get-Item'; arguments = @('$missingPath'); parallel = `$false }
+            }
+        )
+    })
+    build = @{ parallel = `$false }
+    assets = @('data')
+    hooks = @{}
+}
+"@
+        $savedDefaultParameterValues = if (Test-Path variable:PSDefaultParameterValues) { $PSDefaultParameterValues.Clone() } else { $null }
+        try {
+            $PSDefaultParameterValues = @{ 'Get-Item:ErrorAction' = 'SilentlyContinue' }
+            { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+                Should -Throw "*Build command 'cmdlet command' failed for solution 'Example'*Command 'Get-Item' failed.*"
+        }
+        finally {
+            if ($null -ne $savedDefaultParameterValues) { $PSDefaultParameterValues = $savedDefaultParameterValues }
+            else { Remove-Variable -Name PSDefaultParameterValues -ErrorAction SilentlyContinue }
+        }
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
+    It 'fails when a native build command does not report an exit code' {
+        function Invoke-MissingExitCodeBuildCommand { 'native-like output' }
+        Mock Get-Command { [pscustomobject]@{ Name = $Name; CommandType = 'Application' } } -ParameterFilter { $Name -eq 'Invoke-MissingExitCodeBuildCommand' }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ name = 'native command'; executable = 'Invoke-MissingExitCodeBuildCommand'; arguments = @(); parallel = $false }
+            }
+        )
+    })
+    build = @{ parallel = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw "*Build command 'native command' failed for solution 'Example'*'Invoke-MissingExitCodeBuildCommand' did not report a native exit code.*"
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
     It 'rejects malformed build command arguments before running commands' {
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
@@ -1376,6 +1501,49 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         }
 
         Test-Path (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+    }
+
+    It 'propagates a failing PowerShell script build command through real parallel runspaces' {
+        $failingBuildScript = Join-Path $TestDrive 'failing-real-parallel-build-command.ps1'
+        Set-Content -LiteralPath $failingBuildScript -Value @'
+$ErrorActionPreference = 'Continue'
+Write-Output 'real parallel output'
+Write-Error 'simulated real parallel failure'
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ name = 'first script'; executable = '$failingBuildScript'; arguments = @() }
+            }
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Second.dll'
+                destination = 'PluginAssemblies/Second.dll'
+                buildCommand = @{ name = 'second script'; executable = '$failingBuildScript'; arguments = @() }
+            }
+        )
+    })
+    build = @{ maxParallel = 2; versionCollisionGuard = `$false }
+    assets = @('data')
+    hooks = @{}
+}
+"@
+        $previousRealParallelSetting = $env:ALM_BUILD_TEST_REAL_PARALLEL
+        try {
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = 'true'
+            { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+                Should -Throw "*Build command 'first script' failed for solution 'Example'*simulated real parallel failure*"
+        }
+        finally {
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = $previousRealParallelSetting
+        }
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
     }
 
 
