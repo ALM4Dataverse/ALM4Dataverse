@@ -170,11 +170,12 @@ Describe 'Setup cloud configuration' {
     }
 
     It 'passes the discovery service URL when the module supports it' {
-        function Get-DataverseEnvironment {
+        function Get-TestDataverseEnvironmentWithDiscoveryUrl {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($AccessToken, [string]$DiscoveryServiceUrl)
             [pscustomobject]@{ DiscoveryServiceUrl = $DiscoveryServiceUrl }
         }
+        Set-Item -Path 'Function:Get-DataverseEnvironment' -Value (Get-Command -Name Get-TestDataverseEnvironmentWithDiscoveryUrl -CommandType Function).ScriptBlock
         $cloud = Get-AlmCloudConfiguration -Cloud 'usgov'
 
         $result = @(Get-SetupDataverseEnvironmentDiscovery -AccessToken { 'token' } -Cloud $cloud)
@@ -183,11 +184,12 @@ Describe 'Setup cloud configuration' {
     }
 
     It 'rejects non-public discovery when the module lacks the parameter' {
-        function Get-DataverseEnvironment {
+        function Get-TestDataverseEnvironmentWithoutDiscoveryUrl {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($AccessToken)
             @()
         }
+        Set-Item -Path 'Function:Get-DataverseEnvironment' -Value (Get-Command -Name Get-TestDataverseEnvironmentWithoutDiscoveryUrl -CommandType Function).ScriptBlock
         $cloud = Get-AlmCloudConfiguration -Cloud 'usgov'
 
         { Get-SetupDataverseEnvironmentDiscovery -AccessToken { 'token' } -Cloud $cloud } |
@@ -202,7 +204,7 @@ Describe 'Setup cloud configuration' {
     It 'updates the cached cloud and clears discovery when the editor changes it' {
         $script:dataverseEnvironmentCatalog = @([pscustomobject]@{ Name = 'stale' })
         $script:entraApplicationCache = @{ stale = $true }
-        function Select-FromMenu {
+        function Select-TestCloudOptionUsgov {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Title', Justification = 'Mock command signature; Pester inspects these arguments.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Items', Justification = 'Mock command signature; Pester inspects these arguments.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ItemHelp', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -213,6 +215,7 @@ Describe 'Setup cloud configuration' {
             # US Government GCC is the fourth supported cloud.
             return 3
         }
+        Set-Item -Path 'Function:Select-FromMenu' -Value (Get-Command -Name Select-TestCloudOptionUsgov -CommandType Function).ScriptBlock
 
         $result = Invoke-SetupCloudConfigurationEditor -CurrentCloud 'public'
 
@@ -225,7 +228,7 @@ Describe 'Setup cloud configuration' {
     }
 
     It 'leaves the cached cloud unchanged when the editor is cancelled' {
-        function Select-FromMenu {
+        function Select-TestCloudOptionCancelled {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Title', Justification = 'Mock command signature; Pester inspects these arguments.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Items', Justification = 'Mock command signature; Pester inspects these arguments.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ItemHelp', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -235,6 +238,7 @@ Describe 'Setup cloud configuration' {
             param($Title, $Items, $ItemHelp, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
             return $null
         }
+        Set-Item -Path 'Function:Select-FromMenu' -Value (Get-Command -Name Select-TestCloudOptionCancelled -CommandType Function).ScriptBlock
         $null = Initialize-SetupCloudConfiguration -Config @{ cloud = 'china' }
 
         $result = Invoke-SetupCloudConfigurationEditor -CurrentCloud 'china'
@@ -263,11 +267,12 @@ Describe 'Setup cloud configuration' {
     }
 
     It 'keeps public discovery working without the parameter' {
-        function Get-DataverseEnvironment {
+        function Get-TestDataverseEnvironmentPublic {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($AccessToken)
             [pscustomobject]@{ Name = 'public' }
         }
+        Set-Item -Path 'Function:Get-DataverseEnvironment' -Value (Get-Command -Name Get-TestDataverseEnvironmentPublic -CommandType Function).ScriptBlock
         $cloud = Get-AlmCloudConfiguration -Cloud 'public'
 
         @(Get-SetupDataverseEnvironmentDiscovery -AccessToken { 'token' } -Cloud $cloud)[0].Name | Should -Be 'public'

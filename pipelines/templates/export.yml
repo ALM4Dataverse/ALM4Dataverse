@@ -149,6 +149,11 @@ stages:
                 -ConfigRoot "$(Pipeline.Workspace)/self" `
                 -RepositoryRoot "$(Pipeline.Workspace)/self" `
                 -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
+              $validateDeploymentScript = "$(Pipeline.Workspace)/alm/pipelines/scripts/validate-deployment-inputs.ps1"
+              if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+                throw 'The ALM4Dataverse checkout does not include pipelines/scripts/validate-deployment-inputs.ps1. Update the shared ALM4Dataverse ref and retry.'
+              }
+              & $validateDeploymentScript -ConfigRoot "$(Pipeline.Workspace)/self" -EnvironmentUrl $environmentUrl
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
               # Keep the optional Azure macro out of PowerShell source: unresolved `$()` is executable syntax.
               $defaultBranchName = $env:DEFAULT_BRANCH_NAME

@@ -290,9 +290,10 @@ Open **Choose branches and environments**:
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes. Optionally
    choose the Dataverse business unit for that service account; leave it empty for the
-   root business unit. Setup creates a missing service-account user in that business
-   unit, moves an existing user when it is in another business unit, and assigns the
-   System Administrator role from that business unit. Dataverse-independent environments
+   root business unit. Setup removes a stale business-unit variable when the choice is
+   empty, creates a missing service-account user in that business unit, moves an existing
+   user when it is in another business unit, and assigns the System Administrator role
+   from that business unit. Dataverse-independent environments
    skip the service-account steps; Azure DevOps environments use client-secret
    authentication in their variable group instead of a Power Platform service
    connection.

@@ -128,4 +128,15 @@ Describe 'Azure DevOps BUILD baseline selection' {
         Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $Verb -eq 'fetch' }
         { Invoke-BaselineFixture -Selector '@TEST' } | Should -Throw '*Could not fetch deployment pointer*'
     }
+
+    It 'fails with pointer context when git cat-file exits unsuccessfully' {
+        Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $Verb -eq 'cat-file' }
+        { Invoke-BaselineFixture -Selector '@TEST' } | Should -Throw "*Deployment pointer 'deployed/TEST' could not be read*git cat-file exited with code 1*"
+    }
+
+    It 'fails with pointer context when git rev-list exits unsuccessfully' {
+        Mock git { $global:LASTEXITCODE = 0; 'commit' } -ParameterFilter { $Verb -eq 'cat-file' }
+        Mock git { $global:LASTEXITCODE = 1 } -ParameterFilter { $Verb -eq 'rev-list' }
+        { Invoke-BaselineFixture -Selector '@TEST' } | Should -Throw "*Deployment pointer 'deployed/TEST' does not resolve to a source commit*git rev-list exited with code 1*"
+    }
 }

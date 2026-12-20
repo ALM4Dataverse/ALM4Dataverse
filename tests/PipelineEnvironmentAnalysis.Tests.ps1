@@ -2044,7 +2044,7 @@ throw 'Hook code was executed.'
                 default { throw "Unexpected read query: $TableName" }
             }
         }
-        function Export-ClassicPowerPagesSite {
+        Set-Item -Path 'Function:Export-ClassicPowerPagesSite' -Value {
             param($Site, $EnvironmentUrl)
             $null = $EnvironmentUrl
             New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
@@ -2084,7 +2084,7 @@ throw 'Hook code was executed.'
                 default { throw "Unexpected read query: $TableName" }
             }
         }
-        function Export-ClassicPowerPagesSite {
+        Set-Item -Path 'Function:Export-ClassicPowerPagesSite' -Value {
             param($Site, $EnvironmentUrl)
             $null = $EnvironmentUrl
             New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null

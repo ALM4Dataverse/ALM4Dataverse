@@ -145,17 +145,36 @@ stages:
                       $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
                     }
 
-                    . "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/environment-values.ps1"
+                    $artifactRoot = "$(Pipeline.Workspace)/build/artifacts"
+                    . "$artifactRoot/alm/pipelines/scripts/environment-values.ps1"
                     Resolve-AlmEnvironmentValues `
-                      -ConfigRoot "$(Pipeline.Workspace)/build/artifacts" `
+                      -ConfigRoot $artifactRoot `
                       -RepositoryRoot "$(Pipeline.Workspace)/s" `
                       -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
-                    $connectAzScript = "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect-az.ps1"
-                    if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
-                      throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."
+                    # Validate authentication inputs and required runtime values after
+                    # environment values load and before connecting or staging solutions.
+                    $validateDeploymentScript = "$artifactRoot/alm/pipelines/scripts/validate-deployment-inputs.ps1"
+                    if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+                      throw "The selected build artifact does not include pipelines/scripts/validate-deployment-inputs.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."
                     }
-                    & $connectAzScript
-                    & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+                    & $validateDeploymentScript -ConfigRoot $artifactRoot -EnvironmentUrl $environmentUrl -RequireServiceAccount
+                    # Dataverse-independent deployments only need an explicit Az
+                    # session for infrastructure modules; Key Vault loads sign in
+                    # inside environment-values when secrets are configured.
+                    $requiresAzureSession = $requiresDataverse
+                    if (-not $requiresAzureSession) {
+                      . "$artifactRoot/alm/pipelines/scripts/common.ps1"
+                      $deploymentConfig = Get-AlmConfig -BaseDirectory $artifactRoot -LogConfig $false
+                      $requiresAzureSession = $null -ne $deploymentConfig.modules -and @($deploymentConfig.modules).Count -gt 0
+                    }
+                    if ($requiresAzureSession) {
+                      $connectAzScript = "$artifactRoot/alm/pipelines/scripts/connect-az.ps1"
+                      if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
+                        throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."
+                      }
+                      & $connectAzScript
+                    }
+                    & "$artifactRoot/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
                     
                     function Test-ArtifactDeployScriptSupportsOperation {
                       param([string]$ScriptPath)

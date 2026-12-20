@@ -72,6 +72,118 @@ function Get-AlmDeploymentPreflightEnvironmentVariable {
     return $environmentVariables
 }
 
+function Test-AlmDeploymentServiceAccountUpn {
+    <#
+    .SYNOPSIS
+        Reports whether a value has basic user-principal-name syntax.
+    .DESCRIPTION
+        Used for pre-mutation validation when no target user lookup runs.
+        Surrounding whitespace is rejected so validation and later Dataverse
+        lookups read the same value. The syntax check is local and never proves
+        the account exists, is enabled or is licensed.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowEmptyString()][AllowNull()][string]$Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    if ($Value -cne $Value.Trim()) { return $false }
+    return ($Value -match '^[^@\s]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$')
+}
+
+function Get-AlmDeploymentServiceAccountRequirement {
+    <#
+    .SYNOPSIS
+        Returns the service-account environment keys required for deployment.
+    .DESCRIPTION
+        Uses the selected solutions when supplied, otherwise the configured
+        solutions. Each requirement keeps the configured key name for messages and
+        the upper-cased environment variable name that deployment reads. Solutions
+        without a custom serviceAccountUpnConfigKey use DataverseServiceAccountUpn.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter()][AllowEmptyCollection()][AllowNull()][object[]]$Solutions = @()
+    )
+
+    $requirements = [System.Collections.Generic.List[object]]::new()
+    $solutionEntries = @($Solutions | Where-Object { $null -ne $_ })
+    if ($solutionEntries.Count -gt 0) {
+        foreach ($solution in $solutionEntries) {
+            $name = if ($solution -is [System.Collections.IDictionary]) { [string]$solution['Name'] } else { [string]$solution.Name }
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $configKey = if ($solution -is [System.Collections.IDictionary]) { [string]$solution['ServiceAccountUpnConfigKey'] } else { [string]$solution.ServiceAccountUpnConfigKey }
+            if ([string]::IsNullOrWhiteSpace($configKey)) { $configKey = 'DataverseServiceAccountUpn' }
+            $requirements.Add([pscustomobject]@{
+                    SolutionName           = $name
+                    ConfigKey              = $configKey
+                    EnvironmentVariableName = $configKey.ToUpperInvariant()
+                })
+        }
+    }
+    elseif ($Config.Contains('solutions') -and $null -ne $Config['solutions']) {
+        foreach ($solutionConfig in @($Config['solutions'])) {
+            if ($solutionConfig -isnot [System.Collections.IDictionary]) { continue }
+            $name = [string]$solutionConfig['name']
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $configKey = 'DataverseServiceAccountUpn'
+            if ($solutionConfig.Contains('serviceAccountUpnConfigKey') -and
+                -not [string]::IsNullOrWhiteSpace([string]$solutionConfig['serviceAccountUpnConfigKey'])) {
+                $configKey = [string]$solutionConfig['serviceAccountUpnConfigKey']
+            }
+            $requirements.Add([pscustomobject]@{
+                    SolutionName           = $name
+                    ConfigKey              = $configKey
+                    EnvironmentVariableName = $configKey.ToUpperInvariant()
+                })
+        }
+    }
+    return @($requirements.ToArray())
+}
+
+function Assert-AlmDeploymentServiceAccountConfigured {
+    <#
+    .SYNOPSIS
+        Requires each configured solution's service-account UPN before staging.
+    .DESCRIPTION
+        Enforces presence and basic UPN syntax for every selected solution's
+        configured environment variable. Does nothing when requiresDataverse is
+        false. With -RequireDefaultWhenUnconfigured, also requires
+        DATAVERSESERVICEACCOUNTUPN when no solution requirement is present,
+        matching the always-required GitHub deployment validation. A target user
+        lookup is additional to this local check and runs during enabled preflight
+        or process activation.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter()][AllowEmptyCollection()][AllowNull()][object[]]$Solutions = @(),
+        [switch]$RequireDefaultWhenUnconfigured
+    )
+
+    if (-not (Test-AlmRequiresDataverse -Config $Config)) { return }
+    $requirements = @(Get-AlmDeploymentServiceAccountRequirement -Config $Config -Solutions $Solutions)
+    if ($requirements.Count -eq 0 -and $RequireDefaultWhenUnconfigured) {
+        $requirements = @([pscustomobject]@{
+                SolutionName           = ''
+                ConfigKey              = 'DataverseServiceAccountUpn'
+                EnvironmentVariableName = 'DATAVERSESERVICEACCOUNTUPN'
+            })
+    }
+    foreach ($requirement in $requirements) {
+        $upn = [Environment]::GetEnvironmentVariable($requirement.EnvironmentVariableName)
+        $scope = if ([string]::IsNullOrWhiteSpace($requirement.SolutionName)) { '' } else { " for solution '$($requirement.SolutionName)'" }
+        if ([string]::IsNullOrWhiteSpace($upn)) {
+            throw "Service account UPN is not set in environment variable '$($requirement.EnvironmentVariableName)'$scope. Set $($requirement.EnvironmentVariableName) for the target environment."
+        }
+        if (-not (Test-AlmDeploymentServiceAccountUpn -Value $upn)) {
+            throw "Service account UPN in environment variable '$($requirement.EnvironmentVariableName)'$scope is not a valid UPN (expected user@domain.tld without surrounding whitespace)."
+        }
+    }
+}
+
 function Invoke-AlmDeploymentPreflight {
     <#
     .SYNOPSIS
@@ -108,6 +220,7 @@ function Invoke-AlmDeploymentPreflight {
         # checks are off so malformed maps still fail before any target change.
         $connectionReferences = Get-AlmDeploymentPreflightConnectionReference
         $environmentVariables = Get-AlmDeploymentPreflightEnvironmentVariable
+        Assert-AlmDeploymentServiceAccountConfigured -Config $Config -Solutions $Solutions
         $Context.Preflight = [ordered]@{ Status = 'Skipped'; Findings = @($findings.ToArray()) }
         return [pscustomobject]@{
             Findings                 = @($findings.ToArray())
@@ -224,6 +337,10 @@ function Invoke-AlmDeploymentPreflight {
             $upn = [System.Environment]::GetEnvironmentVariable($serviceAccountKey)
             if ([string]::IsNullOrWhiteSpace($upn)) {
                 & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Service account UPN is not set in environment variable '$serviceAccountKey' for solution '$solutionName'." "Set $serviceAccountKey for the target environment."
+                continue
+            }
+            if (-not (Test-AlmDeploymentServiceAccountUpn -Value $upn)) {
+                & $addFinding "preflight.serviceAccount.$solutionName" 'Service account' 'Blocked' "Service account UPN configured by '$serviceAccountKey' for solution '$solutionName' is not a valid UPN." "Set $serviceAccountKey to a valid UPN for the target environment."
                 continue
             }
             try {

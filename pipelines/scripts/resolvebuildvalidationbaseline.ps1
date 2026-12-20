@@ -184,10 +184,12 @@ elseif ($selector -match '^@(?<environment>[A-Za-z0-9._/-]+)$' -and $Matches.env
             throw "Could not fetch deployment pointer '$pointerTag'. Ensure '$environmentName' has a successful deployment."
         }
 
-        $tagType = (& git cat-file -t $tagRef 2>$null).Trim()
-        if ($LASTEXITCODE -ne 0) {
-            throw "Deployment pointer '$pointerTag' could not be read."
+        $tagTypeLines = @(& git cat-file -t $tagRef 2>$null)
+        $tagTypeExitCode = $LASTEXITCODE
+        if ($tagTypeExitCode -ne 0) {
+            throw "Deployment pointer '$pointerTag' could not be read (git cat-file exited with code $tagTypeExitCode)."
         }
+        $tagType = ($tagTypeLines -join "`n").Trim()
 
         if ($tagType -eq 'tag') {
             # Annotated pointer metadata preserves the deployed BUILD identity even
@@ -204,8 +206,13 @@ elseif ($selector -match '^@(?<environment>[A-Za-z0-9._/-]+)$' -and $Matches.env
         }
 
         if ([string]::IsNullOrWhiteSpace($baselineBuildId)) {
-            $commitSha = (& git rev-list -n 1 $tagRef).Trim()
-            if ($LASTEXITCODE -ne 0 -or $commitSha -notmatch '^[0-9a-fA-F]{40}$') {
+            $commitShaLines = @(& git rev-list -n 1 $tagRef 2>$null)
+            $commitShaExitCode = $LASTEXITCODE
+            if ($commitShaExitCode -ne 0) {
+                throw "Deployment pointer '$pointerTag' does not resolve to a source commit (git rev-list exited with code $commitShaExitCode)."
+            }
+            $commitSha = ($commitShaLines -join "`n").Trim()
+            if ($commitSha -notmatch '^[0-9a-fA-F]{40}$') {
                 throw "Deployment pointer '$pointerTag' does not resolve to a source commit."
             }
             Write-Host "The '$pointerTag' pointer predates build-ID metadata; resolving a successful BUILD run for commit $commitSha."

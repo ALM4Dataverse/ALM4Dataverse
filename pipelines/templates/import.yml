@@ -147,6 +147,11 @@ stages:
               -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
             . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
             $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
+            $validateDeploymentScript = "$(Pipeline.Workspace)/alm/pipelines/scripts/validate-deployment-inputs.ps1"
+            if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+              throw 'The ALM4Dataverse checkout does not include pipelines/scripts/validate-deployment-inputs.ps1. Update the shared ALM4Dataverse ref and retry.'
+            }
+            & $validateDeploymentScript -ConfigRoot "$(Pipeline.Workspace)/self" -EnvironmentUrl $environmentUrl -RequireServiceAccount
             if ($null -ne $config.modules -and @($config.modules).Count -gt 0) {
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
             }

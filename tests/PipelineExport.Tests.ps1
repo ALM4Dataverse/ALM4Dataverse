@@ -81,6 +81,7 @@ public static class AlmExportMappingTestCapture
 
 Describe 'Export and version changes' {
     BeforeEach {
+        $script:savedExportExitCode = $global:LASTEXITCODE
         $fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:exportSource = Join-Path $fixtureRoot 'source'
         $script:exportArtifacts = Join-Path $fixtureRoot 'artifacts'
@@ -105,13 +106,17 @@ Describe 'Export and version changes' {
         Mock Get-DataverseConnection { $null }
         Mock Set-DataverseSolution {}
         Mock Register-AlmSolutionVersion { $Version }
-        Mock git { ' M solutions/Example/Other/Solution.xml' }
+        Mock git { $global:LASTEXITCODE = 0; ' M solutions/Example/Other/Solution.xml' }
         $script:capturedWarnings = @()
         [AlmExportMappingTestCapture]::MappingPath = $null
         [AlmExportMappingTestCapture]::MappingXml = $null
         [AlmExportMappingTestCapture]::ExistingSourceRepaired = $false
         [AlmExportMappingTestCapture]::CompressionMappingPaths.Clear()
         [AlmExportMappingTestCapture]::GitStatusArguments.Clear()
+    }
+
+    AfterEach {
+        $global:LASTEXITCODE = $script:savedExportExitCode
     }
 
     It 'increments the revision for a first export' {
@@ -122,6 +127,7 @@ Describe 'Export and version changes' {
         Should -Invoke Compare-DataverseSolutionComponents -Times 0 -Exactly
         [xml]$xml = Get-Content (Join-Path $script:exportSource 'solutions/Example/Other/Solution.xml') -Raw
         $xml.ImportExportXml.SolutionManifest.Version | Should -Be '1.2.3.5'
+        Test-Path -LiteralPath $script:exportTemp -PathType Container | Should -BeTrue
     }
 
     It 'repairs agent attachment source before comparing existing source and after unpacking' {
@@ -188,6 +194,7 @@ Describe 'Export and version changes' {
 }
 '@
         Mock git {
+            $global:LASTEXITCODE = 0
             if ($RemainingArguments -contains 'apps/Portal') {
                 [AlmExportMappingTestCapture]::GitStatusArguments.AddRange($RemainingArguments)
                 ' M apps/Portal/main.js'
@@ -254,6 +261,7 @@ Describe 'Export and version changes' {
         # Return a change only if EXPORT asks Git about the mapped source outside solutions;
         # a hard-coded nonempty status would hide regressions in pathspec construction.
         Mock git {
+            $global:LASTEXITCODE = 0
             if ($RemainingArguments -contains 'plugins/Example.dll') {
                 [AlmExportMappingTestCapture]::GitStatusArguments.AddRange($RemainingArguments)
                 ' M plugins/Example.dll'
@@ -521,12 +529,121 @@ Describe 'Export and version changes' {
     }
 
     It 'leaves unchanged solution versions alone' {
-        Mock git { '' }
+        Mock git { $global:LASTEXITCODE = 0; '' }
         & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main
         Should -Invoke Set-DataverseSolution -Times 0 -Exactly
         Should -Invoke Register-AlmSolutionVersion -Times 0 -Exactly
         [xml]$xml = Get-Content (Join-Path $script:exportSource 'solutions/Example/Other/Solution.xml') -Raw
         $xml.ImportExportXml.SolutionManifest.Version | Should -Be '1.2.3.4'
+    }
+
+    It 'fails loudly when git status exits unsuccessfully instead of treating output as unchanged' {
+        Mock git { $global:LASTEXITCODE = 1; Write-Error 'fatal: unable to read repository metadata' -ErrorAction Continue }
+        { & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main } |
+            Should -Throw "*git status exited with code 1*fatal: unable to read repository metadata*"
+        Should -Invoke Set-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Register-AlmSolutionVersion -Times 0 -Exactly
+    }
+
+    It 'does not treat git status stderr warnings as source changes when exit code is zero' {
+        Mock git { $global:LASTEXITCODE = 0; Write-Error 'warning: ignored by porcelain output' -ErrorAction Continue }
+        & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main
+        Should -Invoke Set-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Register-AlmSolutionVersion -Times 0 -Exactly
+        [xml]$xml = Get-Content (Join-Path $script:exportSource 'solutions/Example/Other/Solution.xml') -Raw
+        $xml.ImportExportXml.SolutionManifest.Version | Should -Be '1.2.3.4'
+    }
+
+    It 'fails explicitly when git status does not report an integer exit code' -ForEach @(
+        @{ ExitCode = $null; Label = 'null' }
+        @{ ExitCode = '0'; Label = 'string' }
+    ) {
+        Mock git { $global:LASTEXITCODE = $ExitCode; ' M solutions/Example/Other/Solution.xml' }
+        { & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main } |
+            Should -Throw "*git status did not report an integer exit code*"
+        Should -Invoke Set-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'removes the synthesized default temp directory after a successful export' {
+        $capturePath = Join-Path $TestDrive "export-temp-path-$([guid]::NewGuid().ToString('N')).txt"
+        $existedPath = Join-Path $TestDrive "export-temp-existed-$([guid]::NewGuid().ToString('N')).txt"
+        $hookDirectory = Join-Path $script:exportSource 'hooks'
+        New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $hookDirectory 'capture-temp.ps1') -Value @"
+param(`$Context)
+Set-Content -LiteralPath '$capturePath' -Value `$Context.TempDirectory
+Set-Content -LiteralPath '$existedPath' -Value (Test-Path -LiteralPath `$Context.TempDirectory -PathType Container)
+"@
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{ preExport = 'hooks/capture-temp.ps1' }
+    export = @{ parallel = `$false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+}
+"@
+        $capturedTempDirectory = $null
+        try {
+            Push-Location $script:exportSource
+            try {
+                & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -BranchName main -DefaultBranchName main
+            }
+            finally {
+                Pop-Location
+                if (Test-Path -LiteralPath $capturePath) {
+                    $capturedTempDirectory = (Get-Content -LiteralPath $capturePath -Raw).Trim()
+                }
+            }
+            $capturedTempDirectory | Should -Not -BeNullOrEmpty
+            (Get-Content -LiteralPath $existedPath -Raw).Trim() | Should -Be 'True'
+            $capturedTempDirectory | Should -Match 'alm4dataverse-export-'
+            Test-Path -LiteralPath $capturedTempDirectory | Should -BeFalse
+        }
+        finally {
+            if ($capturedTempDirectory -and (Test-Path -LiteralPath $capturedTempDirectory)) {
+                Remove-Item -LiteralPath $capturedTempDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'removes the synthesized default temp directory when export fails' {
+        $capturePath = Join-Path $TestDrive "export-temp-failure-path-$([guid]::NewGuid().ToString('N')).txt"
+        $hookDirectory = Join-Path $script:exportSource 'hooks'
+        New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $hookDirectory 'capture-temp.ps1') -Value @"
+param(`$Context)
+Set-Content -LiteralPath '$capturePath' -Value `$Context.TempDirectory
+"@
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{ preExport = 'hooks/capture-temp.ps1' }
+    export = @{ parallel = `$false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+}
+"@
+        Mock Export-DataverseSolution { throw 'Export unavailable' }
+        $capturedTempDirectory = $null
+        try {
+            Push-Location $script:exportSource
+            try {
+                { & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -BranchName main -DefaultBranchName main } | Should -Throw '*Export unavailable*'
+            }
+            finally {
+                Pop-Location
+                if (Test-Path -LiteralPath $capturePath) {
+                    $capturedTempDirectory = (Get-Content -LiteralPath $capturePath -Raw).Trim()
+                }
+            }
+            $capturedTempDirectory | Should -Not -BeNullOrEmpty
+            $capturedTempDirectory | Should -Match 'alm4dataverse-export-'
+            Test-Path -LiteralPath $capturedTempDirectory | Should -BeFalse
+        }
+        finally {
+            if ($capturedTempDirectory -and (Test-Path -LiteralPath $capturedTempDirectory)) {
+                Remove-Item -LiteralPath $capturedTempDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     It 'propagates export failure without updating environment versions' {
@@ -633,6 +750,42 @@ Describe 'Export and version changes' {
         }
         Should -Invoke Set-DataverseRecordsFolder -Times 1 -Exactly -ParameterFilter {
             ($OutputPath -replace '\\', '/') -like '*data/queues' -and -not $withdeletions
+        }
+    }
+}
+
+Describe 'Export temp directory default' {
+    It 'resolves to a unique existing directory under the OS temp path without creating temp files' {
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:exportScript, [ref]$tokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0
+        $parameter = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'TempDirectory' }) | Select-Object -First 1
+        $parameter | Should -Not -BeNullOrEmpty
+        $defaultText = $parameter.DefaultValue.Extent.Text
+        $defaultText | Should -Not -Match 'GetTempFileName'
+        $defaultBlock = [scriptblock]::Create($defaultText)
+        $directories = [System.Collections.Generic.List[string]]::new()
+        try {
+            $first = [string]($defaultBlock.Invoke()[0])
+            $directories.Add($first)
+            $second = [string]($defaultBlock.Invoke()[0])
+            $directories.Add($second)
+            $first | Should -Not -Be $second
+            $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+            $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd($separators)
+            foreach ($directory in $directories) {
+                $fullDirectory = [System.IO.Path]::GetFullPath($directory)
+                [System.IO.Path]::GetDirectoryName($fullDirectory).TrimEnd($separators) | Should -Be $tempRoot
+                $fullDirectory | Should -Match 'alm4dataverse-export-'
+                Test-Path -LiteralPath $fullDirectory -PathType Container | Should -BeTrue
+                @(Get-ChildItem -LiteralPath $fullDirectory -Force).Count | Should -Be 0
+            }
+        }
+        finally {
+            foreach ($directory in $directories) {
+                if ($directory -and (Test-Path -LiteralPath $directory)) { Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue }
+            }
         }
     }
 }

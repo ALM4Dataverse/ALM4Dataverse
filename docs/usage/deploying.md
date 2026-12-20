@@ -409,6 +409,12 @@ credentials, service accounts, runtime inputs, target solution state, settings
 prerequisites and CMR readiness. Blocked checks fail before changes are applied
 and produce a `failed_preflight` receipt; preflight is off by default.
 
+Basic deployment input validation is independent of `deploymentAssurance.preflight`:
+before connecting or staging any solution, deployment checks the required
+authentication inputs, every configured service-account UPN and the
+connection-reference and environment-variable override maps. A missing or malformed
+value stops the run with no changes applied.
+
 To inspect the same checks without creating a deployment attempt, enable preflight
 and run **COMPARE** for the branch and environment. Its read-only report includes a
 **Deployment preflight** section showing each check, finding, remediation and
@@ -458,7 +464,9 @@ a development environment, and BUILD validation deploys to its validation enviro
    the environment: the Azure DevOps variable group, GitHub environment values, or GitHub
    repository variables with optional environment prefixes. Secrets are selected
    explicitly in `secrets-json` or `secretVariables` and matched to the values each
-   solution requires.
+   solution requires. Authentication inputs, configured service-account UPNs and
+   runtime-value maps are validated before connecting or staging; missing or malformed
+   values stop with no target change even when full preflight is disabled.
 5. **Check Dynamics 365 app requirements and apply pre-deployment settings.** Configured
    Dynamics 365 app minimum versions are checked, and missing or older apps are installed
    or upgraded before other deployment changes. Configured pre-deployment organization

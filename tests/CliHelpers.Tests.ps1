@@ -384,14 +384,40 @@ Describe 'alm4d provider adapters in isolation' {
                 $Method -eq 'PATCH' -and
                 $Body.value -eq 'Contoso'
             }
+            $cleared = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = ''; setServiceAccountBusinessUnit = $true } -Target $target
+            $cleared.ServiceAccountBusinessUnit | Should -Be ''
+            Should -Invoke Invoke-Alm4dGitHubApi -Times 1 -Exactly -ParameterFilter {
+                $Endpoint -eq 'repos/acme/app/environments/TEST/variables/DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and
+                $Method -eq 'DELETE'
+            }
             $azdoPlan = @{ target = @{ provider = 'azDO'; organization = 'acme'; project = 'proj'; repository = 'acme/app'; repoName = 'app'; owner = 'acme' } }
-            Mock Invoke-Alm4dAzDoApi { return @{} }
+            $script:azdoBodies = [System.Collections.Generic.List[object]]::new()
+            Mock Invoke-Alm4dAzDoApi {
+                param($Organization, $Project, $Path, $Method = 'GET', $Body, [switch]$Optional, [switch]$OrganizationLevel)
+                if ($Method -in @('POST', 'PUT')) {
+                    $script:azdoBodies.Add($Body)
+                    return @{}
+                }
+                if ($Path.StartsWith('distributedtask/variablegroups?groupName=')) {
+                    return @{ value = @(@{ id = '7'; variables = @{ DataverseServiceAccountBusinessUnit = @{ value = 'Old' }; KEEP = @{ value = 'kept' } } }) }
+                }
+                if ($Path.StartsWith('distributedtask/variablegroups/')) {
+                    return @{ id = '7'; variables = @{ DataverseServiceAccountBusinessUnit = @{ value = 'Old' }; KEEP = @{ value = 'kept' } } }
+                }
+                return @{}
+            }
             $azdoBound = Invoke-Alm4dIdentityBind -Plan $azdoPlan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $azdoBound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
             Should -Invoke Invoke-Alm4dAzDoApi -Times 1 -Exactly -ParameterFilter {
-                $Method -eq 'POST' -and
+                $Method -eq 'PUT' -and
                 $Body.variables.DataverseServiceAccountBusinessUnit.value -eq 'Contoso'
             }
+            $bodyCountBeforeClear = $script:azdoBodies.Count
+            $null = Invoke-Alm4dIdentityBind -Plan $azdoPlan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = ''; setServiceAccountBusinessUnit = $true } -Target $target
+            $lastAzDoWrite = $script:azdoBodies | Select-Object -Skip $bodyCountBeforeClear | Select-Object -Last 1
+            $lastAzDoWrite | Should -Not -BeNullOrEmpty
+            $lastAzDoWrite.variables.ContainsKey('DataverseServiceAccountBusinessUnit') | Should -BeFalse
+            $lastAzDoWrite.variables.ContainsKey('KEEP') | Should -BeTrue
             $ensure = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.ensure'; payload = @{ environment = 'TEST'; dataverseUrl = 'https://example.crm.dynamics.com' } } -Plan $plan -Target $target -StateDir $TestDrive
             $ensure.Summary | Should -Match 'GitHub environment'
             $remove = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.remove'; payload = @{ environment = 'TEST' } } -Plan $plan -Target $target -StateDir $TestDrive

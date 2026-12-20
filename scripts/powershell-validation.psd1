@@ -15,14 +15,7 @@
     # do not refresh entries just to hide new findings or stale suppressions.
     Exceptions = @(
         @{
-            Path = 'setup/azdo/identity-and-variable-groups.ps1'
-            Rule = 'PSAvoidUsingPlainTextForPassword'
-            Function = 'Add-EntraIdFederatedCredential'
-            Source = '[Parameter(Mandatory)][string]$CredentialName'
-            Reason = 'This is the display name of a federated identity credential, not a secret.'
-        }
-        @{
-            Path = 'setup/github/identity-provisioning.ps1'
+            Path = 'setup/common/identity-provisioning.ps1'
             Rule = 'PSAvoidUsingPlainTextForPassword'
             Function = 'Add-EntraIdFederatedCredential'
             Source = '[Parameter(Mandatory)][string]$CredentialName'

@@ -58,6 +58,14 @@ credential names for the selected `accountAuthentication` method in the generate
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
 
+When `requiresDataverse = $true`, DEPLOY, IMPORT and BUILD validation validate every
+configured solution's service-account UPN variable (the default
+`DataverseServiceAccountUpn` or its `serviceAccountUpnConfigKey`) before connecting or
+staging solutions. Missing or malformed UPNs and malformed connection-reference or
+environment-variable override maps stop with no target changes, even when
+`deploymentAssurance.preflight` is disabled. When `requiresDataverse = $false`, no
+service-account UPN is required.
+
 ### Dataverse-independent environments
 
 When `requiresDataverse = $false`, guided setup does not create an Azure DevOps Power
@@ -75,8 +83,9 @@ without Dataverse) or accepts a manually entered environment ID and stores it as
 
 ### Service Account Business Unit
 
-`DataverseServiceAccountBusinessUnit` is an optional setup-managed variable. Leave it
-empty or omit it to use the root business unit. When it names a Dataverse business unit,
+`DataverseServiceAccountBusinessUnit` is an optional setup-managed variable. Omit it to
+use the root business unit; guided setup does not create an empty variable and removes a
+stale value when the business unit is empty. When it names a Dataverse business unit,
 guided setup creates or moves the service-account user into that business unit and
 assigns the System Administrator role from that business unit. Pipelines do not read this
 variable at deployment runtime; setup uses it to discover and preserve the placement.
