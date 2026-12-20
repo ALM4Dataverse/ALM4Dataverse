@@ -1067,9 +1067,25 @@ Describe 'Provider mutation guards in <ScriptName>: <Helper>' -ForEach @(
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Helper
         }, $false)
+        if ($null -eq $definition) {
+            $setupManifest = Import-PowerShellDataFile -LiteralPath (Join-Path $repoRoot 'setup/setup-sources.psd1')
+            foreach ($relativePath in $setupManifest.Common) {
+                $tokens = $null
+                $parseErrors = $null
+                $commonAst = [System.Management.Automation.Language.Parser]::ParseFile(
+                    (Join-Path $repoRoot "setup/$relativePath"), [ref]$tokens, [ref]$parseErrors)
+                $definition = $commonAst.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                        $node.Name -eq $Helper -and
+                        $node.Parent -is [System.Management.Automation.Language.NamedBlockAst]
+                }, $false)
+                if ($null -ne $definition) { break }
+            }
+        }
         Set-Item -Path "Function:$Helper" -Value $definition.Body.GetScriptBlock()
-        function gh { throw 'Unexpected GitHub CLI call' }
-        function git { throw 'Unexpected Git call' }
+        Set-Item -Path 'Function:gh' -Value { throw 'Unexpected GitHub CLI call' }
+        Set-Item -Path 'Function:git' -Value { throw 'Unexpected Git call' }
     }
 
     It 'returns before prompts, authentication, service calls or file changes under WhatIf' {
@@ -1206,7 +1222,7 @@ Describe 'GitHub credential writes: <Helper>' -ForEach @(
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Helper
         }, $false)
         Set-Item -Path "Function:$Helper" -Value $definition.Body.GetScriptBlock()
-        function gh { throw 'Unmocked GitHub CLI call' }
+        Set-Item -Path 'Function:gh' -Value { throw 'Unmocked GitHub CLI call' }
     }
 
     BeforeEach {
@@ -1249,10 +1265,11 @@ Describe 'GitHub repository access listing' {
             }, $false)
             Set-Item -Path "Function:$name" -Value $definition.Body.GetScriptBlock()
         }
-        function Invoke-GhApi {
+        function Invoke-TestGhApiAccessibleRepositoryStub {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Endpoint, [switch]$AllowNotFound)
         }
+        Set-Item -Path 'Function:Invoke-GhApi' -Value (Get-Command -Name Invoke-TestGhApiAccessibleRepositoryStub -CommandType Function).ScriptBlock
     }
 
     BeforeEach {
@@ -1302,10 +1319,11 @@ Describe 'GitHub repository listing' {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-GitHubRepoList'
         }, $false)
         Set-Item -Path 'Function:Get-GitHubRepoList' -Value $definition.Body.GetScriptBlock()
-        function Invoke-GhApi {
+        function Invoke-TestGhApiRepoListStub {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Endpoint)
         }
+        Set-Item -Path 'Function:Invoke-GhApi' -Value (Get-Command -Name Invoke-TestGhApiRepoListStub -CommandType Function).ScriptBlock
     }
 
     BeforeEach {
@@ -1353,7 +1371,7 @@ Describe 'GitHub API response handling' {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-GhApi'
         }, $false)
         Set-Item -Path 'Function:Invoke-GhApi' -Value $definition.Body.GetScriptBlock()
-        function gh { throw 'Unmocked GitHub CLI call' }
+        Set-Item -Path 'Function:gh' -Value { throw 'Unmocked GitHub CLI call' }
     }
 
     BeforeEach {
@@ -1438,12 +1456,13 @@ Describe 'GitHub setup authentication and application repository context' {
             Set-Item -Path "Function:$name" -Value $definition.Body.GetScriptBlock()
         }
 
-        function gh { throw 'Unmocked GitHub CLI call' }
-        function git { throw 'Unmocked Git call' }
-        function Invoke-GhApi {
+        Set-Item -Path 'Function:gh' -Value { throw 'Unmocked GitHub CLI call' }
+        Set-Item -Path 'Function:git' -Value { throw 'Unmocked Git call' }
+        function Invoke-TestGhApiAuthenticationStub {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Endpoint, [switch]$AllowNotFound)
         }
+        Set-Item -Path 'Function:Invoke-GhApi' -Value (Get-Command -Name Invoke-TestGhApiAuthenticationStub -CommandType Function).ScriptBlock
         function Get-GitHubRepoList {}
         function Get-GitHubRepositoryIdentity {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -2179,11 +2198,12 @@ Describe 'Provider cleanup failure handling' {
             }, $false)
             Set-Item -Path "Function:$($provider.Name)" -Value $definition.Body.GetScriptBlock()
         }
-        function git { throw 'Unmocked Git call' }
-        function Invoke-GhApi {
+        Set-Item -Path 'Function:git' -Value { throw 'Unmocked Git call' }
+        function Invoke-TestGhApiCleanupStub {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Endpoint, $Method, $Body, [switch]$AllowNotFound)
         }
+        Set-Item -Path 'Function:Invoke-GhApi' -Value (Get-Command -Name Invoke-TestGhApiCleanupStub -CommandType Function).ScriptBlock
     }
 
     BeforeEach {
@@ -2872,10 +2892,11 @@ Describe 'GitHub Dataverse runtime value storage' {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Credentials', Justification = 'Mock command signature; Pester inspects these arguments without handling credential contents.')]
             param($Owner, $Repo, $EnvironmentName, $Credentials, $DataverseUrl, $ServiceAccountUPN, $ServiceAccountBusinessUnit, $UseEnvironmentPrefix)
         }
-        function Invoke-GhApi {
+        function Invoke-TestGhApiEnvironmentStub {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Endpoint, $Method, $Body, [switch]$AllowNotFound, [switch]$AllowForbidden)
         }
+        Set-Item -Path 'Function:Invoke-GhApi' -Value (Get-Command -Name Invoke-TestGhApiEnvironmentStub -CommandType Function).ScriptBlock
         function Initialize-DataverseApplicationUser {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($EnvironmentUrl, $ApplicationId, $TenantId)

@@ -139,7 +139,8 @@ function Set-AzDoEnvironmentConfiguration {
                         -TenantId $creds.TenantId `
                         -Issuer $wifIssuer `
                         -Subject $wifSubject `
-                        -CredentialName "AzDO-$safeOrgName-$safeProjectName-$safeSCName")
+                        -CredentialName "AzDO-$safeOrgName-$safeProjectName-$safeSCName" `
+                        -Provider AzureDevOps)
                 }
                 else {
                     Write-Warning 'Could not determine Application Object ID. Federated credential not added - add it manually in Entra ID.'

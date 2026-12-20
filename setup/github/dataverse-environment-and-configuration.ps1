@@ -1070,7 +1070,8 @@ function Set-GitHubEnvironmentConfiguration {
                 -ApplicationObjectId $applicationObjectId `
                 -TenantId $TenantId `
                 -Subject $wifSubject `
-                -CredentialName $credName)
+                -CredentialName $credName `
+                -Provider GitHub)
         }
         else {
             Write-Warning "Could not resolve the Entra application object ID for '$($creds.ApplicationId)'. The GitHub federated credential was not added; verify it exists for this repository and environment, or ask an Entra administrator to add it."

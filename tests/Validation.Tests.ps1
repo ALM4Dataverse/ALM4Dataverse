@@ -392,6 +392,27 @@ Describe 'Repository analyzer policy' {
             Where-Object { $_.RuleName -eq 'PSUseShouldProcessForStateChangingFunctions' }).Count | Should -Be 1
     }
 
+    It 'defines each function name at most once in every tracked PowerShell file' {
+        $paths = @(& git -C $repoRoot ls-files --cached --others --exclude-standard |
+            Where-Object { $_ -match '\.(ps1|psm1)$' -and (Test-Path -LiteralPath (Join-Path $repoRoot $_)) } |
+            Sort-Object -Unique)
+        $duplicates = @()
+        foreach ($path in $paths) {
+            $tokens = $null
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                (Join-Path $repoRoot $path), [ref]$tokens, [ref]$parseErrors)
+            foreach ($group in @($ast.FindAll({
+                            param($node)
+                            $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
+                        }, $true) | Group-Object Name | Where-Object Count -gt 1)) {
+                $lines = @($group.Group | ForEach-Object { $_.Extent.StartLineNumber })
+                $duplicates += "${path}: function '$($group.Name)' is defined $($group.Count) times at lines $($lines -join ', ')"
+            }
+        }
+        $duplicates | Should -BeNullOrEmpty
+    }
+
     It 'uses default rules with only the intentional host-output exclusion' {
         $policy = Import-PowerShellDataFile (Join-Path $repoRoot 'scripts/powershell-validation.psd1')
         $policy.AnalyzerSettings.IncludeDefaultRules | Should -BeTrue

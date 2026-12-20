@@ -1371,10 +1371,13 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $script:identityExisting = $Existing
         Mock New-EntraIdApplicationSecret { 'fake-secret' }
         Mock Read-YesNo { $true }
-        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType $AuthType
+        $providerName = if ($Provider -eq 'GitHub') { 'GitHub' } else { 'AzureDevOps' }
+        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType $AuthType -Provider $providerName
         $result.ApplicationId | Should -Be app-id
         $result.ApplicationObjectId | Should -Be object-id
         $result.AuthType | Should -Be $AuthType
+        if ($Provider -eq 'Azure DevOps') { $result.IsExistingServiceConnection | Should -BeFalse }
+        else { $result.PSObject.Properties.Name | Should -Not -Contain 'IsExistingServiceConnection' }
         $creates = if ($Existing) { 0 } else { 1 }
         Should -Invoke Invoke-RestMethod -Times $creates -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/applications' }
         Should -Invoke Invoke-RestMethod -Times $creates -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/servicePrincipals' }
@@ -1416,7 +1419,8 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         }
         Mock Read-YesNo { $true }
 
-        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType WIF -CreateNew
+        $providerName = if ($Provider -eq 'GitHub') { 'GitHub' } else { 'AzureDevOps' }
+        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType WIF -CreateNew -Provider $providerName
 
         $result.Name | Should -Be 'App (2)'
         $result.CreatedDuringSetup | Should -BeTrue
@@ -1431,7 +1435,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         @{ Existing = $true }
     ) {
         if ($Existing) { $script:federatedCredentials = @([pscustomobject]@{ id = 'credential-id'; name = 'TEST'; issuer = $script:identityIssuer; subject = 'subject'; audiences = @('api://AzureADTokenExchange') }) }
-        $parameters = @{ ApplicationObjectId = 'object-id'; TenantId = 'example.com'; Subject = 'subject'; CredentialName = 'TEST' }
+        $parameters = @{ ApplicationObjectId = 'object-id'; TenantId = 'example.com'; Subject = 'subject'; CredentialName = 'TEST'; Provider = $(if ($Provider -eq 'GitHub') { 'GitHub' } else { 'AzureDevOps' }) }
         if ($Provider -eq 'Azure DevOps') { $parameters.Issuer = $script:identityIssuer }
         Add-EntraIdFederatedCredential @parameters | Should -Not -BeNullOrEmpty
         $creates = if ($Existing) { 0 } else { 1 }
@@ -1444,7 +1448,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
 
     It 'refreshes outdated GitHub federated settings rather than adding another credential' -Skip:($Provider -ne 'GitHub') {
         $script:federatedCredentials = @([pscustomobject]@{ id = 'credential-id'; name = 'TEST'; issuer = 'old'; subject = 'old'; audiences = @('old') })
-        Add-EntraIdFederatedCredential -ApplicationObjectId object-id -TenantId example.com -Subject subject -CredentialName TEST | Should -Be $script:identityApp
+        Add-EntraIdFederatedCredential -ApplicationObjectId object-id -TenantId example.com -Subject subject -CredentialName TEST -Provider GitHub | Should -Be $script:identityApp
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq 'Patch' -and $Uri -like '*/credential-id' }
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter { $Method -eq 'Post' }
     }
