@@ -1400,6 +1400,35 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         else { $result.ClientSecret | Should -BeNullOrEmpty }
     }
 
+    It 'uses the provider-specific default AuthType when AuthType is omitted' {
+        Mock New-EntraIdApplicationSecret { 'fake-secret' }
+        Mock Read-YesNo { $true }
+        $providerName = if ($Provider -eq 'GitHub') { 'GitHub' } else { 'AzureDevOps' }
+        $expectedAuthType = if ($Provider -eq 'GitHub') { 'WIF' } else { 'Secret' }
+
+        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -Provider $providerName
+
+        $result.AuthType | Should -Be $expectedAuthType
+        if ($expectedAuthType -eq 'Secret') { $result.ClientSecret | Should -Be 'fake-secret' }
+        else { $result.ClientSecret | Should -BeNullOrEmpty }
+    }
+
+    It 'warns and retries service-principal creation when Azure DevOps lookup fails' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Write-Warning {}
+        Mock Invoke-RestMethod {
+            if ($Method -eq 'Get') { throw 'lookup denied' }
+            [pscustomobject]@{ id = 'sp-id'; appId = 'app-id' }
+        }
+
+        $result = Initialize-EntraIdServicePrincipal -ApplicationId app-id -TenantId example.com -SkipConfirmation:$true -Provider AzureDevOps
+
+        $result.id | Should -Be 'sp-id'
+        $result.CreatedDuringSetup | Should -BeTrue
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Failed to check for existing Service Principal*lookup denied*' }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/servicePrincipals' }
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 10 }
+    }
+
     It 'creates a new application with an unused name when CreateNew finds an exact-name match' {
         Mock Invoke-RestMethod {
             if ($Method -eq 'Get') {

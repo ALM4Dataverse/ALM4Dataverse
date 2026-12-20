@@ -220,7 +220,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
         Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
-        Mock Invoke-SetupEnvironmentValueSourceEditor { $InitialSources }
+        $script:environmentValueSourceEditorDefaultBranch = $null
+        Mock Invoke-SetupEnvironmentValueSourceEditor {
+            $script:environmentValueSourceEditorDefaultBranch = $DefaultBranch
+            $InitialSources
+        }
         # Advanced dependency and tuning steps bind their editors before creating
         # closures. Return the current values so the setup menu never waits for
         # terminal input.
@@ -1061,6 +1065,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $environmentValueSourcesStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure environment value sources' })[0]
         $environmentValueSourcesStep | Should -Not -BeNullOrEmpty
         $environmentValueSourcesStep.IsOptional | Should -BeTrue
+        $script:environmentValueSourceEditorDefaultBranch | Should -Be 'main'
     }
 
     It 'exposes runtime dependency editors in the Advanced submenu' {

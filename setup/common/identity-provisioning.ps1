@@ -281,20 +281,29 @@ function New-EntraIdApplication {
         The Azure DevOps provider also sets IsExistingServiceConnection to false for its
         service-connection flow. AuthType Secret creates a fresh secret even for a reused
         application; other values leave ClientSecret null. CreatedDuringSetup is true only
-        when this call created the application. ShouldProcess guards the entire operation.
+        when this call created the application. When AuthType is omitted, GitHub
+        defaults to WIF and Azure DevOps defaults to Secret. ShouldProcess guards the
+        entire operation.
+    .PARAMETER AuthType
+        Workload identity federation (WIF) or client-secret (Secret) authentication.
+        Omitted values use the provider-specific default.
     .PARAMETER Provider
-        GitHub (the default) or Azure DevOps. Selects the historical output shape and
-        service-principal handling. Callers that require Azure DevOps behavior pass
-        AzureDevOps explicitly.
+        GitHub (the default) or Azure DevOps. Selects the historical output shape,
+        default AuthType and service-principal handling. Callers that require Azure
+        DevOps behavior pass AzureDevOps explicitly.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Mandatory)][string]$DisplayName,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'WIF',
+        [Parameter()][string]$AuthType,
         [Parameter()][switch]$CreateNew,
         [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
     )
+
+    if (-not $PSBoundParameters.ContainsKey('AuthType')) {
+        $AuthType = if ($Provider -eq 'AzureDevOps') { 'Secret' } else { 'WIF' }
+    }
 
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
 

@@ -1019,12 +1019,14 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ApplyConfig', Justification = 'Captured by the nested CMR warning action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CloneRoot', Justification = 'Captured by nested advanced editor actions.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DefaultBranch', Justification = 'Captured by the nested environment value source action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested OIDC subject action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TenantId', Justification = 'Captured by nested advanced editor actions.')]
     [CmdletBinding()]
     param(
         [Parameter()][switch]$ApplyConfig,
         [Parameter(Mandatory)][string]$CloneRoot,
+        [Parameter(Mandatory)][string]$DefaultBranch,
         [Parameter(Mandatory)][string]$DocumentationRef,
         [Parameter(Mandatory)][object]$EnvironmentValueSourceGate,
         [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
@@ -2463,6 +2465,7 @@ function Invoke-GitHubBranchAwareSetup {
                     Invoke-GitHubBranchAwareSetupAdvancedStep `
                         -ApplyConfig:$ApplyConfig `
                         -CloneRoot $CloneRoot `
+                        -DefaultBranch $DefaultBranch `
                         -DocumentationRef $documentationRef `
                         -EnvironmentValueSourceGate $environmentValueSourceGate `
                         -ProviderOptions $ProviderOptions `

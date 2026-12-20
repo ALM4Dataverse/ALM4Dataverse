@@ -2825,8 +2825,11 @@ function New-EntraIdApplication {
     param(
         [Parameter()][string]$DisplayName,
         [Parameter()][string]$TenantId,
-        [Parameter()][string]$AuthType
+        [Parameter()][string]$AuthType,
+        [Parameter()][switch]$CreateNew,
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
     )
+    $null = @($CreateNew, $Provider)
     return [pscustomobject]@{
         Name = $DisplayName
         ApplicationId = 'example-app'

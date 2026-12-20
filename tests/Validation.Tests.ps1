@@ -393,9 +393,15 @@ Describe 'Repository analyzer policy' {
     }
 
     It 'defines each function name at most once in every tracked PowerShell file' {
-        $paths = @(& git -C $repoRoot ls-files --cached --others --exclude-standard |
+        # NUL-delimited output preserves paths with spaces or non-ASCII characters.
+        $rawPaths = @(& git -c core.quotepath=false -C $repoRoot ls-files -z --cached --others --exclude-standard)
+        $gitExitCode = $LASTEXITCODE
+        $gitExitCode | Should -Be 0 -Because 'the duplicate guard must enumerate tracked files successfully'
+        $paths = @((@($rawPaths) -join "`0").Split([char]0, [StringSplitOptions]::RemoveEmptyEntries) |
             Where-Object { $_ -match '\.(ps1|psm1)$' -and (Test-Path -LiteralPath (Join-Path $repoRoot $_)) } |
             Sort-Object -Unique)
+        $paths | Should -Not -BeNullOrEmpty -Because 'the duplicate guard must inspect the tracked PowerShell files'
+        $paths | Should -Contain 'setup/setup-common.ps1'
         $duplicates = @()
         foreach ($path in $paths) {
             $tokens = $null
