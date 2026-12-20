@@ -77,16 +77,18 @@ function Test-AlmDeploymentServiceAccountUpn {
     .SYNOPSIS
         Reports whether a value has basic user-principal-name syntax.
     .DESCRIPTION
-        Used for pre-mutation validation when no target user lookup runs. The
-        syntax check is local and never proves the account exists, is enabled or
-        is licensed.
+        Used for pre-mutation validation when no target user lookup runs.
+        Surrounding whitespace is rejected so validation and later Dataverse
+        lookups read the same value. The syntax check is local and never proves
+        the account exists, is enabled or is licensed.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter()][AllowEmptyString()][AllowNull()][string]$Value)
 
     if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
-    return ($Value.Trim() -match '^[^@\s]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$')
+    if ($Value -cne $Value.Trim()) { return $false }
+    return ($Value -match '^[^@\s]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$')
 }
 
 function Get-AlmDeploymentServiceAccountRequirement {
@@ -149,10 +151,10 @@ function Assert-AlmDeploymentServiceAccountConfigured {
         Enforces presence and basic UPN syntax for every selected solution's
         configured environment variable. Does nothing when requiresDataverse is
         false. With -RequireDefaultWhenUnconfigured, also requires
-        DATAVERSESERVICEACCOUNTUPN when no solution declares an owner key, matching
-        the always-required GitHub deployment validation. A target user lookup is
-        additional to this local check and runs during enabled preflight or
-        process activation.
+        DATAVERSESERVICEACCOUNTUPN when no solution requirement is present,
+        matching the always-required GitHub deployment validation. A target user
+        lookup is additional to this local check and runs during enabled preflight
+        or process activation.
     #>
     [CmdletBinding()]
     param(
@@ -177,7 +179,7 @@ function Assert-AlmDeploymentServiceAccountConfigured {
             throw "Service account UPN is not set in environment variable '$($requirement.EnvironmentVariableName)'$scope. Set $($requirement.EnvironmentVariableName) for the target environment."
         }
         if (-not (Test-AlmDeploymentServiceAccountUpn -Value $upn)) {
-            throw "Service account UPN in environment variable '$($requirement.EnvironmentVariableName)'$scope is not a valid UPN (expected user@domain.tld)."
+            throw "Service account UPN in environment variable '$($requirement.EnvironmentVariableName)'$scope is not a valid UPN (expected user@domain.tld without surrounding whitespace)."
         }
     }
 }

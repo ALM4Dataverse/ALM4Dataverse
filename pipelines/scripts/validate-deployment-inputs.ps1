@@ -4,13 +4,14 @@
 .DESCRIPTION
     Provides the Azure DevOps pre-mutation check equivalent to the GitHub
     validate-auth.ps1 step. Requires AZURE_CLIENT_ID and a GUID or DNS-shaped
-    AZURE_TENANT_ID in the process environment. When the merged configuration
-    requires Dataverse, also requires a target environment URL (the parameter or
-    DATAVERSE_URL) and validates the connection-reference and environment-variable
-    runtime maps. With -RequireServiceAccount, requires every selected solution's
-    configured service-account UPN environment variable and basic UPN syntax.
-    Values loaded from environment value sources must already be present in process
-    environment. Throws on failure; performs no network request or target mutation.
+    AZURE_TENANT_ID in the process environment, and always validates the
+    connection-reference and environment-variable runtime maps. When the merged
+    configuration requires Dataverse, also requires a target environment URL (the
+    parameter or DATAVERSE_URL). With -RequireServiceAccount, requires every
+    selected solution's configured service-account UPN environment variable and
+    basic UPN syntax without surrounding whitespace. Values loaded from environment
+    value sources must already be present in process environment. Throws on
+    failure; performs no network request or target mutation.
 .PARAMETER ConfigRoot
     Artifact or repository directory containing alm-config.psd1 and its shared
     configuration defaults.
@@ -39,10 +40,10 @@ $config = Get-AlmConfig -BaseDirectory $ConfigRoot -LogConfig:$false
 $requiresDataverse = Test-AlmRequiresDataverse -Config $config
 
 if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID)) {
-    throw 'AZURE_CLIENT_ID is required. Set the variable for the target environment or provide a prefixed repository variable.'
+    throw 'AZURE_CLIENT_ID is required. Set it in the target Environment-<name> variable group or pipeline variables.'
 }
 if ([string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
-    throw 'AZURE_TENANT_ID is required. Set the variable for the target environment or provide a prefixed repository variable.'
+    throw 'AZURE_TENANT_ID is required. Set it in the target Environment-<name> variable group or pipeline variables.'
 }
 
 $tenant = $env:AZURE_TENANT_ID.Trim()

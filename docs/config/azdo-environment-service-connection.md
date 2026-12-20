@@ -42,8 +42,9 @@ does not, the error instructs you to rebuild the artifact with the updated share
 With `requiresDataverse = $false`, a module-free deployment does not require an Azure
 CLI/Az PowerShell sign-in or a federated-token file. Azure DevOps deploys and analyses
 still sign in with the variable-group credentials when the operation needs an Azure
-session, such as loading Key Vault secrets or deploying or planning configured
-infrastructure modules. See [Azure DevOps environment variable groups](azdo-environment-variable-group.md#dataverse-independent-environments).
+session, such as loading Key Vault secrets. Environment Analysis can also plan configured
+infrastructure modules and signs in for that; DEPLOY rejects configured infrastructure
+modules when `requiresDataverse = $false`. See [Azure DevOps environment variable groups](azdo-environment-variable-group.md#dataverse-independent-environments).
 
 For detailed steps on creating service principals and service connections, see the [Manual Setup Guide](../setup/azdo-manual-setup.md#4-service-principal-setup).
 

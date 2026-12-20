@@ -9,15 +9,18 @@ safely.
 
 ## Unreleased
 
-### Azure DevOps Deploy Requires Rebuilt Artifacts
+### Build Artifacts Need The Deployment Validation Helper
 
 **You'll see:** on Azure DevOps, DEPLOY fails with `The selected build artifact does not
 include pipelines/scripts/validate-deployment-inputs.ps1` when deploying an artifact built
-with an older shared version.
+with an older shared version. Environment Analysis fails similarly when the candidate
+BUILD artifact lacks the helper, and BUILD validation requires the candidate artifact it
+deploys to include it.
 
-**Do this:** rebuild on the upgraded ref and deploy the new artifact. DEPLOY validates
-authentication and required runtime inputs from the artifact before staging solutions, so
-the artifact must include the matching validation helper.
+**Do this:** rebuild the BUILD artifact on the upgraded ref and deploy or analyze that
+new artifact. DEPLOY and Environment Analysis validate authentication and required runtime
+inputs from the artifact before connecting or staging solutions, so the artifact must
+include the matching validation helper.
 
 ## v1.48.4
 

@@ -554,7 +554,8 @@ Describe 'Pre-mutation deployment input validation' {
         Test-AlmDeploymentServiceAccountUpn -Value 'svc@example.com' | Should -BeTrue
         Test-AlmDeploymentServiceAccountUpn -Value 'svc@contoso.onmicrosoft.com' | Should -BeTrue
         Test-AlmDeploymentServiceAccountUpn -Value 'not-a-upn' | Should -BeFalse
-        Test-AlmDeploymentServiceAccountUpn -Value ' svc@example.com ' | Should -BeTrue
+        Test-AlmDeploymentServiceAccountUpn -Value ' svc@example.com ' | Should -BeFalse
+        Test-AlmDeploymentServiceAccountUpn -Value "svc@example.com`t" | Should -BeFalse
         Test-AlmDeploymentServiceAccountUpn -Value ' ' | Should -BeFalse
 
         $fromConfig = @(Get-AlmDeploymentServiceAccountRequirement -Config @{ solutions = @(
@@ -619,11 +620,17 @@ Describe 'Pre-mutation deployment input validation' {
         & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount
 
         $env:AZURE_CLIENT_ID = $null
-        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount } | Should -Throw '*AZURE_CLIENT_ID is required*'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount } | Should -Throw '*AZURE_CLIENT_ID is required*variable group*'
+        try {
+            & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount
+        }
+        catch {
+            $_.Exception.Message | Should -Not -Match 'prefixed repository variable|GitHub'
+        }
         $env:AZURE_CLIENT_ID = 'example-client'
 
         $env:AZURE_TENANT_ID = $null
-        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL } | Should -Throw '*AZURE_TENANT_ID is required*'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL } | Should -Throw '*AZURE_TENANT_ID is required*variable group*'
         $env:AZURE_TENANT_ID = 'not a tenant'
         { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL } | Should -Throw '*is invalid*'
         $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000001'
@@ -637,6 +644,9 @@ Describe 'Pre-mutation deployment input validation' {
         { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
             Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
         $env:DATAVERSESERVICEACCOUNTUPN = 'not-a-valid-upn'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
+            Should -Throw '*not a valid UPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = ' svc@example.com '
         { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
             Should -Throw '*not a valid UPN*'
         $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'

@@ -1104,11 +1104,15 @@ Describe 'Deployment assurance verification context' {
         ($receipt.verification.findings | Where-Object id -eq "verification.hook.$($script:verificationHookPath)").status | Should -Be 'Passed'
     }
 
-    It 'rejects a missing service account UPN before staging solutions or applying upgrades with preflight disabled' {
+    It 'rejects a missing or whitespace-padded service account UPN before staging solutions or applying upgrades with preflight disabled' {
         $env:DATAVERSESERVICEACCOUNTUPN = $null
 
         { & $script:deployScript -ArtifactsPath $TestDrive -UseUnmanagedSolutions -Operation IMPORT } |
             Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
+
+        $env:DATAVERSESERVICEACCOUNTUPN = ' svc@example.com '
+        { & $script:deployScript -ArtifactsPath $TestDrive -UseUnmanagedSolutions -Operation IMPORT } |
+            Should -Throw '*not a valid UPN*'
 
         Should -Invoke Import-DataverseSolution -Times 0 -Exactly
         Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
