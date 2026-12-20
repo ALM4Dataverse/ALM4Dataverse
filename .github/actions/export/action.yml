@@ -164,7 +164,7 @@ runs:
     # Failed exports can still provide worker logs and timing summaries.
     - name: Upload export diagnostics
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: export-logs
         path: ${{ runner.temp }}/export-staging/export-logs
@@ -174,7 +174,7 @@ runs:
     # the export. The stage subfolder distinguishes preExport from deploy stages.
     - name: Upload Playwright report
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: playwright-report
         path: self/playwright-report
@@ -183,7 +183,7 @@ runs:
 
     - name: Upload Playwright results
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: playwright-results
         path: self/playwright-results
