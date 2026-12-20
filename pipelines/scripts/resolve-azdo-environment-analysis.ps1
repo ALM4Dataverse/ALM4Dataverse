@@ -31,15 +31,16 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'ci-output.ps1')
+. (Join-Path $PSScriptRoot 'rest.ps1')
 
 function Invoke-AzDoGet {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Uri)
 
-    return Invoke-RestMethod -Method Get -Uri $Uri -Headers @{
+    return Invoke-AlmRestMethod -Method Get -Uri $Uri -Headers @{
         Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN"
         Accept = 'application/json'
-    }
+    } -TimeoutSec 30
 }
 
 function Get-AzDoBuildDefinition {
@@ -84,7 +85,7 @@ function Find-AzDoBuildForCommit {
         $response = Invoke-WebRequest -Method Get -Uri $uri -Headers @{
             Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN"
             Accept = 'application/json'
-        } -SkipHttpErrorCheck
+        } -SkipHttpErrorCheck -TimeoutSec 30
         if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
             throw "Azure DevOps BUILD query failed with HTTP $($response.StatusCode): $($response.Content)"
         }
@@ -145,7 +146,8 @@ function Save-AzDoBuildArtifact {
         -Method Get `
         -Uri ([string]$artifacts[0].resource.downloadUrl) `
         -Headers @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" } `
-        -OutFile $archivePath
+        -OutFile $archivePath `
+        -TimeoutSec 120
     Expand-Archive -LiteralPath $archivePath -DestinationPath $Destination -Force
     Remove-Item -LiteralPath $archivePath -Force
 

@@ -32,6 +32,9 @@ parameters:
 stages:
   - stage: Import
     displayName: 'Import'
+    # Queues runs instead of cancelling waiting ones when the shared
+    # Environment-Dev-<branch> variable group's ExclusiveLock check is held.
+    lockBehavior: sequential
     jobs:
       - job: ImportJob
         pool: ${{ parameters.runner.pool }}

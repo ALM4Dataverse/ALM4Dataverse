@@ -94,11 +94,13 @@ value; the branch editor owns per-branch baselines.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Import timeout (seconds) | `10800` | Timeout for each individual solution import. |
+| Import timeout (seconds) | `10800` | Timeout for each individual solution import, Dynamics 365 app installation and bound on parallel export/configuration-data worker waits. |
 
 A client-side import timeout does not stop the server-side Dataverse operation. Increase
 the timeout for large or complex environments, and check the environment after a timed-out
-import before retrying. See [import timeout](../config/alm-config.md#import-timeout).
+import before retrying. The same value bounds waits for export worker slots and hook
+workers, so a hung worker fails at operation level instead of waiting for the pipeline job
+timeout. See [import timeout](../config/alm-config.md#import-timeout).
 
 Concurrent configuration data jobs are limited by `dataJobs.maxParallel`. Edit that value
 from **Configure data** > **Advanced settings**; its read-only field stays with the data

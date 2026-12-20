@@ -83,12 +83,17 @@ and restrict who can edit or run the workflows. A manual trigger is not independ
 approval, and a [gate tag](../config/git-tags.md#deployment-pointers-and-gates) records
 promotion order rather than permission or approval.
 
-Use a shared concurrency group for jobs that can mutate the same Dataverse environment.
+Generated EXPORT, IMPORT and DEPLOY workflows set concurrency groups for jobs that can
+mutate the same Dataverse environment: DEPLOY uses one group per deployment environment,
+and EXPORT and IMPORT share the branch's `Dev-<branch>` group with
+`cancel-in-progress: false`. Keep the generated fields rather than editing workflows
+directly; change guided setup or regenerate them after updating the shared version.
 Keep BUILD validation on a non-production environment without production approval rules.
 
 > [!CAUTION]
 > Review `cancel-in-progress` carefully: stopping a runner does not necessarily stop
 > a Dataverse import. A replacement job could otherwise overlap with that operation.
+> The generated workflows keep `cancel-in-progress: false` for that reason.
 
 ## 5. Verify Before Promotion
 

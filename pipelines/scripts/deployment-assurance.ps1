@@ -551,7 +551,7 @@ function Invoke-AlmDeploymentBackup {
     $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$resolvedEnvironmentId/backups?api-version=2024-10-01"
     try {
         $accessToken = Get-PowerPlatformApiAccessToken
-        $response = Invoke-RestMethod -Method POST -Uri $uri -Headers @{ Authorization = "Bearer $accessToken" } -ContentType 'application/json' -Body (@{ label = "alm4d-$($Context.DeploymentId)" } | ConvertTo-Json -Compress) -ErrorAction Stop
+        $response = Invoke-AlmRestMethod -Method POST -Uri $uri -Headers @{ Authorization = "Bearer $accessToken" } -ContentType 'application/json' -Body (@{ label = "alm4d-$($Context.DeploymentId)" } | ConvertTo-Json -Compress) -TimeoutSec 30
     }
     catch {
         $safeError = ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message)

@@ -2297,7 +2297,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '12'"
+        $content | Should -Match "shared-template-version: '13'"
         $content | Should -Match 'ALM4Dataverse BUILD branch=\{0\} sha=\{1\}'
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
@@ -2334,6 +2334,14 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'ALM4Dataverse DEPLOY branch=\{0\} sha=\{1\} build=\{2\}'
         $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $content | Should -Match "previous-environment-name: 'QA'"
+        $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $workflow.jobs['deploy-qa'].concurrency.group | Should -Be 'alm4dataverse-environment-QA'
+        $workflow.jobs['deploy-qa'].concurrency.'cancel-in-progress' | Should -BeFalse
+        $workflow.jobs['deploy-qa-2'].concurrency.group | Should -Be 'alm4dataverse-environment-qa!'
+        $workflow.jobs['deploy-qa-2'].concurrency.'cancel-in-progress' | Should -BeFalse
+        $workflow.jobs['deploy-stage-3'].concurrency.'cancel-in-progress' | Should -BeFalse
+        $workflow.jobs["deploy-prod-s"].concurrency.group | Should -Be "alm4dataverse-environment-Prod's"
+        $workflow.jobs["deploy-prod-s"].concurrency.'cancel-in-progress' | Should -BeFalse
         if ($Mode -eq 'environment-approval') {
             $content | Should -Match 'alm4dataverse-build-deploy-main'
             $content | Should -Match "needs\['deploy-qa'\].result == 'success'"
@@ -2501,6 +2509,12 @@ Describe 'Generated GitHub workflow files' {
         $importContent | Should -Match '(?ms)workflow_dispatch:\s+inputs:\s+source-commit:.*?required: false'
         $importContent | Should -Match "source-commit: .*inputs\['source-commit'\]"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
+        $exportWorkflow = ConvertFrom-Yaml -Yaml $exportContent -ErrorAction Stop
+        $importWorkflow = ConvertFrom-Yaml -Yaml $importContent -ErrorAction Stop
+        $exportWorkflow.jobs.export.concurrency.group | Should -Match "alm4dataverse-environment-.*Dev-\{0\}.*github\.ref_name"
+        $exportWorkflow.jobs.export.concurrency.'cancel-in-progress' | Should -BeFalse
+        $importWorkflow.jobs.import.concurrency.group | Should -Be $exportWorkflow.jobs.export.concurrency.group
+        $importWorkflow.jobs.import.concurrency.'cancel-in-progress' | Should -BeFalse
         $importActionContent = Get-Content (Join-Path $repoRoot '.github/actions/import/action.yml') -Raw
         $importActionContent | Should -Match 'Verify source commit is on the selected branch'
         $importActionContent | Should -Match 'merge-base --is-ancestor'
@@ -2546,7 +2560,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'ALM_TEST_MAKER_PASSWORD'
         $content | Should -Match 'ALM_TEST_APPROVER_TOTP_SECRET'
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "shared-template-version: '12'"
+        $content | Should -Match "shared-template-version: '13'"
 
         Update-TestWorkflowInRepoClone `
             -RepoRoot $workingRoot `
@@ -3481,7 +3495,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '12'"
+        $content | Should -Match "sharedTemplateVersion: '13'"
         $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree `
@@ -3500,7 +3514,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
         $deployContent | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
-        $deployContent | Should -Match "sharedTemplateVersion: '12'"
+        $deployContent | Should -Match "sharedTemplateVersion: '13'"
         $deployContent | Should -Match "environmentName: QA[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
@@ -3633,7 +3647,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match 'group: Environment-Dev-\$\{\{ parameters.branch \}\}'
         $content | Should -Match "testSecretVariables:[\s\S]*- ALM_TEST_MAKER_PASSWORD"
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "sharedTemplateVersion: '12'"
+        $content | Should -Match "sharedTemplateVersion: '13'"
 
         Update-AzDoTestPipelineInWorkingTree `
             -RepoRoot $workingRoot `
@@ -3706,7 +3720,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
         $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
-        $content | Should -Match "sharedTemplateVersion: '12'"
+        $content | Should -Match "sharedTemplateVersion: '13'"
         $content | Should -Match "environmentName: 'TEST'[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
@@ -3716,7 +3730,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '12'"
+            "        sharedTemplateVersion: '13'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
             $quotedBranchParameters,
@@ -3727,7 +3741,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '12'"
+            "        sharedTemplateVersion: '13'"
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(
             $testParameters,
@@ -3819,8 +3833,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        targetBranch: 'main'",
             "        targetBranch: 'Main'"
         ).Replace(
-            "        sharedTemplateVersion: '12'",
-            "        sharedTemplateVersion: '12'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+            "        sharedTemplateVersion: '13'",
+            "        sharedTemplateVersion: '13'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
         )
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
 

@@ -65,6 +65,37 @@ function Send-AlmExportEvent {
     $Events.Signal.Set() | Out-Null
 }
 
+function Wait-AlmOperationBudget {
+    <#
+    .SYNOPSIS
+        Acquires one Dataverse operation slot with a bounded wait.
+    .DESCRIPTION
+        Waits for the shared semaphore for at most TimeoutSeconds. Caller
+        cancellation propagates as OperationCanceledException; an exhausted
+        timeout throws a timeout error naming the blocked operation so it
+        surfaces at operation level instead of waiting for the job timeout.
+    .PARAMETER Budget
+        Shared operation semaphore.
+    .PARAMETER Cancellation
+        Pipeline cancellation token.
+    .PARAMETER TimeoutSeconds
+        Maximum seconds to wait for a free slot.
+    .PARAMETER OperationLabel
+        Solution/phase label included in the timeout error.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Threading.SemaphoreSlim]$Budget,
+        [Parameter(Mandatory)][System.Threading.CancellationToken]$Cancellation,
+        [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$TimeoutSeconds,
+        [Parameter(Mandatory)][string]$OperationLabel
+    )
+
+    if (-not $Budget.Wait([TimeSpan]::FromSeconds($TimeoutSeconds), $Cancellation)) {
+        throw "Timed out after $TimeoutSeconds seconds waiting for a Dataverse operation slot during $OperationLabel."
+    }
+}
+
 function Expand-AlmExportSolution {
     # The SDK locates the managed companion beside the unmanaged ZIP returned by
     # Wait-AlmSolutionExport; both exports must finish before unpacking Both.
@@ -94,6 +125,9 @@ function Start-AlmExportPipeline {
         returns nothing. The borrowed default connection is not owned by the state.
     .PARAMETER MaxParallel
         Maximum active package workers, separately bounded by operation slots from Config.
+    .PARAMETER WaitTimeoutSeconds
+        Maximum seconds to wait for package slots, worker events and hook
+        completion; 0 uses importTimeoutSeconds from Config (default 10800).
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([hashtable])]
@@ -102,7 +136,8 @@ function Start-AlmExportPipeline {
         [Parameter(Mandatory)][string]$TempDirectory,
         [ValidateRange(1, 8)][int]$MaxParallel = 2,
         [string]$BaseDirectory = '',
-        [hashtable]$AdditionalHookContext = @{}
+        [hashtable]$AdditionalHookContext = @{},
+        [Parameter()][ValidateRange(0, 2147483647)][int]$WaitTimeoutSeconds = 0
     )
 
     if (-not $PSCmdlet.ShouldProcess($TempDirectory, 'Initialize parallel export workers')) { return }
@@ -119,6 +154,9 @@ function Start-AlmExportPipeline {
     $null = $connection.OrganizationDetail
     Get-Command Start-ThreadJob -ErrorAction Stop | Out-Null
     $settings = Get-AlmExportSetting -Config $Config
+    if ($WaitTimeoutSeconds -eq 0) {
+        $WaitTimeoutSeconds = Get-AlmOperationTimeout -Config $Config
+    }
     $workDirectory = Join-Path $TempDirectory ('export-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
     $state = @{
@@ -144,6 +182,7 @@ function Start-AlmExportPipeline {
         CommonPath = Join-Path $PSScriptRoot 'common.ps1'
         WorkDirectory = $workDirectory
         MaxParallel = $MaxParallel
+        WaitTimeoutSeconds = $WaitTimeoutSeconds
         OperationBudget = [System.Threading.SemaphoreSlim]::new($settings.maxConcurrentOperations, $settings.maxConcurrentOperations)
         Cancellation = [System.Threading.CancellationTokenSource]::new()
         LogEvents = [pscustomobject]@{
@@ -214,8 +253,8 @@ function Start-AlmQueuedExport {
         $client = $State.CloneMethod.Invoke($State.Connection, [object[]]@($null))
         if ($null -eq $client) { throw "[$($task.SolutionName)][Export] Connection cloning returned no client." }
         $State.Clients.Add($client)
-        $job = Start-ThreadJob -ThrottleLimit 32 -ArgumentList @($State.ModulePath, $client, $State.Connection, $task, $State.OperationBudget, $State.Cancellation.Token, $State.LogEvents, $State.HelpersPath) -ScriptBlock {
-            param($ModulePath, $Client, $OriginalConnection, $Task, $Budget, $Cancellation, $Events, $HelpersPath)
+        $job = Start-ThreadJob -ThrottleLimit 32 -ArgumentList @($State.ModulePath, $client, $State.Connection, $task, $State.OperationBudget, $State.Cancellation.Token, $State.LogEvents, $State.HelpersPath, $State.WaitTimeoutSeconds) -ScriptBlock {
+            param($ModulePath, $Client, $OriginalConnection, $Task, $Budget, $Cancellation, $Events, $HelpersPath, $WaitTimeoutSeconds)
             $ErrorActionPreference = 'Stop'
             $ProgressPreference = 'SilentlyContinue'
             $started = [datetime]::UtcNow
@@ -227,7 +266,7 @@ function Start-AlmQueuedExport {
             $acquired = $false
             $defaultConnectionSet = $false
             try {
-                $Budget.Wait($Cancellation)
+                Wait-AlmOperationBudget -Budget $Budget -Cancellation $Cancellation -TimeoutSeconds $WaitTimeoutSeconds -OperationLabel "[$($Task.SolutionName)][$phase] package export"
                 $acquired = $true
                 Set-DataverseConnectionAsDefault -Connection $Client
                 $defaultConnectionSet = $true
@@ -316,8 +355,9 @@ function Wait-AlmSolutionExport {
         Drains events and terminal jobs for any solution, records timings and starts
         more queued work while waiting. Returns the unmanaged ZIP path only after
         its managed companion and parallelExportSolution hook complete. Worker failure
-        or declined startup with no active jobs throws; callers still own mandatory
-        Stop-AlmExportPipeline cleanup.
+        or declined startup with no active jobs throws; waiting longer than the
+        configured operation timeout throws with active worker details. Callers
+        still own mandatory Stop-AlmExportPipeline cleanup.
     #>
     [OutputType([string])]
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$SolutionName)
@@ -327,6 +367,8 @@ function Wait-AlmSolutionExport {
         $State.Config['hooks'] -is [hashtable] -and
         $State.Config['hooks'].ContainsKey('parallelExportSolution') -and
         $State.Config['hooks']['parallelExportSolution']
+    $timeoutSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
+    $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     while (
         $State.CompletedExports[$SolutionName].Count -lt 2 -or
         ($hasParallelExportSolutionHook -and -not $State.ParallelExportSolutionHookResults.ContainsKey($SolutionName))
@@ -336,10 +378,24 @@ function Wait-AlmSolutionExport {
         if ($State.ActiveExports.Count -eq 0 -and $State.ActiveSolutionHooks.Count -eq 0) {
             throw "[$SolutionName][Export] No active export workers; queued exports were not started."
         }
+        $remainingMilliseconds = ($waitDeadline - [DateTime]::UtcNow).TotalMilliseconds
+        if ($remainingMilliseconds -le 0) {
+            $activeWorkers = @($State.ActiveExports | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" })
+            $activeHooks = @($State.ActiveSolutionHooks | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" })
+            $activeDescription = (@($activeWorkers + $activeHooks) -join ', ')
+            throw "[$SolutionName][Export] Timed out after $timeoutSeconds seconds waiting for export workers. Active: $activeDescription."
+        }
+        $waitMilliseconds = [int][Math]::Min([int]::MaxValue, [Math]::Max(1, [Math]::Ceiling($remainingMilliseconds)))
         $handles = [System.Threading.WaitHandle[]]@($State.LogEvents.Signal) +
             [System.Threading.WaitHandle[]]@($State.ActiveExports | ForEach-Object { $_.Finished }) +
             [System.Threading.WaitHandle[]]@($State.ActiveSolutionHooks | ForEach-Object { $_.Finished })
-        [System.Threading.WaitHandle]::WaitAny($handles) | Out-Null
+        $signaledIndex = [System.Threading.WaitHandle]::WaitAny($handles, $waitMilliseconds)
+        if ($signaledIndex -eq [System.Threading.WaitHandle]::WaitTimeout) {
+            continue
+        }
+        # Worker and hook events are progress (started/completed/failed), so a
+        # healthy long multi-solution export does not share one absolute deadline.
+        $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
         Invoke-AlmSolutionHookQueue -State $State
         Write-AlmExportEvent -State $State
         foreach ($job in @($State.ActiveExports.ToArray())) {
@@ -511,16 +567,30 @@ function Complete-AlmSolutionHook {
         Waits for all queued per-solution export hooks to finish.
     .DESCRIPTION
         Continues draining hook events and completion records until no pending
-        or active hooks remain, before the global postExport hook runs.
+        or active hooks remain, before the global postExport hook runs. Waiting
+        longer than the configured operation timeout throws with active hook
+        details instead of hanging until the job timeout.
     #>
     param([Parameter(Mandatory)][hashtable]$State)
 
+    $timeoutSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
+    $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     while ($State.PendingSolutionHooks.Count -or $State.ActiveSolutionHooks.Count) {
         Invoke-AlmSolutionHookQueue -State $State
         if ($State.ActiveSolutionHooks.Count) {
+            $remainingMilliseconds = ($waitDeadline - [DateTime]::UtcNow).TotalMilliseconds
+            if ($remainingMilliseconds -le 0) {
+                $activeDescription = (@($State.ActiveSolutionHooks | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" }) -join ', ')
+                throw "[Export][Hooks] Timed out after $timeoutSeconds seconds waiting for export hook workers. Active: $activeDescription."
+            }
+            $waitMilliseconds = [int][Math]::Min([int]::MaxValue, [Math]::Max(1, [Math]::Ceiling($remainingMilliseconds)))
             $handles = [System.Threading.WaitHandle[]]@($State.LogEvents.Signal) +
                 [System.Threading.WaitHandle[]]@($State.ActiveSolutionHooks | ForEach-Object { $_.Finished })
-            [System.Threading.WaitHandle]::WaitAny($handles) | Out-Null
+            $signaledIndex = [System.Threading.WaitHandle]::WaitAny($handles, $waitMilliseconds)
+            if ($signaledIndex -eq [System.Threading.WaitHandle]::WaitTimeout) {
+                continue
+            }
+            $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
         }
         Write-AlmExportEvent -State $State
     }

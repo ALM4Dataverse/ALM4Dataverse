@@ -12,6 +12,7 @@
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/rest.ps1')
 
 function Get-GitHubApiHeader {
     return @{
@@ -36,7 +37,7 @@ function Invoke-GitHubApi {
 
     $uri = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/$RelativePath"
     try {
-        $response = Invoke-RestMethod -Uri $uri -Headers (Get-GitHubApiHeader)
+        $response = Invoke-AlmRestMethod -Uri $uri -Headers (Get-GitHubApiHeader) -TimeoutSec 30
     }
     catch {
         $statusCode = $null
@@ -49,7 +50,7 @@ function Invoke-GitHubApi {
         throw
     }
 
-    # Invoke-RestMethod returns a JSON array as one object. Enumerate it so callers
+    # The GitHub API can return a JSON array as one object. Enumerate it so callers
     # that wrap the result with @() receive releases/runs instead of a nested array.
     if ($response -is [System.Array]) {
         foreach ($item in $response) { Write-Output $item }

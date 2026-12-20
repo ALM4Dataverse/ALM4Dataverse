@@ -1254,6 +1254,7 @@ function Invoke-CmrApi {
         Method      = $Method
         Uri         = $uri
         Headers     = @{ Authorization = "Bearer $accessToken" }
+        TimeoutSec  = 120
         ErrorAction = 'Stop'
     }
     if (-not [string]::IsNullOrWhiteSpace($InFile)) {

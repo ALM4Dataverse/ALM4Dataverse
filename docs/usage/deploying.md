@@ -444,7 +444,10 @@ a development environment, and BUILD validation deploys to its validation enviro
 
 1. **Wait for configured controls.** The workflow or pipeline waits for configured checks
    and approvals, such as the Azure DevOps exclusive lock and approval, or GitHub
-   environment protection.
+   environment protection. Generated GitHub DEPLOY jobs set a concurrency group per
+   environment with `cancel-in-progress: false`; generated Azure DevOps stages declare
+   `lockBehavior: sequential` and rely on the Exclusive lock check setup adds to each
+   `Environment-<name>` variable group. Approval and concurrency remain separate controls.
 2. **Resolve deployment assets.** GitHub Actions tries the matching Release's
    `artifacts.zip` first, then falls back to the selected BUILD Actions artifact. Azure
    DevOps downloads the selected BUILD pipeline artifact.
@@ -532,6 +535,13 @@ which workflows create or update them.
 | `v<major>.<minor>.<run>-<branch>` | Source build tag that identifies the source commit used by a numbered build. Characters invalid in Git refs are sanitized. |
 | `deployed/<build-key>/<environment>` | GitHub success/gate tag for that build and target, created and checked only in `manual-gate-tag` mode. |
 | `deployed/<environment>` | Movable annotated pointer to the last successfully deployed source commit and BUILD run; GitHub also records the Release tag and updates this pointer in both promotion modes. |
+
+On both platforms the pointer tag is moved after deployment succeeds. GitHub creates the
+annotated tag object once and then force-updates the existing ref in a single atomic API
+call; a first deployment creates the ref when no pointer exists yet. Azure DevOps updates
+the annotated tag locally and force-pushes the ref. Earlier changes to the pointer may
+remain in the target alongside the new pointer, so inspect the target before retrying a
+failed deployment.
 | `alm4dataverse/metadata/<release-tag>` | GitHub cleanup's durable identity record for a removed Release, not an asset backup. |
 
 > [!NOTE]

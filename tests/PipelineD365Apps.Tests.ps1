@@ -83,6 +83,26 @@ Describe 'Dynamics 365 app configuration and versions' {
             Should -Throw '*returned no*package list*'
     }
 
+    It 'retries transient package-list reads with an explicit timeout' {
+        $script:packageAttempts = 0
+        Mock Start-Sleep {}
+        Mock Invoke-RestMethod {
+            $script:packageAttempts++
+            if ($script:packageAttempts -lt 3) { throw 'transient app management failure' }
+            [pscustomobject]@{
+                value = @([pscustomobject]@{ uniqueName = 'SalesApp'; version = '2.0.0.0'; state = 'Installed' })
+            }
+        }
+
+        $packages = @(Get-AlmD365AppPackageList -EnvironmentId 'environment-id' -State Installed -AccessToken 'token')
+
+        $packages.Count | Should -Be 1
+        $script:packageAttempts | Should -Be 3
+        Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter {
+            $Method -eq 'Get' -and $TimeoutSec -eq 30
+        }
+    }
+
     It 'resolves a Power Platform environment from the Dataverse organization' {
         Mock Get-PowerPlatformApiAccessToken { 'api-token' }
         Mock Get-DataverseWhoAmI { [pscustomobject]@{ OrganizationId = 'organization-id' } }

@@ -334,9 +334,10 @@ runs:
         & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory 'artifacts/playwright-report'
 
     # Publish only after deployment succeeds. A per-build gate is create-only (an
-    # existing ref is accepted); the environment pointer is a new annotated object
-    # carrying BUILD identity, then a delete/create ref replacement, not an atomic move.
-    # Pointer metadata disambiguates later baseline selection for repeated source SHAs.
+    # existing ref is accepted). The environment pointer's annotated tag object is
+    # created first, then the existing ref is force-updated in one atomic PATCH; a
+    # first deployment creates the ref when PATCH reports it is absent. Pointer
+    # metadata disambiguates later baseline selection for repeated source SHAs.
     - name: Push deployment tags
       id: push-tags
       if: steps.resolve.outputs.success_gate_tag != '' || steps.resolve.outputs.environment_pointer_tag != ''
@@ -396,16 +397,32 @@ runs:
             throw "GitHub returned an invalid tag object SHA for '$environmentPointerTag'."
           }
 
-          $delOut = gh api --method DELETE "/repos/$repo/git/refs/tags/$environmentPointerTag" 2>&1
-          if ($LASTEXITCODE -ne 0 -and "$delOut" -notmatch '"Not Found"|404|Reference does not exist|422') {
-            throw "Unexpected error deleting pointer tag '$environmentPointerTag': $delOut"
-          }
-
-          $createOut = gh api --method POST "/repos/$repo/git/refs" `
-                              --field "ref=refs/tags/$environmentPointerTag" `
-                              --field "sha=$pointerTagObjectSha" 2>&1
+          $pointerRefPath = "tags/$environmentPointerTag"
+          $patchOut = gh api --method PATCH "/repos/$repo/git/refs/$pointerRefPath" `
+                             --field "sha=$pointerTagObjectSha" `
+                             --field 'force=true' 2>&1
           if ($LASTEXITCODE -ne 0) {
-            throw "Failed to create environment pointer tag '$environmentPointerTag': $createOut"
+            if ("$patchOut" -notmatch 'does not exist|Not Found|"status"\s*:\s*"?404|"status"\s*:\s*"?422') {
+              throw "Failed to update environment pointer tag '$environmentPointerTag': $patchOut"
+            }
+            $createOut = gh api --method POST "/repos/$repo/git/refs" `
+                                --field "ref=refs/tags/$environmentPointerTag" `
+                                --field "sha=$pointerTagObjectSha" 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              if ("$createOut" -match 'already exists|Reference already exists') {
+                # Another writer created the ref after our absent-ref response;
+                # a single force PATCH is still an atomic update.
+                $patchOut = gh api --method PATCH "/repos/$repo/git/refs/$pointerRefPath" `
+                                   --field "sha=$pointerTagObjectSha" `
+                                   --field 'force=true' 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to update environment pointer tag '$environmentPointerTag': $patchOut"
+                }
+              }
+              else {
+                throw "Failed to create environment pointer tag '$environmentPointerTag': $createOut"
+              }
+            }
           }
         }
         Write-Host "Deployment tags updated for '$env:INPUT_ENVIRONMENT_NAME'."

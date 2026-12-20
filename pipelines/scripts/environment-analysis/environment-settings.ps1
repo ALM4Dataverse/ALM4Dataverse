@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot '../rest.ps1')
+
 function ConvertTo-AnalysisComparableSettingValue {
     [CmdletBinding()]
     param(
@@ -108,9 +110,9 @@ function Get-AnalysisConfiguredSettingImpact {
                         -DataverseUrl $env:DATAVERSE_URL
                     $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
                     $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01"
-                    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+                    $response = Invoke-AlmRestMethod -Uri $uri -Method Get -Headers @{
                         Authorization = "Bearer $accessToken"
-                    } -ErrorAction Stop
+                    } -TimeoutSec 30
                     $settingsProperty = Get-AnalysisObjectValue -InputObject $response -Name 'settings'
                     $currentSettings = if ($settingsProperty.Found) { $settingsProperty.Value } else { $response }
                 }

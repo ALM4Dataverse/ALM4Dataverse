@@ -277,6 +277,39 @@ Shipped GitHub workflows run on `ubuntu-latest` with `timeout-minutes: 360`.
 > operation has finished or accepting the recovery steps. Approval and concurrency are
 > separate controls.
 
+Generated GitHub workflows serialize mutating runs per target: DEPLOY jobs use one group
+per deployment environment, and EXPORT and IMPORT share the group for the branch's
+`Dev-<branch>` environment. A lock is declared inside each generated workflow, so it
+applies across all runs of those workflows in the repository.
+
+Azure Pipelines has no YAML concurrency group. Instead, generated EXPORT, IMPORT and
+DEPLOY stages declare `lockBehavior: sequential`, and setup adds an **Exclusive lock**
+check to each `Environment-<name>` variable group. Pipelines that use the same shared
+variable group therefore wait for the current holder before starting a mutating stage.
+On a branch, EXPORT and IMPORT use `Environment-Dev-<branch>`; DEPLOY uses
+`Environment-<environmentName>`. Because Azure DevOps cannot create that resource check
+from template YAML alone, reusing a manually created variable group requires adding the
+Exclusive lock check in Azure DevOps. Approval checks remain separate, as on GitHub.
+
+The platforms differ in how they hold waiting runs. GitHub's concurrency group keeps one
+running and replaces older pending runs with the newest pending run; Azure Pipelines
+`lockBehavior: sequential` lets waiting runs proceed in order. In both cases an
+already-running deployment is not cancelled by the normal concurrency control.
+
+Parallel export workers, per-solution hook workers, configuration-data workers and
+operation-budget waits use `importTimeoutSeconds` (or an explicit `WaitTimeoutSeconds`
+parameter for direct calls) as a bounded wait. A worker that does not finish or release
+its operation slot within that time fails the operation with the active worker details
+instead of waiting for the platform job timeout. Waits reset after a worker completes
+normally, so long multi-step phases are bounded per completed operation rather than by
+one fixed phase duration.
+
+REST calls to token and API endpoints pass an explicit timeout (30 seconds by default;
+file downloads use a longer timeout). Idempotent GET and HEAD requests retry transient
+network, timeout, 408, 425, 429 and selected 5xx failures up to three total attempts;
+token endpoint POST requests explicitly opt into the same small bounded retry. Other
+mutations are attempted once and are never replayed implicitly.
+
 The cleanup workflow invokes a **reusable workflow**, unlike the five composite actions. Its `max-releases-per-branch` number input defaults to `10`. Use a positive retention count; the workflow treats zero as the default. Active deployment-pointer Releases may be retained beyond the cap. See [cleanup behavior](../usage/building-releases.md#github-release-cleanup).
 
 ## Azure DevOps Templates

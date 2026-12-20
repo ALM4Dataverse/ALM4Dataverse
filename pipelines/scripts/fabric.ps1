@@ -18,6 +18,8 @@
     data; connections, shortcuts and permissions remain separate concerns.
 #>
 
+. (Join-Path $PSScriptRoot 'rest.ps1')
+
 function Resolve-AlmFabricCliVersion {
     <#
     .SYNOPSIS
@@ -774,7 +776,7 @@ function Resolve-AlmFabricAuthentication {
         $separator = if ($actionsRequestUrl.Contains('?')) { '&' } else { '?' }
         $tokenUri = "$actionsRequestUrl$separator" + 'audience=' + [System.Uri]::EscapeDataString('api://AzureADTokenExchange')
         try {
-            $response = Invoke-RestMethod -Uri $tokenUri -Headers @{ Authorization = "Bearer $actionsRequestToken"; Accept = 'application/json' } -Method Get -ErrorAction Stop
+            $response = Invoke-AlmRestMethod -Uri $tokenUri -Headers @{ Authorization = "Bearer $actionsRequestToken"; Accept = 'application/json' } -Method Get -TimeoutSec 30
         }
         catch {
             throw "Could not request a GitHub Actions federated token for Fabric CLI: $($_.Exception.Message)"

@@ -956,7 +956,7 @@ function Update-DeployWorkflowInRepoClone {
         $lines.Add('    timeout-minutes: 360')
         $lines.Add("    environment: '$envNameEscaped'")
         $lines.Add('    concurrency:')
-        $lines.Add("      group: alm4dataverse-environment-$envNameEscaped")
+        $lines.Add("      group: 'alm4dataverse-environment-$envNameEscaped'")
         $lines.Add('      cancel-in-progress: false')
         $lines.Add('    permissions:')
         $lines.Add('      actions: read')

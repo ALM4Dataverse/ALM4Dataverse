@@ -158,6 +158,10 @@ function Export-DataverseSolution {
     [AlmExportTestClient]::ExportDefaultMatched = $true
     $Connection.BeginExport()
     try {
+        if ($SolutionName -eq 'Hang') {
+            $Connection.AwaitRelease()
+            return
+        }
         $Connection.AwaitRelease()
         Write-Verbose 'Export detail'
         if ($SolutionName -eq 'Failure') { throw "First failure detail`nSecond failure detail" }
@@ -290,6 +294,76 @@ function Invoke-DataverseSQL { param($Connection, $Sql); if ($null -eq $Connecti
         [AlmExportTestClient]::Release.Set()
         Wait-AlmSolutionExport -State $script:workerState -SolutionName First | Should -Exist
         Wait-AlmSolutionExport -State $script:workerState -SolutionName Second | Should -Exist
+    }
+
+    It 'fails promptly with operation context when a worker wait exceeds importTimeoutSeconds' {
+        $script:workerState = Start-AlmExportPipeline -Config @{ solutions = @(@{ name = 'Hang' }); importTimeoutSeconds = 1 } -TempDirectory $script:workerRoot -MaxParallel 1
+        [AlmExportTestClient]::Release.Reset()
+        Start-AlmQueuedExport -State $script:workerState
+        [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        { Wait-AlmSolutionExport -State $script:workerState -SolutionName Hang } |
+            Should -Throw '*Timed out after 1 seconds waiting for export workers*'
+        $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 10
+    }
+
+    It 'fails with the timed-out worker detail when a semaphore wait exceeds importTimeoutSeconds' {
+        [AlmExportTestClient]::Reset(1)
+        $script:workerState = Start-AlmExportPipeline -Config @{
+            solutions     = @(@{ name = 'Hang' })
+            export        = @{ maxConcurrentOperations = 1 }
+            importTimeoutSeconds = 1
+        } -TempDirectory $script:workerRoot -MaxParallel 2
+        [AlmExportTestClient]::Release.Reset()
+        Start-AlmQueuedExport -State $script:workerState
+        [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
+        # Keep the observer's own deadline longer so the worker's slot timeout
+        # surfaces through Receive-AlmExportJob at operation level.
+        $script:workerState.WaitTimeoutSeconds = 5
+        { Wait-AlmSolutionExport -State $script:workerState -SolutionName Hang } |
+            Should -Throw '*Timed out after 1 seconds waiting for a Dataverse operation slot*'
+    }
+
+    It 'bounds hook waits with the configured operation timeout' {
+        $hookPath = Join-Path $script:workerRoot 'hang-post-solution.ps1'
+        Set-Content -LiteralPath $hookPath -Value @'
+param($Context)
+[AlmExportTestClient]::Release.Wait()
+[pscustomobject]@{ SolutionName = $Context.SolutionName }
+'@
+        $config = @{
+            solutions            = @(@{ name = 'First' })
+            importTimeoutSeconds = 1
+            hooks                = @{ postExportSolution = $hookPath }
+        }
+        $script:workerState = Start-AlmExportPipeline -Config $config -TempDirectory $script:workerRoot -BaseDirectory $script:workerRoot
+        [AlmExportTestClient]::Release.Reset()
+        Add-AlmPostExportSolutionHook -State $script:workerState -SolutionConfig $config.solutions[0] -SolutionIndex 0
+        { Complete-AlmPostExportSolutionHook -State $script:workerState } |
+            Should -Throw '*Timed out after 1 seconds waiting for export hook workers*'
+    }
+
+    It 'bounds operation budget waits and reports the blocked operation' {
+        $budget = [System.Threading.SemaphoreSlim]::new(1, 1)
+        $cancellation = [System.Threading.CancellationTokenSource]::new()
+        try {
+            $budget.Wait()
+            { Wait-AlmOperationBudget -Budget $budget -Cancellation $cancellation.Token -TimeoutSeconds 1 -OperationLabel '[Example][Version] environment version update' } |
+                Should -Throw '*Timed out after 1 seconds waiting for a Dataverse operation slot*'
+        }
+        finally {
+            $cancellation.Dispose()
+            $budget.Dispose()
+        }
+    }
+
+    It 'bounds explicit worker timeout overrides' {
+        $script:workerState = Start-AlmExportPipeline -Config @{ solutions = @(@{ name = 'Hang' }) } -TempDirectory $script:workerRoot -MaxParallel 1 -WaitTimeoutSeconds 1
+        [AlmExportTestClient]::Release.Reset()
+        Start-AlmQueuedExport -State $script:workerState
+        [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
+        { Wait-AlmSolutionExport -State $script:workerState -SolutionName Hang } |
+            Should -Throw '*Timed out after 1 seconds waiting for export workers*'
     }
 
     It 'propagates post-solution hook failures' {

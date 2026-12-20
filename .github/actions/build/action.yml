@@ -489,7 +489,7 @@ runs:
             Accept = 'application/vnd.github+json'
             'X-GitHub-Api-Version' = '2022-11-28'
           }
-          Invoke-WebRequest -Method Get -Uri $uri -Headers $headers -OutFile $OutputPath
+          Invoke-WebRequest -Method Get -Uri $uri -Headers $headers -OutFile $OutputPath -TimeoutSec 120
           if (-not (Test-Path -LiteralPath $OutputPath) -or (Get-Item -LiteralPath $OutputPath).Length -eq 0) {
             throw "GitHub returned an empty artifact archive for '$ArtifactId'."
           }
