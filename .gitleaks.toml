@@ -1,0 +1,23 @@
+title = "ALM4Dataverse secret scanning"
+
+# Keep the upstream rules and allowlist only documented placeholder values and
+# the known non-secret test assignment below. Do not add path-wide exceptions
+# for tests or docs: a planted secret in those files must still fail CI.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documented placeholder credential values used in tests and examples"
+# Check the detected secret value itself, not the whole line, so a placeholder-like
+# variable name cannot suppress a real credential on the same line.
+regexes = [
+  '''(?i)^(?:fake|dummy|placeholder|sample)[-_]?(?:client[-_])?(?:secret|token|password|key|credential)(?:[-_][a-z0-9]+)*$''',
+]
+
+[[allowlists]]
+description = "CLI operations test stores the mocked CLI response in a local variable named auth"
+path = '''^tests/CliOperations\.Tests\.ps1$'''
+regexTarget = "line"
+regexes = [
+  '''^\s*\$auth = Invoke-Alm4dCli -Arguments @\('auth', 'status', '--output', 'json'\) -StateDir \$StateDir\s*$''',
+]

@@ -15,8 +15,9 @@ solutions, data hooks, and authentication before rolling them out across applica
 
 > [!TIP]
 > Pin an immutable commit SHA for the strongest reproducibility, or a controlled version
-> tag according to your policy. `main`, `stable`, and the latest setup download can change.
-> Record the tested ref rather than assuming all applications update together.
+> tag according to your policy. Branch refs such as `main` and `stable`, and any unpinned
+> setup download, can change. Record the tested ref rather than assuming all applications
+> update together.
 
 ## Update An Application
 

@@ -60,10 +60,20 @@ for approval; see [Run Setup](../setup/automated-setup.md#run-setup) for the sid
 link and the requirements.
 
 Alternatively, open PowerShell in an empty working folder, download the released setup
-script, and read it before running it:
+script from a reviewed release tag, and read it before running it. Replace `vX.Y.Z` with
+the tag you reviewed rather than relying on a moving latest release. This example also
+verifies the download against the release's `SHA256SUMS` before running it:
 
 ```powershell
-Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1' -OutFile './setup-github.ps1'
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+$assetName = 'setup-github.ps1'
+$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
+Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
+Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
+$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
+if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
+    throw "SHA256SUMS verification failed for $assetName."
+}
 .\setup-github.ps1
 ```
 
