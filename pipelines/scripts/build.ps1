@@ -1385,6 +1385,7 @@ function Invoke-AlmInfrastructureValidation {
 $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $ArtifactStagingDirectory 'build-timings.json')
 $timingScope = if (-not [string]::IsNullOrWhiteSpace($env:ALM_TIMING_SCOPE)) { [string]$env:ALM_TIMING_SCOPE } else { 'Build' }
 $buildTiming = Start-AlmCiTimingPhase -Name 'Build' -Category 'Build' -Path $timingPath -Scope $timingScope
+$buildStatus = 'Succeeded'
 try {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
@@ -1489,11 +1490,20 @@ foreach ($solution in $config.solutions) {
 Write-AlmCiDebug "Loaded configuration from alm-config.psd1"
 
 $preBuildTiming = Start-AlmCiTimingPhase -Name 'Pre-build hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
-Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
-    SourceDirectory = $SourceDirectory
-    ArtifactStagingDirectory = $ArtifactStagingDirectory
+$preBuildTimingStatus = 'Succeeded'
+try {
+    Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
 }
-Stop-AlmCiTimingPhase -Timer $preBuildTiming -Status 'Succeeded'
+catch {
+    $preBuildTimingStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $preBuildTiming -Status $preBuildTimingStatus
+}
 
 # Resolve the command first to trigger module autoload before capturing its path
 # for isolated packing runspaces and checking optional MappingFile support.
@@ -1522,7 +1532,11 @@ $codeBuildPlans = @(Get-AlmCodeProjectBuildPlan -Config $config -SourceDirectory
 $codeBuildBatches = [System.Collections.Generic.List[object]]::new()
 if ($codeBuildPlans.Count -gt 0) {
     if (-not $buildSettings.parallel) {
-        $codeBuildBatches.Add([pscustomobject]@{ Parallel = $false; Plans = @($codeBuildPlans) })
+        # Each sequential batch is replayed and checked before the next starts so
+        # a failed project stops remaining work immediately.
+        foreach ($codePlan in $codeBuildPlans) {
+            $codeBuildBatches.Add([pscustomobject]@{ Parallel = $false; Plans = @($codePlan) })
+        }
     }
     else {
         $currentBatch = [System.Collections.Generic.List[object]]::new()
@@ -1545,6 +1559,7 @@ if ($codeBuildPlans.Count -gt 0) {
 $codePlansByIndex = @{}
 foreach ($codePlan in $codeBuildPlans) { $codePlansByIndex[[int]$codePlan.Index] = $codePlan }
 $codeBuildPhase = Start-AlmCiTimingPhase -Name 'Code app and code site builds' -Category 'Code build' -Path $timingPath -Scope $timingScope
+$codeBuildPhaseStatus = 'Succeeded'
 try {
     foreach ($codeBatch in $codeBuildBatches) {
         $batchPlans = @($codeBatch.Plans)
@@ -1688,12 +1703,18 @@ try {
         }
     }
 }
+catch {
+    $codeBuildPhaseStatus = 'Failed'
+    throw
+}
 finally {
-    Stop-AlmCiTimingPhase -Timer $codeBuildPhase -Status $(if ($?) { 'Succeeded' } else { 'Failed' })
+    Stop-AlmCiTimingPhase -Timer $codeBuildPhase -Status $codeBuildPhaseStatus
 }
 
 
 $validationAndCommandsTiming = Start-AlmCiTimingPhase -Name 'Validation, infrastructure and build commands' -Category 'Build' -Path $timingPath -Scope $timingScope
+$validationAndCommandsStatus = 'Succeeded'
+try {
 # Fail before packing when a classic site folder or deployment profile mapping is invalid.
 foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDirectory $SourceDirectory)) {
     foreach ($mappedProfile in $classicSite.DeploymentProfiles.Values) {
@@ -1789,7 +1810,14 @@ if ($buildCommandPlans.Count -gt 0) {
         }
     }
 }
-Stop-AlmCiTimingPhase -Timer $validationAndCommandsTiming -Status 'Succeeded'
+}
+catch {
+    $validationAndCommandsStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $validationAndCommandsTiming -Status $validationAndCommandsStatus
+}
 
 $generatedMappingFiles = [System.Collections.Generic.List[string]]::new()
 $packTiming = Start-AlmCiTimingPhase -Name 'Packing solution packages' -Category 'Build' -Path $timingPath -Scope $timingScope
@@ -1921,16 +1949,19 @@ else {
 }
 }
 finally {
+    $packSucceeded = $?
     # Mapping files are build scratch, not deployment assets, even on packing failure.
     foreach ($mappingFile in $generatedMappingFiles) {
         if (Test-Path -LiteralPath $mappingFile) {
             Remove-Item -LiteralPath $mappingFile -Force
         }
     }
+    Stop-AlmCiTimingPhase -Timer $packTiming -Status $(if ($packSucceeded) { 'Succeeded' } else { 'Failed' })
 }
-Stop-AlmCiTimingPhase -Timer $packTiming -Status 'Succeeded'
 
 $postPackTiming = Start-AlmCiTimingPhase -Name 'Post-pack repair and package checks' -Category 'Build' -Path $timingPath -Scope $timingScope
+$postPackStatus = 'Succeeded'
+try {
 # PAC CLI unpack decodes %2F in botcomponent attachment names into folders.
 # Restore the encoded entry names in both package variants before checks and
 # fingerprinting so Dataverse can resolve the attachment during import.
@@ -1976,13 +2007,31 @@ foreach ($solution in $config.solutions) {
 # Validate managed identity solution components before checking or claiming
 # package fingerprints. The manifest carries certificate hash material to deployment.
 $null = Assert-AlmManagedIdentityBuild -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
-Stop-AlmCiTimingPhase -Timer $postPackTiming -Status 'Succeeded'
+}
+catch {
+    $postPackStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $postPackTiming -Status $postPackStatus
+}
 
 $solutionCheckTiming = Start-AlmCiTimingPhase -Name 'Solution check' -Category 'Validation' -Path $timingPath -Scope $timingScope
-Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
-Stop-AlmCiTimingPhase -Timer $solutionCheckTiming -Status 'Succeeded'
+$solutionCheckStatus = 'Succeeded'
+try {
+    Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+}
+catch {
+    $solutionCheckStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $solutionCheckTiming -Status $solutionCheckStatus
+}
 
 $collisionGuardTiming = Start-AlmCiTimingPhase -Name 'Solution version collision guard' -Category 'Validation' -Path $timingPath -Scope $timingScope
+$collisionGuardStatus = 'Succeeded'
+try {
 # A solution version may be reused only when every package with that solution
 # unique name has identical normalized ZIP contents. Claim after checks pass and
 # before publishing any artifact so parallel builds cannot publish conflicting
@@ -2023,9 +2072,18 @@ if ($buildSettings.versionCollisionGuard -and -not $SkipVersionCollisionGuard) {
 elseif (-not $SkipVersionCollisionGuard) {
     Write-AlmCiWarning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
 }
-Stop-AlmCiTimingPhase -Timer $collisionGuardTiming -Status 'Succeeded'
+}
+catch {
+    $collisionGuardStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $collisionGuardTiming -Status $collisionGuardStatus
+}
 
 $stageArtifactsTiming = Start-AlmCiTimingPhase -Name 'Stage artifact content and deployment scripts' -Category 'Artifacts' -Path $timingPath -Scope $timingScope
+$stageArtifactsStatus = 'Succeeded'
+try {
 if (Test-AlmBuildAssetCopyRequired -Config $config) {
     Start-AlmCiGroup "Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
@@ -2157,7 +2215,14 @@ Stop-AlmCiGroup
 Start-AlmCiGroup "Copying deployment scripts"
 Copy-AlmSharedRuntime -SourcePath (Join-Path $PSScriptRoot '../..') -DestinationPath (Join-Path $ArtifactStagingDirectory 'alm')
 Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
-Stop-AlmCiTimingPhase -Timer $stageArtifactsTiming -Status 'Succeeded'
+}
+catch {
+    $stageArtifactsStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $stageArtifactsTiming -Status $stageArtifactsStatus
+}
 
 # Pin what this process actually loaded/installed, not the requested floating
 # selectors, so deployments can reproduce the build's dependency selection.
@@ -2236,20 +2301,26 @@ Stop-AlmCiGroup
 Write-AlmCiSection "Build completed successfully!"
 
 $postBuildTiming = Start-AlmCiTimingPhase -Name 'Post-build hook' -Category 'Hooks' -Path $timingPath -Scope $timingScope
+$postBuildTimingStatus = 'Succeeded'
 try {
     Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
         SourceDirectory = $SourceDirectory
         ArtifactStagingDirectory = $ArtifactStagingDirectory
     }
 }
-finally {
-    Stop-AlmCiTimingPhase -Timer $postBuildTiming -Status $(if ($?) { 'Succeeded' } else { 'Failed' })
-}
-}
 catch {
+    $postBuildTimingStatus = 'Failed'
     throw
 }
 finally {
-    Stop-AlmCiTimingPhase -Timer $buildTiming -Status $(if ($?) { 'Succeeded' } else { 'Failed' })
+    Stop-AlmCiTimingPhase -Timer $postBuildTiming -Status $postBuildTimingStatus
+}
+}
+catch {
+    $buildStatus = 'Failed'
+    throw
+}
+finally {
+    Stop-AlmCiTimingPhase -Timer $buildTiming -Status $buildStatus
     Write-AlmCiTimingSummary -Path $timingPath -Title 'Build phase timings'
 }

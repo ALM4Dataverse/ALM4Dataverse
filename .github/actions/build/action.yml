@@ -312,6 +312,7 @@ runs:
     # artifact. Keep the interactive report and JUnit results even when a gate fails.
     - name: Upload Playwright report
       if: always()
+      id: upload-playwright-report
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-report
@@ -321,6 +322,7 @@ runs:
 
     - name: Upload Playwright results
       if: always()
+      id: upload-playwright-results
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: playwright-results
@@ -369,14 +371,39 @@ runs:
       shell: pwsh
       env:
         ALM_TIMING_FILE: ${{ runner.temp }}/alm-build-timings.json
+        PLAYWRIGHT_REPORT_ARTIFACT_ID: ${{ steps.upload-playwright-report.outputs.artifact-id }}
+        PLAYWRIGHT_RESULTS_ARTIFACT_ID: ${{ steps.upload-playwright-results.outputs.artifact-id }}
+        BUILD_ARTIFACT_ID: ${{ steps.upload-build-artifacts.outputs.artifact-id }}
+        SOLUTION_CHECK_ARTIFACT_ID: ${{ steps.upload-solution-check-report.outputs.artifact-id }}
+        PLAYWRIGHT_REPORT_OUTCOME: ${{ steps.upload-playwright-report.outcome }}
+        PLAYWRIGHT_RESULTS_OUTCOME: ${{ steps.upload-playwright-results.outcome }}
+        BUILD_ARTIFACT_OUTCOME: ${{ steps.upload-build-artifacts.outcome }}
+        SOLUTION_CHECK_OUTCOME: ${{ steps.upload-solution-check-report.outcome }}
       run: |
         . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/ci-output.ps1"
         $startPath = Join-Path $env:RUNNER_TEMP 'alm-artifact-publication-start.txt'
         if (-not (Test-Path -LiteralPath $startPath -PathType Leaf)) { return }
+        $artifactIds = @(
+          $env:PLAYWRIGHT_REPORT_ARTIFACT_ID
+          $env:PLAYWRIGHT_RESULTS_ARTIFACT_ID
+          $env:BUILD_ARTIFACT_ID
+          $env:SOLUTION_CHECK_ARTIFACT_ID
+        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        if (@($artifactIds).Count -eq 0) {
+          Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
+          return
+        }
+        $outcomes = @(
+          $env:PLAYWRIGHT_REPORT_OUTCOME
+          $env:PLAYWRIGHT_RESULTS_OUTCOME
+          $env:BUILD_ARTIFACT_OUTCOME
+          $env:SOLUTION_CHECK_OUTCOME
+        )
+        $publicationStatus = if (@($outcomes | Where-Object { $_ -in @('failure', 'cancelled') }).Count -gt 0) { 'Failed' } else { 'Succeeded' }
         $startedAt = [DateTime]::Parse((Get-Content -LiteralPath $startPath -Raw).Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
         $completedAt = [DateTime]::UtcNow
         $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:RUNNER_TEMP 'alm-build-timings.json')
-        Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status 'Succeeded' -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail 'Playwright and build artifact uploads'
+        Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status $publicationStatus -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail "Published $(@($artifactIds).Count) artifact(s) from Playwright and build uploads"
         Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
 
     # Reruns may reuse a source tag only at the same commit; never move a published

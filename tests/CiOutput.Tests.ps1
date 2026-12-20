@@ -266,4 +266,17 @@ Describe 'Phase timing output' {
         $messages | Should -Contain 'Build phase timings'
         $messages | Should -Contain '| Packing | Build | Succeeded | 2.0s | ok |'
     }
+
+    It 'warns instead of failing when a timing file cannot be written' {
+        $blockedParent = Join-Path $TestDrive "timing-blocker-$([guid]::NewGuid().ToString('N'))"
+        Set-Content -LiteralPath $blockedParent -Value 'file blocks directory creation'
+        $blockedTimingPath = Join-Path $blockedParent 'timing.json'
+        Mock Write-Warning {}
+
+        { Add-AlmCiTimingEntry -Path $blockedTimingPath -Name 'Unwritable' -Seconds 1 } | Should -Not -Throw
+        $timer = Start-AlmCiTimingPhase -Name 'Unwritable timer' -Path $blockedTimingPath
+        { Stop-AlmCiTimingPhase -Timer $timer -Status 'Succeeded' } | Should -Not -Throw
+
+        Should -Invoke Write-Warning -Times 2 -Exactly -ParameterFilter { $Message -match 'Could not write phase timings' }
+    }
 }

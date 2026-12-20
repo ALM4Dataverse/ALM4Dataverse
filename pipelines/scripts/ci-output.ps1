@@ -418,9 +418,6 @@ function Save-AlmCiTimingState {
     param([Parameter(Mandatory)][pscustomobject]$State)
 
     $directory = Split-Path -Parent $State.Path
-    if (-not [string]::IsNullOrWhiteSpace($directory) -and -not (Test-Path -LiteralPath $directory -PathType Container)) {
-        New-Item -ItemType Directory -Path $directory -Force | Out-Null
-    }
     $document = [ordered]@{
         schemaVersion = 1
         entries       = @($State.Entries.ToArray())
@@ -428,12 +425,25 @@ function Save-AlmCiTimingState {
     $json = $document | ConvertTo-Json -Depth 10
     $temporaryPath = "$($State.Path).$([guid]::NewGuid().ToString('N')).tmp"
     try {
+        if (-not [string]::IsNullOrWhiteSpace($directory) -and -not (Test-Path -LiteralPath $directory -PathType Container)) {
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        }
         [System.IO.File]::WriteAllText($temporaryPath, $json, [System.Text.UTF8Encoding]::new($false))
         [System.IO.File]::Move($temporaryPath, $State.Path, $true)
     }
+    catch {
+        # Timing is diagnostic; an unwritable location must not fail the operation
+        # or replace the real failure in an outer finally block.
+        Write-AlmCiWarning "Could not write phase timings to '$($State.Path)': $($_.Exception.Message)"
+    }
     finally {
-        if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
-            Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+        try {
+            if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+                Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch {
+            $null = $_
         }
     }
 }

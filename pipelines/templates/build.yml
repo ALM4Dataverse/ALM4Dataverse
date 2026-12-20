@@ -610,16 +610,31 @@ stages:
         - pwsh: |
             $startPath = Join-Path $env:AGENT_TEMPDIRECTORY 'alm-artifact-publication-start.txt'
             if (-not (Test-Path -LiteralPath $startPath -PathType Leaf)) { return }
+            $published = @(
+              $env:PUBLISH_PLAYWRIGHT_REPORT
+              $env:PUBLISH_PLAYWRIGHT_RESULTS
+              $env:PUBLISH_BUILD_ARTIFACTS
+              $env:PUBLISH_SOLUTION_CHECK_REPORT
+            ) | Where-Object { $_ -ieq 'true' }
+            if (@($published).Count -eq 0) {
+              Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
+              return
+            }
             . "$(Pipeline.Workspace)/alm/pipelines/scripts/ci-output.ps1"
+            $publicationStatus = if ($env:AGENT_JOBSTATUS -in @('Succeeded', 'SucceededWithIssues')) { 'Succeeded' } else { 'Failed' }
             $startedAt = [DateTime]::Parse((Get-Content -LiteralPath $startPath -Raw).Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
             $completedAt = [DateTime]::UtcNow
             $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $env:AGENT_TEMPDIRECTORY 'alm-build-timings.json')
-            Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status 'Succeeded' -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail 'Playwright and build artifact uploads'
+            Add-AlmCiTimingEntry -Path $timingPath -Name 'Artifact publication' -Category 'Publication' -Scope 'Build' -Status $publicationStatus -StartedAt $startedAt -CompletedAt $completedAt -Seconds (($completedAt - $startedAt).TotalSeconds) -Detail "Published $(@($published).Count) artifact(s) from Playwright and build uploads"
             Remove-Item -LiteralPath $startPath -Force -ErrorAction SilentlyContinue
           displayName: 'Record artifact publication timing'
           condition: always()
           env:
             ALM_TIMING_FILE: $(Agent.TempDirectory)/alm-build-timings.json
+            PUBLISH_PLAYWRIGHT_REPORT: $(HasPlaywrightReport)
+            PUBLISH_PLAYWRIGHT_RESULTS: $(HasPlaywrightResults)
+            PUBLISH_BUILD_ARTIFACTS: $(snapshot.Ready)
+            PUBLISH_SOLUTION_CHECK_REPORT: $(HasSolutionCheckReport)
 
         # Successful builds alone get version tags. A rerun may reuse a tag only
         # if it resolves to the same source commit; never move another build's tag.

@@ -1589,4 +1589,35 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         @($sharedPlans | Where-Object { $_.Parallel }).Count | Should -Be 0
         @($sharedPlans | Where-Object { $_.SequentialReason -match 'shared project or output path' }).Count | Should -Be 2
     }
+
+    It 'stops sequential code project builds after the first failure when build parallelization is disabled' {
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/First' -Kind CodeApp -PackageName 'first-app' | Out-Null
+        New-CodeBuildTestProject -Root $script:sourceDirectory -RelativePath 'apps/Second' -Kind CodeApp -PackageName 'second-app' | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{
+        name = 'Example'
+        codeApps = @('apps/First', 'apps/Second')
+        codeAppPublishMethod = 'pac'
+        solutionCheck = @{}
+    })
+    build = @{ parallel = $false; maxParallel = 2; versionCollisionGuard = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        $env:ALM_TEST_NPM_FAIL_PROJECT = 'First'
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*Failed to build code app*First*'
+
+        $eventLog = Get-Content -LiteralPath (Join-Path $script:codeBuildLogDirectory 'events.log') -Raw
+        $eventLog | Should -Match 'First\|ci\|'
+        $eventLog | Should -Not -Match 'Second\|'
+        $timings = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'build-timings.json') -Raw | ConvertFrom-Json
+        $entries = @($timings.entries)
+        @($entries | Where-Object { $_.name -match '^Code app build:.*First$' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -match '^Code app build:.*Second$' }).Count | Should -Be 0
+        @($entries | Where-Object { $_.name -eq 'Build' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+    }
 }

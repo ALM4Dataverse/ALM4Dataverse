@@ -703,10 +703,21 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
         New-Item -ItemType Directory -Path $codeAppPath -Force | Out-Null
         Write-DeploymentConfig -Settings "codeApps = @('apps/Portal')"
         Mock Update-SolutionCodeAppPackage { throw "Configured app is not present" }
-
-        { & $script:deployScript -ArtifactsPath $TestDrive } |
-            Should -Throw '*not present*'
+        $savedTimingFile = $env:ALM_TIMING_FILE
+        $timingFile = Join-Path $TestDrive "deployment-timings-$([guid]::NewGuid().ToString('N')).json"
+        $env:ALM_TIMING_FILE = $timingFile
+        try {
+            { & $script:deployScript -ArtifactsPath $TestDrive } |
+                Should -Throw '*not present*'
+        }
+        finally {
+            $env:ALM_TIMING_FILE = $savedTimingFile
+        }
         Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        $timings = Get-Content -LiteralPath $timingFile -Raw | ConvertFrom-Json
+        $entries = @($timings.entries)
+        @($entries | Where-Object { $_.name -eq 'Prepare Code App solution packages' -and $_.status -eq 'Failed' }).Count | Should -Be 1
+        @($entries | Where-Object { $_.name -eq 'Deployment' -and $_.status -eq 'Failed' }).Count | Should -Be 1
     }
 
     It 'pushes configured code apps with PAC when explicitly selected' {
