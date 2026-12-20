@@ -55,38 +55,12 @@ place; nothing is written until you preview and apply the repository change.
 ## Configure provider values per environment
 
 Every configured workspace needs its workspace ID variable in each environment that
-deploys it. If `parameter.yml` contains `$ENV:NAME` tokens, those variables are also
-required. Add them to each GitHub environment's variables/secrets or each Azure DevOps
-`Environment-<name>` variable group; the normal **Environment values** editor lists
-missing names and can store them for you.
-
-For example, with workspace variable `FABRIC_WORKSPACE_SALES`:
-
-| Target | Provider value |
-| --- | --- |
-| Development | `FABRIC_WORKSPACE_SALES=<development workspace GUID>` |
-| Test | `FABRIC_WORKSPACE_SALES=<test workspace GUID>` |
-| Production | `FABRIC_WORKSPACE_SALES=<production workspace GUID>` |
-| BUILD validation (if Fabric deploys there) | `FABRIC_WORKSPACE_SALES=<validation workspace GUID>` |
-
-Environment-specific values are never written to `alm-config.psd1`. When deployment
-runs, `ALM_ENVIRONMENT_NAME` is passed to the Fabric CLI and must match the keys used
-in `parameter.yml`.
-
-## Prerequisites
-
-Before the first deployment:
-
-- Pin a `fabricCliVersion` that you have tested.
-- Enable **Service principals can call Fabric public APIs** in Fabric tenant settings
-  for the deployment application (or its security group). Creating workspaces,
-  connections or deployment pipelines needs the separate tenant setting if you
-  automate those operations outside this integration.
-- Grant the deployment identity Contributor access to each target workspace.
-- Build a new artifact after enabling Fabric workspaces; deployment runs the Fabric
-  CLI from the pinned artifact dependencies.
-- Remember that deployment publishes item definitions, not data. Connections,
-  shortcuts, schedules, refresh, row-level security and data loads remain separate.
+deploys it, plus any `$ENV:NAME` variables used by `parameter.yml`. The normal
+**Environment values** editor lists missing names and can store them. Values and the
+per-environment table are in
+[Per-environment configuration](../usage/powerbi-fabric.md#per-environment-configuration);
+prerequisites (tenant setting, Contributor access, pinned CLI) are in
+[Prerequisites](../usage/powerbi-fabric.md#prerequisites).
 
 ## Validation and apply
 

@@ -37,6 +37,32 @@ BUILD validation environment when validation deploys Fabric content. Use guided 
 or `alm4d value list/set` with `environmentValueSources` when you want repository files
 or Azure Key Vault as the source.
 
+For example, with workspace variable `FABRIC_WORKSPACE_SALES`:
+
+| Target | Provider value |
+| --- | --- |
+| Development | `FABRIC_WORKSPACE_SALES=<development workspace GUID>` |
+| Test | `FABRIC_WORKSPACE_SALES=<test workspace GUID>` |
+| Production | `FABRIC_WORKSPACE_SALES=<production workspace GUID>` |
+| BUILD validation (if Fabric deploys there) | `FABRIC_WORKSPACE_SALES=<validation workspace GUID>` |
+
+Environment-specific values are never written to `alm-config.psd1`. When deployment
+runs, `ALM_ENVIRONMENT_NAME` is passed to the Fabric CLI and must match the keys used
+in `parameter.yml`.
+
+## Prerequisites
+
+Before the first deployment:
+
+- Pin a `fabricCliVersion` that you have tested.
+- Enable **Service principals can call Fabric public APIs** in Fabric tenant settings
+  for the deployment application (or its security group). Creating workspaces,
+  connections or deployment pipelines needs the separate tenant setting if you
+  automate those operations outside this integration.
+- Grant the deployment identity Contributor access to each target workspace.
+- Build a new artifact after enabling Fabric workspaces; deployment runs the Fabric
+  CLI from the pinned artifact dependencies.
+
 ## Example configuration
 
 ```powershell
