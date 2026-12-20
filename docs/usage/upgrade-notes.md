@@ -7,6 +7,21 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Build Artifacts Need The Deployment Validation Helper
+
+**You'll see:** on Azure DevOps, DEPLOY fails with `The selected build artifact does not
+include pipelines/scripts/validate-deployment-inputs.ps1` when deploying an artifact built
+with an older shared version. Environment Analysis fails similarly when the candidate
+BUILD artifact lacks the helper, and BUILD validation requires the candidate artifact it
+deploys to include it.
+
+**Do this:** rebuild the BUILD artifact on the upgraded ref and deploy or analyze that
+new artifact. DEPLOY and Environment Analysis validate authentication and required runtime
+inputs from the artifact before connecting or staging solutions, so the artifact must
+include the matching validation helper.
+
 ## v1.48.4
 
 ### Shared Hooks In Maintainer-Only Folders Are No Longer Packaged

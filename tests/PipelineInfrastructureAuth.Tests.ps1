@@ -25,6 +25,7 @@ BeforeAll {
         $Script = $Script.Replace('$(BuildValidationBaselineBuildId)', $BaselineId)
         $Script = $Script.Replace('. "/workspace/alm/pipelines/scripts/environment-values.ps1"', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName, [switch]$SkipVariables, [switch]$SkipSecrets) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName, $SkipVariables, $SkipSecrets) }')
         $Script = $Script.Replace('. "/workspace/alm/pipelines/scripts/common.ps1"', 'Initialize-TestCommon')
+        $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-TestValidate')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/installdependencies.ps1"', 'Invoke-TestInstall')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/connect-az.ps1"', 'Invoke-TestAzure')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/connect.ps1"', 'Invoke-TestDataverse')
@@ -44,6 +45,10 @@ BeforeAll {
     function Initialize-TestCommon {}
     function Enter-TestBaseline {}
     function Exit-TestBaseline {}
+    function Invoke-TestValidate {
+        param($ConfigRoot, $EnvironmentUrl, [switch]$RequireServiceAccount)
+        $null = @($ConfigRoot, $EnvironmentUrl, $RequireServiceAccount)
+    }
     function Get-AlmConfig {
         param($BaseDirectory, $LogConfig)
         $null = $BaseDirectory
@@ -365,5 +370,182 @@ Describe 'Azure DevOps infrastructure authentication' {
         $script:buildTemplate | Should -Match "(?s)displayName: 'Deploy baseline and candidate to BUILD validation environment'\s+condition: and\(succeeded\(\), eq\(variables\['snapshot.Ready'\], 'true'\), ne\(variables\['BuildValidationEnvironmentName'\], ''\)\)"
         $packStep = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Install Dependencies and Build artifacts'
         $packStep | Should -Not -Match 'connect-az\.ps1'
+    }
+}
+
+Describe 'Azure DevOps conditional Az connection' {
+    BeforeAll {
+        $script:deployStageTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/deploy-environment.yml') -Raw
+        $script:analyzeStageTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+
+        function ConvertTo-DeployStageTestScript {
+            param([bool]$RequiresDataverse = $true)
+            $Script = Get-PipelineScript -Template $script:deployStageTemplate -DisplayName 'Connect and Run Deployment Script from Artifacts'
+            $Script = $Script.Replace('${{ parameters.requiresDataverse }}', $RequiresDataverse.ToString().ToLowerInvariant())
+            $Script = $Script.Replace('${{ parameters.useAlm4DataverseExtension }}', 'true')
+            $Script = $Script.Replace('$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)', 'https://example.crm.dynamics.com')
+            $Script = $Script.Replace('$(Pipeline.Workspace)', '/workspace')
+            $Script = $Script.Replace('$(Build.ArtifactStagingDirectory)', '/candidate')
+            $Script = $Script.Replace('. "$artifactRoot/alm/pipelines/scripts/environment-values.ps1"', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName) }')
+            $Script = $Script.Replace('. "$artifactRoot/alm/pipelines/scripts/common.ps1"', '')
+            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests', 'Invoke-TestInstall')
+            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-TestValidate')
+            $Script = $Script.Replace('& $connectAzScript', 'Invoke-TestAzure')
+            $Script = $Script.Replace('& "$artifactRoot/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl', 'Invoke-TestDataverse')
+            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/deploy.ps1"', 'Invoke-TestDeploy')
+            return [scriptblock]::Create($Script)
+        }
+
+        function ConvertTo-AnalyzeStageTestScript {
+            param([bool]$RequiresDataverse = $true)
+            $Script = Get-PipelineScript -Template $script:analyzeStageTemplate -DisplayName 'Connect and analyze without deployment'
+            $Script = $Script.Replace('${{ parameters.requiresDataverse }}', $RequiresDataverse.ToString().ToLowerInvariant())
+            $Script = $Script.Replace('${{ parameters.useAlm4DataverseExtension }}', 'true')
+            $Script = $Script.Replace('${{ parameters.environmentName }}', 'TEST')
+            $Script = $Script.Replace('$(AnalysisCandidatePath)', '/candidate')
+            $Script = $Script.Replace('$(AnalysisBaselinePath)', '/baseline')
+            $Script = $Script.Replace('$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)', 'https://example.crm.dynamics.com')
+            $Script = $Script.Replace('$(AnalysisBaselineBuildId)', '')
+            $Script = $Script.Replace('$(AnalysisCandidateBuildId)', '')
+            $Script = $Script.Replace('$(AnalysisBaselineState)', '')
+            $Script = $Script.Replace('$(Pipeline.Workspace)', '/workspace')
+            $Script = $Script.Replace('. (Join-Path $scriptRoot ''environment-values.ps1'')', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName) }')
+            $Script = $Script.Replace('. (Join-Path $scriptRoot ''common.ps1'')', '')
+            $Script = $Script.Replace('& (Join-Path $scriptRoot ''installdependencies.ps1'')', 'Invoke-TestInstall -ForPlaywrightTests')
+            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-TestValidate')
+            $Script = $Script.Replace('& $connectAzScript', 'Invoke-TestAzure')
+            $Script = $Script.Replace('& (Join-Path $scriptRoot ''connect.ps1'') -Url $environmentUrl', 'Invoke-TestDataverse')
+            $Script = $Script.Replace('& $analyzerScript', 'Invoke-TestAnalyze')
+            return [scriptblock]::Create($Script)
+        }
+
+        function Invoke-TestInstall { param([switch]$ForPlaywrightTests) $null = $ForPlaywrightTests; $script:activityLog.Add('install') }
+        function Invoke-TestValidate {
+            param($ConfigRoot, $EnvironmentUrl, [switch]$RequireServiceAccount)
+            $null = @($EnvironmentUrl, $RequireServiceAccount)
+            $script:activityLog.Add("validate:$ConfigRoot")
+        }
+        function Invoke-TestAzure { $script:activityLog.Add("azure:$env:AZURE_CLIENT_ID/$env:AZURE_TENANT_ID/$env:AZURE_CLIENT_SECRET") }
+        function Invoke-TestDataverse { param($Url) $null = $Url; $script:activityLog.Add('dataverse') }
+        function Invoke-TestDeploy { param($ArtifactsPath, $Operation) $script:activityLog.Add("deploy:$ArtifactsPath"); $null = $Operation }
+        function Invoke-TestAnalyze {
+            param($BaselineArtifactsPath, $CandidateArtifactsPath, $EnvironmentName, $BaselineBuildId, $CandidateBuildId, $BaselineState, $ReportPath)
+            $null = @($BaselineArtifactsPath, $CandidateArtifactsPath, $EnvironmentName, $BaselineBuildId, $CandidateBuildId, $BaselineState)
+            $script:activityLog.Add('analyze')
+            Set-Content -LiteralPath $ReportPath -Value '{}'
+            Set-Content -LiteralPath ([System.IO.Path]::ChangeExtension($ReportPath, '.md')) -Value '# report'
+        }
+    }
+
+    BeforeEach {
+        $script:savedDeploymentAuth = @{}
+        foreach ($name in @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_FEDERATED_TOKEN_FILE', 'BUILD_ARTIFACTSTAGINGDIRECTORY')) {
+            $script:savedDeploymentAuth[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $env:AZURE_CLIENT_ID = 'example-client'
+        $env:AZURE_TENANT_ID = 'example-tenant'
+        $env:AZURE_CLIENT_SECRET = 'example-secret'
+        $env:AZURE_FEDERATED_TOKEN_FILE = $null
+        $stagingDirectory = Join-Path $TestDrive ("analysis-staging-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
+        $env:BUILD_ARTIFACTSTAGINGDIRECTORY = $stagingDirectory
+        $script:activityLog = [System.Collections.Generic.List[string]]::new()
+        $script:stageConfigModules = @()
+        Mock Test-Path { return $true }
+        Mock Get-AlmConfig {
+            param($BaseDirectory, $LogConfig)
+            $null = @($BaseDirectory, $LogConfig)
+            return @{ modules = $script:stageConfigModules }
+        }
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedDeploymentAuth.Keys) {
+            $savedValue = $script:savedDeploymentAuth[$name]
+            if ([string]::IsNullOrEmpty($savedValue)) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, $savedValue)
+            }
+        }
+    }
+
+    It 'skips Azure sign-in for a Dataverse-independent deploy without modules' {
+        & (ConvertTo-DeployStageTestScript -RequiresDataverse $false)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/workspace/build/artifacts',
+            'dataverse',
+            'deploy:/workspace/build/artifacts'
+        )
+        Should -Invoke Get-AlmConfig -Times 1 -Exactly -ParameterFilter { $BaseDirectory -eq '/workspace/build/artifacts' }
+    }
+
+    It 'signs in before deployment when a Dataverse-independent deploy configures infrastructure modules' {
+        $script:stageConfigModules = @(@{ type = 'bicep' })
+
+        & (ConvertTo-DeployStageTestScript -RequiresDataverse $false)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/workspace/build/artifacts',
+            'azure:example-client/example-tenant/example-secret',
+            'dataverse',
+            'deploy:/workspace/build/artifacts'
+        )
+    }
+
+    It 'always signs in before a Dataverse-dependent deploy without loading configuration twice' {
+        & (ConvertTo-DeployStageTestScript -RequiresDataverse $true)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/workspace/build/artifacts',
+            'azure:example-client/example-tenant/example-secret',
+            'dataverse',
+            'deploy:/workspace/build/artifacts'
+        )
+        Should -Invoke Get-AlmConfig -Times 0 -Exactly
+    }
+
+    It 'skips Azure sign-in for Dataverse-independent analysis without modules' {
+        & (ConvertTo-AnalyzeStageTestScript -RequiresDataverse $false)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/candidate',
+            'dataverse',
+            'analyze'
+        )
+        Should -Invoke Get-AlmConfig -Times 1 -Exactly -ParameterFilter { $BaseDirectory -eq '/candidate' }
+    }
+
+    It 'signs in before Dataverse-independent analysis that plans infrastructure modules' {
+        $script:stageConfigModules = @(@{ type = 'terraform' })
+
+        & (ConvertTo-AnalyzeStageTestScript -RequiresDataverse $false)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/candidate',
+            'azure:example-client/example-tenant/example-secret',
+            'dataverse',
+            'analyze'
+        )
+    }
+
+    It 'always signs in before Dataverse-dependent analysis' {
+        & (ConvertTo-AnalyzeStageTestScript -RequiresDataverse $true)
+
+        $script:activityLog | Should -Be @(
+            'install',
+            'validate:/candidate',
+            'azure:example-client/example-tenant/example-secret',
+            'dataverse',
+            'analyze'
+        )
+        Should -Invoke Get-AlmConfig -Times 0 -Exactly
     }
 }

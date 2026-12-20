@@ -170,16 +170,34 @@ stages:
                       $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
                     }
 
-                    $connectAzScript = Join-Path $scriptRoot 'connect-az.ps1'
-                    if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
-                      throw 'The selected BUILD artifact does not include connect-az.ps1. Rebuild with the current shared ALM4Dataverse version.'
-                    }
                     . (Join-Path $scriptRoot 'environment-values.ps1')
                     Resolve-AlmEnvironmentValues `
                       -ConfigRoot $artifactRoot `
                       -RepositoryRoot "$(Pipeline.Workspace)/s/application" `
                       -EnvironmentName '${{ parameters.environmentName }}' | Out-Null
-                    & $connectAzScript
+                    # Validate authentication inputs and required runtime values after
+                    # environment values load and before connecting or analyzing.
+                    $validateDeploymentScript = Join-Path $scriptRoot 'validate-deployment-inputs.ps1'
+                    if (-not (Test-Path -LiteralPath $validateDeploymentScript -PathType Leaf)) {
+                      throw 'The selected BUILD artifact does not include validate-deployment-inputs.ps1. Rebuild with the current shared ALM4Dataverse version.'
+                    }
+                    & $validateDeploymentScript -ConfigRoot $artifactRoot -EnvironmentUrl $environmentUrl
+                    # Dataverse-independent analysis only needs an explicit Az
+                    # session for infrastructure module plans; Key Vault loads sign
+                    # in inside environment-values when secrets are configured.
+                    $requiresAzureSession = $requiresDataverse
+                    if (-not $requiresAzureSession) {
+                      . (Join-Path $scriptRoot 'common.ps1')
+                      $analysisConfig = Get-AlmConfig -BaseDirectory $artifactRoot -LogConfig $false
+                      $requiresAzureSession = $null -ne $analysisConfig.modules -and @($analysisConfig.modules).Count -gt 0
+                    }
+                    if ($requiresAzureSession) {
+                      $connectAzScript = Join-Path $scriptRoot 'connect-az.ps1'
+                      if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
+                        throw 'The selected BUILD artifact does not include connect-az.ps1. Rebuild with the current shared ALM4Dataverse version.'
+                      }
+                      & $connectAzScript
+                    }
                     & (Join-Path $scriptRoot 'connect.ps1') -Url $environmentUrl
 
                     $reportPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'environment-analysis-report.json'

@@ -512,3 +512,164 @@ Describe 'Environment analysis preflight report section' {
         $failed.Findings[0].Message | Should -Not -Match 'user@example.com'
     }
 }
+
+Describe 'Pre-mutation deployment input validation' {
+    BeforeAll {
+        $script:validateInputsScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'pipelines/scripts/validate-deployment-inputs.ps1'
+    }
+
+    BeforeEach {
+        $script:savedValidationEnvironment = @{}
+        $script:validationEnvironmentNames = @(
+            'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'DATAVERSE_URL', 'DATAVERSESERVICEACCOUNTUPN', 'CUSTOMUPN',
+            'TESTMAIN_DATAVERSESERVICEACCOUNTUPN', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS',
+            'DataverseEnvVar_ValidationInputs'
+        )
+        foreach ($name in $script:validationEnvironmentNames) {
+            $script:savedValidationEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        }
+        $script:validationRoot = Join-Path $TestDrive ("validation-inputs-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:validationRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:validationRoot 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }) }"
+        $env:AZURE_CLIENT_ID = 'example-client'
+        $env:AZURE_TENANT_ID = 'example.com'
+        $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+    }
+
+    AfterEach {
+        foreach ($name in $script:validationEnvironmentNames) {
+            $savedValue = $script:savedValidationEnvironment[$name]
+            if ([string]::IsNullOrEmpty($savedValue)) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, $savedValue)
+            }
+        }
+    }
+
+    It 'validates service-account UPN syntax and resolves solution requirement keys' {
+        Test-AlmDeploymentServiceAccountUpn -Value 'svc@example.com' | Should -BeTrue
+        Test-AlmDeploymentServiceAccountUpn -Value 'svc@contoso.onmicrosoft.com' | Should -BeTrue
+        Test-AlmDeploymentServiceAccountUpn -Value 'not-a-upn' | Should -BeFalse
+        Test-AlmDeploymentServiceAccountUpn -Value ' svc@example.com ' | Should -BeFalse
+        Test-AlmDeploymentServiceAccountUpn -Value "svc@example.com`t" | Should -BeFalse
+        Test-AlmDeploymentServiceAccountUpn -Value ' ' | Should -BeFalse
+
+        $fromConfig = @(Get-AlmDeploymentServiceAccountRequirement -Config @{ solutions = @(
+                    @{ name = 'Default' }
+                    @{ name = 'Custom'; serviceAccountUpnConfigKey = 'CustomUpn' }
+                ) })
+        $fromConfig.Count | Should -Be 2
+        $fromConfig[0].EnvironmentVariableName | Should -Be 'DATAVERSESERVICEACCOUNTUPN'
+        $fromConfig[1].EnvironmentVariableName | Should -Be 'CUSTOMUPN'
+
+        $fromSolutions = @(Get-AlmDeploymentServiceAccountRequirement -Config @{} -Solutions @(
+                @{ Name = 'Selected'; ServiceAccountUpnConfigKey = 'SelectedKey' }
+                @{ Name = ''; ServiceAccountUpnConfigKey = 'Ignored' }
+            ))
+        $fromSolutions.Count | Should -Be 1
+        $fromSolutions[0].EnvironmentVariableName | Should -Be 'SELECTEDKEY'
+    }
+
+    It 'rejects missing or malformed service-account UPNs when deployment preflight is disabled' {
+        $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config @{ deploymentAssurance = @{ preflight = $false } } -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        $config = @{ deploymentAssurance = @{ preflight = $false }; solutions = @(@{ name = 'Example' }) }
+        $solutions = @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        { Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions $solutions } |
+            Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'not-a-valid-upn'
+        { Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions $solutions } |
+            Should -Throw '*not a valid UPN*'
+
+        Set-Content -LiteralPath (Join-Path $script:validationRoot 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; serviceAccountUpnConfigKey = 'CustomUpn' }) }"
+        $customConfig = @{ deploymentAssurance = @{ preflight = $false }; solutions = @(@{ name = 'Example'; serviceAccountUpnConfigKey = 'CustomUpn' }) }
+        $customSolutions = @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'CustomUpn' })
+        { Invoke-AlmDeploymentPreflight -Context $context -Config $customConfig -ArtifactsPath $TestDrive -Solutions $customSolutions } |
+            Should -Throw '*CUSTOMUPN*'
+        $env:CUSTOMUPN = 'custom@example.com'
+        $result = Invoke-AlmDeploymentPreflight -Context $context -Config $customConfig -ArtifactsPath $TestDrive -Solutions $customSolutions
+        $context.Preflight.Status | Should -Be 'Skipped'
+        $result.Findings[0].Id | Should -Be 'preflight.disabled'
+
+        $independentConfig = @{ deploymentAssurance = @{ preflight = $false }; requiresDataverse = $false }
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        $independentContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $independentConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        $independent = Invoke-AlmDeploymentPreflight -Context $independentContext -Config $independentConfig -ArtifactsPath $TestDrive -Solutions $solutions
+        $independentContext.Preflight.Status | Should -Be 'Skipped'
+        $independent.Findings[0].Id | Should -Be 'preflight.disabled'
+    }
+
+    It 'reports invalid service-account syntax in enabled preflight without exposing the value' {
+        $env:DATAVERSESERVICEACCOUNTUPN = 'not-a-valid-upn'
+        Mock Get-DataverseRecord { return @() }
+        $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }); requiresDataverse = $true }
+        $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+        $finding = $result.Findings | Where-Object Id -eq 'preflight.serviceAccount.Example'
+        $finding.Status | Should -Be 'Blocked'
+        $finding.Message | Should -Match 'not a valid UPN'
+        $finding.Message | Should -Not -Match 'not-a-valid-upn'
+    }
+
+    It 'validates the shared deployment inputs script for both Dataverse and independent configurations' {
+        & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount
+
+        $env:AZURE_CLIENT_ID = $null
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount } | Should -Throw '*AZURE_CLIENT_ID is required*variable group*'
+        try {
+            & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL -RequireServiceAccount
+        }
+        catch {
+            $_.Exception.Message | Should -Not -Match 'prefixed repository variable|GitHub'
+        }
+        $env:AZURE_CLIENT_ID = 'example-client'
+
+        $env:AZURE_TENANT_ID = $null
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL } | Should -Throw '*AZURE_TENANT_ID is required*variable group*'
+        $env:AZURE_TENANT_ID = 'not a tenant'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL } | Should -Throw '*is invalid*'
+        $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+        & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl $env:DATAVERSE_URL
+
+        $env:DATAVERSE_URL = $null
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl '' -RequireServiceAccount } | Should -Throw '*DATAVERSE_URL is required*'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl '$(DATAVERSE_URL)' -RequireServiceAccount } | Should -Throw '*unresolved*'
+
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
+            Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'not-a-valid-upn'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
+            Should -Throw '*not a valid UPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = ' svc@example.com '
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
+            Should -Throw '*not a valid UPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+
+        Set-Content -LiteralPath (Join-Path $script:validationRoot 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Custom'; serviceAccountUpnConfigKey = 'CustomUpn' }) }"
+        $env:CUSTOMUPN = 'custom@example.com'
+        & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount
+
+        Set-Content -LiteralPath (Join-Path $script:validationRoot 'alm-config.psd1') -Value '@{ solutions = @(); requiresDataverse = $false }'
+        $env:DATAVERSE_URL = $null
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl '' -RequireServiceAccount
+
+        $env:DATAVERSE_CONNECTION_REFS = '{bad'
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl '' } | Should -Throw '*not valid JSON*'
+    }
+
+    It 'requires the default service-account variable for RequireServiceAccount with no configured solutions' {
+        Set-Content -LiteralPath (Join-Path $script:validationRoot 'alm-config.psd1') -Value '@{ solutions = @() }'
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        { & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount } |
+            Should -Throw '*DATAVERSESERVICEACCOUNTUPN*'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        & $script:validateInputsScript -ConfigRoot $script:validationRoot -EnvironmentUrl 'https://example.crm.dynamics.com' -RequireServiceAccount
+    }
+}

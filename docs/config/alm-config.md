@@ -2392,7 +2392,9 @@ analysis. `preflight` defaults to `$false`. When enabled, DEPLOY runs read-only 
 before any target or package change and fails with no changes applied when a check is
 blocked. COMPARE shows the same checks for the proposed build in its report without
 creating a deployment attempt or changing the target; when disabled, COMPARE omits the
-preflight section.
+preflight section. Independently of `preflight`, deployment always validates required
+authentication inputs, configured service-account UPNs and runtime-value maps before
+connecting or staging solutions.
 
 `verification` also defaults to `$false`. When enabled, DEPLOY checks installed
 solution versions, applied environment-variable and connection-reference values,

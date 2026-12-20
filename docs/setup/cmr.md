@@ -190,7 +190,12 @@ prerequisite as a normal variable or a secret both work.
 
 Before EXPORT, BUILD or DEPLOY changes anything, CMR configuration validation
 checks the shared configuration rules, artifact metadata, cloud and deployment-mode
-combinations, display names and connection-reference mappings.
+combinations, display names and connection-reference mappings. When
+`requiresDataverse = $false`, deployment validation does not require a service-account
+UPN, and Azure DevOps deployment and analysis stages skip Azure sign-in unless an
+operation needs it, such as loading Key Vault secrets. Environment Analysis can also plan
+configured infrastructure modules and signs in for that; DEPLOY rejects configured
+infrastructure modules when `requiresDataverse = $false`.
 
 Deployment preflight is an opt-in preview feature: set
 `deploymentAssurance.preflight = $true` to run the read-only target checks.
