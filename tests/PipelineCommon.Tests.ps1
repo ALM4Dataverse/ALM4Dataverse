@@ -1710,6 +1710,15 @@ public class AlmDataSchedulerTestConnection : System.IDisposable
         $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 10
     }
 
+    It 'accepts the maximum integer wait timeout without overflow' {
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; Label = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Action = { param($Task) $null = $Task } }
+            [pscustomobject]@{ Name = 'b'; Label = 'b'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Action = { param($Task) $null = $Task } }
+        )
+        { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 2147483647 } |
+            Should -Not -Throw
+    }
+
     It 'reports the failing job and stops remaining work' {
         $events = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
         $jobs = @(

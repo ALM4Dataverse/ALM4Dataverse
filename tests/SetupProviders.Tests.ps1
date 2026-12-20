@@ -2293,7 +2293,7 @@ Describe 'Generated GitHub workflow files' {
         $runtimeSecretNames = if ($Enabled) { @('DataverseEnvVar_contoso_APIKey', 'CONTOSO_CMR_READERS') } else { @() }
         Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled -DataverseRuntimeSecretNames $runtimeSecretNames
         $content = Get-Content (Join-Path $workingRoot '.github/workflows/BUILD.yml') -Raw
-        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
@@ -2308,13 +2308,35 @@ Describe 'Generated GitHub workflow files' {
             $content | Should -Match 'AZURE_CLIENT_SECRET'
             $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
             $content | Should -Match "toJSON\(secrets\['CONTOSO_CMR_READERS'\]\)"
+            $workflow.jobs['build'].concurrency.group | Should -Be "alm4dataverse-environment-Build's"
+            $workflow.jobs['build'].concurrency.'cancel-in-progress' | Should -BeFalse
         }
         else {
             $content | Should -Match "environment-name: ''"
             $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
+            @($workflow.jobs['build'].Keys) | Should -Not -Contain 'concurrency'
         }
         Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled -DataverseRuntimeSecretNames $runtimeSecretNames
         Get-Content (Join-Path $workingRoot '.github/workflows/BUILD.yml') -Raw | Should -Be $content
+    }
+
+    It 'serializes branch-mapped BUILD validation deployments per environment' {
+        $branchMap = [ordered]@{ main = 'TEST'; 'release/1.0' = 'QA' }
+        Update-BuildWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -SharedWorkflowRepository owner/shared `
+            -SharedWorkflowReference stable `
+            -BuildEnvironmentName '' `
+            -BuildValidationEnabled $true `
+            -BuildValidationEnvironments $branchMap
+        $path = Join-Path $workingRoot '.github/workflows/BUILD.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedWorkflowActionlint -Content $content
+        $workflow.jobs['build-validation'].concurrency.group | Should -Match "format\('alm4dataverse-environment-\{0\}', fromJSON"
+        $workflow.jobs['build-validation'].concurrency.group | Should -Match 'github\.ref_name'
+        $workflow.jobs['build-validation'].concurrency.'cancel-in-progress' | Should -BeFalse
+        @($workflow.jobs['build'].Keys) | Should -Not -Contain 'concurrency'
     }
 
     It 'chains deployment stages with stable unique job IDs in <Mode> mode' -ForEach @(

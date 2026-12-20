@@ -282,8 +282,8 @@ recommended default. See [Environment value sources](../setup/environment-value-
 
 Authorize each pipeline that uses the group under **Pipeline permissions**. Add an **Exclusive lock** for operations sharing a target. Add **Approvals** for controlled deployment targets; BUILD's disposable validation environment normally should not require deployment approval. Review existing checks when reusing a group because setup leaves them in place.
 
-Guided setup adds the **Exclusive lock** check automatically, and generated EXPORT,
-IMPORT and DEPLOY stages declare `lockBehavior: sequential`. Pipelines sharing an
+Guided setup adds the **Exclusive lock** check automatically, and generated BUILD,
+EXPORT, IMPORT and DEPLOY stages declare `lockBehavior: sequential`. Pipelines sharing an
 `Environment-<name>` group are therefore serialized; the group's lock is shared across
 branch pipelines that use the same target. If you create or reuse a group manually, add
 the Exclusive lock check in Azure DevOps because template YAML cannot create that

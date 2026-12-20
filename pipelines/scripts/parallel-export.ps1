@@ -59,10 +59,17 @@ function Format-AlmLogLine {
 function Send-AlmExportEvent {
     # Thread jobs share these references: enqueue before signalling so the reader
     # can drain all available events after a wake-up without polling worker output.
+    # A deferred teardown can dispose the signal while a stopped worker unwinds;
+    # losing that final notification is harmless because cleanup already drained.
     param($Events, [string]$SolutionName, [string]$Phase, [string]$Message)
 
     $Events.Queue.Enqueue([pscustomobject]@{ SolutionName = $SolutionName; Phase = $Phase; Message = $Message })
-    $Events.Signal.Set() | Out-Null
+    try {
+        $Events.Signal.Set() | Out-Null
+    }
+    catch [System.ObjectDisposedException] {
+        Write-Verbose 'Ignoring an export event signal that was disposed during teardown.'
+    }
 }
 
 function Wait-AlmOperationBudget {
@@ -91,7 +98,11 @@ function Wait-AlmOperationBudget {
         [Parameter(Mandatory)][string]$OperationLabel
     )
 
-    if (-not $Budget.Wait([TimeSpan]::FromSeconds($TimeoutSeconds), $Cancellation)) {
+    # SemaphoreSlim accepts at most Int32.MaxValue milliseconds (about 24.8
+    # days); clamp larger configured operation timeouts instead of letting a
+    # multi-week importTimeoutSeconds throw ArgumentOutOfRangeException.
+    $waitMilliseconds = [int][Math]::Min([double][int]::MaxValue, [Math]::Max(1.0, [Math]::Ceiling([double]$TimeoutSeconds * 1000)))
+    if (-not $Budget.Wait($waitMilliseconds, $Cancellation)) {
         throw "Timed out after $TimeoutSeconds seconds waiting for a Dataverse operation slot during $OperationLabel."
     }
 }
@@ -283,11 +294,16 @@ function Start-AlmQueuedExport {
                         else { Set-DataverseConnectionAsDefault -Clear }
                     }
                 } finally {
-                    if ($acquired) { $Budget.Release() | Out-Null }
+                    if ($acquired) {
+                        try { $Budget.Release() | Out-Null }
+                        catch [System.ObjectDisposedException] { Write-Verbose 'Ignoring an operation slot released after its budget was disposed.' }
+                    }
                 }
             }
             [pscustomobject]@{ Kind = 'Export'; SolutionName = $Task.SolutionName; Managed = $Task.Managed; Path = $Task.Path; Started = $started; Finished = [datetime]::UtcNow }
         }
+        $deadlineSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
+        $job | Add-Member -NotePropertyName AlmWaitDeadline -NotePropertyValue ([DateTime]::UtcNow.AddSeconds($deadlineSeconds))
         $job | Add-Member -NotePropertyName AlmSolutionName -NotePropertyValue $task.SolutionName
         $job | Add-Member -NotePropertyName AlmPhase -NotePropertyValue $(if ($task.Managed) { 'Export:Managed' } else { 'Export:Unmanaged' })
         $State.Jobs.Add($job)
@@ -368,7 +384,6 @@ function Wait-AlmSolutionExport {
         $State.Config['hooks'].ContainsKey('parallelExportSolution') -and
         $State.Config['hooks']['parallelExportSolution']
     $timeoutSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
-    $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     while (
         $State.CompletedExports[$SolutionName].Count -lt 2 -or
         ($hasParallelExportSolutionHook -and -not $State.ParallelExportSolutionHookResults.ContainsKey($SolutionName))
@@ -378,14 +393,29 @@ function Wait-AlmSolutionExport {
         if ($State.ActiveExports.Count -eq 0 -and $State.ActiveSolutionHooks.Count -eq 0) {
             throw "[$SolutionName][Export] No active export workers; queued exports were not started."
         }
-        $remainingMilliseconds = ($waitDeadline - [DateTime]::UtcNow).TotalMilliseconds
-        if ($remainingMilliseconds -le 0) {
+        $activeJobs = @($State.ActiveExports | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') }) +
+            @($State.ActiveSolutionHooks | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+        $now = [DateTime]::UtcNow
+        $nextDeadline = [DateTime]::MaxValue
+        $expiredJob = $null
+        foreach ($activeJob in $activeJobs) {
+            $deadline = if ($activeJob.PSObject.Properties['AlmWaitDeadline']) { [DateTime]$activeJob.AlmWaitDeadline } else { $now.AddSeconds($timeoutSeconds) }
+            if ($deadline -le $now -and $null -eq $expiredJob) { $expiredJob = $activeJob }
+            if ($deadline -lt $nextDeadline) { $nextDeadline = $deadline }
+        }
+        if ($null -ne $expiredJob) {
             $activeWorkers = @($State.ActiveExports | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" })
             $activeHooks = @($State.ActiveSolutionHooks | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" })
             $activeDescription = (@($activeWorkers + $activeHooks) -join ', ')
             throw "[$SolutionName][Export] Timed out after $timeoutSeconds seconds waiting for export workers. Active: $activeDescription."
         }
-        $waitMilliseconds = [int][Math]::Min([int]::MaxValue, [Math]::Max(1, [Math]::Ceiling($remainingMilliseconds)))
+        $waitMilliseconds = if ($activeJobs.Count -gt 0) {
+            $remainingMilliseconds = ($nextDeadline - $now).TotalMilliseconds
+            [int][Math]::Min([double][int]::MaxValue, [Math]::Max(1.0, [Math]::Ceiling($remainingMilliseconds)))
+        }
+        else {
+            1
+        }
         $handles = [System.Threading.WaitHandle[]]@($State.LogEvents.Signal) +
             [System.Threading.WaitHandle[]]@($State.ActiveExports | ForEach-Object { $_.Finished }) +
             [System.Threading.WaitHandle[]]@($State.ActiveSolutionHooks | ForEach-Object { $_.Finished })
@@ -393,9 +423,8 @@ function Wait-AlmSolutionExport {
         if ($signaledIndex -eq [System.Threading.WaitHandle]::WaitTimeout) {
             continue
         }
-        # Worker and hook events are progress (started/completed/failed), so a
-        # healthy long multi-solution export does not share one absolute deadline.
-        $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
+        # Other workers may still emit log/start events while one worker hangs;
+        # those events must not extend the hung worker's own deadline.
         Invoke-AlmSolutionHookQueue -State $State
         Write-AlmExportEvent -State $State
         foreach ($job in @($State.ActiveExports.ToArray())) {
@@ -464,6 +493,8 @@ function Invoke-AlmQueuedSolutionHook {
                 throw
             }
         }
+        $deadlineSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
+        $job | Add-Member -NotePropertyName AlmWaitDeadline -NotePropertyValue ([DateTime]::UtcNow.AddSeconds($deadlineSeconds))
         $job | Add-Member -NotePropertyName AlmSolutionName -NotePropertyValue $task.SolutionName
         $job | Add-Member -NotePropertyName AlmPhase -NotePropertyValue $hookType
         $State.Jobs.Add($job)
@@ -574,23 +605,29 @@ function Complete-AlmSolutionHook {
     param([Parameter(Mandatory)][hashtable]$State)
 
     $timeoutSeconds = if ($State.ContainsKey('WaitTimeoutSeconds') -and [int]$State.WaitTimeoutSeconds -gt 0) { [int]$State.WaitTimeoutSeconds } else { 10800 }
-    $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     while ($State.PendingSolutionHooks.Count -or $State.ActiveSolutionHooks.Count) {
         Invoke-AlmSolutionHookQueue -State $State
         if ($State.ActiveSolutionHooks.Count) {
-            $remainingMilliseconds = ($waitDeadline - [DateTime]::UtcNow).TotalMilliseconds
-            if ($remainingMilliseconds -le 0) {
+            $now = [DateTime]::UtcNow
+            $nextDeadline = [DateTime]::MaxValue
+            $expiredJob = $null
+            foreach ($activeHook in @($State.ActiveSolutionHooks)) {
+                $deadline = if ($activeHook.PSObject.Properties['AlmWaitDeadline']) { [DateTime]$activeHook.AlmWaitDeadline } else { $now.AddSeconds($timeoutSeconds) }
+                if ($deadline -le $now -and $null -eq $expiredJob) { $expiredJob = $activeHook }
+                if ($deadline -lt $nextDeadline) { $nextDeadline = $deadline }
+            }
+            if ($null -ne $expiredJob) {
                 $activeDescription = (@($State.ActiveSolutionHooks | ForEach-Object { "'$($_.AlmSolutionName)' ($($_.AlmPhase): $($_.State))" }) -join ', ')
                 throw "[Export][Hooks] Timed out after $timeoutSeconds seconds waiting for export hook workers. Active: $activeDescription."
             }
-            $waitMilliseconds = [int][Math]::Min([int]::MaxValue, [Math]::Max(1, [Math]::Ceiling($remainingMilliseconds)))
+            $remainingMilliseconds = ($nextDeadline - $now).TotalMilliseconds
+            $waitMilliseconds = [int][Math]::Min([double][int]::MaxValue, [Math]::Max(1.0, [Math]::Ceiling($remainingMilliseconds)))
             $handles = [System.Threading.WaitHandle[]]@($State.LogEvents.Signal) +
                 [System.Threading.WaitHandle[]]@($State.ActiveSolutionHooks | ForEach-Object { $_.Finished })
             $signaledIndex = [System.Threading.WaitHandle]::WaitAny($handles, $waitMilliseconds)
             if ($signaledIndex -eq [System.Threading.WaitHandle]::WaitTimeout) {
                 continue
             }
-            $waitDeadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
         }
         Write-AlmExportEvent -State $State
     }
@@ -607,18 +644,45 @@ function Stop-AlmExportPipeline {
     .SYNOPSIS
         Cancels and releases an owned scheduler, including after failure.
     .DESCRIPTION
-        Stops/removes jobs, drains remaining logs, disposes cloned clients and
-        synchronization handles and deletes WorkDirectory, but not the default
-        connection or external LogDirectory. Intended for one finally call per
-        initialized state, not repeated disposal. Cleanup bypasses ambient WhatIf.
+        Requests cancellation, stops/removes jobs, drains remaining logs, disposes
+        cloned clients and synchronization handles and deletes WorkDirectory, but
+        not the default connection or external LogDirectory. Stop requests are
+        asynchronous and waited briefly: when a worker is still blocked in a
+        non-interruptible call, cleanup keeps clients, shared synchronization
+        handles and files intact and records CleanupDeferred on State so the
+        worker cannot hit disposed objects when it unwinds. Intended for one
+        finally call per initialized state, not repeated disposal. Cleanup bypasses
+        ambient WhatIf.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory teardown cancels owned jobs and releases clients, synchronization handles and temporary files; prompting must not strand resources after an export failure.')]
     param([Parameter(Mandatory)][hashtable]$State)
 
     $State.Cancellation.Cancel()
+    $stillRunning = [System.Collections.Generic.List[object]]::new()
+    $jobs = @($State.Jobs)
     try {
-        foreach ($job in $State.Jobs) {
-            if ($job.State -notin @('Completed', 'Failed', 'Stopped')) { Stop-Job -Job $job -WhatIf:$false -Confirm:$false }
+        foreach ($job in $jobs) {
+            if ($job.State -in @('Completed', 'Failed', 'Stopped')) { continue }
+            $stopAsyncMethod = $job.GetType().GetMethod('StopJobAsync', [Type[]]@())
+            if ($null -ne $stopAsyncMethod) {
+                # Request stop without blocking teardown on a worker stuck inside
+                # a .NET/native wait; the job signals completion when it can stop.
+                $job.StopJobAsync($true, 'Export pipeline stopped.')
+            }
+            else {
+                try { Stop-Job -Job $job -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
+                catch { Write-Host ([string]$_) }
+            }
+        }
+        $runningJobs = @($jobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+        if ($runningJobs.Count -gt 0) {
+            $null = Wait-Job -Job $runningJobs -Timeout 1 -ErrorAction SilentlyContinue
+        }
+        foreach ($job in $jobs) {
+            if ($job.State -notin @('Completed', 'Failed', 'Stopped')) {
+                $stillRunning.Add($job)
+                continue
+            }
             if ($job.HasMoreData) {
                 try {
                     $result = Receive-AlmExportJob -Job $job -LogDirectory $State.LogDirectory
@@ -626,14 +690,25 @@ function Stop-AlmExportPipeline {
                 }
                 catch { Write-Host ([string]$_) }
             }
-            Remove-Job -Job $job -Force -WhatIf:$false -Confirm:$false
+            try { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
+            catch { Write-Host ([string]$_) }
         }
         Write-AlmExportEvent -State $State
-    } finally {
-        foreach ($client in $State.Clients) { $client.Dispose() }
-        $State.OperationBudget.Dispose()
-        $State.Cancellation.Dispose()
-        $State.LogEvents.Signal.Dispose()
-        Remove-Item -LiteralPath $State.WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false
+    }
+    finally {
+        if ($stillRunning.Count -eq 0) {
+            $State.CleanupDeferred = $false
+            foreach ($client in $State.Clients) { $client.Dispose() }
+            $State.OperationBudget.Dispose()
+            $State.Cancellation.Dispose()
+            $State.LogEvents.Signal.Dispose()
+            Remove-Item -LiteralPath $State.WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        else {
+            # A worker that ignored cancellation still owns references to these
+            # objects and WorkDirectory; disposing them here would turn its unwind
+            # into disposed-object and write errors. Leave them alive for its exit.
+            $State.CleanupDeferred = $true
+        }
     }
 }

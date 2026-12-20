@@ -52,7 +52,7 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'serializes mutating Azure DevOps stages with sequential lock behavior' {
-        foreach ($templateName in @('export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
             $path = Join-Path $repoRoot "pipelines/templates/$templateName"
             $template = Get-Content -LiteralPath $path -Raw | ConvertFrom-Yaml
             $stage = @($template.stages)[0]

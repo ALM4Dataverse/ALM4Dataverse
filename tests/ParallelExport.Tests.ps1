@@ -49,6 +49,17 @@ Describe 'Parallel export logging' {
         $lines | Should -Be @('[Example][Export] First', '[Example][Export] Second')
     }
 
+    It 'ignores a disposed event signal while a stopped worker unwinds' {
+        $signal = [System.Threading.AutoResetEvent]::new($false)
+        $signal.Dispose()
+        $events = @{
+            Queue  = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+            Signal = $signal
+        }
+        { Send-AlmExportEvent -Events $events -SolutionName Example -Phase Export -Message 'late' } | Should -Not -Throw
+        $events.Queue.Count | Should -Be 1
+    }
+
     It 'preserves CI directives before the log prefix' -ForEach @(
         @{ Text = '##vso[task.logissue type=warning]Detail'; Expected = '##vso[task.logissue type=warning][Example][Export] Detail' }
         @{ Text = '##[warning]Detail'; Expected = '##[warning][Example][Export] Detail' }
@@ -159,7 +170,19 @@ function Export-DataverseSolution {
     $Connection.BeginExport()
     try {
         if ($SolutionName -eq 'Hang') {
-            $Connection.AwaitRelease()
+            if (-not $Managed) {
+                $Connection.AwaitRelease()
+                return
+            }
+            Start-Sleep -Milliseconds 200
+            if ($OutFile) { Set-Content -LiteralPath $OutFile -Value $SolutionName }
+            else { Write-TestSolution $OutFolder }
+            return
+        }
+        if ($SolutionName -like 'Wave*') {
+            Start-Sleep -Milliseconds 250
+            if ($OutFile) { Set-Content -LiteralPath $OutFile -Value $SolutionName }
+            else { Write-TestSolution $OutFolder }
             return
         }
         $Connection.AwaitRelease()
@@ -307,6 +330,51 @@ function Invoke-DataverseSQL { param($Connection, $Sql); if ($null -eq $Connecti
         $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 10
     }
 
+    It 'keeps a hung worker deadline fixed while other workers emit start and completion events' {
+        [AlmExportTestClient]::Reset(1)
+        $solutions = @(@{ name = 'Hang' }) + @(1..8 | ForEach-Object { @{ name = "Wave$_" } })
+        $script:workerState = Start-AlmExportPipeline -Config @{
+            solutions            = $solutions
+            export               = @{ maxParallel = 2; maxConcurrentOperations = 2 }
+            importTimeoutSeconds = 1
+        } -TempDirectory $script:workerRoot -MaxParallel 2
+        [AlmExportTestClient]::Release.Reset()
+        Start-AlmQueuedExport -State $script:workerState
+        [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        { Wait-AlmSolutionExport -State $script:workerState -SolutionName Hang } |
+            Should -Throw '*Timed out after 1 seconds waiting for export workers*'
+        # The queued Wave workers keep producing start/completion events for
+        # several seconds; they must not extend the hung worker's own deadline.
+        $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 3
+    }
+
+    It 'defers disposal and keeps resources writable when stopped while a worker is blocked' {
+        $script:workerState = Start-AlmExportPipeline -Config @{ solutions = @(@{ name = 'Hang' }) } -TempDirectory $script:workerRoot -MaxParallel 1
+        [AlmExportTestClient]::Release.Reset()
+        Start-AlmQueuedExport -State $script:workerState
+        [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        { Stop-AlmExportPipeline -State $script:workerState } | Should -Not -Throw
+        $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        $script:workerState.CleanupDeferred | Should -BeTrue
+        Test-Path -LiteralPath $script:workerState.WorkDirectory | Should -BeTrue
+        $script:workerState.Connection.Disposed | Should -BeFalse
+
+        $job = @($script:workerState.Jobs)[0]
+        [AlmExportTestClient]::Release.Set()
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($job.State -notin @('Completed', 'Failed', 'Stopped') -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 20
+        }
+        $job.State | Should -BeIn @('Completed', 'Stopped')
+        # A later teardown now completes disposal once the worker is terminal.
+        { Stop-AlmExportPipeline -State $script:workerState } | Should -Not -Throw
+        $script:workerState.Connection.Disposed | Should -BeFalse
+        Test-Path -LiteralPath $script:workerState.WorkDirectory | Should -BeFalse
+        $script:workerState = $null
+    }
+
     It 'fails with the timed-out worker detail when a semaphore wait exceeds importTimeoutSeconds' {
         [AlmExportTestClient]::Reset(1)
         $script:workerState = Start-AlmExportPipeline -Config @{
@@ -318,8 +386,12 @@ function Invoke-DataverseSQL { param($Connection, $Sql); if ($null -eq $Connecti
         Start-AlmQueuedExport -State $script:workerState
         [AlmExportTestClient]::Started.Wait([TimeSpan]::FromSeconds(10)) | Should -BeTrue
         # Keep the observer's own deadline longer so the worker's slot timeout
-        # surfaces through Receive-AlmExportJob at operation level.
+        # surfaces through Receive-AlmExportJob at operation level. Deadlines
+        # were assigned when each worker started, so move existing workers out.
         $script:workerState.WaitTimeoutSeconds = 5
+        foreach ($activeJob in @($script:workerState.ActiveExports)) {
+            $activeJob.AlmWaitDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        }
         { Wait-AlmSolutionExport -State $script:workerState -SolutionName Hang } |
             Should -Throw '*Timed out after 1 seconds waiting for a Dataverse operation slot*'
     }
@@ -350,6 +422,20 @@ param($Context)
             $budget.Wait()
             { Wait-AlmOperationBudget -Budget $budget -Cancellation $cancellation.Token -TimeoutSeconds 1 -OperationLabel '[Example][Version] environment version update' } |
                 Should -Throw '*Timed out after 1 seconds waiting for a Dataverse operation slot*'
+        }
+        finally {
+            $cancellation.Dispose()
+            $budget.Dispose()
+        }
+    }
+
+    It 'clamps operation budget timeouts above the semaphore millisecond limit' {
+        $budget = [System.Threading.SemaphoreSlim]::new(1, 1)
+        $cancellation = [System.Threading.CancellationTokenSource]::new()
+        try {
+            { Wait-AlmOperationBudget -Budget $budget -Cancellation $cancellation.Token -TimeoutSeconds 2147483647 -OperationLabel '[Example][Version] environment version update' } |
+                Should -Not -Throw
+            $budget.CurrentCount | Should -Be 0
         }
         finally {
             $cancellation.Dispose()

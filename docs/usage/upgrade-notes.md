@@ -7,6 +7,20 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration For Deployment Reliability
+
+**You'll see:** a shared template version error (`ALM4D_OUTDATED_PIPELINE` or
+`ALM4D_OUTDATED_WORKFLOW`) naming setup and the selected ref when an application
+repository still uses template version `12` after upgrading. Generated callers now
+serialize BUILD validation and deployment stages, bound worker and REST waits, and
+update GitHub environment pointers atomically.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
 ## v1.48.4
 
 ### Shared Hooks In Maintainer-Only Folders Are No Longer Packaged

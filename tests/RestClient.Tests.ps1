@@ -46,6 +46,25 @@ Describe 'Bounded REST helper' {
         Test-AlmTransientRestFailure -ErrorRecord $record | Should -Be $Transient
     }
 
+    It 'retries HTTP 425 transient failures' {
+        $script:tooEarlyAttempts = 0
+        $tooEarly = [System.Exception]::new('Too Early')
+        $tooEarly | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 425 })
+        Mock Invoke-RestMethod {
+            $script:tooEarlyAttempts++
+            if ($script:tooEarlyAttempts -eq 1) { throw $tooEarly }
+            [pscustomobject]@{ ok = $true }
+        }
+
+        $result = Invoke-AlmRestMethod -Uri 'https://api.example.test/items' -TimeoutSec 10
+
+        $result.ok | Should -BeTrue
+        $script:tooEarlyAttempts | Should -Be 2
+        $record = [System.Management.Automation.ErrorRecord]::new(
+            $tooEarly, 'Request', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        Test-AlmTransientRestFailure -ErrorRecord $record | Should -BeTrue
+    }
+
     It 'retries transient GET failures a bounded three times with an explicit timeout' {
         $script:attempts = 0
         Mock Invoke-RestMethod {

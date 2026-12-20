@@ -10543,6 +10543,12 @@ Describe 'Setup build, export and deployment tuning' {
         } | Should -BeTrue
     }
 
+    It 'describes the shared operation timeout beyond solution imports' {
+        $definition = @(Get-SetupBuildExportTuningDefinition | Where-Object Path -eq 'importTimeoutSeconds')[0]
+        $definition.Description | Should -Match 'parallel export'
+        $definition.Description | Should -Match 'worker waits'
+    }
+
     It 'validates branch override keys and versions' {
         { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = 'main' } } | Should -Throw '*hashtable*'
         { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ '' = '1.0' } } } | Should -Throw '*non-empty*'

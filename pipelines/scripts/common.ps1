@@ -5855,9 +5855,14 @@ function Invoke-AlmDataJobPhase {
                 $activeDescription = (@($active | ForEach-Object { "'$($_.Task.Name)' ($($_.Job.State))" }) -join ', ')
                 throw "Configuration data $Phase jobs timed out after $WaitTimeoutSeconds seconds waiting for worker completion. Active jobs: $activeDescription."
             }
-            $remainingSeconds = [int][Math]::Max(1, [Math]::Ceiling($remainingMilliseconds / 1000))
+            # PowerShell's Wait-Job converts seconds to milliseconds in a 32-bit
+            # value, so clamp very large configured timeouts to under 24.8 days
+            # and keep waiting in chunks until the real deadline.
+            $maxWaitJobSeconds = [int][Math]::Floor([double][int]::MaxValue / 1000)
+            $remainingSeconds = [int][Math]::Min([double]$maxWaitJobSeconds, [Math]::Max(1.0, [Math]::Ceiling($remainingMilliseconds / 1000)))
             $finishedJob = Wait-Job -Job @($active | ForEach-Object { $_.Job }) -Any -Timeout $remainingSeconds
             if ($null -eq $finishedJob) {
+                if ([DateTime]::UtcNow -lt $waitDeadline) { continue }
                 $activeDescription = (@($active | ForEach-Object { "'$($_.Task.Name)' ($($_.Job.State))" }) -join ', ')
                 throw "Configuration data $Phase jobs timed out after $WaitTimeoutSeconds seconds waiting for worker completion. Active jobs: $activeDescription."
             }

@@ -44,6 +44,10 @@ parameters:
 stages:
   - stage: Build
     displayName: 'Build'
+    # Serialize BUILD validation runs that touch the same validation environment.
+    # Setup also adds the environment variable group's ExclusiveLock check, which
+    # coordinates branch pipelines using the same target.
+    lockBehavior: sequential
     jobs:
       - job: BuildJob
         pool: ${{ parameters.runner.pool }}
