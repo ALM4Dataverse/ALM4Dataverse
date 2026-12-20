@@ -68,7 +68,7 @@ Write-AlmCiSection "Building Artifacts"
 
 function Get-PacCliInstalledPackageVersion {
     # dotnet's package listing, not pac's display banner, supplies the lock-file version.
-    # Missing tools/path or an unmatched listing return ''; strip NuGet build metadata.
+    # Missing tools/path, a failed listing or an unmatched listing return ''; strip NuGet build metadata.
     param(
         [Parameter(Mandatory = $true)]
         [string]$PacToolPath
@@ -84,6 +84,10 @@ function Get-PacCliInstalledPackageVersion {
     }
 
     $toolListOutput = @(& $dotnet.Source tool list --tool-path $PacToolPath 2>&1)
+    $toolListExitCode = $LASTEXITCODE
+    if ($toolListExitCode -ne 0) {
+        return ''
+    }
     foreach ($line in $toolListOutput) {
         if ($line -match '^\s*microsoft\.powerapps\.cli\.tool\s+(\S+)\s+') {
             return $Matches[1].Split('+')[0]
@@ -219,25 +223,55 @@ function Invoke-SolutionBuildCommand {
         Runs one planned build command and returns captured output and error text.
     .DESCRIPTION
         Uses the plan's working directory, restoring the prior location in finally.
-        Captures stdout/stderr as strings and reports invocation exceptions or a
-        nonzero LASTEXITCODE through ErrorMessage rather than throwing from the
-        command body; null LASTEXITCODE is treated as zero. Location-entry failures
-        can still throw. Returns SolutionName, CommandName, Output and ErrorMessage
-        for the caller's grouped logging/failure gate; no command effects roll back.
+        Captures stdout/stderr as strings and reports invocation exceptions, native
+        commands that do not report an exit code or exit nonzero, and PowerShell
+        scripts or cmdlets that fail through error records, $? or a nonzero exit code
+        through ErrorMessage rather than throwing from the command body. Location-entry
+        failures can still throw. Returns SolutionName, CommandName, Output and
+        ErrorMessage for the caller's grouped logging/failure gate; no command effects
+        roll back.
     #>
     param([Parameter(Mandatory)][pscustomobject]$Plan)
 
     $output = @()
     $errorMessage = ''
-    $exitCode = 0
     Push-Location -LiteralPath $Plan.WorkingDirectory
     try {
         $arguments = [string[]]$Plan.Arguments
-        $output = @(& $Plan.Executable @arguments 2>&1 | ForEach-Object { [string]$_ })
+        $resolvedCommand = Get-Command -Name $Plan.Executable -ErrorAction SilentlyContinue | Select-Object -First 1
+        while ($null -ne $resolvedCommand -and $resolvedCommand.CommandType -eq 'Alias' -and $null -ne $resolvedCommand.ResolvedCommand) {
+            $resolvedCommand = $resolvedCommand.ResolvedCommand
+        }
+        $isNativeCommand = $null -ne $resolvedCommand -and $resolvedCommand.CommandType -eq 'Application'
+        # Clear any earlier exit code so a missing native result or a PowerShell
+        # failure cannot inherit success from a previous command.
+        $global:LASTEXITCODE = $null
+        $rawOutput = & $Plan.Executable @arguments 2>&1
+        $invocationSucceeded = $?
         $exitCode = $LASTEXITCODE
-        if ($null -eq $exitCode) { $exitCode = 0 }
-        if ($exitCode -ne 0) {
-            $errorMessage = "Command exited with code $exitCode."
+        $output = @($rawOutput | ForEach-Object { [string]$_ })
+        if ($isNativeCommand) {
+            if ($null -eq $exitCode) {
+                $errorMessage = "Command '$($Plan.Executable)' did not report a native exit code."
+            }
+            elseif ($exitCode -ne 0) {
+                $errorMessage = "Command exited with code $exitCode."
+            }
+        }
+        else {
+            $commandError = @($rawOutput | Where-Object {
+                    $_ -is [System.Management.Automation.ErrorRecord] -and
+                    $_.FullyQualifiedErrorId -notlike 'NativeCommandError*'
+                }) | Select-Object -First 1
+            if ($null -ne $commandError) {
+                $errorMessage = $commandError.ToString()
+            }
+            elseif ($null -ne $exitCode -and $exitCode -ne 0) {
+                $errorMessage = "Command exited with code $exitCode."
+            }
+            elseif (-not $invocationSucceeded) {
+                $errorMessage = "Command '$($Plan.Executable)' failed."
+            }
         }
     }
     catch {
@@ -1755,23 +1789,53 @@ if ($buildCommandPlans.Count -gt 0) {
                 $groupResults += Invoke-SolutionBuildCommand -Plan $parallelPlans[0]
             }
             else {
-                # Parallel runspaces cannot call the local helper directly. Keep this
-                # capture/exit-code/location-restoration path aligned with it; wait for
-                # the group before replaying ordered logs or aborting later groups.
+                # Parallel runspaces cannot call the local helper directly, and
+                # ForEach-Object -Parallel rejects passing a scriptblock through
+                # $using:, so keep this capture/exit-code/location-restoration path
+                # aligned with it; wait for the group before replaying ordered logs
+                # or aborting later groups.
                 $groupResults += @($parallelPlans | ForEach-Object -ThrottleLimit $buildSettings.maxParallel -Parallel {
                     $plan = $_
                     $ErrorActionPreference = 'Stop'
                     $output = @()
                     $errorMessage = ''
-                    $exitCode = 0
                     Push-Location -LiteralPath $plan.WorkingDirectory
                     try {
                         $arguments = [string[]]$plan.Arguments
-                        $output = @(& $plan.Executable @arguments 2>&1 | ForEach-Object { [string]$_ })
+                        $resolvedCommand = Get-Command -Name $plan.Executable -ErrorAction SilentlyContinue | Select-Object -First 1
+                        while ($null -ne $resolvedCommand -and $resolvedCommand.CommandType -eq 'Alias' -and $null -ne $resolvedCommand.ResolvedCommand) {
+                            $resolvedCommand = $resolvedCommand.ResolvedCommand
+                        }
+                        $isNativeCommand = $null -ne $resolvedCommand -and $resolvedCommand.CommandType -eq 'Application'
+                        # Clear earlier exit state so a missing native code or PowerShell
+                        # failure cannot inherit success from a previous command.
+                        $global:LASTEXITCODE = $null
+                        $rawOutput = & $plan.Executable @arguments 2>&1
+                        $invocationSucceeded = $?
                         $exitCode = $LASTEXITCODE
-                        if ($null -eq $exitCode) { $exitCode = 0 }
-                        if ($exitCode -ne 0) {
-                            $errorMessage = "Command exited with code $exitCode."
+                        $output = @($rawOutput | ForEach-Object { [string]$_ })
+                        if ($isNativeCommand) {
+                            if ($null -eq $exitCode) {
+                                $errorMessage = "Command '$($plan.Executable)' did not report a native exit code."
+                            }
+                            elseif ($exitCode -ne 0) {
+                                $errorMessage = "Command exited with code $exitCode."
+                            }
+                        }
+                        else {
+                            $commandError = @($rawOutput | Where-Object {
+                                    $_ -is [System.Management.Automation.ErrorRecord] -and
+                                    $_.FullyQualifiedErrorId -notlike 'NativeCommandError*'
+                                }) | Select-Object -First 1
+                            if ($null -ne $commandError) {
+                                $errorMessage = $commandError.ToString()
+                            }
+                            elseif ($null -ne $exitCode -and $exitCode -ne 0) {
+                                $errorMessage = "Command exited with code $exitCode."
+                            }
+                            elseif (-not $invocationSucceeded) {
+                                $errorMessage = "Command '$($plan.Executable)' failed."
+                            }
                         }
                     }
                     catch {
@@ -2284,6 +2348,8 @@ foreach ($tool in @(
     $command = Get-Command $tool.Command -ErrorAction SilentlyContinue
     if (-not $command) { throw "Unable to resolve $($tool.Key): '$($tool.Command)' was not found in PATH." }
     $output = @(& $command.Source @($tool.Arguments) 2>&1)
+    $toolExitCode = $LASTEXITCODE
+    if ($toolExitCode -ne 0) { throw "Unable to resolve installed $($tool.Key) version (exit code $toolExitCode)." }
     $resolved = ''
     foreach ($line in $output) {
         if ($line -match $tool.Pattern) { $resolved = $Matches[1]; break }

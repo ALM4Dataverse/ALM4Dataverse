@@ -38,9 +38,10 @@
 .PARAMETER ArtifactStagingDirectory
     Root for export-logs; diagnostics are retained after worker cleanup.
 .PARAMETER TempDirectory
-    Scratch root for comparison packages and parallel export work. Supply a real
-    usable path explicitly; the declared default leaves the GetTempPath expression
-    as literal text while evaluating only the GetTempFileName subexpression.
+    Scratch root for comparison packages and parallel export work. When omitted, a
+    unique directory is created under the operating system temp path and removed
+    when export finishes. Supply an existing usable path explicitly to override the
+    default and retain that directory after export.
 .PARAMETER EnvironmentName
     Diagnostic label and hook context value, not the connection target.
 .PARAMETER BranchName
@@ -73,7 +74,7 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$ArtifactStagingDirectory,
 
-    [string]$TempDirectory = "([IO.Path]::GetTempPath())\$([IO.Path]::GetTempFileName())",
+    [string]$TempDirectory = [System.IO.Directory]::CreateDirectory([System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "alm4dataverse-export-$([guid]::NewGuid().ToString('N'))")).FullName,
 
     [Parameter(Mandatory=$false)]
     [string]$EnvironmentName = "Unknown",
@@ -96,6 +97,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
+$removeDefaultTempDirectory = -not $PSBoundParameters.ContainsKey('TempDirectory')
+try {
 $exportClock = [System.Diagnostics.Stopwatch]::StartNew()
 Write-AlmCiSection "Exporting Solutions from $EnvironmentName"
 
@@ -380,11 +383,45 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
         }
     }
     $gitStatusArguments = @('-C', $SourceDirectory, 'status', '--porcelain', '--') + $gitStatusPathspecs.ToArray()
-    $gitStatus = & git @gitStatusArguments
-    if ([string]::IsNullOrEmpty($gitStatus)) {
+    # Keep stderr out of the porcelain output stream: a successful git status
+    # warning must not look like changed files, while failure context still
+    # includes the captured stderr text. Restore the caller's preference so a
+    # failing native command reaches the explicit exit-code check.
+    $gitStatusErrorFile = Join-Path $TempDirectory "alm4dataverse-git-status-$([guid]::NewGuid().ToString('N')).stderr"
+    $gitStatusExitCode = $null
+    $gitStatus = @()
+    $gitStatusErrorText = ''
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = $null
+        $gitStatus = @(& git @gitStatusArguments 2>$gitStatusErrorFile)
+        $gitStatusExitCode = $LASTEXITCODE
+        if (Test-Path -LiteralPath $gitStatusErrorFile -PathType Leaf) {
+            $gitStatusErrorText = (@(Get-Content -LiteralPath $gitStatusErrorFile) -join "`n").Trim()
+        }
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        if (Test-Path -LiteralPath $gitStatusErrorFile -PathType Leaf) {
+            Remove-Item -LiteralPath $gitStatusErrorFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($null -eq $gitStatusExitCode -or ($gitStatusExitCode -isnot [int] -and $gitStatusExitCode -isnot [long])) {
+        throw "Failed to check Git changes for solution '$solutionName': git status did not report an integer exit code."
+    }
+    if ($gitStatusExitCode -ne 0) {
+        $gitStatusFailure = "Failed to check Git changes for solution '$solutionName': git status exited with code $gitStatusExitCode."
+        if (-not [string]::IsNullOrWhiteSpace($gitStatusErrorText)) {
+            $gitStatusFailure += " $gitStatusErrorText"
+        }
+        throw $gitStatusFailure
+    }
+    $gitStatusText = ($gitStatus | ForEach-Object { [string]$_ }) -join "`n"
+    if ([string]::IsNullOrEmpty($gitStatusText)) {
         Write-AlmCiDebug "[$solutionName][Compare] No changes"
     } else {
-        Write-AlmCiDebug "[$solutionName][Compare] Changes detected`n$gitStatus"
+        Write-AlmCiDebug "[$solutionName][Compare] Changes detected`n$gitStatusText"
 
         if ((Test-Path "$TempDirectory/$solutionName-managed.old.zip")) {
             $mappingFile = $mappingFilesBySolution[$solutionName]
@@ -536,4 +573,10 @@ if ($PassThru) {
     $workerTimings = @()
     if ($null -ne $exportPipeline) { $workerTimings = $exportPipeline.Timings.ToArray() }
     [pscustomobject]@{ Parallel = $exportSettings.parallel; TotalSeconds = $exportClock.Elapsed.TotalSeconds; WorkerTimings = $workerTimings }
+}
+}
+finally {
+    if ($removeDefaultTempDirectory -and (Test-Path -LiteralPath $TempDirectory -PathType Container)) {
+        Remove-Item -LiteralPath $TempDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

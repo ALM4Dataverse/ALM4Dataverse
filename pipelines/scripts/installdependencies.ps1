@@ -366,7 +366,10 @@ function Install-ConfiguredInfrastructureTool {
             $asset = "bicep-$bicepPlatform-$bicepArchitecture$(if ($platform.OS -eq 'windows') { '.exe' })"
             $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
             Save-VerifiedToolDownload -Uri $url -OutFile $exe -ExpectedSha256 (Get-BicepAssetHash -Version $bicepVersion -Asset $asset)
-            if (-not $IsWindows) { & chmod +x $exe }
+            if (-not $IsWindows) {
+                & chmod +x $exe
+                if ($LASTEXITCODE -ne 0) { throw "Failed to make Bicep CLI $bicepVersion executable." }
+            }
         }
         Add-ToolDirectoryToPath -Directory $dir
         Write-Host "Using Bicep CLI $bicepVersion from cache"
@@ -696,8 +699,9 @@ if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
 }
 
 function Get-PacCliInstalledPackageVersion {
-    # Use the NuGet tool-list version for locking; absence/unmatched output yields
-    # '' for the caller to reject. Build metadata after '+' is not part of the pin.
+    # Use the NuGet tool-list version for locking; absence, a failed listing or
+    # unmatched output yields '' for the caller to reject. Build metadata after
+    # '+' is not part of the pin.
     param(
         [Parameter(Mandatory = $true)]
         [string]$PacToolPath
@@ -713,6 +717,10 @@ function Get-PacCliInstalledPackageVersion {
     }
 
     $toolListOutput = @(& $dotnet.Source tool list --tool-path $PacToolPath 2>&1)
+    $toolListExitCode = $LASTEXITCODE
+    if ($toolListExitCode -ne 0) {
+        return ''
+    }
     foreach ($line in $toolListOutput) {
         if ($line -match '^\s*microsoft\.powerapps\.cli\.tool\s+(\S+)\s+') {
             return $Matches[1].Split('+')[0]
@@ -788,19 +796,33 @@ $pacExecutablePath = Join-Path $pacToolPath $pacExecutableName
 if (Test-Path $pacExecutablePath) {
     # Updating an existing tool may fail (including version changes); fall back to
     # uninstall/install with the same selector instead of silently retaining it.
+    # A failed uninstall can still leave a stale tool entry that install can repair,
+    # so attempt install and include both exit codes only when install also fails.
     & dotnet @updateArgs
-    if (-not $?) {
-        Write-Host "PAC CLI update failed. Reinstalling..."
-        & dotnet tool uninstall Microsoft.PowerApps.CLI.Tool --tool-path $pacToolPath | Out-Null
+    $updateExitCode = $LASTEXITCODE
+    if ($updateExitCode -ne 0) {
+        Write-Host "PAC CLI update failed with exit code $updateExitCode. Reinstalling..."
+        $null = & dotnet tool uninstall Microsoft.PowerApps.CLI.Tool --tool-path $pacToolPath
+        $uninstallExitCode = $LASTEXITCODE
+        if ($uninstallExitCode -ne 0) {
+            Write-Host "PAC CLI uninstall failed with exit code $uninstallExitCode. Attempting installation anyway."
+        }
         & dotnet @installArgs
+        $installExitCode = $LASTEXITCODE
+        if ($installExitCode -ne 0) {
+            if ($uninstallExitCode -ne 0) {
+                throw "Failed to install PAC CLI after update failed (exit code $installExitCode) and uninstall failed (exit code $uninstallExitCode)."
+            }
+            throw "Failed to install PAC CLI after update failed (exit code $installExitCode)."
+        }
     }
 }
 else {
     & dotnet @installArgs
-}
-
-if (-not $?) {
-    throw "Failed to install PAC CLI."
+    $installExitCode = $LASTEXITCODE
+    if ($installExitCode -ne 0) {
+        throw "Failed to install PAC CLI (exit code $installExitCode)."
+    }
 }
 
 $pathSeparator = [System.IO.Path]::PathSeparator
