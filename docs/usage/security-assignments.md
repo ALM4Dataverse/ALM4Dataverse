@@ -4,6 +4,11 @@
 `postDeploy` hook. It connects solution components that ship in a solution to the users
 and teams that exist in each target environment.
 
+> **Concepts first:** role definitions ship in solutions, but assignments are
+> per-environment facts about principals that must exist. See
+> [security roles, teams and assignments](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/security-roles-assignments/)
+> in the Enterprise ALM guide.
+
 Use it for:
 
 - Column security profiles that must be assigned to a team.

@@ -2,6 +2,11 @@
 
 Dataverse plug-ins can call Azure resources without stored credentials by using a
 [Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
+> **Concepts first:** a plug-in managed identity is runtime identity supplied per
+> environment, distinct from the deployment identity. See
+> [plug-ins, custom controls and managed identities](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/plugins-controls-identities/)
+> in the Enterprise ALM guide.
+
 The platform combines five pieces:
 
 | Piece | Where it lives | Same in every environment? |

@@ -19,6 +19,10 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Development environment**: the Dataverse environment makers use for a branch, named
   `Dev-<branch>` by convention. See
   [branch and environment names](../usage/branching-strategies.md#branch-and-environment-names).
+- **Environment value source**: where a per-environment value is read from at deployment —
+  provider variables/secrets, a repository JSON file (variables), or Azure Key Vault
+  (secrets) — declared in `environmentValueSources`. See
+  [Environment value sources](../usage/environment-value-sources.md).
 - **BUILD validation environment**: an optional non-production Dataverse environment that
   BUILD deploys every candidate package to. It is updated in place and is not reset.
   Branches can use separate validation environments or deliberately share one; serialize
@@ -53,6 +57,19 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   environment, to seed or synchronize it.
 - **Hook**: a PowerShell script you register to run at a fixed point in an operation.
   See [Writing hooks](../usage/writing-hooks.md).
+- **COMPARE / Environment Analysis**: the read-only **PREVIEW** operation comparing an
+  environment with its last deployed and proposed builds. It reports drift and deployment
+  impact, marks areas it cannot assess, and changes nothing. See
+  [Environment Analysis](../usage/environment-analysis.md).
+- **Deployment assurance**: opt-in **PREVIEW** preflight checks before DEPLOY mutates a
+  target, verification afterwards, receipts published even on failure, and optional
+  backup checkpoints. See [Deployment assurance](../usage/deployment-assurance.md).
+- **Preflight**: read-only checks run before a change, covering credentials, identities,
+  runtime values, solution state and readiness. A failed preflight leaves a receipt
+  without partial changes.
+- **Deployment receipt**: the JSON record and summary DEPLOY writes under
+  `deployment-receipts/`, recording outcome, findings and stage results without secret
+  values or identifiers.
 
 ## Packages And Versions
 
@@ -75,6 +92,14 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   deployment hooks that use it.
 - **Mapping**: a SolutionPackager rule that injects a file built from source, such as a
   plug-in assembly or web resource, into a solution when it is packed.
+- **Floating / pinned ref**: a shared-repository `ref` that moves (`stable`, `main`) or is
+  fixed to a release tag or commit. Pinned refs make upgrades deliberate; floating refs
+  follow the shared implementation. See
+  [Versioning and pinning](versioning-and-pinning.md).
+- **Compatibility profile**: the version-profile capability set a pinned shared version
+  supports. Setup gates features the selected version cannot understand.
+- **Shared template version**: the generated-caller contract version. Bump it when
+  templates change incompatibly, and regenerate callers with `-ApplyConfig`.
 
 ## Tools And Acronyms
 
@@ -86,8 +111,19 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   configuration data export reads and which records a deployment changes.
 - **UPN**: User Principal Name, the sign-in name of a Microsoft Entra ID user, such as
   `svc-dataverse@contoso.com`.
-- **CMR**: Copilot Managed Runtime, an experimental Microsoft application runtime. CMR
-  app support is currently supported only on the test cloud.
+- **Fabric workspace**: a Microsoft Fabric container for items such as semantic models,
+  reports, notebooks and lakehouses, deployed from Git-format folders with target
+  workspace IDs supplied per environment. See
+  [Deploying Power BI and Fabric Workspaces](../usage/powerbi-fabric.md).
+- **Playwright account slot**: a named test identity (`ALM_TEST_<slot>_…` variables) used
+  by Playwright UI tests in an environment, by password+TOTP or certificate. See
+  [Adding Playwright UI Tests](../usage/adding-ui-tests.md).
+- **CMR deployment mode**: `artifact` uploads built output to an externally provided
+  target app; `source` pushes source to a platform-managed Git repository. See
+  [Copilot Managed Runtime apps](../usage/copilot-managed-runtime-apps.md).
+- **CMR**: Copilot Managed Runtime, Microsoft's managed hosting runtime for apps built
+  through Copilot Studio, the CMR SDK/CLI and third-party builders. ALM4Dataverse support
+  is experimental; see [Copilot Managed Runtime apps](../usage/copilot-managed-runtime-apps.md).
 
 ## Tags And Promotion
 
