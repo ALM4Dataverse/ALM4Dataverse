@@ -21,7 +21,7 @@ Secret rotation is a planned action. Avoid passing secret values on a command li
 | Command | Positional arguments | Options |
 | --- | --- | --- |
 | `alm4d identity add` | `<name>` (required): identity name used in configuration and provider resources. | `--auth <method>`: authentication method, default `workload-identity`. `--app-id <client-id>`: existing Entra application client ID to reuse. `--tenant <tenant-id>`: Entra tenant ID. |
-| `alm4d identity bind` | `<name>` (required): identity to bind to an environment. | `--environment <environment>` (required): target environment. `--service-account <upn>`: Dataverse service-account UPN. `--service-account-business-unit <name>`: optional Dataverse business unit for the service account; use an empty value for the root business unit. |
+| `alm4d identity bind` | `<name>` (required): identity to bind to an environment. | `--environment <environment>` (required): target environment. `--service-account <upn>`: Dataverse service-account UPN. `--service-account-business-unit <name>`: optional Dataverse business unit for the service account; an empty value removes the override so the root business unit is used. |
 | `alm4d identity list` | none | none |
 | `alm4d identity remove` | `<name>` (required): identity to remove. | none |
 | `alm4d identity secret rotate` | `<name>` (required): identity whose client secret to rotate. | `--environment <environment>` (required): environment whose provider secret store receives the new secret. |
@@ -35,9 +35,10 @@ selectors, output modes, plans and change sets, version compatibility and help.
 
 `identity bind --service-account-business-unit <value>` stores the optional Dataverse
 business unit name for the environment's service account in provider environment state.
-Use an empty value for the root business unit. Guided setup uses the stored value to
-create or move the Dataverse service-account user and assign the System Administrator
-role from that business unit.
+An empty value removes the stored override so the root business unit is used instead of
+writing an empty provider variable. Guided setup uses the stored value to create or move
+the Dataverse service-account user and assign the System Administrator role from that
+business unit.
 
 ## Related Pages
 
