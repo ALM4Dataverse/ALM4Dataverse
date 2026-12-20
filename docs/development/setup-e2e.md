@@ -25,6 +25,22 @@ by the screenshot capture tool.
 - One interactive sign-in per service. The harness recorders keep that sign-in so later
   steps run unattended; it never records tokens.
 
+## Mandatory live E2E gate
+
+Changes affecting setup flows, Entra/identity provisioning, generated callers,
+deployment/import/export/build/dependency runtime, templates, GitHub actions, or shared
+runtime scripts must be exercised through the real harness against a real application
+repository and real test environments under the shared-resource lock before they are
+reported complete or merged. Offline Pester suites, mocks, analyzer checks, documentation
+validation and hosted CI are necessary but do not satisfy this gate.
+
+Record the PR number/commit, scenario name(s), run directory and events/transcript
+evidence, observed behavior, cleanup verification and lock release in the PR. Keep raw
+artifacts and real identifiers out of the repository. If live E2E is blocked by missing
+credentials/access, an unavailable service or a held lock, report `LIVE E2E BLOCKED` with
+the exact reason; a maintainer must explicitly waive the gate before merge. Re-run
+affected live E2E after code changes unless the change is provably behavior-neutral.
+
 ## Shared-resource lock
 
 All E2E runs use one shared set of test repositories and Dataverse environments, so only

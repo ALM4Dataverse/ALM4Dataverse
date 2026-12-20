@@ -1,6 +1,6 @@
 ---
 name: e2e-testing
-description: Run ALM4Dataverse setup end-to-end scenarios against the shared test repositories and environments using the exclusive resource lock, then clean up, release the lock, and complete the PR verification loop. Use when asked to run, debug, or verify setup E2E tests or to drive a PR through shared-environment E2E validation.
+description: Run ALM4Dataverse setup end-to-end scenarios against the shared test repositories and environments using the exclusive resource lock, then clean up, release the lock, and complete the mandated live E2E PR verification loop. Use when asked to implement, review, run, debug, or verify setup/deployment/runtime changes or to drive a PR through shared-environment E2E validation.
 argument-hint: "[PR number] [scenario name or provider]"
 user-invocable: true
 disable-model-invocation: true
@@ -14,6 +14,16 @@ Use the real harness only under the shared-resource lock. The full reference is 
 
 ## Non-negotiable rules
 
+- **Mandatory real E2E gate.** Any change affecting setup flows, Entra/identity
+  provisioning, generated callers, deployment/import/export/build/dependency runtime,
+  templates, GitHub actions, or shared scripts MUST be exercised against a real
+  application repository and real test environments before it is reported complete or
+  merged. Offline Pester tests, mocks, analyzer checks, documentation checks, and CI are
+  necessary but NOT sufficient. If live E2E is blocked (no credentials/access, lock held,
+  unavailable service), report the PR as **LIVE E2E BLOCKED** with the exact reason and
+  do not claim completion; a maintainer must explicitly waive the gate.
+- Re-run affected live E2E after code changes. If no rerun is needed, explain why the
+  change is provably behavior-neutral.
 - Only **one pull request or operator** may use the shared test GitHub repositories,
   Azure DevOps project, and Dataverse environments at a time.
 - Never start `Invoke-SetupE2e.ps1`, edit shared test resources, or run cleanup while
@@ -73,15 +83,21 @@ Use the real harness only under the shared-resource lock. The full reference is 
 
 ## PR verification loop
 
-When an E2E run is part of a change:
+Every change covered by the mandatory real E2E gate follows this order:
 
 1. Run focused Pester tests for the changed area, plus
    `./scripts/Test-PowerShell.ps1` and `./.github/scripts/test-documentation.ps1` as
    applicable, and `git diff --check`.
-2. Use an isolated reviewer subagent for a Copilot-style review of the complete diff
-   against the base branch; fix real findings and re-run focused checks.
-3. Push the branch and open or update the pull request with observed behavior,
-   implementation details and validation evidence.
-4. Wait for required checks to pass and for the PR to be green and `CLEAN` before
+2. Run the real E2E scenario(s) on the PR commit under the shared-resource lock. Keep
+   the lock through cleanup and verification, release it with the lease ID, and record
+   the scenario name(s), run directory/events evidence, observed result and cleanup
+   verification. Sanitize identifiers in PR evidence; never publish raw recordings.
+3. Use an isolated reviewer subagent for a Copilot-style review of the complete diff
+   against the base branch; fix real findings, re-run focused checks, and re-run affected
+   live E2E when code changes.
+4. Push the branch and open or update the pull request with observed behavior,
+   implementation details, live E2E evidence (or an explicit `LIVE E2E BLOCKED` reason
+   and maintainer waiver) and validation evidence.
+5. Wait for required checks to pass and for the PR to be green and `CLEAN` before
    reporting completion. Never claim a live E2E result that was not observed in the
-   recorded artifacts; state skipped or blocked checks explicitly.
+   recorded artifacts; offline/CI green alone does not satisfy the gate.

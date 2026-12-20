@@ -677,6 +677,9 @@ Use dedicated test environments and inspect data effects. Do not run tests again
 production just because a connection is available. Document any platform, plan, or
 authentication mode that was not exercised.
 
-Use the [setup end-to-end harness](development/setup-e2e.md) when a change affects the
-guided setup experience, generated callers, or deployment triggers. Keep the recorded
-scenario with the change so the interaction can be replayed.
+Use the [setup end-to-end harness](development/setup-e2e.md) under its mandatory live
+E2E gate for changes affecting setup flows, identity provisioning, generated callers,
+deployment/export/build/dependency runtime, templates, actions or shared scripts. Keep
+the recorded scenario with the change so the interaction can be replayed. Offline and CI
+checks alone do not satisfy the gate; PRs must include live E2E evidence or an explicit
+`LIVE E2E BLOCKED` reason with maintainer waiver.

@@ -659,7 +659,7 @@
             @{ Action = 'Sleep'; Milliseconds = 2000 }
             @{ Action = 'Capture'; Label = 'preview-changes' }
             @{ Action = 'Assert'; Text = 'Preview setup changes (7 actions)' }
-            @{ Action = 'Assert'; Text = 'GitHub repository: rnwood/ALM4DataverseTest4' }
+            @{ Action = 'Assert'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Assert'; Text = 'Branch: main (commit to branch)' }
             @{ Action = 'Assert'; Text = 'APPLY-CONFIG.yml' }
             @{ Action = 'Assert'; Text = 'BUILD.yml' }
