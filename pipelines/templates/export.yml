@@ -35,6 +35,9 @@ parameters:
 stages:
   - stage: Export
     displayName: 'Export'
+    # Queues runs instead of cancelling waiting ones when the shared
+    # Environment-Dev-<branch> variable group's ExclusiveLock check is held.
+    lockBehavior: sequential
     jobs:
       - job: ExportJob
         pool: ${{ parameters.runner.pool }}

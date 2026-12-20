@@ -138,10 +138,10 @@ Describe 'GitHub deployment selection and gates' {
             $script:deploymentTagStep.if | Should -Be "steps.resolve.outputs.success_gate_tag != '' || steps.resolve.outputs.environment_pointer_tag != ''"
         }
 
-        It 'publishes the annotated pointer and only the requested gate: <Mode>, <EventName>' -ForEach @(
-            @{ Mode = 'manual-gate-tag'; EventName = 'workflow_dispatch'; GateCalls = 1; TotalCalls = 4 }
-            @{ Mode = 'environment-approval'; EventName = 'workflow_dispatch'; GateCalls = 0; TotalCalls = 3 }
-            @{ Mode = 'environment-approval'; EventName = 'repository_dispatch'; GateCalls = 0; TotalCalls = 3 }
+        It 'publishes the annotated pointer atomically and only the requested gate: <Mode>, <EventName>' -ForEach @(
+            @{ Mode = 'manual-gate-tag'; EventName = 'workflow_dispatch'; GateCalls = 1; TotalCalls = 3 }
+            @{ Mode = 'environment-approval'; EventName = 'workflow_dispatch'; GateCalls = 0; TotalCalls = 2 }
+            @{ Mode = 'environment-approval'; EventName = 'repository_dispatch'; GateCalls = 0; TotalCalls = 2 }
         ) {
             $env:INPUT_PROMOTION_MODE = $Mode
             Set-DeploymentDispatchFixture -EventName $EventName
@@ -159,21 +159,79 @@ Describe 'GitHub deployment selection and gates' {
                 ($Arguments -like 'message=*') -match 'BUILD run: 123\nRelease tag: release-1'
             }
             Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
-                $Arguments -contains 'DELETE' -and $Arguments -contains '/repos/example/repository/git/refs/tags/deployed/TEST'
+                $Arguments -contains 'PATCH' -and $Arguments -contains '/repos/example/repository/git/refs/tags/deployed/TEST' -and
+                $Arguments -contains "sha=$('b' * 40)" -and $Arguments -contains 'force=true'
             }
-            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
-                $Arguments -contains 'POST' -and $Arguments -contains 'ref=refs/tags/deployed/TEST' -and
-                $Arguments -contains "sha=$('b' * 40)"
+            Should -Invoke gh -Times 0 -Exactly -ParameterFilter {
+                $Arguments -contains 'DELETE' -or $Arguments -contains 'ref=refs/tags/deployed/TEST'
             }
         }
 
-        It 'continues updating the pointer when the success gate already exists' {
+        It 'continues updating the pointer atomically when the success gate already exists' {
             Mock gh { $global:LASTEXITCODE = 1; '{"message":"Reference already exists"}' } -ParameterFilter {
                 $Arguments -contains 'ref=refs/tags/deployed/release-1/TEST'
             }
             & $script:deploymentResolver
             Invoke-DeploymentTagStep
-            Should -Invoke gh -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'ref=refs/tags/deployed/TEST' }
+            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+                $Arguments -contains 'PATCH' -and $Arguments -contains '/repos/example/repository/git/refs/tags/deployed/TEST'
+            }
+        }
+
+        It 'creates the pointer ref on first deployment when PATCH reports it is absent' {
+            $env:INPUT_PROMOTION_MODE = 'environment-approval'
+            Mock gh {
+                $global:LASTEXITCODE = 0
+                if ($Arguments -contains '/repos/example/repository/git/tags') {
+                    return (@{ sha = ('b' * 40) } | ConvertTo-Json)
+                }
+                if ($Arguments -contains 'PATCH') {
+                    $global:LASTEXITCODE = 1
+                    return '{"message":"Reference does not exist"}'
+                }
+                '{}'
+            }
+            & $script:deploymentResolver
+            Invoke-DeploymentTagStep
+            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+                $Arguments -contains 'PATCH' -and $Arguments -contains '/repos/example/repository/git/refs/tags/deployed/TEST'
+            }
+            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+                $Arguments -contains 'POST' -and $Arguments -contains '/repos/example/repository/git/refs' -and
+                $Arguments -contains 'ref=refs/tags/deployed/TEST' -and $Arguments -contains "sha=$('b' * 40)"
+            }
+            Should -Invoke gh -Times 0 -Exactly -ParameterFilter { $Arguments -contains 'DELETE' }
+        }
+
+        It 'retries an atomic PATCH if a concurrent first deployment creates the pointer ref' {
+            $env:INPUT_PROMOTION_MODE = 'environment-approval'
+            $script:pointerPatchCalls = 0
+            Mock gh {
+                $global:LASTEXITCODE = 0
+                if ($Arguments -contains '/repos/example/repository/git/tags') {
+                    return (@{ sha = ('b' * 40) } | ConvertTo-Json)
+                }
+                if ($Arguments -contains 'PATCH') {
+                    $script:pointerPatchCalls++
+                    if ($script:pointerPatchCalls -eq 1) {
+                        $global:LASTEXITCODE = 1
+                        return '{"message":"Reference does not exist"}'
+                    }
+                }
+                if ($Arguments -contains '/repos/example/repository/git/refs' -and $Arguments -contains 'ref=refs/tags/deployed/TEST') {
+                    $global:LASTEXITCODE = 1
+                    return '{"message":"Reference already exists"}'
+                }
+                '{}'
+            }
+            & $script:deploymentResolver
+            Invoke-DeploymentTagStep
+            Should -Invoke gh -Times 2 -Exactly -ParameterFilter {
+                $Arguments -contains 'PATCH' -and $Arguments -contains '/repos/example/repository/git/refs/tags/deployed/TEST'
+            }
+            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+                $Arguments -contains 'POST' -and $Arguments -contains 'ref=refs/tags/deployed/TEST'
+            }
         }
 
         It 'surfaces gate creation failures without moving the pointer' {
@@ -185,10 +243,28 @@ Describe 'GitHub deployment selection and gates' {
             Should -Invoke gh -Times 1 -Exactly
         }
 
-        It 'surfaces pointer creation failures in approval mode' {
+        It 'surfaces pointer patch failures without creating or deleting the ref' {
             $env:INPUT_PROMOTION_MODE = 'environment-approval'
             Mock gh { $global:LASTEXITCODE = 1; '{"message":"Reference update failed"}' } -ParameterFilter {
-                $Arguments -contains 'ref=refs/tags/deployed/TEST'
+                $Arguments -contains 'PATCH'
+            }
+            & $script:deploymentResolver
+            { Invoke-DeploymentTagStep } | Should -Throw '*Failed to update environment pointer tag*Reference update failed*'
+            Should -Invoke gh -Times 0 -Exactly -ParameterFilter {
+                $Arguments -contains 'DELETE' -or ($Arguments -contains 'POST' -and $Arguments -contains 'refs/tags/deployed/TEST')
+            }
+        }
+
+        It 'surfaces pointer creation failures in approval mode' {
+            $env:INPUT_PROMOTION_MODE = 'environment-approval'
+            Mock gh {
+                if ($Arguments -contains '/repos/example/repository/git/tags') {
+                    $global:LASTEXITCODE = 0
+                    return (@{ sha = ('b' * 40) } | ConvertTo-Json)
+                }
+                $global:LASTEXITCODE = 1
+                if ($Arguments -contains 'PATCH') { return '{"message":"Reference does not exist"}' }
+                '{"message":"Reference update failed"}'
             }
             & $script:deploymentResolver
             { Invoke-DeploymentTagStep } | Should -Throw '*Failed to create environment pointer tag*Reference update failed*'

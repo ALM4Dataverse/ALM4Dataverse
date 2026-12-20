@@ -9,6 +9,7 @@
 . (Join-Path $PSScriptRoot 'ci-output.ps1')
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
 . (Join-Path $PSScriptRoot 'managed-identity.ps1')
+. (Join-Path $PSScriptRoot 'rest.ps1')
 
 function Get-SolutionPackagerMappingEntry {
     <#
@@ -1946,7 +1947,7 @@ function Install-AlmNuGetDependency {
     try {
         Write-Host "Downloading NuGet library $($spec.PackageId) $($spec.Version) from $packageUrl"
         try {
-            Invoke-WebRequest -Uri $packageUrl -OutFile $nupkgPath -UseBasicParsing
+            Invoke-WebRequest -Uri $packageUrl -OutFile $nupkgPath -UseBasicParsing -TimeoutSec 120
         }
         catch {
             throw "Failed to download NuGet library '$($spec.PackageId)' version '$($spec.Version)' from '$packageUrl': $($_.Exception.Message)"
@@ -2636,7 +2637,7 @@ function Get-ConfiguredIdentityAccessToken {
         else {
             (Get-AlmCloudConfiguration).AuthorityHost
         }
-        $tokenResponse = Invoke-RestMethod `
+        $tokenResponse = Invoke-AlmRestMethod `
             -Uri "$authorityHost/$tenant/oauth2/v2.0/token" `
             -Method Post `
             -ContentType 'application/x-www-form-urlencoded' `
@@ -2646,7 +2647,8 @@ function Get-ConfiguredIdentityAccessToken {
                 grant_type    = 'client_credentials'
                 scope         = $Scope
             } `
-            -ErrorAction Stop
+            -TimeoutSec 30 `
+            -MaximumAttempts 3
     }
     else {
         return Get-DefaultAzureCredentialAccessToken -Scope $Scope
@@ -2716,9 +2718,9 @@ function Resolve-PowerPlatformEnvironmentIdFromBap {
 
     $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
     $uri = "$($cloud.BapApiUrl)/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01"
-    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+    $response = Invoke-AlmRestMethod -Uri $uri -Method Get -Headers @{
         Authorization = "Bearer $AccessToken"
-    } -ErrorAction Stop
+    } -TimeoutSec 30
 
     if ($null -eq $response -or $null -eq $response.value) {
         throw "The Power Platform admin API returned no environment list for Dataverse organization '$OrganizationId'."
@@ -2786,9 +2788,9 @@ function Resolve-PowerPlatformEnvironmentId {
         $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
         $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
         $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01"
-        $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+        $response = Invoke-AlmRestMethod -Uri $uri -Method Get -Headers @{
             Authorization = "Bearer $AccessToken"
-        } -ErrorAction Stop
+        } -TimeoutSec 30
 
         if ($null -eq $response -or $null -eq $response.value) {
             throw "The Power Platform API returned no environment list for Dataverse organization '$OrganizationId'."
@@ -2875,9 +2877,9 @@ function Invoke-PowerPlatformSettingMap {
     $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
     $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$($EnvironmentContext.EnvironmentId)/settings?api-version=2024-10-01"
     $body = $inputObject | ConvertTo-Json -Depth 10 -Compress
-    $null = Invoke-RestMethod -Uri $uri -Method Patch -Headers @{
+    $null = Invoke-AlmRestMethod -Uri $uri -Method Patch -Headers @{
         Authorization = "Bearer $accessToken"
-    } -ContentType 'application/json' -Body $body -ErrorAction Stop
+    } -ContentType 'application/json' -Body $body -TimeoutSec 30
 }
 
 function Assert-CodeAppPathHasNoReparsePoint {
@@ -5608,6 +5610,42 @@ function Get-AlmDataEntry {
     return $entries.ToArray()
 }
 
+function Get-AlmOperationTimeout {
+    <#
+    .SYNOPSIS
+        Reads the shared operation timeout from configuration.
+    .DESCRIPTION
+        importTimeoutSeconds bounds each solution import and Dynamics 365 app
+        installation and is also the bounded wait used by parallel export
+        workers, hook workers, operation-budget waits and configuration-data
+        workers. Missing, null or
+        blank values use 10800 seconds (3 hours). Otherwise the value must be an
+        integer from 1 to 2147483647.
+    .PARAMETER Config
+        Merged alm-config.psd1 hashtable.
+    .PARAMETER DefaultSeconds
+        Timeout used when the setting is absent or blank; defaults to 10800.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter()][ValidateRange(1, 2147483647)][int]$DefaultSeconds = 10800
+    )
+
+    $timeoutSeconds = $DefaultSeconds
+    if ($Config.Contains('importTimeoutSeconds') -and $null -ne $Config['importTimeoutSeconds']) {
+        $configured = $Config['importTimeoutSeconds']
+        if (-not ($configured -is [string] -and [string]::IsNullOrWhiteSpace($configured))) {
+            if ($configured -isnot [int] -or $configured -lt 1 -or $configured -gt 2147483647) {
+                throw 'importTimeoutSeconds must be an integer between 1 and 2147483647.'
+            }
+            $timeoutSeconds = [int]$configured
+        }
+    }
+    return $timeoutSeconds
+}
+
 function Get-AlmDataJobSetting {
     <#
     .SYNOPSIS
@@ -5684,7 +5722,9 @@ function Invoke-AlmDataJobPhase {
         session state from another thread. ReverseDependencies inverts the edges for
         deletion, so dependents are removed before their dependencies.
         A failure stops pending work, removes jobs, disposes clones and throws;
-        completed jobs are not rolled back.
+        completed jobs are not rolled back. Teardown requests stop asynchronously
+        and waits at most briefly; when a worker is still non-terminal, its cloned
+        connection is retained instead of being disposed under the running worker.
     .PARAMETER Jobs
         Normalized job records. Action is called as & Action $Job $Connection.
     .PARAMETER Phase
@@ -5697,6 +5737,9 @@ function Invoke-AlmDataJobPhase {
         Dataverse module imported by worker runspaces. Empty skips the import.
     .PARAMETER ReverseDependencies
         Schedules a job only after every job that depends on it (deletion order).
+    .PARAMETER WaitTimeoutSeconds
+        Maximum seconds to wait for the next active worker to finish before
+        failing the phase. The bounded wait resets after each worker completion.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseUsingScopeModifierInNewRunspaces', '', Justification = 'Worker parameters are passed explicitly through Start-ThreadJob ArgumentList; using: would not bind them to the runspace local variables.')]
     [CmdletBinding()]
@@ -5706,6 +5749,7 @@ function Invoke-AlmDataJobPhase {
         [Parameter(Mandatory)][int]$MaxParallel,
         [AllowNull()]$Connection,
         [AllowEmptyString()][string]$ModulePath = '',
+        [Parameter()][ValidateRange(1, 2147483647)][int]$WaitTimeoutSeconds = 10800,
         [switch]$ReverseDependencies
     )
 
@@ -5751,6 +5795,7 @@ function Invoke-AlmDataJobPhase {
     $active = [System.Collections.Generic.List[object]]::new()
     $clones = [System.Collections.Generic.List[object]]::new()
     $mainConnection = $Connection
+    $waitDeadline = $null
 
     try {
         while ($pending.Count -gt 0 -or $active.Count -gt 0) {
@@ -5805,7 +5850,26 @@ function Invoke-AlmDataJobPhase {
                 throw "Configuration data $Phase jobs have no runnable job; check dependsOn for a cycle."
             }
 
-            $finishedJob = Wait-Job -Job @($active | ForEach-Object { $_.Job }) -Any
+            if ($null -eq $waitDeadline) {
+                $waitDeadline = [DateTime]::UtcNow.AddSeconds($WaitTimeoutSeconds)
+            }
+            $remainingMilliseconds = ($waitDeadline - [DateTime]::UtcNow).TotalMilliseconds
+            if ($remainingMilliseconds -le 0) {
+                $activeDescription = (@($active | ForEach-Object { "'$($_.Task.Name)' ($($_.Job.State))" }) -join ', ')
+                throw "Configuration data $Phase jobs timed out after $WaitTimeoutSeconds seconds waiting for worker completion. Active jobs: $activeDescription."
+            }
+            # PowerShell's Wait-Job converts seconds to milliseconds in a 32-bit
+            # value, so clamp very large configured timeouts to under 24.8 days
+            # and keep waiting in chunks until the real deadline.
+            $maxWaitJobSeconds = [int][Math]::Floor([double][int]::MaxValue / 1000)
+            $remainingSeconds = [int][Math]::Min([double]$maxWaitJobSeconds, [Math]::Max(1.0, [Math]::Ceiling($remainingMilliseconds / 1000)))
+            $finishedJob = Wait-Job -Job @($active | ForEach-Object { $_.Job }) -Any -Timeout $remainingSeconds
+            if ($null -eq $finishedJob) {
+                if ([DateTime]::UtcNow -lt $waitDeadline) { continue }
+                $activeDescription = (@($active | ForEach-Object { "'$($_.Task.Name)' ($($_.Job.State))" }) -join ', ')
+                throw "Configuration data $Phase jobs timed out after $WaitTimeoutSeconds seconds waiting for worker completion. Active jobs: $activeDescription."
+            }
+            $waitDeadline = $null
             $activeEntry = $active | Where-Object { $_.Job.Id -eq $finishedJob.Id } | Select-Object -First 1
             $jobOutput = @(Receive-Job -Job $finishedJob -ErrorAction Continue *>&1)
             $jobError = @($jobOutput | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
@@ -5822,12 +5886,53 @@ function Invoke-AlmDataJobPhase {
         }
     }
     finally {
-        foreach ($activeEntry in @($active)) {
-            Stop-Job -Job $activeEntry.Job -ErrorAction SilentlyContinue
-            Remove-Job -Job $activeEntry.Job -Force -ErrorAction SilentlyContinue
+        try {
+            foreach ($activeEntry in @($active)) {
+                if ($activeEntry.Job.State -in @('Completed', 'Failed', 'Stopped')) { continue }
+                $stopAsyncMethod = $null
+                try {
+                    $stopAsyncMethod = $activeEntry.Job.GetType().GetMethod('StopJobAsync', [Type[]]@())
+                }
+                catch {
+                    Write-Host "Could not inspect stop support for data job '$($activeEntry.Task.Name)': $([string]$_)"
+                }
+                if ($null -ne $stopAsyncMethod) {
+                    try {
+                        # ThreadJob async stop avoids blocking cleanup on a worker
+                        # stuck inside a non-interruptible .NET or native wait.
+                        $activeEntry.Job.StopJobAsync($true, 'Configuration data phase stopped.')
+                    }
+                    catch {
+                        Write-Host "Could not request stop for data job '$($activeEntry.Task.Name)': $([string]$_)"
+                    }
+                }
+                else {
+                    try { Stop-Job -Job $activeEntry.Job -ErrorAction SilentlyContinue }
+                    catch { Write-Host "Could not stop data job '$($activeEntry.Task.Name)': $([string]$_)" }
+                }
+            }
+            $runningJobs = @($active | ForEach-Object { $_.Job } | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+            if ($runningJobs.Count -gt 0) {
+                try { $null = Wait-Job -Job $runningJobs -Timeout 1 -ErrorAction SilentlyContinue }
+                catch { Write-Host "Waiting for stopped data jobs failed: $([string]$_)" }
+            }
+            foreach ($activeEntry in @($active)) {
+                if ($activeEntry.Job.State -in @('Completed', 'Failed', 'Stopped')) {
+                    try { Remove-Job -Job $activeEntry.Job -Force -ErrorAction SilentlyContinue }
+                    catch { Write-Host "Could not remove data job '$($activeEntry.Task.Name)': $([string]$_)" }
+                }
+            }
         }
-        foreach ($client in $clones) {
-            $client.Dispose()
+        finally {
+            # Compute from active jobs in finally so a reflection or stop failure
+            # before an earlier assignment cannot dispose a clone still in use.
+            $stillRunning = @($active | Where-Object { $_.Job.State -notin @('Completed', 'Failed', 'Stopped') })
+            if ($stillRunning.Count -eq 0) {
+                foreach ($client in $clones) {
+                    try { $client.Dispose() }
+                    catch { Write-Host "Could not dispose a configuration data connection clone: $([string]$_)" }
+                }
+            }
         }
     }
 }
@@ -5925,7 +6030,8 @@ function Invoke-AlmDataExport {
             Action            = $exportAction
         }
     })
-    Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel $jobSettings.maxParallel -Connection $Connection -ModulePath $modulePath
+    $operationTimeoutSeconds = Get-AlmOperationTimeout -Config $Config
+    Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel $jobSettings.maxParallel -Connection $Connection -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds
 }
 
 function Invoke-AlmDataDeploy {
@@ -6053,7 +6159,8 @@ function Invoke-AlmDataDeploy {
             Action            = $upsertAction
         }
     })
-    Invoke-AlmDataJobPhase -Jobs $upsertJobs -Phase 'Upsert' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath
+    $operationTimeoutSeconds = Get-AlmOperationTimeout -Config $Config
+    Invoke-AlmDataJobPhase -Jobs $upsertJobs -Phase 'Upsert' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds
 
     $deleteJobs = @(foreach ($entry in $entries) {
         $entryLabel = "'$($entry.Name)' ($($entry.Path))"
@@ -6090,7 +6197,7 @@ function Invoke-AlmDataDeploy {
             Action            = $deleteAction
         }
     })
-    Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -ReverseDependencies
+    Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds -ReverseDependencies
 }
 
 function Get-AlmHookEntries {

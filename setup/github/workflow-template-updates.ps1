@@ -319,6 +319,7 @@ function Update-BuildWorkflowInRepoClone {
         object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
@@ -371,6 +372,7 @@ function Update-BuildWorkflowInRepoClone {
     $secretsInput = $buildSecretsInput -join [Environment]::NewLine
 
     $environmentBlock = ''
+    $concurrencyBlock = ''
     if ($BuildValidationEnabled -and -not [string]::IsNullOrWhiteSpace($BuildEnvironmentName)) {
         $environmentBlock = @"
         environment:
@@ -378,29 +380,39 @@ function Update-BuildWorkflowInRepoClone {
             deployment: false
 "@
         $environmentBlock += "`r`n"
+        # Validation deployment serializes with DEPLOY targeting the same
+        # Environment-<name> group; waiting runs must not cancel in progress.
+        $concurrencyBlock = @"
+        concurrency:
+            group: 'alm4dataverse-environment-$escapedBuildEnvironmentName'
+            cancel-in-progress: false
+"@
+        $concurrencyBlock += "`r`n"
     }
 
-    $buildValidationEnvironments = [ordered]@{}
+    $normalizedBuildValidationEnvironments = [ordered]@{}
     if ($PSBoundParameters.ContainsKey('BuildValidationEnvironments')) {
         foreach ($branchName in @($BuildValidationEnvironments.Keys | Sort-Object)) {
             $environmentName = [string]$BuildValidationEnvironments[$branchName]
             if ([string]::IsNullOrWhiteSpace([string]$branchName) -or [string]::IsNullOrWhiteSpace($environmentName)) {
                 throw 'Branch BUILD validation settings must include non-empty branch and environment names.'
             }
-            $buildValidationEnvironments[[string]$branchName] = $environmentName
+            $normalizedBuildValidationEnvironments[[string]$branchName] = $environmentName
         }
     }
 
     $branchAwareValidation = $PSBoundParameters.ContainsKey('BuildValidationEnvironments')
-    if ($branchAwareValidation -and $buildValidationEnvironments.Count -gt 0) {
-        $environmentMapJson = ConvertTo-Json -InputObject $buildValidationEnvironments -Depth 5 -Compress
-        $branchNamesJson = ConvertTo-Json -InputObject @($buildValidationEnvironments.Keys) -Depth 3 -Compress
+    if ($branchAwareValidation -and $normalizedBuildValidationEnvironments.Count -gt 0) {
+        $environmentMapJson = ConvertTo-Json -InputObject $normalizedBuildValidationEnvironments -Depth 5 -Compress
+        $branchNamesJson = ConvertTo-Json -InputObject @($normalizedBuildValidationEnvironments.Keys) -Depth 3 -Compress
         $environmentMapLiteral = $environmentMapJson.Replace("'", "''")
         $branchNamesLiteral = $branchNamesJson.Replace("'", "''")
         $sourceBranchExpression = "(github.event_name == 'repository_dispatch' && github.event.client_payload.branch) || github.ref_name"
         $branchValidationCondition = '${{ contains(fromJSON(' + "'" + $branchNamesLiteral + "'" + '), ' + $sourceBranchExpression + ') }}'
         $branchNoValidationCondition = '${{ !contains(fromJSON(' + "'" + $branchNamesLiteral + "'" + '), ' + $sourceBranchExpression + ') }}'
-        $branchEnvironmentExpression = '${{ fromJSON(' + "'" + $environmentMapLiteral + "'" + ')[' + $sourceBranchExpression + '] }}'
+        $branchEnvironmentValueExpression = "fromJSON('$environmentMapLiteral')[$sourceBranchExpression]"
+        $branchEnvironmentExpression = '${{ ' + $branchEnvironmentValueExpression + ' }}'
+        $branchConcurrencyGroupExpression = '${{ format(''alm4dataverse-environment-{0}'', ' + $branchEnvironmentValueExpression + ') }}'
         $branchSecretsInputLines = [System.Collections.Generic.List[string]]::new()
         $branchSecretsInputLines.Add('                # Add any custom secrets explicitly to this JSON object.')
         $branchSecretsInputLines.Add('                secrets-json: >-')
@@ -426,6 +438,9 @@ jobs:
         environment:
             name: $branchEnvironmentExpression
             deployment: false
+        concurrency:
+            group: $branchConcurrencyGroupExpression
+            cancel-in-progress: false
         permissions:
             contents: write
             actions: read
@@ -472,7 +487,7 @@ jobs:
         $buildRunsOn
         $buildContainer
         timeout-minutes: 360
-$environmentBlock        permissions:
+$environmentBlock$concurrencyBlock        permissions:
             contents: write
             actions: read
             id-token: write
@@ -544,6 +559,7 @@ function Update-ExportWorkflowInRepoClone {
         file without returning a result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
@@ -652,6 +668,7 @@ function Update-ImportWorkflowInRepoClone {
         file without returning a result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
@@ -754,6 +771,7 @@ function Update-DeployWorkflowInRepoClone {
         normal writes/removal have no result.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$Branch,
@@ -956,7 +974,7 @@ function Update-DeployWorkflowInRepoClone {
         $lines.Add('    timeout-minutes: 360')
         $lines.Add("    environment: '$envNameEscaped'")
         $lines.Add('    concurrency:')
-        $lines.Add("      group: alm4dataverse-environment-$envNameEscaped")
+        $lines.Add("      group: 'alm4dataverse-environment-$envNameEscaped'")
         $lines.Add('      cancel-in-progress: false')
         $lines.Add('    permissions:')
         $lines.Add('      actions: read')
@@ -1017,6 +1035,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         read-only repository/artifact permissions and receives no deployment token.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$BranchDefinitions,
@@ -1198,6 +1217,7 @@ function Update-TestWorkflowInRepoClone {
         with the same name is preserved.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,

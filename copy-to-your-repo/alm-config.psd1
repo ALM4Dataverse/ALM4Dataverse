@@ -1029,11 +1029,13 @@
     # cmrCliVersion = '1.2.0'
     # cmrNodeVersion = '24.11.1'
 
-    # Client-side timeout in seconds for each solution import. Omitted uses the
+    # Client-side operation timeout in seconds for each solution import and
+    # Dynamics 365 app installation. It also bounds parallel export, hook,
+    # operation-budget and configuration-data worker waits. Omitted uses the
     # shared default in alm-config-defaults.psd1. Increase this value when large
-    # solutions time out. The CI job timeout still applies, and a timed-out client
-    # request does not prove that Dataverse has stopped importing; check Solution
-    # history before retrying.
+    # solutions time out. The CI job timeout still applies, and a timed-out
+    # client request does not prove that Dataverse has stopped importing; check
+    # Solution history before retrying.
     # importTimeoutSeconds = 7200
 
     # Legacy BUILD validation baseline. Set baselines per branch with

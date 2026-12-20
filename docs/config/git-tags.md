@@ -95,6 +95,12 @@ environment pointer without reconciling it with the actual Dataverse state.
 The pointer and gate tags are operational records, not substitutes for
 deployment verification.
 
+GitHub creates the annotated pointer tag object and then updates the existing pointer
+ref atomically with one force update, creating the ref only on the first deployment.
+Azure DevOps updates the local annotated tag and force-pushes that ref. In both cases,
+moving the pointer happens only after deployment succeeds; a pointer update does not make
+earlier deployment side effects transactional or reversible.
+
 ## GitHub Release cleanup and retention
 
 The cleanup workflow operates only on Releases with complete ALM build

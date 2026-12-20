@@ -790,6 +790,46 @@ Describe 'Power Platform environment resolution' {
         }
     }
 
+    It 'retries a transient client-secret token request with an explicit timeout' {
+        $savedClientId = $env:AZURE_CLIENT_ID
+        $savedTenantId = $env:AZURE_TENANT_ID
+        $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        $savedAuthorityHost = $env:AZURE_AUTHORITY_HOST
+        $savedCloud = $script:AlmCloudConfiguration
+        $env:AZURE_CLIENT_ID = 'example-client'
+        $env:AZURE_TENANT_ID = 'example-tenant'
+        $env:AZURE_CLIENT_SECRET = 'example-secret'
+        $env:AZURE_AUTHORITY_HOST = 'https://login.example.test'
+        $script:AlmCloudConfiguration = $null
+        $script:tokenAttempts = 0
+        Mock Invoke-RestMethod {
+            $script:tokenAttempts++
+            if ($script:tokenAttempts -lt 3) { throw 'token endpoint temporarily unavailable' }
+            [pscustomobject]@{ access_token = 'retried-token' }
+        }
+        Mock Start-Sleep {}
+
+        try {
+            Get-PowerPlatformApiAccessToken | Should -Be 'retried-token'
+            $script:tokenAttempts | Should -Be 3
+            Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter {
+                $Method -eq 'Post' -and $TimeoutSec -eq 30 -and $Uri -like 'https://login.example.test/example-tenant/oauth2/v2.0/token'
+            }
+            Should -Invoke Start-Sleep -Times 2 -Exactly
+        }
+        finally {
+            foreach ($entry in @(
+                    @('AZURE_CLIENT_ID', $savedClientId),
+                    @('AZURE_TENANT_ID', $savedTenantId),
+                    @('AZURE_CLIENT_SECRET', $savedClientSecret),
+                    @('AZURE_AUTHORITY_HOST', $savedAuthorityHost))) {
+                if ($null -eq $entry[1]) { Remove-Item -LiteralPath "Env:$($entry[0])" -ErrorAction SilentlyContinue }
+                else { [Environment]::SetEnvironmentVariable($entry[0], $entry[1]) }
+            }
+            $script:AlmCloudConfiguration = $savedCloud
+        }
+    }
+
     It 'uses the configured cloud for API scopes and admin endpoints' {
         $savedCloud = $script:AlmCloudConfiguration
         $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
@@ -1528,6 +1568,15 @@ Describe 'Declarative configuration data dependencies' {
         } } | Should -Throw '*cycle*'
     }
 
+    It 'reads and validates the shared operation timeout' {
+        (Get-AlmOperationTimeout -Config @{}) | Should -Be 10800
+        (Get-AlmOperationTimeout -Config @{ importTimeoutSeconds = $null }) | Should -Be 10800
+        (Get-AlmOperationTimeout -Config @{ importTimeoutSeconds = '' }) | Should -Be 10800
+        (Get-AlmOperationTimeout -Config @{ importTimeoutSeconds = 45 }) | Should -Be 45
+        { Get-AlmOperationTimeout -Config @{ importTimeoutSeconds = 0 } } | Should -Throw '*importTimeoutSeconds*'
+        { Get-AlmOperationTimeout -Config @{ importTimeoutSeconds = '30' } } | Should -Throw '*importTimeoutSeconds*'
+    }
+
     It 'validates dataJobs.maxParallel' {
         (Get-AlmDataJobSetting -Config @{}).maxParallel | Should -Be 2
         (Get-AlmDataJobSetting -Config @{ dataJobs = @{ maxParallel = 1 } }).maxParallel | Should -Be 1
@@ -1543,8 +1592,13 @@ Describe 'Data job scheduling' {
             Add-Type -TypeDefinition @'
 public class AlmDataSchedulerTestConnection : System.IDisposable
 {
+    public static int DisposedCount;
     public AlmDataSchedulerTestConnection Clone(object ignored) { return new AlmDataSchedulerTestConnection(); }
-    public void Dispose() { }
+    public void Dispose() { System.Threading.Interlocked.Increment(ref DisposedCount); }
+}
+public static class AlmDataSchedulerHangSignal
+{
+    public static System.Threading.ManualResetEventSlim WaitGate = new System.Threading.ManualResetEventSlim(false);
 }
 '@
         }
@@ -1634,6 +1688,76 @@ public class AlmDataSchedulerTestConnection : System.IDisposable
         $eventList[1] | Should -Be 'end:a'
         $eventList[2] | Should -Be 'start:b'
         $eventList[3] | Should -Be 'end:b'
+    }
+
+    It 'fails a hung parallel worker within the configured wait timeout' {
+        $jobs = @(
+            [pscustomobject]@{
+                Name              = 'hung'
+                Label             = 'hung'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; Start-Sleep -Seconds 30 }
+            }
+            [pscustomobject]@{
+                Name              = 'also-hung'
+                Label             = 'also-hung'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; Start-Sleep -Seconds 30 }
+            }
+        )
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 1 } |
+            Should -Throw "*Configuration data Export jobs timed out after 1 seconds*'hung'*"
+        $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 10
+    }
+
+    It 'accepts the maximum integer wait timeout without overflow' {
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; Label = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Action = { param($Task) $null = $Task } }
+            [pscustomobject]@{ Name = 'b'; Label = 'b'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Action = { param($Task) $null = $Task } }
+        )
+        { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 2147483647 } |
+            Should -Not -Throw
+    }
+
+    It 'returns promptly without disposing clones when a worker is non-interruptible' {
+        [AlmDataSchedulerTestConnection]::DisposedCount = 0
+        [AlmDataSchedulerHangSignal]::WaitGate.Reset()
+        $jobs = @(
+            [pscustomobject]@{
+                Name              = 'blocked-a'
+                Label             = 'blocked-a'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; [AlmDataSchedulerHangSignal]::WaitGate.Wait() }
+            }
+            [pscustomobject]@{
+                Name              = 'blocked-b'
+                Label             = 'blocked-b'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Action            = { param($Task) $null = $Task; [AlmDataSchedulerHangSignal]::WaitGate.Wait() }
+            }
+        )
+        try {
+            $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel 2 -Connection $script:testConnection -WaitTimeoutSeconds 1 } |
+                Should -Throw "*Configuration data Export jobs timed out after 1 seconds*'blocked-a'*"
+            # Async stop plus one-second bounded wait; synchronous Stop-Job would
+            # remain blocked in WaitGate until the test releases it below.
+            $stopwatch.Elapsed.TotalSeconds | Should -BeLessThan 4
+            [AlmDataSchedulerTestConnection]::DisposedCount | Should -Be 0
+        }
+        finally {
+            [AlmDataSchedulerHangSignal]::WaitGate.Set()
+            Start-Sleep -Milliseconds 200
+        }
     }
 
     It 'reports the failing job and stops remaining work' {

@@ -37,6 +37,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDependenciesScript)) {
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/rest.ps1')
 if (-not (Get-Command Get-AlmBuildValidationConfiguration -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot '../../../pipelines/scripts/common.ps1')
 }
@@ -59,7 +60,7 @@ function Invoke-GitHubApi {
 
     $uri = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/$RelativePath"
     try {
-        return Invoke-RestMethod -Method Get -Uri $uri -Headers (Get-GitHubApiHeader)
+        return Invoke-AlmRestMethod -Method Get -Uri $uri -Headers (Get-GitHubApiHeader) -TimeoutSec 30
     }
     catch {
         $statusCode = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }

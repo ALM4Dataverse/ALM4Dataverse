@@ -42,7 +42,7 @@ function Get-AzureBuild {
 
     $projectSegment = [System.Uri]::EscapeDataString($Project)
     $uri = "$($CollectionUri.TrimEnd('/'))/$projectSegment/_apis/build/builds/${BuildId}?api-version=7.1"
-    return Invoke-RestMethod -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" }
+    return Invoke-AlmRestMethod -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" } -TimeoutSec 30
 }
 
 function Assert-SuccessfulBuild {
@@ -77,7 +77,7 @@ function Resolve-FixedBuildIdentifier {
     $projectSegment = [System.Uri]::EscapeDataString($Project)
     $buildNumber = [System.Uri]::EscapeDataString($Identifier)
     $uri = "$($CollectionUri.TrimEnd('/'))/$projectSegment/_apis/build/builds?definitions=$DefinitionId&buildNumber=$buildNumber&statusFilter=completed&resultFilter=succeeded&queryOrder=finishTimeDescending&%24top=100&api-version=7.1"
-    $response = Invoke-RestMethod -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" }
+    $response = Invoke-AlmRestMethod -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" } -TimeoutSec 30
     $matchingBuilds = @($response.value | Where-Object {
         [string]$_.definition.id -eq $DefinitionId -and
         [string]$_.status -eq 'completed' -and
@@ -108,7 +108,7 @@ function Find-SuccessfulBuildForCommit {
             $uri += "&continuationToken=$([System.Uri]::EscapeDataString($continuationToken))"
         }
 
-        $response = Invoke-WebRequest -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" } -SkipHttpErrorCheck
+        $response = Invoke-WebRequest -Method Get -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" } -SkipHttpErrorCheck -TimeoutSec 30
         if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
             throw "Azure DevOps build query failed with HTTP $($response.StatusCode): $($response.Content)"
         }

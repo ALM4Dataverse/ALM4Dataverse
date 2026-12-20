@@ -100,8 +100,10 @@
         'Rnwood.Dataverse.Data.PowerShell'
     )
 
-    # Timeout in seconds for each solution import operation.
-    # Increase this value if solution imports time out in large or complex environments.
+    # Timeout in seconds for each solution import and Dynamics 365 app
+    # installation. Also bounds parallel export/hook/operation-budget and
+    # configuration-data worker waits. Increase this value when operations time
+    # out in large or complex environments.
     importTimeoutSeconds = 10800
     organizationSettings = @{}
     postDeployOrganizationSettings = @{}

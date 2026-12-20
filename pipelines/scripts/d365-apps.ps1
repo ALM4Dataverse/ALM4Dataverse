@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'ci-output.ps1')
+. (Join-Path $PSScriptRoot 'rest.ps1')
 
 function Get-AlmD365AppPropertyValue {
     <#
@@ -179,9 +180,9 @@ function Get-AlmD365AppPackageList {
     $escapedEnvironmentId = [System.Uri]::EscapeDataString($EnvironmentId)
     $apiUrl = Get-AlmD365AppApiUrl
     $uri = "$apiUrl/appmanagement/environments/$escapedEnvironmentId/applicationPackages?appInstallState=$State&api-version=2024-10-01"
-    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+    $response = Invoke-AlmRestMethod -Uri $uri -Method Get -Headers @{
         Authorization = "Bearer $AccessToken"
-    } -ErrorAction Stop
+    } -TimeoutSec 30
     $rows = Get-AlmD365AppPropertyValue -InputObject $response -Name @('value')
     if ($null -eq $rows) {
         throw "The Power Platform app-management API returned no '$State' package list for environment '$EnvironmentId'."
@@ -390,13 +391,13 @@ function Invoke-AlmD365AppPackageInstall {
     $escapedUniqueName = [System.Uri]::EscapeDataString($UniqueName)
     $baseUri = "$(Get-AlmD365AppApiUrl)/appmanagement/environments/$escapedEnvironmentId"
     $headers = @{ Authorization = "Bearer $AccessToken" }
-    $installResponse = Invoke-RestMethod `
+    $installResponse = Invoke-AlmRestMethod `
         -Uri "$baseUri/applicationPackages/$escapedUniqueName/install?api-version=2024-10-01" `
         -Method Post `
         -Headers $headers `
         -ContentType 'application/json' `
         -Body '{}' `
-        -ErrorAction Stop
+        -TimeoutSec 30
     $lastOperation = Get-AlmD365AppPropertyValue -InputObject $installResponse -Name @('lastOperation')
     $operationId = [string](Get-AlmD365AppPropertyValue -InputObject $lastOperation -Name @('operationId'))
     if ([string]::IsNullOrWhiteSpace($operationId)) {
@@ -409,11 +410,11 @@ function Invoke-AlmD365AppPackageInstall {
         $operationMessage = ''
         if (-not [string]::IsNullOrWhiteSpace($operationId)) {
             $escapedOperationId = [System.Uri]::EscapeDataString($operationId)
-            $operation = Invoke-RestMethod `
+            $operation = Invoke-AlmRestMethod `
                 -Uri "$baseUri/operations/$escapedOperationId`?api-version=2024-10-01" `
                 -Method Get `
                 -Headers $headers `
-                -ErrorAction Stop
+                -TimeoutSec 30
             $operationStatus = [string](Get-AlmD365AppPropertyValue -InputObject $operation -Name @('status', 'state'))
             $operationError = Get-AlmD365AppPropertyValue -InputObject $operation -Name @('error')
             $operationMessage = [string](Get-AlmD365AppPropertyValue -InputObject $operationError -Name @('message'))

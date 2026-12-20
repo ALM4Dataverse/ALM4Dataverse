@@ -51,6 +51,17 @@ Describe 'Workflow and pipeline YAML validation' {
         $generator | Should -Match 'actions: read'
     }
 
+    It 'serializes mutating Azure DevOps stages with sequential lock behavior' {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+            $path = Join-Path $repoRoot "pipelines/templates/$templateName"
+            $template = Get-Content -LiteralPath $path -Raw | ConvertFrom-Yaml
+            $stage = @($template.stages)[0]
+            $stage.lockBehavior | Should -Be 'sequential'
+        }
+        $deploymentTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/deploy-environment.yml') -Raw
+        $deploymentTemplate | Should -Match "group: 'Environment-\$\{\{ parameters\.environmentName \}\}'"
+    }
+
     It 'guards Playwright artifact uploads on both providers when no reports exist' {
         foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'test.yml')) {
             $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw

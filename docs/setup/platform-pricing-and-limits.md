@@ -53,7 +53,9 @@ upgrades, and BUILD validation that deploys both a baseline and a candidate rele
 > 360 minutes, but that setting cannot override the platform's lower free-tier limit.
 
 The separate `importTimeoutSeconds` setting defaults to **10,800 seconds (3 hours)**.
-Increasing it only extends the import wait; it cannot extend the runner's job limit.
+Increasing it extends each import or app installation wait and the bounded export, hook,
+operation-budget and configuration-data worker waits; it cannot extend the runner's job
+limit.
 Shorter configured job or step timeouts can stop work sooner than the platform maximum.
 If a job times out, the Dataverse operation may still be running: inspect solution
 history before retrying. See [timeout troubleshooting](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).

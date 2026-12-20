@@ -484,7 +484,11 @@ for ($solutionIndex = 0; $solutionIndex -lt $solutionsConfig.solutions.Count; $s
         if ($null -ne $exportPipeline) {
             # Version writes compete with package exports for the same Dataverse
             # operation budget, not just with other version writes.
-            $exportPipeline.OperationBudget.Wait($exportPipeline.Cancellation.Token)
+            Wait-AlmOperationBudget `
+                -Budget $exportPipeline.OperationBudget `
+                -Cancellation $exportPipeline.Cancellation.Token `
+                -TimeoutSeconds $exportPipeline.WaitTimeoutSeconds `
+                -OperationLabel "[$solutionName][Version] environment version update"
             try { Set-DataverseSolution -UniqueName $solutionName -Version $newversion.ToString() }
             finally { $exportPipeline.OperationBudget.Release() | Out-Null }
         } else { Set-DataverseSolution -UniqueName $solutionName -Version $newversion.ToString() }

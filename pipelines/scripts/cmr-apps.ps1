@@ -1,6 +1,7 @@
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
 . (Join-Path $PSScriptRoot 'cmr-configuration-rules.ps1')
 . (Join-Path $PSScriptRoot 'cmr-preflight.ps1')
+. (Join-Path $PSScriptRoot 'rest.ps1')
 
 $script:CmrArtifactManifestFileName = 'cmr-app.json'
 $script:CmrMinimumNodeVersion = [version]'24.11.0'
@@ -1181,8 +1182,10 @@ function Invoke-CmrApi {
         Uses the Power Platform API token for the configured cloud and a workload or
         default credential chain. Relative paths are resolved against the environment
         host unless PowerPlatformApiHost selects the tenant Power Platform API host.
-        Absolute links are accepted only when they stay on the selected host. Error
-        messages have GUIDs, bearer values and URLs redacted.
+        Absolute links are accepted only when they stay on the selected host. GET
+        requests retry transient transport/HTTP failures up to three total attempts
+        with a bounded delay; mutations are not retried. Error messages have GUIDs,
+        bearer values and URLs redacted.
     .PARAMETER EnvironmentId
         Power Platform environment ID that selects the environment API host.
     .PARAMETER Method
@@ -1254,6 +1257,7 @@ function Invoke-CmrApi {
         Method      = $Method
         Uri         = $uri
         Headers     = @{ Authorization = "Bearer $accessToken" }
+        TimeoutSec  = 120
         ErrorAction = 'Stop'
     }
     if (-not [string]::IsNullOrWhiteSpace($InFile)) {
@@ -1265,16 +1269,32 @@ function Invoke-CmrApi {
         $request['Body'] = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 20 -Compress }
     }
 
+    $maximumAttempts = if ($Method -eq 'GET') { 3 } else { 1 }
+    $attempt = 1
     try {
-        $response = Invoke-WebRequest @request
+        while ($true) {
+            try {
+                $response = Invoke-WebRequest @request
+                break
+            }
+            catch {
+                if ($attempt -lt $maximumAttempts -and (Test-AlmTransientRestFailure -ErrorRecord $_)) {
+                    Start-Sleep -Milliseconds 500
+                    $attempt++
+                    continue
+                }
+                throw
+            }
+        }
     }
     catch {
-        $statusCode = $null
-        if ($null -ne $_.Exception.Response -and $null -ne $_.Exception.Response.StatusCode) {
-            $statusCode = [int]$_.Exception.Response.StatusCode
-        }
+        $errorRecord = $_
+        $statusCode = Get-AlmRestErrorStatusCode -ErrorRecord $errorRecord
         $errorCode = ''
-        $detailMessage = [string]$_.ErrorDetails.Message
+        $errorDetailsProperty = $errorRecord.PSObject.Properties['ErrorDetails']
+        $errorDetails = if ($null -ne $errorDetailsProperty) { $errorDetailsProperty.Value } else { $null }
+        $detailProperty = if ($null -ne $errorDetails) { $errorDetails.PSObject.Properties['Message'] } else { $null }
+        $detailMessage = if ($null -ne $detailProperty) { [string]$detailProperty.Value } else { '' }
         if (-not [string]::IsNullOrWhiteSpace($detailMessage)) {
             try {
                 $errorBody = $detailMessage | ConvertFrom-Json -AsHashtable -ErrorAction Stop

@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot '../../../pipelines/scripts/ci-output.ps1')
+. (Join-Path $PSScriptRoot '../../../pipelines/scripts/rest.ps1')
 
 function Invoke-GitHubGet {
     [CmdletBinding()]
@@ -24,11 +25,11 @@ function Invoke-GitHubGet {
 
     $uri = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/$Path"
     try {
-        return Invoke-RestMethod -Method Get -Uri $uri -Headers @{
+        return Invoke-AlmRestMethod -Method Get -Uri $uri -Headers @{
             Authorization = "Bearer $env:GH_TOKEN"
             Accept = 'application/vnd.github+json'
             'X-GitHub-Api-Version' = '2022-11-28'
-        }
+        } -TimeoutSec 30
     }
     catch {
         $statusCode = $null

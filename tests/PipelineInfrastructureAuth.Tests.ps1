@@ -388,11 +388,11 @@ Describe 'Azure DevOps conditional Az connection' {
             $Script = $Script.Replace('$(Build.ArtifactStagingDirectory)', '/candidate')
             $Script = $Script.Replace('. "$artifactRoot/alm/pipelines/scripts/environment-values.ps1"', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName) }')
             $Script = $Script.Replace('. "$artifactRoot/alm/pipelines/scripts/common.ps1"', '')
-            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests', 'Invoke-TestInstall')
-            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-TestValidate')
-            $Script = $Script.Replace('& $connectAzScript', 'Invoke-TestAzure')
-            $Script = $Script.Replace('& "$artifactRoot/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl', 'Invoke-TestDataverse')
-            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/deploy.ps1"', 'Invoke-TestDeploy')
+            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests', 'Invoke-StageTestInstall')
+            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-StageTestValidate')
+            $Script = $Script.Replace('& $connectAzScript', 'Invoke-StageTestAzure')
+            $Script = $Script.Replace('& "$artifactRoot/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl', 'Invoke-StageTestDataverse')
+            $Script = $Script.Replace('& "/workspace/build/artifacts/alm/pipelines/scripts/deploy.ps1"', 'Invoke-StageTestDeploy')
             return [scriptblock]::Create($Script)
         }
 
@@ -411,23 +411,23 @@ Describe 'Azure DevOps conditional Az connection' {
             $Script = $Script.Replace('$(Pipeline.Workspace)', '/workspace')
             $Script = $Script.Replace('. (Join-Path $scriptRoot ''environment-values.ps1'')', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName) }')
             $Script = $Script.Replace('. (Join-Path $scriptRoot ''common.ps1'')', '')
-            $Script = $Script.Replace('& (Join-Path $scriptRoot ''installdependencies.ps1'')', 'Invoke-TestInstall -ForPlaywrightTests')
-            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-TestValidate')
-            $Script = $Script.Replace('& $connectAzScript', 'Invoke-TestAzure')
-            $Script = $Script.Replace('& (Join-Path $scriptRoot ''connect.ps1'') -Url $environmentUrl', 'Invoke-TestDataverse')
+            $Script = $Script.Replace('& (Join-Path $scriptRoot ''installdependencies.ps1'')', 'Invoke-StageTestInstall -ForPlaywrightTests')
+            $Script = $Script.Replace('& $validateDeploymentScript', 'Invoke-StageTestValidate')
+            $Script = $Script.Replace('& $connectAzScript', 'Invoke-StageTestAzure')
+            $Script = $Script.Replace('& (Join-Path $scriptRoot ''connect.ps1'') -Url $environmentUrl', 'Invoke-StageTestDataverse')
             $Script = $Script.Replace('& $analyzerScript', 'Invoke-TestAnalyze')
             return [scriptblock]::Create($Script)
         }
 
-        function Invoke-TestInstall { param([switch]$ForPlaywrightTests) $null = $ForPlaywrightTests; $script:activityLog.Add('install') }
-        function Invoke-TestValidate {
+        function Invoke-StageTestInstall { param([switch]$ForPlaywrightTests) $null = $ForPlaywrightTests; $script:activityLog.Add('install') }
+        function Invoke-StageTestValidate {
             param($ConfigRoot, $EnvironmentUrl, [switch]$RequireServiceAccount)
             $null = @($EnvironmentUrl, $RequireServiceAccount)
             $script:activityLog.Add("validate:$ConfigRoot")
         }
-        function Invoke-TestAzure { $script:activityLog.Add("azure:$env:AZURE_CLIENT_ID/$env:AZURE_TENANT_ID/$env:AZURE_CLIENT_SECRET") }
-        function Invoke-TestDataverse { param($Url) $null = $Url; $script:activityLog.Add('dataverse') }
-        function Invoke-TestDeploy { param($ArtifactsPath, $Operation) $script:activityLog.Add("deploy:$ArtifactsPath"); $null = $Operation }
+        function Invoke-StageTestAzure { $script:activityLog.Add("azure:$env:AZURE_CLIENT_ID/$env:AZURE_TENANT_ID/$env:AZURE_CLIENT_SECRET") }
+        function Invoke-StageTestDataverse { param($Url) $null = $Url; $script:activityLog.Add('dataverse') }
+        function Invoke-StageTestDeploy { param($ArtifactsPath, $Operation) $script:activityLog.Add("deploy:$ArtifactsPath"); $null = $Operation }
         function Invoke-TestAnalyze {
             param($BaselineArtifactsPath, $CandidateArtifactsPath, $EnvironmentName, $BaselineBuildId, $CandidateBuildId, $BaselineState, $ReportPath)
             $null = @($BaselineArtifactsPath, $CandidateArtifactsPath, $EnvironmentName, $BaselineBuildId, $CandidateBuildId, $BaselineState)

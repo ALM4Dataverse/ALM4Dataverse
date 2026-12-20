@@ -158,6 +158,13 @@ Set `export.parallel = $false` in `alm-config.psd1` for sequential exports.
 updates together. Both limits accept integers from `1` to `8`. Custom hooks are
 outside these limits. See [Export Processing settings](../config/alm-config.md#export-processing).
 
+Waiting for an export worker, an export hook worker or a shared operation slot is bounded
+by `importTimeoutSeconds` (default three hours). If a worker hangs, EXPORT fails with the
+active solution and phase instead of waiting for the pipeline job timeout. Increase
+`importTimeoutSeconds` only when legitimate exports or hooks take longer, and check the
+environment before retrying because a timed-out package may still be completing in
+Dataverse.
+
 ## Export Logs
 
 Live messages identify the solution and phase, for example

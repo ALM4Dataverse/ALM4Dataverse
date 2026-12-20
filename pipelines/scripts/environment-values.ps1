@@ -10,6 +10,7 @@
 #>
 
 . (Join-Path $PSScriptRoot 'ci-output.ps1')
+. (Join-Path $PSScriptRoot 'rest.ps1')
 
 function Get-AlmEnvironmentVariablePrefix {
     <#
@@ -495,7 +496,7 @@ function Test-AlmEnvironmentVariablesFileFromGitHubApi {
         Accept                 = 'application/vnd.github+json'
         'X-GitHub-Api-Version' = '2022-11-28'
     }
-    $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -ErrorAction Stop
+    $response = Invoke-AlmRestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
     if ([string]$response.encoding -ne 'base64' -or [string]::IsNullOrWhiteSpace([string]$response.content)) {
         throw "GitHub did not return file content for environment variables file '$Path'."
     }

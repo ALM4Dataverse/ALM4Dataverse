@@ -91,7 +91,7 @@ function Get-SetupBuildExportTuningDefinition {
             Kind        = 'Integer'
             Minimum     = 1
             Maximum     = 2147483647
-            Description = 'Timeout for each solution import.'
+            Description = 'Timeout for each solution import and Dynamics 365 app installation; also bounds parallel export, hook, operation-budget and configuration-data worker waits.'
         }
         [pscustomobject]@{
             Path        = 'buildValidation.baselineRelease'
@@ -1025,7 +1025,9 @@ function Invoke-SetupBuildExportTuningEditor {
         applies.
     .PARAMETER Scope
         Version edits buildVersion. Export edits export. Build edits build.
-        Import edits importTimeoutSeconds.
+        Import edits the shared operation timeout (importTimeoutSeconds), which
+        applies to solution imports, Dynamics 365 app installations and parallel
+        export, hook, operation-budget and configuration-data worker waits.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the settings scope as one value.')]
     [CmdletBinding()]
@@ -1079,8 +1081,8 @@ function Invoke-SetupBuildExportTuningEditor {
         }
         'Import' {
             @(
-                'importTimeoutSeconds applies to each solution import. A client-side timeout does not stop the server-side operation.'
-                'Increase it for large or complex environments; the default suits most projects.'
+                'importTimeoutSeconds applies to each solution import and Dynamics 365 app installation, and bounds parallel export, hook, operation-budget and configuration-data worker waits.'
+                'A client-side timeout does not stop the server-side operation. Increase it for large or complex environments; the default suits most projects.'
             )
         }
     }
@@ -1427,7 +1429,8 @@ function Set-AlmConfigBuildExportTuningInFile {
         Writes only paths whose effective file state differs from the proposed explicit
         settings, so an unrelated edit does not reformat untouched values. A key present
         in the file but absent from Settings is removed so the shared default applies
-        again. Supported keys inside buildVersion, export and build, plus the root import timeout, are edited
+        again. Supported keys inside buildVersion, export and build, plus the root
+        operation timeout (importTimeoutSeconds), are edited
         through AST extents, which keeps unknown sibling keys, unrelated root
         configuration and comments outside an edited value. A malformed or
         non-hashtable block value is replaced when a

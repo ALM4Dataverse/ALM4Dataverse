@@ -160,6 +160,14 @@ add an **Approvals** check with your designated approvers; automated setup names
 should not use production approval requirements. Review existing checks when reusing a
 group because setup does not remove them.
 
+Automated setup adds the **Exclusive lock** check to each `Environment-<name>` group.
+Generated BUILD, EXPORT, IMPORT and DEPLOY stages declare `lockBehavior: sequential` so
+runs using the same group wait their turn instead of cancelling waiting deployments. Unlike
+GitHub Actions, Azure Pipelines cannot declare a workflow concurrency group in YAML for an
+arbitrary shared target; the serialization comes from this resource check plus the stage
+lock behavior. Add the check manually when you create or reuse a variable group outside
+setup.
+
 ## 7. Environments And Approvals
 
 In **Pipelines > Environments**, create an environment for each DEPLOY target with the

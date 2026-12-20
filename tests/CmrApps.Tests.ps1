@@ -2405,6 +2405,45 @@ Describe 'CMR environment API' {
         } | Should -Throw '*outside the selected Power Platform API host*'
     }
 
+    It 'retries transient CMR GET failures but not mutations' {
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-token' }
+        Mock Start-Sleep {}
+        $script:cmrGetAttempts = 0
+        Mock Invoke-WebRequest {
+            $script:cmrGetAttempts++
+            if ($script:cmrGetAttempts -lt 3) { throw 'transient environment API failure' }
+            [pscustomobject]@{ Content = '{"value":true}' }
+        }
+
+        $result = Invoke-CmrApi `
+            -EnvironmentId '12345678-1234-1234-1234-1234567890ab' `
+            -Method GET `
+            -Path '/copilotgovernance/settings' `
+            -Operation 'governance setting'
+
+        $result['value'] | Should -BeTrue
+        $script:cmrGetAttempts | Should -Be 3
+        Should -Invoke Invoke-WebRequest -Times 3 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $TimeoutSec -eq 120
+        }
+        Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Milliseconds -eq 500 }
+
+        $script:cmrPostAttempts = 0
+        Mock Invoke-WebRequest { $script:cmrPostAttempts++; throw 'transient mutation failure' }
+        {
+            Invoke-CmrApi `
+                -EnvironmentId '12345678-1234-1234-1234-1234567890ab' `
+                -Method POST `
+                -Path '/appframework/apps?api-version=1' `
+                -Body @{ displayName = 'Contacts' } `
+                -Operation 'app create'
+        } | Should -Throw "*CMR API operation 'app create' failed*"
+        $script:cmrPostAttempts | Should -Be 1
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $TimeoutSec -eq 120
+        }
+    }
+
     It 'uses the tenant Power Platform API host for tenant-scoped preview routes' {
         $script:cmrApiRequest = $null
         Mock Get-PowerPlatformApiAccessToken { 'pipeline-token' }

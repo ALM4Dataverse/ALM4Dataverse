@@ -33,6 +33,10 @@ parameters:
 stages:
   - stage: Deploy_${{ replace(replace(replace(replace(replace(replace(parameters.environmentName, ' ', '_'), '-', '_'), '.', '_'), '(', '_'), ')', '_'), '/', '_') }}
     displayName: 'Deploy to ${{ parameters.environmentName }}'
+    # Serialize deployment runs for this environment. The shared
+    # Environment-<environmentName> variable group's ExclusiveLock check
+    # also coordinates across branch pipelines; sequential keeps queued runs.
+    lockBehavior: sequential
     
     jobs:
       - deployment: Deploy
