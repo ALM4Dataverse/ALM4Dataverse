@@ -196,12 +196,21 @@ Describe 'CI output provider detection' {
 Describe 'Phase timing output' {
     BeforeEach {
         $script:savedTimingFile = $env:ALM_TIMING_FILE
+        $script:savedTimingProvider = @{
+            GITHUB_ACTIONS = $env:GITHUB_ACTIONS
+            TF_BUILD       = $env:TF_BUILD
+        }
         $env:ALM_TIMING_FILE = $null
+        $env:GITHUB_ACTIONS = $null
+        $env:TF_BUILD = $null
         $script:timingPath = Join-Path $TestDrive "timings-$([guid]::NewGuid().ToString('N')).json"
     }
 
     AfterEach {
         $env:ALM_TIMING_FILE = $script:savedTimingFile
+        foreach ($name in $script:savedTimingProvider.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedTimingProvider[$name])
+        }
     }
 
     It 'selects the environment timing file over the default path' {
