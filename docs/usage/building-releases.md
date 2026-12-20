@@ -135,6 +135,23 @@ in the Enterprise ALM guide.
 Treat artifacts as executable deployment content: they include hooks and scripts.
 Limit write access and never package secret values or sensitive data inadvertently.
 
+## Repository configuration warnings
+
+BUILD reports persistent repository configuration warnings before packing. These checks
+are read-only: they inspect `alm-config.psd1` and the checked-in unpacked solution files,
+and never connect to Dataverse, Entra or another external service. For example, when a
+solution contains a Code App whose `power.config.json` display name does not match any
+configured `codeApps` project, BUILD writes one warning naming the solution and app.
+
+The same diagnostic rules are used by guided setup, which can additionally supply live
+environment facts. Checks that need environment values, identities or other live data
+remain setup-only; BUILD does not guess when that evidence is unavailable. Warnings do
+not fail the build, and components already present in the solution folder are not
+reported as needing a mapping. Each warning has a stable ID and links to the
+[configuration warnings reference](../config/configuration-warnings.md). Suppressed
+findings write a plain informational line with the configured justification instead of
+a warning annotation; see [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings).
+
 ## BUILD validation
 
 BUILD validation has two optional parts: deploying the generated solution

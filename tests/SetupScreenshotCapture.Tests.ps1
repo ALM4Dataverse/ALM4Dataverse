@@ -770,6 +770,14 @@ Describe 'Setup screenshot capture infrastructure' {
         $scene.Interactions[0].Input | Should -Be "$([char]27)[B$([char]27)[B$([char]27)[B`r"
     }
 
+    It 'captures the warning suppression editor with a seeded entry' {
+        $scene = Get-CaptureScene | Where-Object Name -eq 'warning-suppressions-editor'
+
+        $scene.ExpectedText | Should -Be 'Add a warning suppression'
+        $scene.WebActions[0].clickText | Should -Be 'Warning suppressions'
+        $scene.WebWaitText | Should -Be 'Configuration warning suppressions'
+    }
+
     It 'opens data scheduling from the integrated data-entry menu' {
         $arrowDown = "$([char]27)[B"
         $scenes = @(Get-CaptureScene | Where-Object Name -in @('data-advanced-settings', 'data-advanced-max-parallel'))
@@ -809,6 +817,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'power-platform-environment-selection'
         $listedScenes | Should -Contain 'assets-and-hooks-step'
+        $listedScenes | Should -Contain 'warning-suppressions-editor'
         $listedScenes | Should -Contain 'deployment-assurance-step'
         $listedScenes | Should -Contain 'deployment-assurance-editor'
         $listedScenes | Should -Contain 'playwright-tests-step'

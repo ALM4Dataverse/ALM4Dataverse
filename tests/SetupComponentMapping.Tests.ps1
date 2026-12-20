@@ -399,6 +399,51 @@ Describe 'Component mapping status and configuration persistence' {
         $summary = Get-SetupComponentMappingSummary -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($candidate) -SolutionEntries @($unmapped) -RepositoryRoot $root
         $summary | Should -Match 'unmapped'
         Get-SetupComponentMappingWarning -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($candidate) -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match 'not mapped'
+        Get-SetupComponentMappingWarning `
+            -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) `
+            -Candidates @($candidate) `
+            -SolutionEntries @($unmapped) `
+            -Suppressions @(@{ id = 'ALM-WARN-001'; scope = 'global'; reason = 'Tracked elsewhere.' }) `
+            -RepositoryRoot $root | Should -Be ''
+
+        $dataverseRecord = [pscustomobject]@{ uniquename = 'Contoso'; friendlyname = 'Contoso'; codeApps = @('code-apps/portal') }
+        $dataverseStatus = @(Get-SetupComponentMappingStatus -Candidates @($candidate) -SolutionEntries @($dataverseRecord) -RepositoryRoot $root)
+        $dataverseStatus[0].IsMapped | Should -BeTrue
+
+        $provided = [pscustomobject]@{ Kind = 'Plug-in assembly'; SolutionName = 'Contoso'; DisplayName = 'Contoso.Plugins'; ProvidedInSolution = $true }
+        $providedStatus = @(Get-SetupComponentMappingStatus -Candidates @($provided) -SolutionEntries @($unmapped) -RepositoryRoot $root)
+        $providedStatus[0].IsMapped | Should -BeTrue
+        $providedStatus[0].ProvidedInSolution | Should -BeTrue
+        Get-SetupComponentMappingSummary -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($provided) -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Be '1 mapped component'
+    }
+
+    It 'uses checked-in solution files when no environment connection is available' {
+        $root = Join-Path $TestDrive 'repo'
+        $solutionPath = Join-Path $root 'solutions/Contoso'
+        New-Item -ItemType Directory -Path $solutionPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $solutionPath 'customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+
+        $candidates = @(Get-SetupSolutionComponentCandidateForRepository `
+                -RepositoryRoot $root `
+                -SolutionRecords @([pscustomobject]@{ uniquename = 'Contoso' }))
+
+        $candidates.Count | Should -Be 1
+        $candidates[0].Kind | Should -Be 'Code App'
+        $candidates[0].DisplayName | Should -Be 'Customer Portal'
+        @(Get-AlmConfigurationDiagnostic `
+                -Configuration @{ solutions = @(@{ name = 'Contoso'; codeApps = @() }) } `
+                -RepositoryRoot $root `
+                -Facts @{ ComponentCandidates = $candidates })[0].Message | Should -Match 'no codeApps entry'
     }
 
     It 'preserves existing mapping and Code App properties while refreshing solution selection' {

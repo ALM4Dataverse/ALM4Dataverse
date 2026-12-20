@@ -180,7 +180,7 @@ groups are:
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
 | Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
-| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `config` |
+| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
@@ -256,7 +256,7 @@ options returned by `alm4d schema --output json`.
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md), [playwright](playwright.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [workaround](workaround.md), [runtime](runtime.md),
-  [deployment](deployment.md), [assurance](assurance.md), [config](config.md)
+  [deployment](deployment.md), [assurance](assurance.md), [warning](warning.md), [config](config.md)
 - **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),
   [result](result.md)
 - **Operations:** [generate](generate.md), [export](export.md), [build](build.md),

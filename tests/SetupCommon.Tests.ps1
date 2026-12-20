@@ -9930,7 +9930,22 @@ Describe 'Setup runtime dependencies' {
         $warningText | Should -Match 'scriptDependencies.lock.json'
         $warningText | Should -Match 'cache'
         $warningText | Should -Match 'not provided by the shared defaults'
-        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults | Should -Be ''
+        @($warnings | Where-Object Code -eq 'ALM-WARN-003').Count | Should -Be $warnings.Count
+        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults |
+            Should -Match 'Review .*runtime dependency warning\(s\): PAC CLI is overridden'
+
+        $suppressedConfiguration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.15.0'
+            nodeVersion = '22'
+            scriptDependencies = @{ 'Custom.Module' = '1.0.0' }
+            nugetDependencies = @{ 'Custom.Package' = '1.0.0' }
+        }
+        @(Get-SetupRuntimeDependencyIssue -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
+                @{ id = 'ALM-WARN-003'; scope = 'global'; reason = 'Reviewed database override.' }
+            ) | Where-Object Severity -eq 'Warning').Count | Should -Be 0
+        Get-SetupRuntimeDependencyWarning -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
+            @{ id = 'ALM-WARN-003'; scope = 'global'; reason = 'Reviewed database override.' }
+        ) | Should -Be ''
     }
 
     It 'rejects invalid NuGet identifiers and versions' {
@@ -10947,6 +10962,28 @@ Describe 'Configuration ownership reporting' {
 
         Get-SetupConfigurationOwnershipSummary -Ownership $ownership | Should -Match 'setup-managed'
         Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'unsupported setting'
+        Get-SetupConfigurationOwnershipWarning -Configuration $config -Suppressions @(
+            @{ id = 'ALM-WARN-002'; scope = 'global'; reason = 'Accepted for migration.' }
+        ) -UseExplicitSuppressions | Should -Be ''
+    }
+
+    It 'warns about a version-gated hook stage in configuration ownership' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            $config = @{ hooks = @{ postDeployVerification = @('scripts/verify.ps1') } }
+            $ownership = @(Get-SetupConfigurationOwnership -Configuration $config)
+            @($ownership | Where-Object Path -eq 'hooks.postDeployVerification').Status | Should -Be 'Unsupported'
+            Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'postDeployVerification'
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     It 'preserves unknown branch properties when serializing setup settings' {
@@ -12316,6 +12353,16 @@ Describe 'Playwright UI test setup values' {
         $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE'
         $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
         $writeSet.SecretVariables.Keys | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+    }
+
+    It 'ignores null or blank Playwright account slots' {
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration ([pscustomobject]@{ Url = 'https://dev.example.com'; DataverseRuntimeValues = @{} }) `
+            -PlaywrightAccounts @($null, '')
+
+        $writeSet.Variables.Keys | Should -Not -Contain 'DATAVERSE_URL'
+        @($writeSet.Variables.Keys).Count | Should -Be 0
+        @($writeSet.SecretVariables.Keys).Count | Should -Be 0
     }
 }
 

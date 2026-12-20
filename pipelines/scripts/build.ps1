@@ -59,12 +59,39 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'configuration-diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
 Write-AlmCiSection "Building Artifacts"
+
+function Write-AlmRepositoryConfigurationDiagnostic {
+    # Repository diagnostics are advisory and isolated so malformed solution files
+    # cannot fail a build that would otherwise succeed. Suppressed findings stay
+    # visible as an informational line with their scope and justification.
+    param(
+        [Parameter(Mandatory)][hashtable]$Configuration,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    try {
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $Configuration -RepositoryRoot $BaseDirectory
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $Configuration -RepositoryRoot $BaseDirectory -Facts $facts -IncludeSuppressed)
+        foreach ($finding in $findings) {
+            if ([bool]$finding.Suppressed) {
+                Write-AlmCiInfo "Suppressed configuration warning [$($finding.Code)] $($finding.Message) Scope: $($finding.SuppressionScope). Reason: $($finding.SuppressionReason)"
+                continue
+            }
+            $details = if (-not [string]::IsNullOrWhiteSpace([string]$finding.DocumentationUrl)) { " Details: $($finding.DocumentationUrl)" } else { '' }
+            Write-AlmCiWarning "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
+        }
+    }
+    catch {
+        Write-AlmCiDebug "Repository configuration diagnostics could not run: $($_.Exception.Message)"
+    }
+}
 
 function Get-PacCliInstalledPackageVersion {
     # dotnet's package listing, not pac's display banner, supplies the lock-file version.
@@ -1426,6 +1453,7 @@ $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
 # Dataverse solutions, PAC, or Dataverse-dependent configuration.
 if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
+    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
     $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
     New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
@@ -1561,6 +1589,8 @@ $mappedSolutions = @($mappingPlans | Where-Object { $_.Entries.Count -gt 0 })
 if ($mappedSolutions.Count -gt 0 -and -not $packSupportsMappingFile) {
     throw "Solution mappings require a version of Rnwood.Dataverse.Data.PowerShell that supports -MappingFile. Update scriptDependencies in alm-config.psd1 to the compatible module version."
 }
+
+Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
 
 $codeBuildPlans = @(Get-AlmCodeProjectBuildPlan -Config $config -SourceDirectory $SourceDirectory)
 $codeBuildBatches = [System.Collections.Generic.List[object]]::new()

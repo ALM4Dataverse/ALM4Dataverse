@@ -109,6 +109,10 @@ function Get-GitHubBranchAwareSetupContext {
         PreviewPublicationTarget = $null
         PullRequestCreationPolicyUpdatedDuringSetup = $false
     }
+    $initialWarningSuppressions = @(Get-SetupWarningSuppressionConfiguration -Config $existingConfiguration)
+    if ($initialWarningSuppressions.Count -gt 0) {
+        $wizardState.ConfigurationSettings['warningSuppressions'] = $initialWarningSuppressions
+    }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
     }
@@ -994,16 +998,12 @@ function Invoke-GitHubBranchAwareSetupSolutionsStep {
     $wizardState.ComponentCandidates = @()
     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
     $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
-    if ($solutionRecords.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
-        try {
-            $wizardState.ComponentCandidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
-                    -EnvironmentUrl $solutionEnvironmentUrl `
-                    -TenantId $TenantId `
-                    -SolutionRecords $solutionRecords)
-        }
-        catch {
-            Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
-        }
+    if ($solutionRecords.Count -gt 0) {
+        $wizardState.ComponentCandidates = @(Get-SetupSolutionComponentCandidateForRepository `
+                -RepositoryRoot $CloneRoot `
+                -EnvironmentUrl $solutionEnvironmentUrl `
+                -TenantId $TenantId `
+                -SolutionRecords $solutionRecords)
     }
 }
 
@@ -1037,7 +1037,8 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         [Parameter()][AllowEmptyCollection()][object[]]$BuildExportTuningSteps = @(),
         [Parameter(Mandatory)][object]$ModuleStep,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter(Mandatory)][object]$WizardState
+        [Parameter(Mandatory)][object]$WizardState,
+        [Parameter()][object]$WarningSuppressionsGate = $null
     )
 
     # Re-deriving from the repository identity on every revisit discarded an
@@ -1183,6 +1184,13 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
             }
         }
     ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
+
+    $warningSuppressionStep = Get-SetupWarningSuppressionWizardStep -WizardState $wizardState -HelpRef $documentationRef
+    if ($null -ne $WarningSuppressionsGate) {
+        $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $WarningSuppressionsGate.Reason -Force
+        $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $WarningSuppressionsGate.Warning -Force
+    }
+    $advancedSteps = @($advancedSteps) + @($warningSuppressionStep)
 
     $null = Invoke-SetupWizard `
         -Title 'Advanced GitHub settings' `
@@ -1693,6 +1701,7 @@ function Invoke-GitHubBranchAwareSetup {
     $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
     $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
     $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
+    $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
 
     $repoOwnerId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'OwnerId')
     $repoId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'RepositoryId')
@@ -2093,6 +2102,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -Candidates @($wizardState.ComponentCandidates) `
                         -SolutionEntries $solutionEntries `
+                        -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                         -RepositoryRoot $CloneRoot
                 }
                 SubItems = {
@@ -2116,20 +2126,12 @@ function Invoke-GitHubBranchAwareSetup {
                             return [pscustomobject]@{ Candidates = @() }
                         }
                         $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
-                        try {
-                            if ([string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
-                                return [pscustomobject]@{ Candidates = @($wizardState.ComponentCandidates) }
-                            }
-                            return [pscustomobject]@{
-                                Candidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
-                                        -EnvironmentUrl $solutionEnvironmentUrl `
-                                        -TenantId $TenantId `
-                                        -SolutionRecords $solutionRecords)
-                            }
-                        }
-                        catch {
-                            Write-Host "Could not refresh solution components: $($_.Exception.Message)" -ForegroundColor Yellow
-                            return [pscustomobject]@{ Candidates = @($wizardState.ComponentCandidates) }
+                        return [pscustomobject]@{
+                            Candidates = @(Get-SetupSolutionComponentCandidateForRepository `
+                                    -RepositoryRoot $CloneRoot `
+                                    -EnvironmentUrl $solutionEnvironmentUrl `
+                                    -TenantId $TenantId `
+                                    -SolutionRecords $solutionRecords)
                         }
                     }.GetNewClosure()
                     $mappingResult = Invoke-SetupComponentMappingEditor `
@@ -2448,16 +2450,21 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules; warning suppressions'
                 }
                 Warning = {
+                    $suppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
                     $warnings = @(
                         Get-SetupRuntimeDependencyWarning `
                             -Configuration $wizardState.RuntimeDependencies `
-                            -Defaults $wizardState.RuntimeDependencyDefaults
+                            -Defaults $wizardState.RuntimeDependencyDefaults `
+                            -Suppressions $suppressions
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
                         Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
-                        Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+                        Get-SetupConfigurationOwnershipWarning `
+                            -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
+                            -Suppressions $suppressions `
+                            -UseExplicitSuppressions
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                     $warnings -join ' '
                 }
@@ -2468,6 +2475,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -DefaultBranch $DefaultBranch `
                         -DocumentationRef $documentationRef `
                         -EnvironmentValueSourceGate $environmentValueSourceGate `
+                        -WarningSuppressionsGate $warningSuppressionsGate `
                         -ProviderOptions $ProviderOptions `
                         -RepoFullName $RepoFullName `
                         -RepoIdentity $RepoIdentity `

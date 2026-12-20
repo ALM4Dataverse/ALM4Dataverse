@@ -81,6 +81,16 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   change. When a key stays manual on purpose, classify it as preserved in setup and
   explain why in the docs. See
   [configuration format changes](docs/maintainers.md#configuration-format-changes).
+- **Configuration warnings share one catalogue.** Setup and BUILD warnings must be
+  rules in `pipelines/scripts/configuration-diagnostics.ps1`, not separate UI- or
+  build-only checks. Every warning needs a unique `ALM-WARN-NNN` ID and its own
+  dedicated page under [docs/config/warnings](docs/config/warnings), linked from the
+  finding and from the [configuration warnings index](docs/config/configuration-warnings.md).
+  Evaluate every warning from repository facts or checked-in files when
+  that is possible; only mark a warning live-only when it genuinely needs a live
+  connection, and document the reason. Add or update the focused setup and BUILD tests
+  with the rule. See
+  [configuration warnings](docs/maintainers.md#configuration-warnings).
 
 ## Checks
 

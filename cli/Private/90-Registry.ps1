@@ -414,6 +414,8 @@ function Initialize-Alm4dCommandRegistry {
         @('config show', 'Show alm-config.psd1 values.', 0, 0), @('config validate', 'Validate the configuration.', 0, 0),
         @('config diff', 'Show uncommitted configuration changes.', 0, 0), @('config explain', 'Explain one configuration key.', 1, 1),
         @('config ownership', 'Classify configured and unknown keys.', 0, 1),
+        @('warning list', 'List configured configuration warning suppressions.', 0, 0),
+        @('warning show', 'Show configuration warning suppressions for one warning ID.', 1, 1),
         @('branch list', 'List configured branches.', 0, 0), @('branch show', 'Show one branch.', 1, 1),
         @('environment list', 'List configured environments.', 0, 0), @('environment show', 'Show one environment.', 1, 1),
         @('solution list', 'List solutions in order.', 0, 0), @('solution show', 'Show one solution.', 1, 1),
@@ -435,6 +437,8 @@ function Initialize-Alm4dCommandRegistry {
     foreach ($entry in $readCommands) {
         $options = @{}
         if ($entry[0] -eq 'config show') { $options['effective'] = 'Switch' }
+        if ($entry[0] -eq 'warning list') { $options['id'] = 'String'; $options['scope'] = 'String' }
+        if ($entry[0] -eq 'warning show') { $options['scope'] = 'String' }
         if ($entry[0] -eq 'branch show' -or $entry[0] -eq 'environment show') { $options['branch'] = 'String' }
         Register-Alm4dCommand -Command $entry[0] -Summary $entry[1] -Handler { param($c) Invoke-Alm4dConfigRead -Context $c } -Kind 'Read' -Options $options -MinPositionals ([int]$entry[2]) -MaxPositionals ([int]$entry[3])
     }
@@ -503,6 +507,9 @@ function Initialize-Alm4dCommandRegistry {
         @('assurance set', 'Set deployment assurance settings.', @{ preflight = 'Bool'; verification = 'Bool'; 'backup-environment' = 'StringArray'; 'clear-backup-environments' = 'Switch' }, 0, 0),
         @('value-source set', 'Set environment variable and secret sources.', @{ environment = 'String'; 'variables-mode' = 'String'; 'variables-path' = 'String'; 'variables-branch' = 'String'; 'secrets-mode' = 'String'; 'key-vault' = 'String'; 'convention-enabled' = 'Bool'; 'convention-template' = 'String'; 'unprefixed-fallback' = 'Bool'; 'secret-mapping' = 'StringArray' }, 0, 0),
         @('value-source remove', 'Remove environment value source settings or an environment override.', @{ environment = 'String' }, 0, 0),
+        @('warning add', 'Add a configuration warning suppression.', @{ scope = 'String'; reason = 'String' }, 1, 1),
+        @('warning set', 'Update the justification for a configuration warning suppression.', @{ scope = 'String'; reason = 'String' }, 1, 1),
+        @('warning remove', 'Remove a configuration warning suppression.', @{ scope = 'String' }, 1, 1),
         @('shared source set', 'Set the shared workflow repository and ref.', @{}, 0, 0)
     )
     foreach ($entry in $mutating) {

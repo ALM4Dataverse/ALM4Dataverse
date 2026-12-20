@@ -155,6 +155,43 @@ pattern if the shared structure changes. Run
 `alm4d schema --output json`, checks the required headings, requires every command and
 option to be documented and rejects stale group pages.
 
+## Configuration Warnings
+
+Advisory configuration warnings are defined once in
+[pipelines/scripts/configuration-diagnostics.ps1](../pipelines/scripts/configuration-diagnostics.ps1).
+Guided setup and BUILD both call that catalogue with different fact snapshots: BUILD
+supplies configuration and checked-in solution files, while setup can add live Dataverse,
+Entra and platform facts. The catalogue is pure data and rules: it must not write logs,
+show prompts, connect to services or depend on setup UI modules. Standalone setup
+installers embed the same source through
+[setup-sources.psd1](../setup/setup-sources.psd1).
+
+Every warning rule has:
+
+1. A stable `ALM-WARN-NNN` ID. Do not reuse or renumber an existing ID.
+2. A dedicated page for that warning ID under
+   [docs/config/warnings](config/warnings), linked from the
+   [configuration warnings index](config/configuration-warnings.md) and from the
+   finding's `DocumentationUrl`. BUILD includes that link in its log warning. Each page
+   must be self-contained and use a heading of the form `# ALM-WARN-NNN: Title`.
+3. A repository-only evaluator whenever configuration, repository files or checked-in
+   solution manifests can determine the condition. Use a file parser as the offline
+   alternative to live discovery instead of leaving the warning setup-only. For example,
+   component mapping uses solution manifests as the BUILD fact source and merges live
+   discovery in setup.
+4. An explicit live-only classification and documented reason when repository facts
+   cannot decide it. Do not guess from missing live data; the rule returns
+   `NotAssessed` when a required fact source is absent.
+5. Focused tests for the rule and a setup regression test when setup uses the same rule.
+   The BUILD warning must stay advisory and must not duplicate a failure already reported
+   by configuration validation.
+
+Update the warning index, the dedicated warning page, the CLI commands under the
+`warning` group, and maintainer guidance in the same change as a new rule. When a new
+setup warning is added, first check whether it can be evaluated offline or from files
+and add that path to the shared catalogue; setup-only warning logic is not an acceptable
+default.
+
 ## Guided Setup UI and Screenshots
 
 Guided setup screens should use the shared menu vocabulary instead of ad-hoc lists:

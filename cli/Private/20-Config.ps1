@@ -336,6 +336,15 @@ function Test-Alm4dConfigData {
             $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'fabric'; Message = $_.Exception.Message })
         }
     }
+    if ($Config.Contains('warningSuppressions') -and $null -ne $Config['warningSuppressions']) {
+        foreach ($warningSuppressionIssue in @(Get-AlmWarningSuppressionIssue -Configuration $Config)) {
+            $issues.Add([pscustomobject]@{
+                    Severity = [string]$warningSuppressionIssue.Severity
+                    Path     = [string]$warningSuppressionIssue.Path
+                    Message  = [string]$warningSuppressionIssue.Message
+                })
+        }
+    }
     if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
         try {
             $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config

@@ -1407,6 +1407,148 @@ Write-Error 'simulated parallel script failure'
         $report.results[0].ThresholdBreached | Should -BeTrue
     }
 
+    It 'emits repository-only warnings for an unmapped Code App from solution files' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-WARN-001') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -Match '^\[ALM-WARN-001\]'
+        $warnings[0] | Should -Match "Code App 'Customer Portal'"
+        $warnings[0] | Should -Match 'warnings/alm-warn-001-unmapped-solution-component\.md'
+    }
+
+    It 'suppresses a configured warning and writes its justification as a plain informational line' {
+        $info = [System.Collections.Generic.List[string]]::new()
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiInfo {
+            param($Message)
+            if ($Message -match 'ALM-WARN-001') { $info.Add($Message) }
+        }
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-WARN-001') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    hooks = @{}
+    warningSuppressions = @(
+        @{ id = 'ALM-WARN-001'; scope = 'solutions/Example'; reason = 'Source is managed elsewhere.' }
+    )
+}
+'@
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $warnings.Count | Should -Be 0
+        @($info | Where-Object { $_ -match '^Suppressed configuration warning \[ALM-WARN-001\].*Scope: solutions/Example\. Reason: Source is managed elsewhere\.$' }).Count | Should -Be 1
+    }
+
+    It 'emits provider-specific warning syntax through the shared CI output helpers' {
+        $output = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host {
+            $text = @($Object | ForEach-Object { [string]$_ }) -join ' '
+            if ($text -match 'ALM-WARN-001') { $output.Add($text) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+        $previousGitHub = $env:GITHUB_ACTIONS
+        $previousAzure = $env:TF_BUILD
+        try {
+            $env:GITHUB_ACTIONS = 'true'
+            $env:TF_BUILD = ''
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+            @($output | Where-Object { $_ -match '^::warning::\[ALM-WARN-001\]' }).Count | Should -Be 1
+
+            $output.Clear()
+            $env:GITHUB_ACTIONS = ''
+            $env:TF_BUILD = 'True'
+            Remove-Item -LiteralPath $script:artifactDirectory -Recurse -Force
+            New-Item -ItemType Directory -Path (Join-Path $script:artifactDirectory 'solutions') -Force | Out-Null
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+            @($output | Where-Object { $_ -match '^##vso\[task\.logissue type=warning\]\[ALM-WARN-001%5D' }).Count | Should -Be 1
+        }
+        finally {
+            $env:GITHUB_ACTIONS = $previousGitHub
+            $env:TF_BUILD = $previousAzure
+        }
+    }
+
+    It 'does not warn for a Code App matched by power.config.json' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host {
+            $text = @($Object | ForEach-Object { [string]$_ }) -join ' '
+            if ($text -match 'ALM-WARN-001') { $warnings.Add($text) }
+        }
+        $appPath = Join-Path $script:sourceDirectory 'code-apps/portal'
+        New-Item -ItemType Directory -Path (Join-Path $appPath 'dist') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $appPath 'power.config.json') -Value '{"appDisplayName":"Customer Portal","buildPath":"dist"}'
+        Set-Content -LiteralPath (Join-Path $appPath 'package.json') -Value '{"scripts":{"build":"vite build"}}'
+        Set-Content -LiteralPath (Join-Path $appPath 'package-lock.json') -Value '{"lockfileVersion":3,"packages":{}}'
+        Set-Content -LiteralPath (Join-Path $appPath 'dist/index.html') -Value 'built'
+        Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-CodeAppTestNpm' } } -ParameterFilter { $Name -eq 'npm' }
+        Mock Invoke-CodeAppTestNpm { $global:LASTEXITCODE = 0 }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{}; codeApps = @('code-apps/portal'); codeAppPublishMethod = 'pac' })
+    assets = @('data')
+    hooks = @{}
+}
+'@
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $warnings.Count | Should -Be 0
+    }
+
     It 'fails and records checker errors instead of passing them as clean checks' {
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; solutionCheck = @{} }); solutionCheck = @{ enabled = `$true }; hooks = @{} }"
         Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }

@@ -187,6 +187,7 @@ modules = @(
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
+| `warningSuppressions` | Array of hashtables | Optional scoped or global suppressions with a required justification; see [configuration warnings](configuration-warnings.md#suppressing-warnings). |
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
@@ -920,7 +921,14 @@ folder mapping can cover a built application.
 The step is optional and never blocks publication. The main setup menu shows an amber
 warning when a discovered component is not represented by a `mappings` or `codeApps`
 entry. Select the step to review the component table, map an individual component, add
-a custom mapping, edit or remove an existing entry, or refresh discovery.
+a custom mapping, edit or remove an existing entry, or refresh discovery. Setup uses the
+same diagnostic rules as BUILD, combining live discovery with checked-in solution files.
+
+BUILD reports the repository-verifiable subset of these warnings using only
+`alm-config.psd1` and solution files, without connecting to Dataverse. Checks that need
+live environment metadata remain setup-only. Each warning has a stable ID and a detailed
+explanation in [configuration warnings](configuration-warnings.md). See also
+[repository configuration warnings](../usage/building-releases.md#repository-configuration-warnings).
 
 The source-path browser is rooted at the temporary repository working tree used by
 setup. It is deliberately live: browser setup shows breadcrumbs, filterable folder and

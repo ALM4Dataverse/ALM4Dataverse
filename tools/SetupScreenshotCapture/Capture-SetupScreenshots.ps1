@@ -2036,6 +2036,17 @@ function Get-CaptureScene {
             WebWaitText = 'Agent file attachment path workaround'
         },
         [pscustomobject]@{
+            Name = 'warning-suppressions-editor'
+            Provider = 'common'
+            ExpectedText = 'Add a warning suppression'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+            )
+            WebWaitText = 'Configuration warning suppressions'
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -5378,6 +5389,42 @@ IsOptional = $true
         }
         else {
             & $tuningPrompt
+        }
+    }
+    'warning-suppressions-editor' {
+        $suppressionPrompt = {
+            Invoke-SetupWarningSuppressionEditor `
+                -InitialSuppressions @(
+                    [ordered]@{
+                        id     = 'ALM-WARN-001'
+                        scope  = 'solutions/ContosoApp'
+                        reason = 'Code App source is maintained in another repository.'
+                    }
+                ) `
+                -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $suppressionSteps = @(
+                [pscustomobject]@{
+                    Name       = 'Warning suppressions'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary    = '1 suppressed warning'
+                    Action     = $suppressionPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $suppressionSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $suppressionPrompt
         }
     }
     'github-oidc-identity' {

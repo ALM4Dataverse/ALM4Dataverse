@@ -17,6 +17,10 @@ The setup map's **Advanced** step lets you configure:
 - **Environment value sources**: read non-sensitive variables from a repository JSON file
   and secrets from Azure Key Vault instead of GitHub or Azure DevOps storage. See
   [environment value sources](environment-value-sources.md).
+- **Warning suppressions**, which lists configured suppressions and requires a
+  justification when adding or editing one in browser or console setup; see
+  [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings) and
+  the [`alm4d warning` commands](../cli/warning.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 

@@ -1806,6 +1806,7 @@ function Get-SetupDataverseRuntimeValueWriteSet {
     $inactivePlaywrightRuntimeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $inactiveKinds = if ($PlaywrightAuthentication -eq 'Certificate') { @('password', 'totpSecret') } else { @('certificate', 'certificatePassword') }
     foreach ($account in @($PlaywrightAccounts)) {
+        if ([string]::IsNullOrWhiteSpace([string]$account)) { continue }
         foreach ($kind in @('username', 'password', 'totpSecret', 'certificate', 'certificatePassword')) {
             [void]$playwrightRuntimeNames.Add((Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $kind))
         }

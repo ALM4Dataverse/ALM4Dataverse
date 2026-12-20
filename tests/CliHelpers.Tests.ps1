@@ -116,6 +116,11 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmCommandCapability -CommandName 'environment add') | Should -Be 'environments-identities'
             (Get-AlmCommandCapability -CommandName 'deployment set') | Should -Be 'deployment'
             (Get-AlmCommandCapability -CommandName 'solution add') | Should -Be 'solutions'
+            (Get-AlmCommandCapability -CommandName 'warning list') | Should -Be 'configuration-warnings'
+            (Get-AlmCommandCapability -CommandName 'warning add') | Should -Be 'configuration-warnings'
+            (Get-AlmConfigKeyCapability -Key 'warningSuppressions') | Should -Be 'configuration-warnings'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'configuration-warnings') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'configuration-warnings') | Should -BeFalse
             (Get-AlmCommandCapability -CommandName 'branch list') | Should -Be 'core'
             (Get-AlmVersionProfileAliases) | Should -Contain 'stable'
             $oldProfile = Resolve-AlmVersionProfile -Ref 'v1.26.1'

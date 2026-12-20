@@ -1089,4 +1089,16 @@
         # Global only. Maximum solutions checked in parallel.
         # maxParallel = 2
     }
+
+    # Optional scoped suppressions for setup and BUILD configuration warnings.
+    # Each entry requires a warning ID (or '*'), a scope ('global' or
+    # 'solutions/<name>') and a non-empty justification. Setup's Advanced step and
+    # docs/config/configuration-warnings.md explain the available IDs.
+    # warningSuppressions = @(
+    #     @{
+    #         id = 'ALM-WARN-001'
+    #         scope = 'solutions/ContosoApp'
+    #         reason = 'Code App source is maintained in another repository.'
+    #     }
+    # )
 }

@@ -139,6 +139,61 @@ function Add-Alm4dConfigIntentAction {
     $null = Add-Alm4dPlanAction -Actions $Actions -Type $Type -Title $Title -Summary $Summary -Payload $Payload -Risk $Risk
 }
 
+function Resolve-Alm4dWarningSuppressionId {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning ID used by warning suppression commands.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Id)
+
+    $trimmed = $Id.Trim()
+    if ($trimmed -eq '*') { return '*' }
+    $knownIds = @(Get-AlmConfigurationDiagnosticRuleDefinition | ForEach-Object { [string]$_.Code })
+    $normalized = $trimmed.ToUpperInvariant()
+    if ($normalized -notin $knownIds) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Unknown configuration warning ID '$Id'." -Hint "Use one of: $((@($knownIds) + @('*')) -join ', ')."
+    }
+    return $normalized
+}
+
+function Resolve-Alm4dWarningSuppressionScope {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning suppression scope as global or solutions/<name>.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Scope = '')
+
+    $trimmed = if ($null -eq $Scope) { '' } else { $Scope.Trim() }
+    if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed -ieq '*' -or $trimmed -ieq 'global') { return 'global' }
+    if ($trimmed -match '^(?i:solutions/)([^/\\]+)$') {
+        $solutionName = [string]$Matches[1]
+        if ($solutionName -eq $solutionName.Trim() -and -not [string]::IsNullOrWhiteSpace($solutionName)) {
+            return "solutions/$solutionName"
+        }
+    }
+    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Warning suppression scope '$Scope' is invalid." -Hint 'Use global or solutions/<name>.'
+}
+
+function Get-Alm4dWarningSuppressionList {
+    <#
+    .SYNOPSIS
+        Returns valid configured warning suppressions in CLI row order.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @(Get-AlmWarningSuppression -Configuration $Config)) {
+        $entries.Add([ordered]@{ id = [string]$entry.Id; scope = [string]$entry.Scope; reason = [string]$entry.Reason })
+    }
+    return @($entries.ToArray())
+}
+
 function Invoke-Alm4dConfigIntent {
     <#
     .SYNOPSIS
@@ -983,6 +1038,50 @@ function Invoke-Alm4dConfigIntent {
                 foreach ($key in @($Config.Keys | Where-Object { [string]$_ -ieq 'environmentValueSources' })) { $Config.Remove($key) }
             }
         }
+        '^warning add$|^warning set$|^warning remove$' {
+            $id = Resolve-Alm4dWarningSuppressionId -Id ([string]$p[0])
+            $scope = Resolve-Alm4dWarningSuppressionScope -Scope ([string](Get-Alm4dIntentOption -Options $o -Name 'scope' -Default ''))
+            $entries = @(Get-Alm4dWarningSuppressionList -Config $Config)
+            $existingIndex = -1
+            for ($entryIndex = 0; $entryIndex -lt $entries.Count; $entryIndex++) {
+                if ([string]$entries[$entryIndex]['id'] -ieq $id -and [string]$entries[$entryIndex]['scope'] -ieq $scope) { $existingIndex = $entryIndex; break }
+            }
+            $reason = ''
+            if ($type -ne 'warning remove') {
+                if (-not (Test-Alm4dIntentOption -Options $o -Name 'reason')) {
+                    Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message "$type requires --reason with a non-empty justification."
+                }
+                $reason = ([string](Get-Alm4dIntentOption -Options $o -Name 'reason')).Trim()
+                if ([string]::IsNullOrWhiteSpace($reason)) {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message '--reason must not be blank.'
+                }
+            }
+            if ($type -eq 'warning add') {
+                if ($existingIndex -ge 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_exists' -Message "Warning suppression '$id' for scope '$scope' is already configured." -Hint 'Use warning set to update its justification.'
+                }
+                $entries = @($entries) + @([ordered]@{ id = $id; scope = $scope; reason = $reason })
+                Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value $entries
+            }
+            elseif ($type -eq 'warning set') {
+                if ($existingIndex -lt 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$id' with scope '$scope'."
+                }
+                $entries[$existingIndex] = [ordered]@{ id = $id; scope = $scope; reason = $reason }
+                Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value $entries
+            }
+            else {
+                if ($existingIndex -lt 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$id' with scope '$scope'."
+                }
+                $remaining = [System.Collections.Generic.List[object]]::new()
+                for ($entryIndex = 0; $entryIndex -lt $entries.Count; $entryIndex++) {
+                    if ($entryIndex -ne $existingIndex) { $remaining.Add($entries[$entryIndex]) }
+                }
+                if ($remaining.Count -eq 0) { Remove-Alm4dMapValue -Map $Config -Key 'warningSuppressions' }
+                else { Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value @($remaining.ToArray()) }
+            }
+        }
         '^playwright set$' {
             $root = Initialize-Alm4dConfigMap -Config $Config -Key 'playwright'
             if (Test-Alm4dIntentOption -Options $o -Name 'enabled') {
@@ -1261,6 +1360,29 @@ function Invoke-Alm4dConfigRead {
         $records = @(Get-SetupConfigurationOwnership -Configuration $target.Config)
         if ($Context.Positionals.Count -gt 0) { $records = @($records | Where-Object { $_.Path -like "*$($Context.Positionals[0])*" }) }
         return New-Alm4dResult -Data @{ records = @($records) } -Human @(Format-Alm4dTable -Rows $records -Properties 'Path', 'Status', 'Description' -EmptyText 'No ownership records.')
+    }
+    if ($group -eq 'warning') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $entries = @(Get-Alm4dWarningSuppressionList -Config $target.Config)
+        $showId = ''
+        if ($verb -eq 'show') {
+            $showId = Resolve-Alm4dWarningSuppressionId -Id ([string]$Context.Positionals[0])
+            $entries = @($entries | Where-Object { [string]$_['id'] -ieq $showId })
+        }
+        elseif (Test-Alm4dOption -Context $Context -Name 'id') {
+            $idFilter = ([string](Get-Alm4dOption -Context $Context -Name 'id')).Trim()
+            $entries = @($entries | Where-Object { [string]$_['id'] -ieq $idFilter })
+        }
+        if (Test-Alm4dOption -Context $Context -Name 'scope') {
+            $scopeFilter = Resolve-Alm4dWarningSuppressionScope -Scope ([string](Get-Alm4dOption -Context $Context -Name 'scope'))
+            $entries = @($entries | Where-Object { [string]$_['scope'] -ieq $scopeFilter })
+        }
+        if ($verb -eq 'show' -and $entries.Count -eq 0) {
+            Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$showId'."
+        }
+        $human = @(Format-Alm4dTable -Rows $entries -Properties 'id', 'scope', 'reason' -EmptyText 'No warning suppressions configured.')
+        $data = if ($verb -eq 'show') { [ordered]@{ id = $showId; suppressions = @($entries) } } else { [ordered]@{ suppressions = @($entries) } }
+        return New-Alm4dResult -Data $data -Human $human
     }
     if ($group -eq 'solution' -and $words.Count -gt 2 -and $words[1] -eq 'mapping') {
         $target = Get-Alm4dTargetForContext -Context $Context

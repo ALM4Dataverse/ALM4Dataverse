@@ -1,5 +1,6 @@
 @{
     Common = @(
+        '../pipelines/scripts/configuration-diagnostics.ps1'
         'common/shared-template-version.ps1'
         'common/bootstrap-dependencies.ps1'
         '../pipelines/scripts/cmr-configuration-rules.ps1'
@@ -31,6 +32,7 @@
         'common/build-export-tuning.ps1'
         'common/playwright-test-configuration.ps1'
         'common/configuration-ownership.ps1'
+        'common/warning-suppressions.ps1'
         'common/branch-environment-selection.ps1'
         'common/branch-validation-mapping.ps1'
         'common/module-management.ps1'

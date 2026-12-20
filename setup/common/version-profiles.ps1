@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '13'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'configuration-warnings')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -168,6 +168,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^solution-check(\s|$)') { return 'solution-check' }
     if ($command -match '^(environment|identity|value)(\s|$)') { return 'environments-identities' }
     if ($command -match '^(assurance|deployment assurance)(\s|$)') { return 'deployment-assurance' }
+    if ($command -match '^(warning|warning suppression|configuration warnings)(\s|$)') { return 'configuration-warnings' }
     if ($command -match '^(deployment)(\s|$)') { return 'deployment' }
     if ($command -match '^(solution)(\s|$)') { return 'solutions' }
     return 'core'
@@ -198,6 +199,7 @@ function Get-AlmConfigKeyCapability {
         '^(solutions)$' { return 'solutions' }
         '^(branches)$' { return 'environments-identities' }
         '^(deploymentAssurance)$' { return 'deployment-assurance' }
+        '^(warningSuppressions)$' { return 'configuration-warnings' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
         default { return 'core' }
     }
@@ -319,6 +321,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'managed-identities' { return 'managed identities' }
         'deployment-assurance' { return 'deployment assurance' }
         'workarounds' { return 'build workarounds' }
+        'configuration-warnings' { return 'configuration warning suppressions' }
         'environments-identities' { return 'environments and identities' }
         'deployment' { return 'deployment strategy' }
         'solutions' { return 'solutions' }
@@ -342,7 +345,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'configuration-warnings'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -541,6 +544,9 @@ function Test-AlmSetupFeatureConfigured {
             if (-not $Configuration.Contains('workarounds') -or $Configuration['workarounds'] -isnot [System.Collections.IDictionary]) { return $false }
             $workarounds = $Configuration['workarounds']
             return ($workarounds.Contains('agentFileAttachmentPaths') -and $workarounds['agentFileAttachmentPaths'] -eq $false)
+        }
+        'configuration-warnings' {
+            return ($Configuration.Contains('warningSuppressions') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningSuppressions']))
         }
         'hooks' {
             if (-not $Configuration.Contains('hooks')) { return $false }
