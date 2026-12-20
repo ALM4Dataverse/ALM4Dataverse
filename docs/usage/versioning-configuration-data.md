@@ -265,6 +265,35 @@ The folder format is unchanged, so existing JSON files continue to work. Direct
 `Remove-DataverseRecord -IfExists` deletion matches the default `onDelete = 'delete'`;
 add `onDelete = 'deactivate'` with `deleteState` for deactivation.
 
+## Seed A New Environment Or Migrate Existing Data
+
+Treat seeding and migration as a rehearsed release step, not as side effects of
+deployment:
+
+1. **Start from a known baseline.** Apply the release's solutions and configuration to a
+   disposable target, then seed on top of it. Record the starting state so failures
+   can be told apart from pre-existing drift.
+2. **Order by dependency.** Use `dependsOn` so referenced records exist before the
+   records pointing at them, and keep independent entries parallel only where order
+   doesn't matter (see [Run Independent Jobs In Parallel](#run-independent-jobs-in-parallel)).
+3. **Match by natural key and re-run safely.** Entries upsert by their configured keys,
+   so a re-run converges instead of duplicating. Exercise the re-run in rehearsal —
+   including your [removed-record behaviour](#handle-removed-records) — before cutover.
+4. **Rehearse the real load.** Run the same extract and load against a target with
+   realistic volume and representative users, timed, at least once. Tune batching and
+   parallelism against service limits, not the development machine.
+5. **Reconcile before sign-off.** Compare counts and control totals, verify keys and
+   relationships, sample the business assertions users depend on, and record every
+   rejected or manually fixed row in an exception register with an owner. The load is
+   finished when the business can use the data, not when it stops logging errors.
+6. **Escalate deliberately.** Configuration and reference rows belong in `data`
+   entries. Bounded schema-transition movement belongs in a `dataMigrations` hook.
+   Large, historical or cross-system movement belongs in a separate, evidenced
+   migration process with its own rehearsal and reconciliation — see
+   [Migrate From Hooks](#migrate-from-hooks) for the boundary, and
+   [Migration rehearsal, cutover and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/migration-rehearsal-and-reconciliation/)
+   for the cutover discipline.
+
 ## Convert From A CMT Schema
 
 If an existing Configuration Migration Tool (CMT) schema XML file describes configuration
