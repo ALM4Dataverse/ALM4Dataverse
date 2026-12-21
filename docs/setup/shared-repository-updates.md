@@ -57,12 +57,18 @@ environments, or other platform resources.
 If your fork or Azure Repos copy has **no organization-specific changes**, do not enable
 update automation. Fast-forward it from upstream instead:
 
-- On an unmodified GitHub fork, choose **Sync fork > Update branch**, or use a
-  fast-forward-only Git merge from upstream.
-- On an unmodified Azure Repos copy, use the same local fast-forward merge and push.
+- **Recommended when an existing application repository uses the copy:** run setup from
+  the upstream version you want, select that existing application repository, and choose
+  the offered **Fast-forward** option. Setup compares the shared copy with the version
+  setup is running from. On GitHub the update runs at Apply; on Azure DevOps it runs
+  during repository selection before Preview.
+- **On an unmodified GitHub fork without setup:** choose **Sync fork > Update branch**,
+  or use a fast-forward-only Git merge from upstream.
+- **On an unmodified Azure Repos copy without setup:** use the same local fast-forward
+  merge and push.
 
 See [Keep A Shared Copy Up To Date](../usage/updating.md#keep-a-shared-copy-up-to-date)
-for commands, cautions, and tag handling.
+for the setup route, commands, cautions, and tag handling.
 
 Use [upstream release tracking](../usage/updating.md#track-upstream-releases) when the
 copy carries local changes to preserve, or when organization policy requires every

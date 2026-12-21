@@ -162,7 +162,7 @@ own changes that must be preserved and merged.
 ```mermaid
 flowchart TD
     Q["Need to update your shared copy"] --> C{"Has local custom changes, or<br/>does policy require a pull request?"}
-    C -->|"No"| FF["Fast-forward from upstream<br/>Recommended simple path"]
+    C -->|"No"| FF["Fast-forward from upstream<br/>Recommended: setup, Sync fork, or git merge --ff-only"]
     C -->|"Yes"| PR["Merge upstream changes through a pull request<br/>Use upstream release tracking"]
 ```
 
@@ -170,7 +170,35 @@ Fast-forwarding moves the branch forward to the upstream commit without creating
 commit. Git refuses a fast-forward if the copy has commits that upstream does not
 contain, so it cannot discard custom work.
 
-#### Fast-forward a GitHub fork without custom changes
+#### Recommended: Fast-forward Through Setup
+
+If an existing application repository already uses your fork or Azure Repos copy, the
+easiest route is usually to run setup from the upstream version you want and select that
+application repository:
+
+1. Download and review the upstream ALM4Dataverse released setup script for the target
+   version, or launch setup from that upstream version. Run it and choose **Configure an
+   existing repository**, then select an application repository whose shared source is
+   your fork or Azure Repos copy.
+2. Setup compares the shared copy with the upstream version setup is running from. When
+   the shared copy is behind and can fast-forward, setup offers **Fast-forward** to that
+   version. Choose it.
+3. Apply the setup change. On GitHub, the update is part of the Apply plan. On Azure
+   DevOps, setup updates the shared repository during repository selection before
+   Preview, and uses the updated templates for the rest of setup.
+
+This updates the shared repository's default branch to the setup version without
+modifying the upstream repository. It does not move an application's pinned version. If
+you also choose to update the application version during setup, review the generated
+workflow and pipeline changes as part of the same update.
+
+Use the manual routes below when no application repository uses the copy yet, when you
+cannot run setup, when branch protection blocks direct pushes, or when the copy needs
+Rebase or Reset instead of fast-forward. Use
+[upstream release tracking](#track-upstream-releases) when local changes must be merged
+through a reviewed pull request.
+
+#### Fast-forward A GitHub Fork Manually
 
 On the fork's GitHub page, choose **Sync fork**, then **Update branch**. This
 fast-forwards the branch when it has no commits of its own. Do not use it if the fork
@@ -207,7 +235,7 @@ git fetch upstream refs/tags/v1.2.3:refs/tags/v1.2.3
 git push origin refs/tags/v1.2.3:refs/tags/v1.2.3
 ```
 
-#### Fast-forward an Azure Repos shared copy without custom changes
+#### Fast-forward An Azure Repos Shared Copy Manually
 
 From a local clone of the Azure Repos shared repository, use the same fast-forward-only
 pattern. In the example, replace `contoso`, `Platform`, and `ALM4Dataverse` with your

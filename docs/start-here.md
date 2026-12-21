@@ -5,21 +5,12 @@ Use this page to find the guide for the task in front of you. The
 guide explains the wider principles and compares delivery approaches. These pages explain
 how to configure and operate ALM4Dataverse.
 
-```mermaid
-flowchart TD
-    Q{"What do you need to do?"} --> A["Set up my first application"]
-    Q --> B["Configure a feature or environment value"]
-    Q --> C["Run a release or manage an environment"]
-    Q --> D["Update ALM4Dataverse or maintain a shared copy"]
-    Q --> E["Automate with the alm4d CLI or a coding agent"]
-    Q --> F["Look up a setting, warning, command, or tag"]
-    A --> A1["Quickstart: GitHub Actions or Azure DevOps"]
-    B --> B1["Setup guides and configuration reference"]
-    C --> C1["EXPORT, BUILD, DEPLOY, IMPORT, COMPARE"]
-    D --> D1["Versioning, updating, upgrade notes"]
-    E --> E1["CLI overview and agent guide"]
-    F --> F1["Reference and troubleshooting"]
-```
+- **Set up your first application:** follow the GitHub Actions or Azure DevOps quickstart, then [Automated Setup](setup/automated-setup.md).
+- **Configure a feature or environment value:** use the setup guides and the [ALM configuration reference](config/alm-config.md).
+- **Run or improve a release:** see [Quality And Validation](usage/quality-and-validation.md) for where checks fit, or [EXPORT](usage/exporting-changes.md), [BUILD](usage/building-releases.md), [DEPLOY](usage/deploying.md), and [IMPORT](usage/importing-changes.md).
+- **Update ALM4Dataverse or maintain a shared copy:** start with [Updating And Customizing](usage/updating.md).
+- **Automate with a coding agent or script:** read the [CLI overview](cli/overview.md) and [agent guide](cli/agents.md).
+- **Look up a setting, warning, command, or tag:** use [Reference and Help](#reference-and-help).
 
 ## Set Up Your First Application
 
