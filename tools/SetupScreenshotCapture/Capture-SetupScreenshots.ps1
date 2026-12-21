@@ -2047,6 +2047,28 @@ function Get-CaptureScene {
             WebWaitText = 'Configuration warning suppressions'
         },
         [pscustomobject]@{
+            Name = 'static-analysis-editor'
+            Provider = 'common'
+            ExpectedText = 'Excluded project folders'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Static analysis' }
+            )
+            WebWaitText = 'Configure static analysis'
+        },
+        [pscustomobject]@{
+            Name = 'static-analysis-npm-editor'
+            Provider = 'common'
+            ExpectedText = 'Additional ESLint config files'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'JavaScript and TypeScript checks' }
+            )
+            WebWaitText = 'Configure JavaScript and TypeScript (npm) checks'
+        },
+        [pscustomobject]@{
             Name = 'warning-suppression-actions'
             Provider = 'common'
             BodyName = 'warning-suppressions-editor'
@@ -5070,6 +5092,13 @@ IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
+                Name = 'Static analysis'
+                Summary = (Get-SetupStaticAnalysisSummary -Configuration @{ exclude = @('legacy/*') })
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
                 Name = 'Configure environment value sources'
                 Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
                 IsComplete = $true
@@ -5196,6 +5225,13 @@ IsOptional = $true
                         solutions = @()
                         data = @()
                     }))
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Static analysis'
+                Summary = (Get-SetupStaticAnalysisSummary -Configuration @{ exclude = @('legacy/*') })
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -5472,6 +5508,57 @@ IsOptional = $true
         }
         else {
             & $tuningPrompt
+        }
+    }
+    { $_ -in @('static-analysis-editor', 'static-analysis-npm-editor') } {
+        $staticAnalysisPrompt = if ($scene -eq 'static-analysis-npm-editor') {
+            {
+                Invoke-SetupStaticAnalysisEcosystemEditor `
+                    -Configuration ([ordered]@{
+                        ecosystems = [ordered]@{
+                            npm = [ordered]@{
+                                requiredPackages  = @('eslint-plugin-custom')
+                                eslintConfigFiles = @('eslint.config.custom.mjs')
+                            }
+                        }
+                    }) `
+                    -Scope Npm `
+                    -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+        else {
+            {
+                Invoke-SetupStaticAnalysisEditor `
+                    -InitialConfiguration ([ordered]@{
+                        exclude = @('legacy/*', 'tools/old-app')
+                    }) `
+                    -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+        if ($captureMode -eq 'Web') {
+            $stepName = if ($scene -eq 'static-analysis-npm-editor') { 'JavaScript and TypeScript checks' } else { 'Static analysis' }
+            $staticAnalysisSteps = @(
+                [pscustomobject]@{
+                    Name       = $stepName
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary    = if ($scene -eq 'static-analysis-npm-editor') { 'npm checks on; 3 override(s)' } else { 'npm checks on; .NET checks on; 2 excluded project folder(s)' }
+                    Action     = $staticAnalysisPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $staticAnalysisSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $staticAnalysisPrompt
         }
     }
     'warning-suppressions-editor' {

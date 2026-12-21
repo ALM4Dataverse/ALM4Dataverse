@@ -936,6 +936,44 @@ function Invoke-Alm4dConfigIntent {
             $map = Initialize-Alm4dConfigMap -Config $Config -Key 'workarounds'
             $map['agentFileAttachmentPaths'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'agent-file-attachment-paths')
         }
+        '^static-analysis set$' {
+            $hasOption = @('npm', 'dotnet', 'exclude', 'clear-exclude', 'reset') | Where-Object { Test-Alm4dIntentOption -Options $o -Name $_ }
+            if (@($hasOption).Count -eq 0) {
+                Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'static-analysis set requires --npm, --dotnet, --exclude, --clear-exclude or --reset.'
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'reset') {
+                Remove-Alm4dMapValue -Map $Config -Key 'staticAnalysis'
+            }
+            else {
+                $root = if ((Get-Alm4dMapValue -Map $Config -Key 'staticAnalysis') -is [System.Collections.IDictionary]) {
+                    Get-Alm4dMapValue -Map $Config -Key 'staticAnalysis'
+                }
+                else {
+                    [ordered]@{}
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'npm') {
+                    Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'ecosystems.npm.enabled' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'npm'))
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'dotnet') {
+                    Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'ecosystems.dotnet.enabled' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'dotnet'))
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'clear-exclude') {
+                    Remove-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude'
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'exclude') {
+                    $patterns = @(Get-Alm4dIntentArray -Options $o -Name 'exclude' | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+                    if ($patterns.Count -eq 0) { Remove-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude' }
+                    else { Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude' -Value @($patterns) }
+                }
+                try {
+                    [void](Test-SetupStaticAnalysisConfiguration -Configuration $root)
+                }
+                catch {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message
+                }
+                Set-Alm4dMapValue -Map $Config -Key 'staticAnalysis' -Value $root
+            }
+        }
         '^runtime set$|^runtime remove$' {
             $kind = [string](Get-Alm4dIntentOption -Options $o -Name 'kind')
             $name = [string](Get-Alm4dIntentOption -Options $o -Name 'name')
@@ -1353,6 +1391,52 @@ function Invoke-Alm4dConfigRead {
         $target = Get-Alm4dTargetForContext -Context $Context
         $data = [ordered]@{ cloud = [string](Get-Alm4dMapValue -Map $target.Config -Key 'cloud' -Default 'public') }
         return New-Alm4dResult -Data $data -Human @("Cloud: $($data.cloud)")
+    }
+    if ($command -eq 'static-analysis show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        try {
+            $configuration = Get-SetupStaticAnalysisConfiguration -Config $target.Config
+            $issues = @(Get-SetupStaticAnalysisIssue -Configuration $configuration | Where-Object { $_.Severity -eq 'Error' })
+            if ($issues.Count -gt 0) {
+                throw $issues[0].Message
+            }
+            $effective = Get-SetupStaticAnalysisEffectiveConfiguration -Configuration $configuration
+            $summary = Get-SetupStaticAnalysisSummary -Configuration $configuration
+        }
+        catch {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message
+        }
+        $npm = $effective['ecosystems']['npm']
+        $dotnet = $effective['ecosystems']['dotnet']
+        $data = [ordered]@{
+            summary    = $summary
+            exclude    = @($effective['exclude'])
+            ecosystems = [ordered]@{
+                npm    = [ordered]@{
+                    enabled           = [bool]$npm['enabled']
+                    requiredPackages  = @($npm['requiredPackages'])
+                    presetImport      = [string]$npm['presetImport']
+                    eslintConfigFiles = @($npm['eslintConfigFiles'])
+                    lintScriptName    = [string]$npm['lintScriptName']
+                    lintScriptPattern = [string]$npm['lintScriptPattern']
+                }
+                dotnet = [ordered]@{
+                    enabled                     = [bool]$dotnet['enabled']
+                    projectFilePattern          = [string]$dotnet['projectFilePattern']
+                    buildPropsFile              = [string]$dotnet['buildPropsFile']
+                    enableAnalyzersProperty     = [string]$dotnet['enableAnalyzersProperty']
+                    analysisModeProperty        = [string]$dotnet['analysisModeProperty']
+                    analysisLevelProperty       = [string]$dotnet['analysisLevelProperty']
+                    legacyAnalysisLevelProperty = [string]$dotnet['legacyAnalysisLevelProperty']
+                    acceptedAnalysisModes       = @($dotnet['acceptedAnalysisModes'])
+                    legacyAnalyzerPackage       = [string]$dotnet['legacyAnalyzerPackage']
+                    legacyPackageConfigFile     = [string]$dotnet['legacyPackageConfigFile']
+                    requiredAnalyzerPackages    = @($dotnet['requiredAnalyzerPackages'])
+                }
+            }
+        }
+        $human = @($summary) + @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
+        return New-Alm4dResult -Data $data -Human $human
     }
     if ($command -eq 'config show') {
         $target = Get-Alm4dTargetForContext -Context $Context

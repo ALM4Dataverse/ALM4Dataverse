@@ -913,6 +913,9 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
+    if ($ConfigurationSettings.Contains('staticAnalysis')) {
+        [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
+    }
     if ($null -ne $assetsAndHooks) {
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
         if ($assetAndHookErrors.Count -gt 0) {

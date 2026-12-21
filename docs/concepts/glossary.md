@@ -57,6 +57,10 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   environment, to seed or synchronize it.
 - **Hook**: a PowerShell script you register to run at a fixed point in an operation.
   See [Writing hooks](../usage/writing-hooks.md).
+- **Recommended static analysis**: the project-owned analyzer packages and settings that
+  BUILD checks for detected npm and .NET projects, reported as `ALM-100` to `ALM-114`
+  configuration warnings when missing. See
+  [recommended static analysis](static-analysis.md).
 - **COMPARE / Environment Analysis**: the read-only **PREVIEW** operation comparing an
   environment with its last deployed and proposed builds. It reports drift and deployment
   impact, marks areas it cannot assess, and changes nothing. See

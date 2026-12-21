@@ -704,10 +704,26 @@ function Set-AlmConfigSetupSettingsInFile {
     $existingSettings = $null
     $replacements = @()
     $insertions = @()
+    $removeSettings = [System.Collections.Generic.List[string]]::new()
+    $automaticRemoveSettings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($removeKeyName in @($RemoveSetting)) {
+        if (-not [string]::IsNullOrWhiteSpace($removeKeyName)) {
+            $removeSettings.Add($removeKeyName)
+        }
+    }
     foreach ($setting in $Settings.GetEnumerator()) {
         $keyName = [string]$setting.Key
         if ([string]::IsNullOrWhiteSpace($keyName)) {
             throw 'ALM setup setting names cannot be empty.'
+        }
+        # An empty staticAnalysis map means every override was cleared or reset.
+        # Remove the root key so the shared defaults apply with no application block.
+        if ($keyName -ieq 'staticAnalysis' -and
+            $setting.Value -is [System.Collections.IDictionary] -and
+            $setting.Value.Count -eq 0) {
+            $removeSettings.Add($keyName)
+            [void]$automaticRemoveSettings.Add($keyName)
+            continue
         }
 
         $settingEntry = $rootHashtable.KeyValuePairs | Where-Object {
@@ -754,11 +770,11 @@ function Set-AlmConfigSetupSettingsInFile {
         }
     }
 
-    foreach ($removeKeyName in @($RemoveSetting)) {
+    foreach ($removeKeyName in $removeSettings) {
         if ([string]::IsNullOrWhiteSpace($removeKeyName)) {
             continue
         }
-        if ($Settings.Contains($removeKeyName)) {
+        if ($Settings.Contains($removeKeyName) -and -not $automaticRemoveSettings.Contains($removeKeyName)) {
             throw "ALM setup setting '$removeKeyName' cannot be written and removed in one update."
         }
 

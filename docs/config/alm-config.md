@@ -189,6 +189,7 @@ modules = @(
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
 | `warningSuppressions` | Array of hashtables | Optional scoped or global suppressions with a required justification; see [configuration warnings](configuration-warnings.md#suppressing-warnings). |
 | `warningErrors` | Array of warning IDs | Optional documented warning IDs that fail BUILD as full errors instead of advisory warnings; see [configuration warnings](configuration-warnings.md#escalating-warnings-to-errors). |
+| `staticAnalysis` | Hashtable | Editable in **Advanced > Static analysis** in guided setup; controls recommended static analysis checks and reports `ALM-100` to `ALM-114` configuration warnings when detected npm or dotnet projects do not use the defaults. |
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
@@ -496,8 +497,8 @@ Setup classifies every key present in `alm-config.psd1` before preview and Apply
 
 - **Setup-managed**: a guided editor writes the value, including the GitHub
   deployment strategy, branches, solutions (with `codeApps` and `codeSites`),
-  `classicPowerPagesSites`, data, assets, hooks, settings maps and
-  runtime tuning.
+  `classicPowerPagesSites`, data, assets, hooks, settings maps, static analysis
+  checks and runtime tuning.
 - **Preserved-but-not-editable**: supported runtime configuration that setup does
   not rewrite, such as an extra property beside a managed block or a branch,
   mapping or data-entry member that has no guided editor.
@@ -2878,6 +2879,148 @@ When solution checks run, build output includes `solution-check/` artifacts:
 - per-solution logs and PAC output folders
 
 Azure DevOps and GitHub build templates upload a dedicated `solution-check-report` artifact for easy viewing.
+
+### Recommended Static Analysis
+
+`BUILD` checks that each detected project is configured with the recommended
+static analysis for its ecosystem. Settings are grouped under
+`staticAnalysis.ecosystems` so the contract makes clear which ecosystem each rule
+belongs to. The check **does not inject, generate or modify analyzer
+configuration**. Projects own their ESLint or MSBuild configuration: npm projects
+install the published
+[`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/)
+ESLint preset, and .NET projects reference the published
+[`ALM4Dataverse.DataverseAnalyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/getting-started/)
+Roslyn analyzer package alongside the standard .NET analyzer settings. Guided setup
+edits static analysis checks from **Advanced > Static analysis**: it can enable or
+disable the npm and .NET checks, maintain excluded project folders, edit scalar
+overrides and manage additional packages, config files and accepted analysis modes in
+tables with row actions. Setup never edits project ESLint or MSBuild files. See the
+[static analysis concept](../concepts/static-analysis.md) for the ownership model and
+the [static analysis setup guide](../setup/static-analysis.md) for project examples.
+
+The shared defaults in
+[`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) enable both ecosystems:
+
+- **npm** requires `@alm4dataverse/dataverse-analyzers`, `eslint` and `typescript`
+  in each project or a workspace ancestor, a flat ESLint config that imports
+  `@alm4dataverse/dataverse-analyzers`, and a `lint` script matching `eslint`.
+- **.NET** requires `ALM4Dataverse.DataverseAnalyzers` in every project, requires
+  `Microsoft.CodeAnalysis.NetAnalyzers` and `EffectiveAnalysisLevel` in legacy
+  projects, and checks `EnableNETAnalyzers` and `AnalysisMode` or `AnalysisLevel`
+  against the standard .NET analyzer baseline.
+
+The analyzer packages document their installation, rules, options and default
+severities:
+
+- [JavaScript and TypeScript preset](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/)
+- [JavaScript and TypeScript rule reference](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript-rules/)
+- [.NET analyzers](https://alm4dataverse.github.io/dataverse-analyzers/stable/getting-started/)
+- [.NET rule reference](https://alm4dataverse.github.io/dataverse-analyzers/stable/rules/)
+- [.NET analyzer configuration](https://alm4dataverse.github.io/dataverse-analyzers/stable/configuration/)
+
+BUILD reports static analysis gaps as advisory
+[configuration warnings](configuration-warnings.md) with IDs `ALM-100` to
+`ALM-114`; those warnings can be suppressed with
+[`warningSuppressions`](configuration-warnings.md#suppressing-warnings) or
+escalated with
+[`warningErrors`](configuration-warnings.md#escalating-warnings-to-errors).
+
+```powershell
+staticAnalysis = @{
+    exclude = @(
+        'legacy/*'
+    )
+    ecosystems = @{
+        npm = @{
+            enabled = $true
+        }
+        dotnet = @{
+            enabled = $true
+        }
+    }
+}
+```
+
+| Setting | Type | Default | Behavior |
+| --- | --- | --- | --- |
+| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip. `*` matches across folder separators, for example `'legacy/*'`. |
+| `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
+| `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | [`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/), `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
+| `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
+| `staticAnalysis.ecosystems.npm.eslintConfigFiles` | String or array of strings | `eslint.config.mjs`, `.js`, `.cjs`, `.mts`, `.cts`, `.ts` | Flat ESLint config file names accepted at the project root. |
+| `staticAnalysis.ecosystems.npm.lintScriptName` | String | `'lint'` | `package.json` script name checked for the lint command. |
+| `staticAnalysis.ecosystems.npm.lintScriptPattern` | String (regular expression) | `'eslint'` | Pattern the configured lint script command must match, for example `eslint` in `eslint .`. |
+| `staticAnalysis.ecosystems.dotnet.enabled` | Boolean | `$true` | Enables the .NET analyzer checks for SDK-style and legacy project files. |
+| `staticAnalysis.ecosystems.dotnet.projectFilePattern` | String | `'*.csproj'` | File name wildcard used to find .NET projects. |
+| `staticAnalysis.ecosystems.dotnet.buildPropsFile` | String | `'Directory.Build.props'` | MSBuild props file name read from repository ancestors and the project directory before the project file. |
+| `staticAnalysis.ecosystems.dotnet.enableAnalyzersProperty` | String | `'EnableNETAnalyzers'` | MSBuild property that must not be false; must be true when the project does not target only .NET 5 or later. |
+| `staticAnalysis.ecosystems.dotnet.analysisModeProperty` | String | `'AnalysisMode'` | MSBuild property checked against `acceptedAnalysisModes`. |
+| `staticAnalysis.ecosystems.dotnet.analysisLevelProperty` | String | `'AnalysisLevel'` | SDK-style compound analysis level alternative, such as `latest-Recommended`. |
+| `staticAnalysis.ecosystems.dotnet.legacyAnalysisLevelProperty` | String | `'EffectiveAnalysisLevel'` | Required non-blank property for legacy non-SDK project files, for example `9`. |
+| `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes` | String or array of strings | `Recommended`, `All`, `AllEnabledByDefault` | Accepted `AnalysisMode` values and compound `AnalysisLevel` suffixes. |
+| `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage` | String | `'Microsoft.CodeAnalysis.NetAnalyzers'` | Analyzer NuGet package required for legacy project files through `PackageReference`, an `Analyzer` item or `packages.config`. |
+| `staticAnalysis.ecosystems.dotnet.legacyPackageConfigFile` | String | `'packages.config'` | Legacy NuGet package file read from the project directory for analyzer package evidence. |
+| `staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages` | String or array of strings | [`ALM4Dataverse.DataverseAnalyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/getting-started/) | Dataverse analyzer packages every dotnet project must reference. Application entries append to the shared defaults; change the shared list in `alm-config-defaults.psd1` to alter the required packages. |
+
+The shipped ecosystem defaults live in `alm-config-defaults.psd1` so forks can
+change required packages, project patterns, MSBuild property names,
+accepted analysis modes and analyzer package names for all applications, or disable one
+ecosystem. Applications inherit those shared values; adding keys under
+`staticAnalysis.ecosystems` in `alm-config.psd1` overrides scalar values and
+appends array values. `staticAnalysis` is edited from **Advanced > Static analysis**
+in guided setup and is reported as setup-managed. The CLI exposes `alm4d static-analysis show`
+and `alm4d static-analysis set` for checks and exclusions; scalar overrides and
+additional list entries can also be edited directly in `alm-config.psd1`.
+
+#### What the BUILD check verifies
+
+The check discovers `package.json` projects and files matching the dotnet
+`projectFilePattern` while skipping dependency and output folders such as
+`node_modules`, `dist`, `build`, `out`, `bin` and `obj`. Excluded patterns match
+the repository-relative project directory (`'.'` for a root project).
+
+For every detected npm project, all of these conditions must hold:
+
+- `package.json` is a valid JSON object.
+- The project, or a workspace ancestor `package.json` inside the repository,
+  declares every `ecosystems.npm.requiredPackages` package.
+- `package.json` defines the `ecosystems.npm.lintScriptName` script whose command
+  matches `ecosystems.npm.lintScriptPattern`.
+- The project has one of the `ecosystems.npm.eslintConfigFiles` files.
+- The ESLint config imports `ecosystems.npm.presetImport`, which defaults to
+  `@alm4dataverse/dataverse-analyzers`.
+
+For every detected .NET project, BUILD combines MSBuild properties and package
+references from ancestor `buildPropsFile` files (repository root down to the
+project directory) and then the project file itself:
+
+- Every required package in `ecosystems.dotnet.requiredAnalyzerPackages` must be
+  referenced through `PackageReference`, an `Analyzer` item or `packages.config`.
+  The shipped default is `ALM4Dataverse.DataverseAnalyzers`.
+- **SDK-style projects** (a `Project` `Sdk` attribute, an `Sdk` element, or an
+  `Import` with `Sdk`):
+  - `EnableNETAnalyzers` must not be `false`. It must be `true` unless every
+    configured `TargetFramework`/`TargetFrameworks` value is .NET 5 or later.
+  - `AnalysisMode` must be one of `acceptedAnalysisModes`, or `AnalysisLevel` must
+    end with `-Recommended`, `-All` or another accepted mode suffix.
+- **Legacy non-SDK project files**, typically .NET Framework projects using the
+  old project format:
+  - `EffectiveAnalysisLevel` must be set to a non-blank value such as `9`.
+  - `AnalysisMode` must be one of `acceptedAnalysisModes`.
+  - `Microsoft.CodeAnalysis.NetAnalyzers` must be referenced through
+    `PackageReference`, an `Analyzer` item, or `legacyPackageConfigFile`.
+
+Install the npm preset in each npm project with
+`npm install --save-dev eslint typescript @alm4dataverse/dataverse-analyzers` and
+import it in the project's own `eslint.config.mjs` before any project-specific
+overrides. Add `ALM4Dataverse.DataverseAnalyzers` to each .NET project or shared
+`Directory.Build.props` as a private analyzer package reference.
+
+When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-114`
+[configuration warning](configuration-warnings.md). Warnings link to their
+documentation page and can be suppressed or escalated with the shared warning
+controls.
 
 ## Advanced - Fork Configuration
 

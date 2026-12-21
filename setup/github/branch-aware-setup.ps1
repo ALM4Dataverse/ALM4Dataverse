@@ -117,6 +117,16 @@ function Get-GitHubBranchAwareSetupContext {
     if ($initialWarningErrors.Count -gt 0) {
         $wizardState.ConfigurationSettings['warningErrors'] = $initialWarningErrors
     }
+    if ($existingConfiguration.Contains('staticAnalysis') -and $null -ne $existingConfiguration['staticAnalysis']) {
+        try {
+            $wizardState.ConfigurationSettings['staticAnalysis'] = Get-SetupStaticAnalysisConfiguration -Config $existingConfiguration
+        }
+        catch {
+            # Keep the malformed value so the summary and preview validation report it,
+            # and let the editor replace it with a valid configuration.
+            $wizardState.ConfigurationSettings['staticAnalysis'] = $existingConfiguration['staticAnalysis']
+        }
+    }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
     }
@@ -1049,7 +1059,8 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         [Parameter(Mandatory)][object]$ModuleStep,
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter(Mandatory)][object]$WizardState,
-        [Parameter()][object]$WarningSuppressionsGate = $null
+        [Parameter()][object]$WarningSuppressionsGate = $null,
+        [Parameter()][object]$StaticAnalysisGate = $null
     )
 
     # Re-deriving from the repository identity on every revisit discarded an
@@ -1197,12 +1208,17 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         }
     ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
+    $staticAnalysisStep = Get-SetupStaticAnalysisWizardStep -WizardState $wizardState -HelpRef $documentationRef
+    if ($null -ne $StaticAnalysisGate) {
+        $staticAnalysisStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $StaticAnalysisGate.Reason -Force
+        $staticAnalysisStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $StaticAnalysisGate.Warning -Force
+    }
     $warningSuppressionStep = Get-SetupWarningSuppressionWizardStep -WizardState $wizardState -HelpRef $documentationRef
     if ($null -ne $WarningSuppressionsGate) {
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $WarningSuppressionsGate.Reason -Force
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $WarningSuppressionsGate.Warning -Force
     }
-    $advancedSteps = @($advancedSteps) + @($warningSuppressionStep)
+    $advancedSteps = @($advancedSteps) + @($staticAnalysisStep) + @($warningSuppressionStep)
 
     $null = Invoke-SetupWizard `
         -Title 'Advanced GitHub settings' `
@@ -1263,6 +1279,11 @@ function Test-GitHubBranchAwareSetupPreviewConfiguration {
     $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
     if ($tuningErrors.Count -gt 0) {
         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $staticAnalysisErrors = @(Get-SetupStaticAnalysisIssue -Configuration $wizardState.ConfigurationSettings['staticAnalysis'] | Where-Object { $_.Severity -eq 'Error' })
+    if ($staticAnalysisErrors.Count -gt 0) {
+        Write-Host "Fix the static analysis settings before previewing: $($staticAnalysisErrors[0].Message)" -ForegroundColor Yellow
         return $false
     }
     $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
@@ -1714,6 +1735,7 @@ function Invoke-GitHubBranchAwareSetup {
     $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
     $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
     $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
+    $staticAnalysisGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('static-analysis') -FeatureName 'Static analysis' -Configuration $setupVersionConfiguration
 
     $repoOwnerId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'OwnerId')
     $repoId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'RepositoryId')
@@ -2472,7 +2494,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules; warning suppressions'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
                 }
                 Warning = {
                     $suppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
@@ -2482,6 +2504,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Defaults $wizardState.RuntimeDependencyDefaults `
                             -Suppressions $suppressions
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                        Get-SetupStaticAnalysisWarning -Configuration $wizardState.ConfigurationSettings['staticAnalysis']
                         Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
                         Get-SetupConfigurationOwnershipWarning `
                             -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
@@ -2498,6 +2521,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -DocumentationRef $documentationRef `
                         -EnvironmentValueSourceGate $environmentValueSourceGate `
                         -WarningSuppressionsGate $warningSuppressionsGate `
+                        -StaticAnalysisGate $staticAnalysisGate `
                         -ProviderOptions $ProviderOptions `
                         -RepoFullName $RepoFullName `
                         -RepoIdentity $RepoIdentity `
