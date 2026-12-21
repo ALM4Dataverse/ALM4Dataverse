@@ -3,7 +3,9 @@
 `COMPARE` is a read-only **PREVIEW** comparison of an environment with its last deployed
 build and the proposed build. Use it before deployment to review drift and deployment
 impact without changing the target. Results can be incomplete or incorrect; verify
-important findings in the target environment before making deployment decisions.
+important findings in the target environment before making deployment decisions. See
+[Preview And Experimental Features](preview-features.md) for all preview capabilities
+and their limits.
 
 > **Concepts first:** a comparison is evidence, not a simulation and not a gate. See
 > [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) and

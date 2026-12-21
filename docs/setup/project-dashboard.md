@@ -3,7 +3,8 @@
 > [!WARNING]
 > **PREVIEW:** The project dashboard is a preview feature. Reports and approvals may be
 > incomplete or incorrect. Verify important information on the platform before acting
-> on it.
+> on it. See [Preview And Experimental Features](../usage/preview-features.md) for all
+> preview capabilities and their limits.
 
 Open the dashboard in
 [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)

@@ -379,6 +379,8 @@ the relevant guide:
 | Power BI and Fabric workspaces | [Power BI and Fabric workspaces](fabric.md) |
 | Playwright UI tests and per-environment test accounts | [Playwright UI tests](playwright-tests.md) |
 | Deployment preflight, verification and backup checkpoints | [Deployment assurance](deployment-assurance.md) |
+| Recommended static analysis for npm and .NET projects | [Recommended static analysis](static-analysis.md) |
+| Warning suppressions or BUILD errors from selected warning IDs | [Warning suppressions and error-level warnings](advanced-settings.md#warning-suppressions-and-error-level-warnings) |
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
 | Runtime and dependency versions | [Runtime and dependency versions](runtime-dependencies.md) |
 | Build, export and deployment tuning | [Build, export and deployment tuning](build-export-tuning.md) |

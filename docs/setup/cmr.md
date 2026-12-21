@@ -1,5 +1,10 @@
 # Configure Copilot Managed Runtime apps in guided setup
 
+> [!NOTE]
+> **PREVIEW and EXPERIMENTAL:** CMR automation uses a platform API that is still in
+> preview and may change. See
+> [Preview And Experimental Features](../usage/preview-features.md).
+
 Both platform choices in [automated setup](automated-setup.md) include the optional
 **Configure Copilot Managed Runtime apps** step. The experimental Copilot Managed
 Runtime (CMR) settings control whether your environments include Dataverse, which CMR

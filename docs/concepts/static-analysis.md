@@ -131,6 +131,7 @@ tooling, Solution Checker and application tests:
 - [Recommended static analysis setup guide](../setup/static-analysis.md)
 - [ALM configuration reference](../config/alm-config.md#recommended-static-analysis)
 - [Configuration warnings reference](../config/configuration-warnings.md)
+- [Quality and validation](../usage/quality-and-validation.md)
 - [Application repository layout](application-repository.md)
 - [Responsibilities and limits](responsibilities.md)
 - [Static analysis CLI commands](../cli/static-analysis.md)

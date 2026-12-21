@@ -3,77 +3,432 @@
 Treat shared automation as a versioned dependency. Test updates with representative
 solutions, data hooks, and authentication before rolling them out across applications.
 
+Two choices control how your applications receive shared updates:
+
+- **Where the shared automation lives** determines who can change it and how an update
+  reaches that copy. It can be the public ALM4Dataverse GitHub repository, a GitHub fork
+  or private copy your organization controls, or an Azure Repos shared repository in your
+  project.
+- **Which version each application uses** determines when that application starts using
+  an update. Most applications should pin a released version tag or commit ID. A branch
+  or moving tag follows new commits automatically.
+
+Git calls a branch, tag, or commit a *reference*, often shortened to *ref*. The
+`alm-config.psd1` setting that selects the shared version is named `ref`, and generated
+workflow and pipeline files also use the word. This guide usually says “branch, tag, or
+commit” instead. See [Versioning And Pinning](../concepts/versioning-and-pinning.md) for
+the full model of shared versions, compatibility profiles, and template versions.
+
+Most readers need one of these paths:
+
+| I want to… | Start with |
+| --- | --- |
+| Update a pinned application safely | [Pinned to a tag or commit](#pinned-to-a-tag-or-commit) |
+| Keep an unmodified fork or Azure copy current | [Keep a shared copy up to date](#keep-a-shared-copy-up-to-date) |
+| Maintain a customised fork or require pull-request review | [Track upstream releases](#track-upstream-releases) |
+| Know whether my application updates automatically | [What happens when shared code changes](#what-happens-when-shared-code-changes) |
+| Regenerate workflows or pipelines after a config change | [Regenerate workflows and pipelines](#regenerate-workflows-and-pipelines-with-apply-config) |
+
 ## Understand What Is Pinned
+
+### Find the shared repository and version
+
+For an application created or updated by setup, `alm-config.psd1` records the shared
+source:
+
+- `repository` is the shared repository. On GitHub it is `owner/repository`; on Azure
+  DevOps it is the shared repository name.
+- `ref` selects the shared branch, tag, or commit. On GitHub, a tag or commit ID is the
+  value after `@` in generated `uses:` lines such as
+  `contoso/ALM4Dataverse/.github/actions/build@v1.2.3`. On Azure DevOps, generated
+  pipelines declare the shared repository resource with the alias `ALM4Dataverse` and
+  write the selected version as `refs/heads/<branch>`, `refs/tags/<tag>`, or a full
+  40-character commit ID.
+
+A bare name in the Azure DevOps setting is treated as a branch. For example, `v1.2.3`
+becomes `refs/heads/v1.2.3`. To use a tag on Azure DevOps, write
+`refs/tags/v1.2.3`.
+
+Do not edit generated workflow or pipeline files to change the shared version. Change
+`alm-config.psd1`, commit it, and regenerate the files with setup as described in
+[Update An Application](#update-an-application). An application configured by hand
+before setup generated these files may need every shared `uses:` line or repository
+resource updated consistently.
+
+### Pinned and moving choices
+
+Pinned choices come first because they make upgrades deliberate. Choose a moving branch
+or tag only when you intend future runs to adopt new shared code without an application
+change.
+
+| Shared version | What future runs use | What is needed to adopt a new release |
+| --- | --- | --- |
+| **Version tag**, for example `v1.2.3` | The commit the tag points to. New shared commits and tags do not affect the application. | Change `ref` to the new tag and regenerate. Tags can technically be moved; protect release tags and do not move published ones. |
+| **Full commit ID** | Exactly that commit. New shared commits, tags, and branches do not affect the application. This is the strongest pin. | Change `ref` to the new full commit ID and regenerate. The commit must exist in the selected shared repository. |
+| **Branch**, for example `main` | The latest commit on that branch each time a workflow or pipeline starts. | Nothing in the application is required to select new shared code. Merge or push the shared update, or update the branch to the desired commit. |
+| **Moving `stable` tag** | The release that `stable` currently points to. Upstream publication moves `stable` to each new stable release. | Nothing in the application is required. A new release starts affecting the application as soon as `stable` moves. |
+
+Other things affect a run but are not selected by the shared version:
 
 | Item | When it is selected | Effect of an update |
 | --- | --- | --- |
-| Shared actions/templates/scripts | Workflow or pipeline reference, or shared repository resource | Changes future operations/builds. |
-| Application configuration, solution source, and assets | Source commit selected for BUILD | Included in that new build's package. |
-| Deployment scripts/defaults and dependency lock | Copied/generated during BUILD | Remain inside existing artifacts after shared code changes. |
-| Target credentials, connections, and values | Deployment runtime | Can change the effect of deploying an unchanged package. |
-| Hosted runner and external services | Runtime | Not frozen by the artifact. |
+| Application configuration, solution source, and assets | The application source commit selected for BUILD | Included in that new build's package. |
+| Deployment scripts, shared defaults, and dependency lock | Copied or generated during BUILD | Remain inside existing artifacts after shared code changes. |
+| Target credentials, connections, and values | At deployment time | Can change the effect of deploying an unchanged package. |
+| Hosted runner and external services | At run time | Not frozen by the build artifact. |
 
 > [!TIP]
-> Pin an immutable commit SHA for the strongest reproducibility, or a controlled version
-> tag according to your policy. Branch refs such as `main` and `stable`, and any unpinned
-> setup download, can change. Record the tested ref rather than assuming all applications
-> update together.
+> Pin a tested release tag or full commit ID when you need controlled upgrades and
+> reproducible builds. `main`, `stable`, and the latest setup download can change without
+> an application commit. Record the tested shared repository and version for each
+> application instead of assuming all applications update together.
 
-## Update An Application
+### What happens when shared code changes
 
-1. Record the current shared version, successful production build identities, target settings, and required backups. Retain artifacts needed for recovery/baseline validation.
-2. Review the [upgrade notes](upgrade-notes.md) and upstream [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releases), and compare changed workflows and pipelines, default settings, action/template inputs, and hook behavior.
-3. Update the shared version and any required workflow, pipeline or configuration changes on a reviewable application branch.
-4. Run EXPORT/IMPORT only against intended development targets. BUILD a new package and exercise checker/baseline validation where configured.
-5. Deploy the exact new build to a representative non-production target. Verify upgrades, data changes, connections, ownership, and a repeated deployment.
-6. Promote that same build through normal controls, then roll out the shared update to other applications.
+Changing files in the shared repository does not edit consuming application
+repositories. The result depends on both where the application gets shared code and
+which version it selects:
+
+```mermaid
+flowchart TD
+    R["Upstream release published"] --> S{"How the application gets shared code"}
+    S -->|"Public GitHub repository used directly"| V{"What version does the application select?"}
+    S -->|"Your fork or Azure Repos copy is updated"| V
+    V -->|"Pinned tag or commit"| P["Application stays on old version<br/>until you update it and regenerate"]
+    V -->|"Branch or moving stable tag"| F["Next run uses new shared code automatically"]
+    P -->|"Update version and regenerate files"| U["Next run uses new version"]
+    F --> G["Regenerate first if the release<br/>changes generated-file requirements"]
+```
+
+- **Applications pinned to a tag or commit are unaffected.** Merging an upstream update
+  into your fork or updating the shared repository's main branch does not move an
+  application that points to `v1.2.3` or a fixed commit ID. The application must change
+  its selected version and regenerate its files before future runs use the update.
+- **Applications following a branch or `stable` use the new shared code on their next
+  run automatically.** No application commit is needed just to select the newer shared
+  commit. However, the existing generated workflow or pipeline files may not be
+  compatible with it.
+  - Shared templates and actions check the generated-file version recorded by setup. When
+    an update requires regenerated workflow or pipeline files, the run stops with an
+    instruction to rerun setup instead of continuing with mismatched files.
+  - Other releases may add, rename, or require configuration or generated-file changes.
+    Review the [upgrade notes](upgrade-notes.md) and
+    [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releases). Update and
+    regenerate affected applications before, or together with, moving a shared branch
+    that they follow.
+- **Moving or rewriting a branch or tag affects the same applications that point to it.**
+  A future run resolves the branch or tag again. Do not move published release tags or
+  rewrite a shared branch used by production applications; publish a new commit or
+  release instead.
+- **Deleting the branch or tag an application points to stops future runs** until the
+  application is pointed at an existing branch, tag, or commit.
+- **Existing build artifacts and Releases keep their packaged deployment scripts.**
+  Updating shared code does not patch an old Release or artifact. BUILD a new package to
+  include a deployment-code change.
+
+For a pinned application, changing `ref` in `alm-config.psd1` alone is not enough: the
+generated workflow or pipeline contains the old literal reference until setup regenerates
+it. GitHub requires a literal value after `@` in `uses:` rather than an expression.
 
 > [!IMPORTANT]
-> Updating the workflow, pipeline or shared repository does not patch old Release assets. Existing
-> artifacts still run their packaged deployment scripts. Rebuild to include a deployment-code
-> fix, and distinguish reverting automation source from recovering Dataverse solution/data state.
+> Updating the workflow, pipeline, or shared repository does not patch old Release assets.
+> Existing artifacts still run their packaged deployment scripts. Rebuild to include a
+> deployment-code fix, and distinguish reverting automation source from recovering
+> Dataverse solution or data state.
 >
 > A newer DEPLOY template may require a helper that an older artifact does not contain.
 > The template checks for the packaged helper and gives a rebuild instruction instead of
 > silently loading a helper from a different shared-code version.
 
-### GitHub Actions
+### Shared repository locations
 
-Review every remote action/workflow `uses:` reference, including BUILD, EXPORT, IMPORT,
-each DEPLOY job, and the reusable cleanup workflow. Keep those references consistent
-with the code source you intend future builds to package; see the [action reference](../config/pipelines.md).
-GitHub requires a literal ref in `uses:`, not a runtime expression.
+| Shared source | Who changes the shared copy | How updates reach it |
+| --- | --- | --- |
+| Public ALM4Dataverse GitHub repository used directly | ALM4Dataverse maintainers; the consuming application cannot change it | GitHub Releases and the version each application selects. There is no upstream tracking pull request in an application repository. |
+| GitHub fork or private copy owned by your organization | Your organization | Fast-forward from upstream when the fork has no custom changes; otherwise merge upstream updates through the [upstream release tracking](#track-upstream-releases) pull request or manually. A private fork must allow application repositories to use its actions. |
+| Azure Repos shared repository in the application's project | Your organization | Setup imports a copy. Fast-forward it from upstream when it has no custom changes; otherwise update it with the [upstream release tracking](#track-upstream-releases) pipeline or manually. Keep the pipeline alias `ALM4Dataverse`. |
 
-For a fork, change the action/workflow owner consistently. Your shared workflow repository
-can [track upstream releases](#track-upstream-releases) and open a pull request for each
-new one. Ensure dispatch-driven
-workflow definitions exist on the default branch. Review
+A fork of another fork can track that intermediate fork by setting
+`UPSTREAM_REPOSITORY` as described in [Track Upstream Releases](#track-upstream-releases).
+
+### Keep A Shared Copy Up To Date
+
+If your organization has a fork or copy that contains **no custom changes**, fast-forward
+it from the upstream repository. This is the simplest way to keep an unmodified copy
+current. Enable [upstream release tracking](#track-upstream-releases) only when your
+organization needs pull-request review for every update, or when the copy contains its
+own changes that must be preserved and merged.
+
+```mermaid
+flowchart TD
+    Q["Need to update your shared copy"] --> C{"Has local custom changes, or<br/>does policy require a pull request?"}
+    C -->|"No"| FF["Fast-forward from upstream<br/>Recommended: setup, Sync fork, or git merge --ff-only"]
+    C -->|"Yes"| PR["Merge upstream changes through a pull request<br/>Use upstream release tracking"]
+```
+
+Fast-forwarding moves the branch forward to the upstream commit without creating a merge
+commit. Git refuses a fast-forward if the copy has commits that upstream does not
+contain, so it cannot discard custom work.
+
+#### Recommended: Fast-forward Through Setup
+
+If an existing application repository already uses your fork or Azure Repos copy, the
+easiest route is usually to run setup from the upstream version you want and select that
+application repository:
+
+1. Download and review the upstream ALM4Dataverse released setup script for the target
+   version, or launch setup from that upstream version. Run it and choose **Configure an
+   existing repository**, then select an application repository whose shared source is
+   your fork or Azure Repos copy.
+2. Setup compares the shared copy with the upstream version setup is running from. When
+   the shared copy is behind and can fast-forward, setup offers **Fast-forward** to that
+   version. Choose it.
+3. Apply the setup change. On GitHub, the update is part of the Apply plan. On Azure
+   DevOps, setup updates the shared repository during repository selection before
+   Preview, and uses the updated templates for the rest of setup.
+
+This updates the shared repository's default branch to the setup version without
+modifying the upstream repository. It does not move an application's pinned version. If
+you also choose to update the application version during setup, review the generated
+workflow and pipeline changes as part of the same update.
+
+At present, `alm4d` has no equivalent command that fast-forwards a fork from a separate
+upstream repository. `alm4d shared update` exists but currently returns a blocked plan,
+and `alm4d setup` runs setup from the application's configured shared repository and
+version. Use the full setup script from the upstream version for this route, or use one
+of the manual Git routes below.
+
+Use the manual routes below when no application repository uses the copy yet, when you
+cannot run setup, when branch protection blocks direct pushes, or when the copy needs
+Rebase or Reset instead of fast-forward. Use
+[upstream release tracking](#track-upstream-releases) when local changes must be merged
+through a reviewed pull request.
+
+#### Fast-forward A GitHub Fork Manually
+
+On the fork's GitHub page, choose **Sync fork**, then **Update branch**. This
+fast-forwards the branch when it has no commits of its own. Do not use it if the fork
+contains custom commits that you need to keep.
+
+From a local clone, fetch upstream and require a fast-forward merge. In the example,
+replace `contoso` with your organization and `alm4dataverse-shared` with your fork name:
+
+```powershell
+git clone https://github.com/contoso/alm4dataverse-shared.git
+Set-Location alm4dataverse-shared
+git remote add upstream https://github.com/ALM4Dataverse/ALM4Dataverse.git
+git fetch upstream
+git switch main
+git merge --ff-only upstream/main
+git push origin main
+```
+
+To copy only a tested release instead of the latest upstream development branch, fetch
+the release tag and fast-forward to it:
+
+```powershell
+git fetch upstream --tags
+git merge --ff-only v1.2.3
+git push origin main
+```
+
+Syncing a branch does not copy new tags to a fork. If applications pin release tags, also
+copy the chosen upstream tag to the fork, or pin the full commit ID now contained in the
+synced branch:
+
+```powershell
+git fetch upstream refs/tags/v1.2.3:refs/tags/v1.2.3
+git push origin refs/tags/v1.2.3:refs/tags/v1.2.3
+```
+
+#### Fast-forward An Azure Repos Shared Copy Manually
+
+From a local clone of the Azure Repos shared repository, use the same fast-forward-only
+pattern. In the example, replace `contoso`, `Platform`, and `ALM4Dataverse` with your
+organization, project, and shared repository name:
+
+```powershell
+git clone https://dev.azure.com/contoso/Platform/_git/ALM4Dataverse
+Set-Location ALM4Dataverse
+git remote add upstream https://github.com/ALM4Dataverse/ALM4Dataverse.git
+git fetch upstream
+git switch main
+git merge --ff-only upstream/main
+git push origin main
+```
+
+To align with a tested release rather than the latest upstream development branch:
+
+```powershell
+git fetch upstream --tags
+git merge --ff-only v1.2.3
+git push origin main
+```
+
+If branch protection blocks the direct push, or the copy contains local changes, use the
+[upstream release tracking](#track-upstream-releases) pull-request flow instead.
+Fast-forwarding the shared copy changes the branch, not any application's pinned version.
+
+### Update An Application
+
+Record the current shared repository and selected version, successful production build
+identities, target settings, and required backups. Retain artifacts needed for recovery
+and baseline validation.
+
+Review the [upgrade notes](upgrade-notes.md) and upstream
+[release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releases), and compare
+changed workflows and pipelines, default settings, action or template inputs, and hook
+behavior.
+
+#### Pinned To A Tag Or Commit
+
+This is the controlled upgrade path for most applications.
+
+1. Choose the release tag or full commit ID to adopt. If you use a fork or Azure Repos
+   shared copy, first bring that shared copy up to the release by fast-forwarding,
+   merging the tracking pull request, or merging upstream changes manually. Confirm that
+   the chosen tag or commit exists in that shared repository. This shared-copy update
+   does not change the application while the application remains pinned.
+2. Update `ref` and any required configuration changes in `alm-config.psd1`, following
+   your normal review process.
+3. Regenerate workflows and pipelines from the updated configuration with setup from the
+   version you are moving to. Use a reviewed released setup script from that version when
+   crossing releases. Regeneration through the launcher or APPLY-CONFIG is suitable only
+   after that route already runs the target version; APPLY-CONFIG also reads the
+   configuration committed on the application's default branch. The old static
+   APPLY-CONFIG workflow or pipeline runs the shared version it already points to, so do
+   not assume an older generator can produce files for a newer release. Review the
+   generated diff and any required configuration changes.
+4. Run EXPORT/IMPORT only against intended development targets. BUILD a new package and
+   exercise checker or baseline validation where configured.
+5. Deploy the exact new build to a representative non-production target. Verify upgrades,
+   data changes, connections, ownership, and a repeated deployment.
+6. Promote that same build through normal controls, then repeat the update for other
+   pinned applications.
+
+#### Following A Branch Or Moving Tag
+
+Use this path only when automatic adoption is intentional. The shared branch update or
+`stable` move is the rollout event.
+
+1. Review the candidate shared changes and test them with a representative application
+   first. Point a test application at the candidate tag or commit, or keep production
+   applications pinned while validating the candidate. Once a shared branch moves, every
+   application following it sees the new code on its next run.
+2. Apply any required application configuration changes and regenerate affected workflows
+   and pipelines. A release that changes the generated-file contract needs this step; the
+   shared template version check otherwise stops the run with a regeneration instruction.
+3. Merge the shared-copy update, or let upstream publish the new stable release. For a
+   fork, merge the tracking pull request into the branch that floating applications
+   follow. For Azure Repos, merge it into the branch named by the pipeline resource.
+   Confirm the tracking base branch is the branch your applications follow.
+4. Verify the next workflow or pipeline run. Applications pinned to a tag or commit are
+   still unaffected and adopt the release only through
+   [the pinned path](#pinned-to-a-tag-or-commit).
+
+### Regenerate Workflows And Pipelines With APPLY-CONFIG
+
+A repository configured to follow a branch such as `main` or `stable` receives shared
+updates automatically. When the branch moves to a newer template version than the one
+used for the generated workflows and pipelines, BUILD, EXPORT, DEPLOY and IMPORT stop
+before doing work with an outdated workflow or pipeline error. The error identifies this
+as an upgrade signal: run `APPLY-CONFIG` with the now-current shared tooling to regenerate
+the workflows and pipelines, or run setup with the latest tooling at the chosen version.
+The repository keeps following the branch, so future shared updates continue through the
+same check.
+
+For a fixed version, upgrade or pin explicitly first, then regenerate the workflows and
+pipelines. The `alm4d` CLI provides the same version actions without opening the wizard:
+
+```powershell
+$repo = 'C:\src\contoso-app'
+
+# Keep following the shared branch for automatic updates
+./alm4d.ps1 setup --keep-floating --local $repo
+
+# Upgrade and pin a fixed version
+./alm4d.ps1 setup --upgrade-to v1.2.3 --yes --local $repo
+
+# Change the pin, then regenerate workflows and pipelines
+./alm4d.ps1 version pin v1.2.3 --yes --local $repo
+./alm4d.ps1 setup --apply-config --local $repo
+```
+
+`./alm4d.ps1 version status --local $repo` and guided setup report the compatibility
+profile, whether the repository follows a branch or uses a fixed version, and available
+upgrades and pin choices without forcing them. Steps that the selected version does not
+support are marked unavailable.
+
+### Roll Back Or Recover
+
+- For a pinned application, point `ref` back to the previous tested tag or commit and
+  regenerate. The shared copy can remain updated.
+- For an application following a branch, revert the shared branch with a reviewed change
+  or restore the previous tested version. Moving the branch also changes every other
+  application following it.
+- A shared-code rollback does not undo Dataverse solution or data changes. Use a tested
+  forward fix or environment recovery plan, and keep required artifacts and backups.
+  Tags record identity; they are not backups.
+
+### Platform Notes
+
+#### GitHub Actions
+
+Review every remote action and workflow `uses:` reference, including BUILD, EXPORT,
+IMPORT, each DEPLOY job, and the reusable cleanup workflow. Keep those references
+consistent with the shared repository and version you intend future builds to use; see
+the [action reference](../config/pipelines.md). GitHub requires a literal value after `@`
+in `uses:`, not a runtime expression.
+
+For a fork, change the action and workflow owner consistently. A private fork must allow
+application repositories to use its actions. Your shared workflow repository can
+[track upstream releases](#track-upstream-releases) and open a pull request for each new
+one. Ensure dispatch-driven workflow definitions exist on the default branch. Review
 permissions, job environments, OpenID Connect (OIDC) subjects, selected secret mappings,
-and promotion conditions when adopting newer workflows.
+and promotion conditions when adopting newer workflows. Shared workflows pin third-party
+actions to reviewed commits; review those pins as you would any other dependency.
 
-Shared workflows pin third-party actions to reviewed commits. When you change action
-owners or adopt newer workflows, review the pinned actions and their versions as you
-would any other dependency.
-
-### Azure DevOps
+#### Azure DevOps
 
 Fetch and review upstream changes in the shared Azure Repos repository, then merge them
 through your normal review process, or let the shared repository
 [track upstream releases](#track-upstream-releases) and open that pull request for you.
-Update an application's repository resource `ref`
-if it pins a different branch/tag. Preserve the alias `ALM4Dataverse` used by templates.
+Update an application's generated repository resource version when it pins a different
+branch, tag, or commit:
 
-Compare generated pipelines as well as shared templates: build pipeline resource paths,
-branch filters, stage lists, extension mode, variable-group declarations, and explicitly
-mapped secrets may require coordinated updates. Existing pipeline/resource permissions
-and approval checks are not replaced by updating Git files.
+- Branch: `refs/heads/<branch>` (a bare name in `ref` becomes this form).
+- Tag: `refs/tags/<tag>`.
+- Commit: the full 40-character commit ID.
+
+Preserve the alias `ALM4Dataverse` used by templates. Compare generated pipelines as well
+as shared templates: build pipeline resource paths, branch filters, stage lists,
+extension mode, variable-group declarations, and explicitly mapped secrets may require
+coordinated updates. Existing pipeline and resource permissions are not replaced by
+updating Git files.
 
 ## Track Upstream Releases
 
-Every shared repository that setup creates is a copy of an upstream GitHub repository:
-a GitHub fork or private copy, or an imported Azure Repos repository. It contains
-automation that opens a pull request merging each new upstream release into it, so you
-review updates instead of fetching them by hand. It is off until you enable it.
+You need upstream release tracking only when you maintain a copy of the shared automation:
+a GitHub fork or private copy, or an Azure Repos shared repository. An application using
+the public ALM4Dataverse GitHub repository directly receives upstream releases according
+to the version it selects and has no copy to track.
+
+**Use fast-forwarding instead when the copy has no custom changes and your organization
+does not require a pull request or review for updates.** See
+[Keep A Shared Copy Up To Date](#keep-a-shared-copy-up-to-date). Enable the tracking
+automation described below when the copy contains organization-specific changes, or when
+branch policy requires every upstream update to arrive and be reviewed as a pull request.
+
+Every shared repository that setup creates contains automation that opens a pull request
+merging each new upstream release into it. Review updates through that pull request
+instead of fetching them by hand. Tracking is off until you enable it.
+
+Merging a tracking pull request updates the shared copy's branch. It does not edit
+application repositories or change the branch, tag, or commit that any application uses.
+Applications following the updated branch adopt the release on their next run; pinned
+applications are unaffected until they update their version. The pull request also does
+not create or move tags in your copy. If applications in your copy pin tags, ensure each
+release tag exists there before changing an application to it.
 
 | Shared repository on | Automation | Enable it by |
 | --- | --- | --- |
@@ -112,9 +467,9 @@ after opening it. When a newer release is proposed, each older update pull reque
 
 A scheduled run never proposes an older release than an open pull request does, for
 example the newest stable release after you requested a prerelease. Closing a pull
-request without merging declines that release; the next newer release opens a new one.
-If you retarget an update pull request to another branch, the run stops rather than
-reusing its branch; merge, close or retarget it back first.
+request without merging declines that release; the next newer release opens a new one. If
+you retarget an update pull request to another branch, the run stops rather than reusing
+its branch; merge, close or retarget it back first.
 
 > [!NOTE]
 > When your repository has neither, for example because earlier updates were
@@ -134,15 +489,17 @@ Run it manually to override the defaults:
 | `dry-run` / `dryRun` | Report what would happen without pushing or changing pull requests. |
 
 > [!IMPORTANT]
-> Merging the pull request updates the shared code that application builds use, according
-> to how each application pins it. Test it as described in
-> [update an application](#update-an-application) before relying on it.
+> Merging the pull request updates the shared code on the branch it targets. Each
+> application starts using that code according to the version it selects. Review and test
+> the result as described in [Update An Application](#update-an-application) before
+> relying on it.
 
 ### GitHub Shared Repository
 
 Set the repository variable `UPSTREAM_TRACKING_ENABLED` to `true`. GitHub disables
 scheduled workflows in a new fork until you enable Actions in its **Actions** tab. The
-workflow does nothing in the upstream repository itself.
+workflow does nothing in the upstream repository itself. The pull request targets
+`UPSTREAM_BASE_BRANCH`, which defaults to the repository's default branch.
 
 | Setting | Kind | Purpose |
 | --- | --- | --- |
@@ -164,13 +521,13 @@ workflows.
 
 Create a pipeline from `pipelines/maintenance/track-upstream-release.yml` in the shared
 repository. Its schedule runs on `main`; change the `branches` filter if your default
-branch differs.
+branch differs. The pull request targets `UPSTREAM_BASE_BRANCH`, which defaults to `main`.
 
 Grant the project's build service identity (*`<Project>` Build Service (`<Organization>`)*)
 these permissions on the shared repository: **Contribute**, **Create branch**,
-**Contribute to pull requests** and **Force push**. Force push lets it delete the branch
-of a pull request it replaces, and replace a branch left by a failed run. The pull request
-is created by that identity, so your branch policies apply to it as usual.
+**Contribute to pull requests** and **Force push**. Force push lets it delete the branch of
+a pull request it replaces, and replace a branch left by a failed run. The pull request is
+created by that identity, so your branch policies apply to it as usual.
 
 | Pipeline variable | Purpose |
 | --- | --- |
@@ -182,34 +539,28 @@ is created by that identity, so your branch policies apply to it as usual.
 Azure DevOps limits a pull-request description to 4,000 characters, so the file list and
 conflicts are posted as an *Upstream release details* comment.
 
-## Regenerate Workflows And Pipelines With APPLY-CONFIG
-
-A repository configured to follow a branch such as `main` or `stable` receives shared
-updates automatically. When the branch moves to a newer template version than the one
-used for the generated workflows and pipelines, BUILD, EXPORT, DEPLOY and IMPORT stop
-before doing work with an outdated workflow or pipeline error. The error identifies this
-as an upgrade signal: run `APPLY-CONFIG` with the now-current shared tooling to regenerate
-the workflows and pipelines, or run setup with the latest tooling at the chosen version.
-The repository keeps following the branch, so future shared updates continue through the
-same check.
-
-For a fixed version, upgrade or pin explicitly first, then regenerate the workflows and
-pipelines.
-`./alm4d.ps1 version status` and guided setup report the compatibility profile, whether
-the repository follows a branch or uses a fixed version, and any available upgrades and
-pin choices without forcing them. Steps that the selected version does not support are
-marked unavailable.
-
 ## Re-Run Setup Carefully
 
-For routine configuration changes, [run the application launcher](../setup/automated-setup.md#re-running-setup)
-to open setup for the configured shared version. Use a reviewed released setup script if
-the application does not have the launcher yet, or to change the shared version
-explicitly. Review generated diffs and keep custom hooks and settings under source control.
+Re-running setup and moving to a newer shared version are different actions.
+
+- **Routine configuration changes:** [run the application launcher](../setup/automated-setup.md#re-running-setup)
+  to open setup at the configured shared repository and version. The launcher resolves that
+  exact version, prints the commit, and does not download the latest release or upgrade
+  the shared repository. A branch can pick up new commits; a pinned tag or commit does not
+  move.
+- **Regenerate from committed configuration:** use the repository's APPLY-CONFIG workflow
+  or pipeline, or run setup with `-ApplyConfig` from a workstation. It regenerates
+  workflows and pipelines from `alm-config.psd1` without running the configuration
+  editors. See [Apply a committed configuration](../setup/apply-committed-config.md).
+- **Change the shared version:** follow [Update An Application](#update-an-application).
+  Use a reviewed released setup script when the launcher is missing or when moving
+  explicitly to a different release.
 
 When run directly, guided setup checks the shared repository and may ask for an update
 strategy. Review it before continuing, especially when the shared repository has local
-changes. A launcher run with a version that supports it keeps the shared source fixed.
+changes. A launcher run whose version supports it keeps the shared source fixed. See
+[Shared Repository Updates](../setup/shared-repository-updates.md) for what each update
+strategy can change or discard.
 
 Setup copies the scaffold again when it re-runs. It keeps these application files and
 settings:
@@ -222,9 +573,9 @@ settings:
 
 Other scaffold files that differ from the release are replaced. That includes BUILD,
 EXPORT and IMPORT, which setup regenerates from `alm-config.psd1` on both platforms, and
-every `DEPLOY-<branch>` workflow or pipeline. To regenerate these files without the
-guided editors, see [Apply a committed configuration](../setup/apply-committed-config.md)
-for workstation and hosted instructions.
+every `DEPLOY-<branch>` workflow or pipeline. To regenerate these files without the guided
+editors, see [Apply a committed configuration](../setup/apply-committed-config.md) for
+workstation and hosted instructions.
 
 > [!CAUTION]
 > Setup is not a generic merge tool for arbitrary customization. If interrupted, inspect
@@ -232,28 +583,34 @@ for workstation and hosted instructions.
 
 ## Choose The Smallest Extension Point
 
-- **Application configuration:** solution order/options, assets, checker settings, module versions, and import timeout belong in the application data file.
-- **Hooks:** use the documented lifecycle points for data or organization changes. Package deployment scripts as assets, fail clearly, and make retries safe.
-- **Workflow and pipeline customization:** choose permissions, approvals, concurrency, and runtime secret mappings in the platform. Branches, environments and deployment targets belong in `alm-config.psd1`; setup regenerates workflows and pipelines from it.
-- **Shared fork:** change reusable behavior only when configuration or hooks are insufficient, and test all affected applications.
+- **Application configuration:** solution order/options, assets, checker settings, module
+  versions, and import timeout belong in the application data file.
+- **Hooks:** use the documented lifecycle points for data or organization changes. Package
+  deployment scripts as assets, fail clearly, and make retries safe.
+- **Workflow and pipeline customization:** choose permissions, approvals, concurrency, and
+  runtime secret mappings in the platform. Branches, environments and deployment targets
+  belong in `alm-config.psd1`; setup regenerates workflows and pipelines from it.
+- **Shared fork:** change reusable behavior only when configuration or hooks are
+  insufficient, and test all affected applications.
 
 > [!NOTE]
-> **Advanced: shared fork defaults.** A fork can set defaults for every
-> application in [alm-config-defaults.psd1](../../alm-config-defaults.psd1), including
-> shared hooks referenced with `[alm]`. See
+> **Advanced: shared fork defaults.** A fork can set defaults for every application in
+> [alm-config-defaults.psd1](../../alm-config-defaults.psd1), including shared hooks
+> referenced with `[alm]`. See
 > [fork configuration](../config/alm-config.md#advanced---fork-configuration) for the
 > merge rules.
 
 ## Rotate Credentials And Review Access
 
-Rotate client secrets before expiry and update the appropriate platform secret/service
+Rotate client secrets before expiry and update the appropriate platform secret or service
 connection. Verify a non-production run before removing the old credential. Workload
 identity federation (WIF) removes the client secret but still requires correct trust,
 application-user roles, and periodic access review. Branch or environment renames may
-require updated OIDC subjects and workflows or pipelines.
+require updated OpenID Connect (OIDC) subjects and workflows or pipelines.
 
 Do not rebuild solely to rotate a runtime credential, and never add that credential to
 the artifact. Review process-owner accounts, connection access, approvals, tag-write
 permissions, and artifact retention alongside authentication.
 
-Maintaining a shared fork or publishing setup assets? Use the [maintainer guide](../maintainers.md).
+Maintaining a shared fork or publishing setup assets? Use the
+[maintainer guide](../maintainers.md).

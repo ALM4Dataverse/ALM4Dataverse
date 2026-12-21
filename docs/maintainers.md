@@ -18,6 +18,12 @@ Put maintainer details in `docs/maintainers.md`, `docs/development/` or the rele
 not put maintainer steps or links on landing pages. Package metadata and generated release notes must
 link to the documentation for the matching release tag.
 
+`docs/start-here.md` is the in-repository task map. Add or update it when you add a
+major feature or change the recommended path. The docs-site navigation is defined in the
+separate documentation site repository, so update it in the same release cycle as new
+pages. List new preview or experimental capabilities in
+`docs/usage/preview-features.md` with their status and limits.
+
 ## Source Map
 
 | Location | Responsibility |
@@ -177,7 +183,10 @@ Every warning rule has:
    [docs/config/warnings](config/warnings), linked from the
    [configuration warnings index](config/configuration-warnings.md) and from the
    finding's `DocumentationUrl`. BUILD includes that link in its log warning. Each page
-   must be self-contained and use a heading of the form `# ALM-NNN: Title`.
+   must be self-contained and use a heading of the form `# ALM-NNN: Title`. New and
+   revised pages use the standard sections `## Why it appears`, `## How to fix it`, and
+   `## Related pages`. When a rule needs live platform facts, explain why BUILD cannot
+   assess it offline.
 3. A repository-only evaluator whenever configuration, repository files or checked-in
    solution manifests can determine the condition. Use a file parser as the offline
    alternative to live discovery instead of leaving the warning setup-only. For example,

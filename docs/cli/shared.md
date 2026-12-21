@@ -2,7 +2,7 @@
 
 Show or set the shared ALM4Dataverse repository and ref, or plan shared repository updates and history backups.
 
-`shared update` and `shared history backup` currently produce blocked plans. Use setup or APPLY-CONFIG for regeneration of generated workflow and pipeline files and shared history changes.
+`shared update` and `shared history backup` currently produce blocked plans. Use setup or APPLY-CONFIG for regeneration of generated workflow and pipeline files and shared history changes. To fast-forward an unmodified fork from upstream, run the upstream setup script and select an existing application repository that uses the fork, or use Git directly; see [updating and customizing](../usage/updating.md#keep-a-shared-copy-up-to-date).
 
 ## Commands
 

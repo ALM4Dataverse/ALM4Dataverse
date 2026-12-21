@@ -1,20 +1,45 @@
 # Configuration Warnings
 
-BUILD and guided setup report configuration warnings from one shared rule catalogue
-implemented in [`pipelines/scripts/configuration-diagnostics.ps1`](../../pipelines/scripts/configuration-diagnostics.ps1).
-Each warning has a stable ID and its own documentation page. BUILD log warnings link
-directly to that page.
+Guided setup and BUILD report configuration warnings from one shared rule catalogue
+implemented in
+[`pipelines/scripts/configuration-diagnostics.ps1`](../../pipelines/scripts/configuration-diagnostics.ps1).
+Each warning has a stable `ALM-NNN` ID and its own page. BUILD log warnings link directly
+to that page. For where these warnings fit beside other checks, see
+[Quality And Validation](../usage/quality-and-validation.md).
 
-Warnings are advisory by default and never fail a build; a repository can promote selected
-warning IDs to full errors with `warningErrors` as described under
+Warnings are **advisory by default**: they do not fail a build unless you promote their ID
+to an error with `warningErrors`, as described under
 [escalating warnings to errors](#escalating-warnings-to-errors). Invalid selections that
-make the pipeline fail are validation errors handled by the normal runtime checks, not
-warnings. Most rules that can be decided from configuration and checked-in files run in
-both BUILD and guided setup; project static analysis compliance rules run in BUILD only,
-while guided setup validates the `staticAnalysis` configuration itself. Rules that need
-live Dataverse, Entra ID or Git platform facts run in guided setup when it has that
-connection; BUILD reports them as not assessed instead of guessing, and each live-only
-page explains what offline evidence is missing.
+make a run fail are validation errors handled by the normal runtime checks, not warnings.
+
+## What Assesses A Warning
+
+The **Assessed by** column tells you where a warning can appear:
+
+- **BUILD and setup:** both can decide the rule from configuration, checked-in solution
+  files, or project files. BUILD never needs a Dataverse or Git platform connection for
+  these rules.
+- **Guided setup (live):** the rule needs live Dataverse, Entra ID, GitHub, or Azure
+  DevOps facts. Guided setup can check it while it has that connection; BUILD reports the
+  rule as not assessed instead of guessing. Each page explains what offline evidence is
+  missing.
+- **BUILD:** the rule checks project files during BUILD. Guided setup validates the
+  matching configuration itself, but project compliance warnings are reported by BUILD.
+
+```mermaid
+flowchart TD
+    W["A warning ALM-NNN appears"] --> Q{"Is the reported configuration<br/>intentional and accepted?"}
+    Q -->|"No"| F["Fix the cause using the<br/>warning page"]
+    Q -->|"Yes"| S["Add a narrow warningSuppressions entry<br/>with a justification"]
+    W --> E{"Must this check block BUILD?"}
+    E -->|"Yes"| X["Add the ID to warningErrors"]
+    E -->|"No"| D["Keep the warning advisory"]
+```
+
+`warningErrors` takes precedence over a suppression for the same ID, so use it when a
+matching finding should stop BUILD rather than remain an accepted warning.
+
+## Warning Catalogue
 
 | ID | Summary | Assessed by | Details |
 | --- | --- | --- | --- |

@@ -1,38 +1,81 @@
 # Shared Repository Updates
 
-The shared repository contains the automation used by your application. Setup checks
-whether it matches the ALM4Dataverse version that is running. A newly created repository
-is initialized from the selected ALM4Dataverse version without a separate
-update-strategy or backup prompt; a private GitHub repository starts empty and is seeded
-automatically. Existing repositories that match or are ahead need no action. Failed
-checks can be retried.
+The shared repository contains the automation your application uses. It can be the
+public ALM4Dataverse GitHub repository, a fork or private copy on GitHub, or an Azure
+Repos repository in your project. Setup sometimes needs to initialize or update a shared
+repository before it can generate workflows and pipelines.
 
-**Recommendation:** choose **Fast-forward** when it is offered. It updates the shared
-repository to the ALM4Dataverse version being installed without rewriting existing
-history. Choose another strategy only when history has diverged and you need to preserve
-those commits or force alignment.
+## What Setup Does
 
-| Update strategy | What it does | Risk and when to use it |
+Setup compares the shared repository with the version of setup you are running.
+
+- A **new repository** is initialized from the selected version without asking for an
+  update strategy. A private GitHub repository starts empty and is seeded automatically.
+- An existing repository that **already matches or is ahead** of the setup version needs
+  no update.
+- An existing repository that **differs** needs an update strategy. You can retry a failed
+  check.
+
+GitHub setup can also use the public ALM4Dataverse source repository directly at the
+version being run. That option is read-only and needs no update strategy. Use a fork you
+control when you need change control and release management.
+
+## Choose An Update Strategy
+
+| Strategy | What it does | When to choose it |
 | --- | --- | --- |
-| Fast-forward | Advances an unchanged shared repository to the running ALM4Dataverse version. | Recommended. Keeps existing history and is only offered when there are no divergent commits. |
-| Rebase | Replays your shared repository's commits on top of the running ALM4Dataverse version. | Preserves divergent work but can conflict; setup aborts a failed rebase before reporting it. |
-| Reset | Force-aligns the shared repository to the running ALM4Dataverse version. | Can discard divergent history. Use only when you intend to replace existing history. |
+| **Fast-forward** | Moves the shared branch forward to the selected version without creating a merge commit. | The shared repository has no local changes to preserve. |
+| **Rebase** | Replays local shared-repository commits on top of the selected version. | You have local changes and want linear history. A rebase can conflict. |
+| **Reset** | Forces the shared branch to match the selected version. | You deliberately want to discard local shared-repository history. |
 
-GitHub applies the selected update at Apply. When GitHub needs to rebase or reset an
-existing repository, setup asks before Preview whether to back it up; if chosen, the
-backup branch is created during Apply immediately before the history is rewritten.
-Azure DevOps performs existing-repository updates immediately during repository selection
-so Preview uses the updated templates, and asks about its backup immediately before the
-history rewrite during selection. Creating and initializing a shared repository also
-happens before Preview. A backup preserves only the shared repository's history, not
-secrets or other platform resources.
+A failed rebase stops before leaving a half-finished rebase behind. Reset can discard
+commits and is not a backup.
 
-GitHub setup can use the public ALM4Dataverse repository directly at the running
-ALM4Dataverse version. This option is read-only and needs no update strategy. Enterprise
-teams should use a fork they control when they need change control and release
-management.
+## When Changes Happen
 
-To receive a pull request for each new upstream release, enable
-[upstream release tracking](../usage/updating.md#track-upstream-releases).
+The update timing differs by platform today:
 
-See [Automated Setup](automated-setup.md) for the first-run journey.
+- **GitHub:** Setup performs the selected update during **Apply**. When Rebase or Reset
+  is selected, setup asks before **Preview** whether to create a backup branch. If
+  chosen, setup creates that backup during **Apply**, immediately before rewriting
+  history.
+- **Azure DevOps:** Setup performs an existing-repository update during repository
+  selection, before **Preview**, so Preview uses the updated templates. Setup asks about
+  a backup immediately before the history rewrite during selection. Creating and
+  initializing a new shared repository also happens before Preview.
+
+A backup preserves only the shared repository's Git history. It does not back up
+secrets, application identities, variable groups, service connections, Dataverse
+environments, or other platform resources.
+
+> [!IMPORTANT]
+> Review shared-repository history changes before accepting them. A backup is available
+> only when setup offers it, and a backup branch does not restore any other resource.
+
+## Keep An Unmodified Copy Current
+
+If your fork or Azure Repos copy has **no organization-specific changes**, do not enable
+update automation. Fast-forward it from upstream instead:
+
+- **Recommended when an existing application repository uses the copy:** run setup from
+  the upstream version you want, select that existing application repository, and choose
+  the offered **Fast-forward** option. Setup compares the shared copy with the version
+  setup is running from. On GitHub the update runs at Apply; on Azure DevOps it runs
+  during repository selection before Preview.
+- **On an unmodified GitHub fork without setup:** choose **Sync fork > Update branch**,
+  or use a fast-forward-only Git merge from upstream.
+- **On an unmodified Azure Repos copy without setup:** use the same local fast-forward
+  merge and push.
+
+See [Keep A Shared Copy Up To Date](../usage/updating.md#keep-a-shared-copy-up-to-date)
+for the setup route, commands, cautions, and tag handling.
+
+Use [upstream release tracking](../usage/updating.md#track-upstream-releases) when the
+copy carries local changes to preserve, or when organization policy requires every
+update to go through a pull request and review.
+
+## Related Pages
+
+- [Automated Setup](automated-setup.md)
+- [Updating And Customizing ALM4Dataverse](../usage/updating.md)
+- [Re-running Setup](automated-setup.md#re-running-setup)
