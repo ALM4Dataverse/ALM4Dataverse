@@ -766,7 +766,7 @@ if ($script:sharedRepositoryOnlyMode) {
         -UpstreamFullName $upstreamWorkflowRepoFullName `
         -UpstreamGitSource $upstreamGitSource `
         -Reference $ALM4DataverseRef `
-        -DefaultOwner $(if ($script:ghUser) { [string]$script:ghUser } else { 'ALM4Dataverse' }) `
+        -DefaultOwner 'ALM4Dataverse' `
         -PreferredRepositoryFullName $SharedRepository `
         -PreferredReference $SharedRepositoryRef `
         -TenantId $TenantId `

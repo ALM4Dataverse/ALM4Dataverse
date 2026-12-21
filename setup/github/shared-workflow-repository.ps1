@@ -529,7 +529,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
-            BackupBranchCreated             = $false
+            BackupBranchCreatedDuringSetup  = $false
             BackupBranchName                = ''
             BackupSourceBranch              = ''
         }
@@ -824,7 +824,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             UpdateStatus        = [string]$state.UpdateStatus
             Strategy            = $strategy
             Changed             = [bool]$state.Changed
-            BackupBranchCreated = [bool]$state.BackupBranchCreated
+            BackupBranchCreated = [bool]$state.BackupBranchCreatedDuringSetup
             BackupBranchName    = [string]$state.BackupBranchName
         }
     }

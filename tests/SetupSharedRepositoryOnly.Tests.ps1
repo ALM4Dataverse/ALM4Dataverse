@@ -96,7 +96,7 @@ Describe 'GitHub shared-repository-only guided setup' {
             else {
                 $RepositoryState.Changed = $true
                 $RepositoryState.UpdateStatus = "Updated to '$Reference'."
-                $RepositoryState.BackupBranchCreated = [bool]$CreateBackup
+                $RepositoryState.BackupBranchCreatedDuringSetup = [bool]$CreateBackup
                 $RepositoryState.BackupBranchName = if ($CreateBackup) { 'alm4dataverse-setup-backup/main/20260101T000000000Z' } else { '' }
             }
         }
@@ -137,6 +137,7 @@ Describe 'GitHub shared-repository-only guided setup' {
         $applyCalls = @($script:githubUpdateCalls | Where-Object { -not $_.CheckOnly })
         $applyCalls[0].UpdateStrategy | Should -Be 'Rebase'
         $applyCalls[0].CreateBackup | Should -BeTrue
+        $result.BackupBranchCreated | Should -BeTrue
         $script:completion.SummaryValues['Backup branch'] | Should -Be 'alm4dataverse-setup-backup/main/20260101T000000000Z'
     }
 
