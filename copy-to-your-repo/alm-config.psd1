@@ -1096,9 +1096,13 @@
     # docs/config/configuration-warnings.md explain the available IDs.
     # warningSuppressions = @(
     #     @{
-    #         id = 'ALM-WARN-001'
+    #         id = 'ALM-001'
     #         scope = 'solutions/ContosoApp'
     #         reason = 'Code App source is maintained in another repository.'
     #     }
     # )
+
+    # Optional warning IDs that must fail BUILD as full errors instead of advisory
+    # warnings. Use documented IDs from docs/config/configuration-warnings.md.
+    # warningErrors = @('ALM-007')
 }

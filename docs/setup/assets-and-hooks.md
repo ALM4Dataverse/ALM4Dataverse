@@ -13,7 +13,8 @@ opening the editor.
 Each configured asset collection and hook stage appears as a selectable subitem on the
 setup map, and **Add assets or hooks** starts the editor directly. An amber warning appears
 on the map while the current configuration has an error that would make BUILD or DEPLOY
-fail.
+fail. Those summaries are validation errors rather than advisory configuration warnings;
+see [configuration warnings](../config/configuration-warnings.md#setup-validation-and-operational-messages).
 
 For the complete property rules, see [assets](../config/alm-config.md#assets) and
 [hooks](../config/alm-config.md#hooks). For writing a hook script, its authentication

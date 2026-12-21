@@ -113,6 +113,10 @@ function Get-GitHubBranchAwareSetupContext {
     if ($initialWarningSuppressions.Count -gt 0) {
         $wizardState.ConfigurationSettings['warningSuppressions'] = $initialWarningSuppressions
     }
+    $initialWarningErrors = @(Get-SetupWarningErrorConfiguration -Config $existingConfiguration)
+    if ($initialWarningErrors.Count -gt 0) {
+        $wizardState.ConfigurationSettings['warningErrors'] = $initialWarningErrors
+    }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
     }
@@ -295,6 +299,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
 
                 $updatedDevConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                     -Title "Configure DEV environment for branch '$branchName'" `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                     -RequiresDataverse $requiresDataverse `
                     -DataverseEnvironmentPrompt "Select the DEV Dataverse environment for branch '$branchName'" `
                     -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$branchName'" `
@@ -362,6 +367,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                     -InitialAddEnvironment:$initialAddEnvironment `
                     -Heading "Target deployment environments for branch '$branchName'" `
                     -Title "Manage deployment environments for branch '$branchName'" `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                     -GuidanceLines @(
                         $(if ($requiresDataverse) { "Select the Dataverse targets branch '$branchName' should promote through." } else { "Select the Power Platform targets branch '$branchName' should promote through." }),
                         'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
@@ -415,6 +421,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
 
                         $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                             -Title "Configure deployment environment for branch '$branchName'" `
+                            -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                             -RequiresDataverse $requiresDataverse `
                             -DataverseEnvironmentPrompt "Select a Dataverse environment for branch '$branchName'" `
                             -PowerPlatformEnvironmentPrompt "Select a Power Platform environment for branch '$branchName'" `
@@ -502,6 +509,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                         }.GetNewClosure()
                         $environmentConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                             -Title "Configure deployment environment '$($environmentToEdit.ShortName)' in branch '$branchName'" `
+                            -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                             -RequiresDataverse $requiresDataverse `
                             -DataverseEnvironmentPrompt "Select the Dataverse environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
                             -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)' in branch '$branchName'" `
@@ -631,6 +639,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                 $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
                 $buildValidationConfiguration = Invoke-GitHubEnvironmentConfigurationWizard `
                     -Title "Configure BUILD validation for branch '$branchName'" `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                     -RequiresDataverse $requiresDataverse `
                     -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
                     -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
@@ -929,6 +938,7 @@ function Invoke-GitHubBranchAwareSetupSolutionsStep {
                 -SolutionData $wizardState.SolutionResult `
                 -SolutionName $initialSolutionName `
                 -RepositoryRoot $CloneRoot `
+                -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                 -HelpRef $documentationRef)) {
         return
     }
@@ -993,7 +1003,8 @@ function Invoke-GitHubBranchAwareSetupSolutionsStep {
             -DiscoveredConnection $solutionDiscovery.Connection `
             -InitialAction $initialSolutionAction `
             -InitialSolutionName $initialSolutionName `
-            -RepositoryRoot $CloneRoot
+            -RepositoryRoot $CloneRoot `
+            -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
     }
     $wizardState.ComponentCandidates = @()
     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
@@ -1064,7 +1075,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
             "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
         }.GetNewClosure()
         Warning = {
-            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
         }.GetNewClosure()
         Action = {
             $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
@@ -1115,7 +1126,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                 -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
                 -HelpRef $documentationRef
             if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
-                Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                Assert-SetupEnvironmentValueSources -Sources $updatedSources -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                 $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
             }
         }
@@ -1474,7 +1485,7 @@ function Invoke-GitHubBranchAwareSetupPreview {
         }
 
         if ($allConfiguredEnvironments.Count -gt 0) {
-            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments
+            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
         }
         Show-SetupSolutionCheckerSettings `
             -GlobalSettings $wizardState.SolutionCheckerSettings `
@@ -1853,12 +1864,14 @@ function Invoke-GitHubBranchAwareSetup {
                             -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
                             -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
                     }
+                    $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
                     @(
-                        Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
-                        Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired
+                        Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)) -Suppressions $warningSuppressions
+                        Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired -Suppressions $warningSuppressions
                         Get-SetupDataverseRuntimeValueWarning `
                             -BranchStates @($wizardState.BranchStates) `
-                            -Requirements $runtimeValueRequirements
+                            -Requirements $runtimeValueRequirements `
+                            -Suppressions $warningSuppressions
                         $runtimeValueRequirementsWarning
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
                 }
@@ -1903,10 +1916,14 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Warning = {
                     $warnings = @()
-                    if ([bool]$wizardState.Cmr.RequiresDataverse -and ($null -eq $wizardState.SolutionResult -or @($wizardState.SolutionResult.Solutions).Count -eq 0)) {
-                        $warnings += 'Recommended: add at least one solution.'
+                    $solutionRecommendation = Get-SetupSolutionRecommendationWarning `
+                        -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                        -Solutions @(if ($null -ne $wizardState.SolutionResult) { $wizardState.SolutionResult.Solutions } else { @() }) `
+                        -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
+                    if (-not [string]::IsNullOrWhiteSpace($solutionRecommendation)) {
+                        $warnings += $solutionRecommendation
                     }
-                    elseif ([bool]$wizardState.Cmr.RequiresDataverse) {
+                    if ([bool]$wizardState.Cmr.RequiresDataverse -and $null -ne $wizardState.SolutionResult -and @($wizardState.SolutionResult.Solutions).Count -gt 0) {
                         $environmentNames = @(
                             @(
                                 foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
@@ -1922,7 +1939,8 @@ function Invoke-GitHubBranchAwareSetup {
                         $managedIdentityWarning = Get-SetupManagedIdentityWarningSummary `
                             -Solutions @($wizardState.SolutionResult.Solutions) `
                             -RepositoryRoot $CloneRoot `
-                            -EnvironmentNames $environmentNames
+                            -EnvironmentNames $environmentNames `
+                            -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                         if (-not [string]::IsNullOrWhiteSpace($managedIdentityWarning)) {
                             $warnings += $managedIdentityWarning
                         }
@@ -2044,7 +2062,8 @@ function Invoke-GitHubBranchAwareSetup {
                     if ($issues.Count -gt 0) {
                         $warnings.Add("Fix $($issues.Count) CMR configuration issue(s) before applying: $($issues[0].Message)")
                     }
-                    $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $CloneRoot
+                    $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
+                    $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $CloneRoot -Suppressions $warningSuppressions
                     if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
                     if (-not $ApplyConfig) {
                         try {
@@ -2058,7 +2077,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
                                     -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
                             }
-                            $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements
+                            $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements -Suppressions $warningSuppressions
                             if (-not [string]::IsNullOrWhiteSpace($prerequisiteWarning)) { $warnings.Add($prerequisiteWarning) }
                         }
                         catch {
@@ -2290,7 +2309,7 @@ function Invoke-GitHubBranchAwareSetup {
                     Get-SetupPlaywrightTestSummary -Configuration $wizardState.Playwright
                 }
                 Warning = {
-                    $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $CloneRoot -BranchStates @($wizardState.BranchStates))
+                    $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $CloneRoot -BranchStates @($wizardState.BranchStates) -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']))
                     if ($warnings.Count -gt 0) { "Fix $($warnings.Count) UI test warning(s): $($warnings[0])" }
                 }
                 Action = {
@@ -2460,7 +2479,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Defaults $wizardState.RuntimeDependencyDefaults `
                             -Suppressions $suppressions
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
-                        Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
+                        Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
                         Get-SetupConfigurationOwnershipWarning `
                             -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
                             -Suppressions $suppressions `

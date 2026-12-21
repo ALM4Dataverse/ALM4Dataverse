@@ -178,6 +178,36 @@ function Resolve-Alm4dWarningSuppressionScope {
     Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Warning suppression scope '$Scope' is invalid." -Hint 'Use global or solutions/<name>.'
 }
 
+function Resolve-Alm4dWarningErrorId {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning ID promoted to an error.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Id)
+
+    $trimmed = $Id.Trim()
+    $knownIds = @(Get-AlmConfigurationDiagnosticRuleDefinition | ForEach-Object { [string]$_.Code })
+    $normalized = $trimmed.ToUpperInvariant()
+    if ($normalized -notin $knownIds) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Unknown configuration warning ID '$Id'." -Hint "Use one of: $($knownIds -join ', ')."
+    }
+    return $normalized
+}
+
+function Get-Alm4dWarningErrorList {
+    <#
+    .SYNOPSIS
+        Returns configured configuration warning IDs promoted to errors.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    return [string[]]@(Get-AlmWarningError -Configuration $Config)
+}
+
 function Get-Alm4dWarningSuppressionList {
     <#
     .SYNOPSIS
@@ -962,11 +992,7 @@ function Invoke-Alm4dConfigIntent {
                     $file = if ($variables.Contains('file') -and $variables['file'] -is [System.Collections.IDictionary]) { $variables['file'] } else { [ordered]@{} }
                     if (Test-Alm4dIntentOption -Options $o -Name 'variables-path') { $file['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-path') }
                     if (Test-Alm4dIntentOption -Options $o -Name 'variables-branch') {
-                        $branch = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-branch')
-                        if ([string]::IsNullOrWhiteSpace($branch)) {
-                            $warnings.Add("Using the current branch for deployment values is not recommended. Store per-environment values on a separate branch so changing a value does not invalidate artifact versions or labels.")
-                        }
-                        $file['branch'] = $branch.Trim()
+                        $file['branch'] = ([string](Get-Alm4dIntentOption -Options $o -Name 'variables-branch')).Trim()
                     }
                     $variables['file'] = $file
                     if (-not $variables.Contains('mode')) { $variables['mode'] = 'repository' }
@@ -1080,6 +1106,25 @@ function Invoke-Alm4dConfigIntent {
                 }
                 if ($remaining.Count -eq 0) { Remove-Alm4dMapValue -Map $Config -Key 'warningSuppressions' }
                 else { Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value @($remaining.ToArray()) }
+            }
+        }
+        '^warning error add$|^warning error remove$' {
+            $id = Resolve-Alm4dWarningErrorId -Id ([string]$p[0])
+            $ids = @(Get-Alm4dWarningErrorList -Config $Config)
+            $exists = @($ids | Where-Object { $_ -ieq $id }).Count -gt 0
+            if ($type -eq 'warning error add' -and $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'warning_error_exists' -Message "Warning '$id' is already configured as an error."
+            }
+            if ($type -eq 'warning error remove' -and -not $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'warning_error_not_found' -Message "Warning '$id' is not configured as an error."
+            }
+            if ($type -eq 'warning error add') {
+                Set-Alm4dConfigArray -Config $Config -Key 'warningErrors' -Value @($ids + $id)
+            }
+            else {
+                $remaining = @($ids | Where-Object { $_ -ine $id })
+                if ($remaining.Count -eq 0) { Remove-Alm4dMapValue -Map $Config -Key 'warningErrors' }
+                else { Set-Alm4dConfigArray -Config $Config -Key 'warningErrors' -Value $remaining }
             }
         }
         '^playwright set$' {
@@ -1360,6 +1405,12 @@ function Invoke-Alm4dConfigRead {
         $records = @(Get-SetupConfigurationOwnership -Configuration $target.Config)
         if ($Context.Positionals.Count -gt 0) { $records = @($records | Where-Object { $_.Path -like "*$($Context.Positionals[0])*" }) }
         return New-Alm4dResult -Data @{ records = @($records) } -Human @(Format-Alm4dTable -Rows $records -Properties 'Path', 'Status', 'Description' -EmptyText 'No ownership records.')
+    }
+    if ($command -eq 'warning error list') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $ids = @(Get-Alm4dWarningErrorList -Config $target.Config)
+        $rows = @($ids | ForEach-Object { [ordered]@{ id = $_; severity = 'error' } })
+        return New-Alm4dResult -Data ([ordered]@{ errors = @($ids) }) -Human @(Format-Alm4dTable -Rows $rows -Properties 'id', 'severity' -EmptyText 'No configuration warnings are promoted to errors.')
     }
     if ($group -eq 'warning') {
         $target = Get-Alm4dTargetForContext -Context $Context

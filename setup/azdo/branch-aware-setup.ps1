@@ -104,6 +104,10 @@ function Get-AzDoBranchAwareSetupContext {
     if ($initialWarningSuppressions.Count -gt 0) {
         $wizardState.ConfigurationSettings['warningSuppressions'] = $initialWarningSuppressions
     }
+    $initialWarningErrors = @(Get-SetupWarningErrorConfiguration -Config $existingConfiguration)
+    if ($initialWarningErrors.Count -gt 0) {
+        $wizardState.ConfigurationSettings['warningErrors'] = $initialWarningErrors
+    }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
     }
@@ -274,6 +278,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
             $updatedDevConfiguration = Invoke-WithErrorHandling -OperationName "Configuring DEV environment for branch '$($mappingToEdit.BranchName)'" -ScriptBlock {
                 Invoke-AzDoEnvironmentConfigurationWizard `
                     -Title "Configure DEV environment for branch '$($mappingToEdit.BranchName)'" `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                     -RequiresDataverse $requiresDataverse `
                     -DataverseEnvironmentPrompt "Select the DEV environment for branch '$($mappingToEdit.BranchName)'" `
                     -PowerPlatformEnvironmentPrompt "Select the DEV Power Platform environment for branch '$($mappingToEdit.BranchName)'" `
@@ -348,7 +353,8 @@ function Invoke-AzDoBranchEnvironmentSelection {
                     -ExistingCredentials $credentialsCache `
                     -ExistingServiceAccounts $serviceAccountsCache `
                     -TenantId $TenantId `
-                    -UseAlm4DataverseExtension $UseAlm4DataverseExtension
+                    -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
             })
 
             for ($updatedEnvironmentIndex = 0; $updatedEnvironmentIndex -lt $updatedDeploymentEnvironments.Count; $updatedEnvironmentIndex++) {
@@ -457,6 +463,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
             $buildValidationConfiguration = Invoke-WithErrorHandling -OperationName "Configuring BUILD validation for branch '$branchName'" -ScriptBlock {
                 Invoke-AzDoEnvironmentConfigurationWizard `
                     -Title "Configure BUILD validation for branch '$branchName'" `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                     -RequiresDataverse $requiresDataverse `
                     -DataverseEnvironmentPrompt "Select the Dataverse environment for BUILD validation on branch '$branchName'" `
                     -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for BUILD validation on branch '$branchName'" `
@@ -666,6 +673,7 @@ function Invoke-AzDoBranchAwareSetupSolutionsStep {
                 -SolutionData $wizardState.SolutionData `
                 -SolutionName $initialSolutionName `
                 -RepositoryRoot $MainRepoWorkingRoot `
+                -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                 -HelpRef $ALM4DataverseRef)) {
         return
     }
@@ -735,7 +743,8 @@ function Invoke-AzDoBranchAwareSetupSolutionsStep {
                 -DiscoveredConnection $solutionDiscovery.Connection `
                 -InitialAction $initialSolutionAction `
                 -InitialSolutionName $initialSolutionName `
-                -RepositoryRoot $MainRepoWorkingRoot
+                -RepositoryRoot $MainRepoWorkingRoot `
+                -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
         }
         $wizardState.ComponentCandidates = @()
         $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'SolutionRecords'))
@@ -800,7 +809,7 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
             "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
         }.GetNewClosure()
         Warning = {
-            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
         }.GetNewClosure()
         Action = {
             $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
@@ -881,7 +890,7 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
                 -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
                 -HelpRef $ALM4DataverseRef
             if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
-                Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                Assert-SetupEnvironmentValueSources -Sources $updatedSources -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                 $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
             }
         }
@@ -1164,7 +1173,7 @@ function Invoke-AzDoBranchAwareSetupPreview {
                 'Deployment environments'  = [string]@($branchState.DeploymentEnvironments).Count
             })
         }
-        Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments
+        Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
         Show-SetupSolutionCheckerSettings `
             -GlobalSettings $wizardState.SolutionCheckerSettings `
             -SolutionEntries @(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions) } else { @() })
@@ -1536,12 +1545,14 @@ function Invoke-AzDoBranchAwareSetup {
                         -Requirements $runtimeValueRequirements `
                         -ProjectName $SelectedProject.Name
                 }
+                $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
                 @(
-                    Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
-                    Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired
+                    Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)) -Suppressions $warningSuppressions
+                    Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired -Suppressions $warningSuppressions
                     Get-SetupDataverseRuntimeValueWarning `
                         -BranchStates @($wizardState.BranchStates) `
-                        -Requirements $runtimeValueRequirements
+                        -Requirements $runtimeValueRequirements `
+                        -Suppressions $warningSuppressions
                     $runtimeValueRequirementsWarning
                 ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
             }
@@ -1582,10 +1593,14 @@ function Invoke-AzDoBranchAwareSetup {
             }
             Warning = {
                 $warnings = @()
-                if ([bool]$wizardState.Cmr.RequiresDataverse -and ($null -eq $wizardState.SolutionData -or @($wizardState.SolutionData.Solutions).Count -eq 0)) {
-                    $warnings += 'Recommended: add at least one solution.'
+                $solutionRecommendation = Get-SetupSolutionRecommendationWarning `
+                    -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                    -Solutions @(if ($null -ne $wizardState.SolutionData) { $wizardState.SolutionData.Solutions } else { @() }) `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
+                if (-not [string]::IsNullOrWhiteSpace($solutionRecommendation)) {
+                    $warnings += $solutionRecommendation
                 }
-                elseif ([bool]$wizardState.Cmr.RequiresDataverse) {
+                if ([bool]$wizardState.Cmr.RequiresDataverse -and $null -ne $wizardState.SolutionData -and @($wizardState.SolutionData.Solutions).Count -gt 0) {
                     $environmentNames = @(
                         @(
                             foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
@@ -1601,7 +1616,8 @@ function Invoke-AzDoBranchAwareSetup {
                     $managedIdentityWarning = Get-SetupManagedIdentityWarningSummary `
                         -Solutions @($wizardState.SolutionData.Solutions) `
                         -RepositoryRoot $MainRepoWorkingRoot `
-                        -EnvironmentNames $environmentNames
+                        -EnvironmentNames $environmentNames `
+                        -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                     if (-not [string]::IsNullOrWhiteSpace($managedIdentityWarning)) {
                         $warnings += $managedIdentityWarning
                     }
@@ -1722,7 +1738,8 @@ function Invoke-AzDoBranchAwareSetup {
                 if ($issues.Count -gt 0) {
                     $warnings.Add("Fix $($issues.Count) CMR configuration issue(s) before applying: $($issues[0].Message)")
                 }
-                $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot
+                $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
+                $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot -Suppressions $warningSuppressions
                 if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
                 if (-not $ApplyConfig) {
                     try {
@@ -1733,7 +1750,7 @@ function Invoke-AzDoBranchAwareSetup {
                                 -Requirements $runtimeValueRequirements `
                                 -ProjectName $SelectedProject.Name
                         }
-                        $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements
+                        $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements -Suppressions $warningSuppressions
                         if (-not [string]::IsNullOrWhiteSpace($prerequisiteWarning)) { $warnings.Add($prerequisiteWarning) }
                     }
                     catch {
@@ -1963,7 +1980,7 @@ function Invoke-AzDoBranchAwareSetup {
                 Get-SetupPlaywrightTestSummary -Configuration $wizardState.Playwright
             }
             Warning = {
-                $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $MainRepoWorkingRoot -BranchStates @($wizardState.BranchStates))
+                $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $MainRepoWorkingRoot -BranchStates @($wizardState.BranchStates) -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']))
                 if ($warnings.Count -gt 0) { "Fix $($warnings.Count) UI test warning(s): $($warnings[0])" }
             }
             Action = {
@@ -2114,7 +2131,7 @@ function Invoke-AzDoBranchAwareSetup {
                         -Defaults $wizardState.RuntimeDependencyDefaults `
                         -Suppressions $suppressions
                     Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
-                    Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
+                    Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
                     Get-SetupConfigurationOwnershipWarning `
                         -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
                         -Suppressions $suppressions `

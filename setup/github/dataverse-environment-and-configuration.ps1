@@ -422,7 +422,8 @@ function Get-DataverseServiceAccountUPN {
         [Parameter()][string]$EnvironmentName,
         [Parameter()][string]$ExistingValue,
         [Parameter()][string]$EnvironmentUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $menuItems  = @()
@@ -474,7 +475,7 @@ function Get-DataverseServiceAccountUPN {
             $upn = Read-ServiceAccountUPN
         }
 
-        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId) {
+        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId -Suppressions $Suppressions) {
             return $upn
         }
     }
@@ -509,7 +510,8 @@ function Get-DataverseSolutionsSelection {
         [Parameter()][AllowNull()][object]$DiscoveredConnection,
         [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = '',
         [Parameter()][string]$InitialSolutionName,
-        [Parameter()][string]$RepositoryRoot
+        [Parameter()][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ($UseConfiguredEnvironment) {
@@ -655,6 +657,7 @@ function Get-DataverseSolutionsSelection {
             -InitialSolutionName $InitialSolutionName `
             -SolutionSettings $solutionSettings `
             -RepositoryRoot $RepositoryRoot `
+            -Suppressions $Suppressions `
             -HelpRef $ALM4DataverseRef)
 
     $runtimeValueRequirements = @(Get-SetupDataverseRuntimeValueRequirement `
@@ -705,7 +708,8 @@ function Get-GitHubEnvironmentConfiguration {
         [Parameter()][AllowEmptyString()][string]$RepoFullName,
         [Parameter()][long]$RepoOwnerId,
         [Parameter()][long]$RepoId,
-        [Parameter()][bool]$UseImmutableWifSubject
+        [Parameter()][bool]$UseImmutableWifSubject,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $creds = Get-GitHubCredentialsForEnvironment `
@@ -725,7 +729,8 @@ function Get-GitHubEnvironmentConfiguration {
         -EnvironmentName $EnvironmentName `
         -ExistingValue $ExistingServiceAccountUPN `
         -EnvironmentUrl $EnvironmentUrl `
-        -TenantId $TenantId
+        -TenantId $TenantId `
+        -Suppressions $Suppressions
 
     $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
         -EnvironmentName $EnvironmentName `
@@ -799,6 +804,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
@@ -880,7 +886,8 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
             -EnvironmentName $environmentState.ShortName `
             -ExistingValue $environmentState.ServiceAccountUPN `
             -EnvironmentUrl $environmentState.Url `
-            -TenantId $TenantId
+            -TenantId $TenantId `
+            -Suppressions $Suppressions
     }.GetNewClosure()
     $selectServiceAccountBusinessUnit = {
         param($environmentState)
@@ -910,6 +917,7 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         InitialBaselineRelease            = $InitialBaselineRelease
         BaselineConfigured                = $BaselineConfigured
         OptionalConfiguration             = $OptionalConfiguration
+        Suppressions                      = $Suppressions
         HelpDocRelativePath               = $HelpDocRelativePath
         HelpRef                           = $HelpRef
     }
@@ -978,6 +986,7 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][switch]$PreserveProviderValues
     )
 
@@ -1071,10 +1080,11 @@ function Set-GitHubEnvironmentConfiguration {
                 -TenantId $TenantId `
                 -Subject $wifSubject `
                 -CredentialName $credName `
-                -Provider GitHub)
+                -Provider GitHub `
+                -Suppressions $Suppressions)
         }
         else {
-            Write-Warning "Could not resolve the Entra application object ID for '$($creds.ApplicationId)'. The GitHub federated credential was not added; verify it exists for this repository and environment, or ask an Entra administrator to add it."
+            foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message "Could not resolve the Entra application object ID for '$($creds.ApplicationId)'. The GitHub federated credential was not added; verify it exists for this repository and environment, or ask an Entra administrator to add it." -Suppressions $Suppressions)) { Write-Warning $warning }
         }
     }
 

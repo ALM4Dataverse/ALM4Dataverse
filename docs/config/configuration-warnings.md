@@ -5,16 +5,58 @@ implemented in [`pipelines/scripts/configuration-diagnostics.ps1`](../../pipelin
 Each warning has a stable ID and its own documentation page. BUILD log warnings link
 directly to that page.
 
-Warnings are advisory and never fail a build. Selections that make the pipeline fail are
-validation errors handled by the normal runtime checks, not warnings. The shared rules
-only use repository facts or checked-in files. Live environment data is added by guided
-setup when it is available, and BUILD does not guess when a fact is unavailable.
+Warnings are advisory by default and never fail a build; a repository can promote selected
+warning IDs to full errors with `warningErrors` as described under
+[escalating warnings to errors](#escalating-warnings-to-errors). Invalid selections that
+make the pipeline fail are validation errors handled by the normal runtime checks, not
+warnings. Rules that can be decided from configuration and checked-in files run in both
+BUILD and guided setup. Rules that need live Dataverse, Entra ID or Git platform facts
+run in guided setup when it has that connection; BUILD reports them as not assessed
+instead of guessing, and each live-only page explains what offline evidence is missing.
 
-| ID | Summary | Details |
-| --- | --- | --- |
-| ALM-WARN-001 | A solution component is not represented by the configured source mapping or project path. | [Unmapped solution component](warnings/alm-warn-001-unmapped-solution-component.md) |
-| ALM-WARN-002 | A configuration key or hook stage is not understood by setup or the runtime. | [Unsupported configuration setting](warnings/alm-warn-002-unsupported-configuration-setting.md) |
-| ALM-WARN-003 | A tool, module or NuGet setting differs from, floats away from, or is missing from the shared defaults. | [Runtime dependency advisory](warnings/alm-warn-003-runtime-dependency-advisory.md) |
+| ID | Summary | Assessed by | Details |
+| --- | --- | --- | --- |
+| ALM-001 | A solution component is not represented by the configured source mapping or project path. | BUILD and setup | [Unmapped solution component](warnings/alm-001-unmapped-solution-component.md) |
+| ALM-002 | A configuration key or hook stage is not understood by setup or the runtime. | BUILD and setup | [Unsupported configuration setting](warnings/alm-002-unsupported-configuration-setting.md) |
+| ALM-003 | A tool, module or NuGet setting differs from, floats away from, or is missing from the shared defaults. | BUILD and setup | [Runtime dependency advisory](warnings/alm-003-runtime-dependency-advisory.md) |
+| ALM-004 | No solution is configured while Dataverse deployment is required. | BUILD and setup | [No solution configured for Dataverse deployment](warnings/alm-004-missing-dataverse-solution.md) |
+| ALM-005 | The solution source has managed identities but the solution entry has no managed identity setting. | BUILD and setup | [Managed identity setting missing](warnings/alm-005-managed-identity-setting-missing.md) |
+| ALM-006 | The solution asserts no managed identities while the solution source contains records. | BUILD and setup | [Managed identity assertion failed](warnings/alm-006-managed-identity-assertion-failed.md) |
+| ALM-007 | A managed identity entry has no name. | BUILD and setup | [Managed identity name missing](warnings/alm-007-managed-identity-name-missing.md) |
+| ALM-008 | A managed identity uses a literal application ID shared by every environment. | BUILD and setup | [Managed identity application ID shared across environments](warnings/alm-008-managed-identity-shared-application-id.md) |
+| ALM-009 | A managed identity application ID is not a GUID or single placeholder. | BUILD and setup | [Managed identity application ID invalid](warnings/alm-009-managed-identity-application-id-invalid.md) |
+| ALM-010 | Federated credential error checking is enabled without a certificate. | BUILD and setup | [Managed identity federated credential check without certificate](warnings/alm-010-managed-identity-error-check-without-certificate.md) |
+| ALM-011 | A configured managed identity record is not in the solution source. | BUILD and setup | [Managed identity record missing from solution source](warnings/alm-011-managed-identity-record-missing.md) |
+| ALM-012 | A managed identity is not bound to its configured component in the solution source. | BUILD and setup | [Managed identity component not bound](warnings/alm-012-managed-identity-component-unbound.md) |
+| ALM-013 | A managed identity is also bound to a plug-in assembly with the same name. | BUILD and setup | [Managed identity also bound to plug-in assembly](warnings/alm-013-managed-identity-assembly-binding.md) |
+| ALM-014 | A solution source managed identity has no configuration entry. | BUILD and setup | [Managed identity record not configured](warnings/alm-014-managed-identity-record-unconfigured.md) |
+| ALM-015 | Managed identities are configured but the solution source folder is missing. | BUILD and setup | [Managed identity solution source missing](warnings/alm-015-managed-identity-source-missing.md) |
+| ALM-016 | Managed identity variables must be set in the configured environments. | Guided setup (live) | [Managed identity environment variable required](warnings/alm-016-managed-identity-environment-variable.md) |
+| ALM-017 | A CMR app has no exported source metadata file. | BUILD and setup | [CMR source metadata missing](warnings/alm-017-cmr-source-metadata-missing.md) |
+| ALM-018 | A CMR app source metadata file cannot be read as a JSON object. | BUILD and setup | [CMR source metadata unreadable](warnings/alm-018-cmr-source-metadata-unreadable.md) |
+| ALM-019 | A CMR app configuration file source path does not exist. | BUILD and setup | [CMR configuration file missing](warnings/alm-019-cmr-configuration-file-missing.md) |
+| ALM-020 | Playwright UI tests are enabled without account slots. | BUILD and setup | [Playwright UI tests without account slots](warnings/alm-020-playwright-no-account-slots.md) |
+| ALM-021 | Playwright UI tests select no environments in opt-in mode. | BUILD and setup | [Playwright UI tests without selected environments](warnings/alm-021-playwright-no-environments.md) |
+| ALM-022 | The Playwright test path is absolute or contains parent segments. | BUILD and setup | [Playwright test path invalid](warnings/alm-022-playwright-invalid-path.md) |
+| ALM-023 | The configured Playwright test folder does not exist. | BUILD and setup | [Playwright test folder missing](warnings/alm-023-playwright-folder-missing.md) |
+| ALM-024 | The Playwright test folder has no package.json. | BUILD and setup | [Playwright test project has no package.json](warnings/alm-024-playwright-package-missing.md) |
+| ALM-025 | Playwright UI tests select no stages to run. | BUILD and setup | [Playwright UI tests without stages](warnings/alm-025-playwright-no-stages.md) |
+| ALM-026 | A selected UI test environment lacks an account value for a slot. | Guided setup (live) | [Playwright environment account value missing](warnings/alm-026-playwright-environment-account-value-missing.md) |
+| ALM-027 | Security assignments exclude every environment with the `*` pattern. | BUILD and setup | [Security assignments exclude every environment](warnings/alm-027-security-assignment-global-exclusion.md) |
+| ALM-028 | A security assignment targets a system-managed or default team. | BUILD and setup | [Security assignment targets system-managed team](warnings/alm-028-security-assignment-system-managed-team.md) |
+| ALM-029 | A `Replace` security role rule removes other direct roles. | BUILD and setup | [Security assignment Replace mode removes other roles](warnings/alm-029-security-assignment-replace-mode.md) |
+| ALM-030 | A repository variables file uses the current branch. | BUILD and setup | [Environment values file uses the current branch](warnings/alm-030-environment-values-current-branch.md) |
+| ALM-031 | A repository variables file is configured on another branch than the publication branch. | Guided setup (live) | [Environment values file is on another branch](warnings/alm-031-environment-values-publication-branch-mismatch.md) |
+| ALM-032 | Required environment variables or connection reference values are missing from GitHub or Azure DevOps storage. | Guided setup (live) | [Required runtime value missing](warnings/alm-032-runtime-values-missing.md) |
+| ALM-033 | Guided setup could not discover the solution runtime value requirements. | Guided setup (live) | [Runtime value requirements could not be assessed](warnings/alm-033-runtime-values-not-assessed.md) |
+| ALM-034 | The default branch requires pull requests, so direct export and deployment commits are blocked. | Guided setup (live) | [Pull-request-required branch blocks direct commits](warnings/alm-034-branch-protection-requires-pull-requests.md) |
+| ALM-035 | Multiple environments share a deployment service principal or service account. | Guided setup (live) | [Deployment identity shared across environments](warnings/alm-035-environment-identity-shared.md) |
+| ALM-036 | A deployment service principal authenticates with a client secret instead of WIF. | Guided setup (live) | [Deployment service principal uses a client secret](warnings/alm-036-environment-identity-client-secret.md) |
+| ALM-037 | A service account may not be enabled or eligible in the target environment. | Guided setup (live) | [Service account eligibility could not be confirmed](warnings/alm-037-service-account-validation.md) |
+| ALM-038 | Guided setup could not add or verify an Entra ID federated credential. | Guided setup (live) | [Entra federated credential setup warning](warnings/alm-038-federated-credential-setup.md) |
+| ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
+| ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
+| ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
 
 ## Suppressing warnings
 
@@ -24,7 +66,7 @@ keeping the reason with the repository:
 ```powershell
 warningSuppressions = @(
     @{
-        id = 'ALM-WARN-001'
+        id = 'ALM-001'
         scope = 'solutions/ContosoApp'
         reason = 'Code App source is maintained in another repository.'
     }
@@ -40,26 +82,57 @@ warningSuppressions = @(
   reports them as warnings.
 
 The guided setup **Advanced > Warning suppressions** editor works in browser and
-console setup, shows the configured entries, and requires a justification for each
-addition or edit. BUILD and setup apply the same suppression matching. BUILD logs
-write a plain informational line with the suppressed finding's scope and reason,
-while the ordinary warning annotation is omitted.
+console setup, shows configured suppressions and error-level warning rules in tables
+with row removal actions, opens a form editor for each entry, and requires a
+justification for each addition or edit. BUILD and setup apply the same suppression
+matching. BUILD logs write a plain informational line with the suppressed finding's
+scope and reason, while the ordinary warning annotation is omitted.
 
 Scripts and coding agents can use the [`alm4d warning` commands](../cli/warning.md) to
 list, add, update and remove the same suppressions. Suppressions require a supported
 ALM4Dataverse version profile with configuration warning support.
 
-## Warnings not assessed by BUILD
+## Escalating warnings to errors
 
-Some setup warnings depend on live or target-specific facts and therefore are not emitted
-by BUILD:
+Some rules can be made blocking for a repository by listing their IDs in `warningErrors`:
 
-- Missing runtime values and secrets for connection references or environment variables.
-- Entra federated credential checks and environment identity reuse.
-- Git platform branch-protection or pull-request rules.
-- Live classic Power Pages site discovery details that are not in repository files.
+```powershell
+warningErrors = @('ALM-007', 'ALM-040')
+```
 
-Guided setup continues to evaluate these when it has the required live connection and
-will report them through the setup menu. New warnings must follow the same pattern: use
-the shared catalogue, provide a stable ID and a dedicated documentation page, and
-evaluate from repository facts or files whenever those facts are sufficient.
+- Matching findings are reported with error severity. BUILD writes them as error
+  annotations and fails after reporting every active finding, rather than exiting 0 with
+  advisory warnings.
+- Error escalation takes precedence over `warningSuppressions` for the same warning ID,
+  so a suppressed entry cannot hide a configured error. `alm4d config validate` reports
+  that conflict.
+- Only documented `ALM-NNN` IDs are accepted. Invalid or duplicate entries are ignored
+  and reported by `alm4d config validate`.
+- Guided setup's **Advanced > Warning suppressions** editor adds and removes error-level
+  warnings alongside suppressions, and the [`alm4d warning error` commands](../cli/warning.md)
+  read and edit `warningErrors` without hand-editing `alm-config.psd1`.
+
+## Setup validation and operational messages
+
+Guided setup also shows amber summaries and warning output for some items that are not
+advisory configuration warnings in this catalogue:
+
+- **Configuration validation errors** block Preview or Apply and are handled by the
+  normal validation rules: CMR configuration validation, deployment asset and hook path
+  and packaging validation, build/export/deployment tuning validation, classic Power
+  Pages site validation, SharePoint PnP and Fabric configuration validation, deployment
+  assurance validation, security assignment validation errors, and runtime dependency
+  validation errors. They can appear in a setup step's warning summary because they need
+  attention before applying, but BUILD reports them as validation failures rather than
+  warning annotations.
+- **Operational or platform messages** depend on the current setup session rather than
+  repository configuration, such as platform permission lookups, pipeline authorization
+  notices, token-cache read failures, local Playwright sign-in test results and
+  repository setup inspection warnings. They are emitted only for that live operation;
+  they are not configuration warnings and do not have stable warning IDs.
+
+New setup configuration warnings must still use the shared catalogue with a stable ID
+and dedicated documentation page, and must evaluate offline when repository facts are
+sufficient. When a warning genuinely needs live facts, add it to the catalogue with the
+missing fact requirement documented on its page and explain why offline evaluation
+cannot decide it.

@@ -71,21 +71,32 @@ function Get-BranchStrategyWarning {
     param(
         [Parameter()][AllowNull()][object[]]$BranchStates,
         [Parameter(Mandatory)][string]$DefaultBranch,
-        [Parameter()][AllowNull()][object]$PullRequestsRequired
+        [Parameter()][AllowNull()][object]$PullRequestsRequired,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ($PullRequestsRequired -ne $true) { return @() }
 
-    $states = @($BranchStates | Where-Object { $null -ne $_ })
-    $warnings = @()
-    if ($states.Count -le 1) {
-        $warnings += "Pull requests are required for '$DefaultBranch', but setup only manages that branch. Exports and deployments commit directly to it, so they will be blocked. Add a second branch such as develop and keep '$DefaultBranch' for releases."
+    $states = @(
+        foreach ($branchState in @($BranchStates)) {
+            if ($null -eq $branchState) { continue }
+            [pscustomobject]@{
+                BranchName       = [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BranchName')
+                HasDevEnvironment = ($null -ne (Get-BranchSetupDevEnvironment -BranchState $branchState))
+            }
+        }
+    )
+    $configuration = @{ warningSuppressions = @($Suppressions) }
+    $facts = @{
+        BranchProtectionState = @{
+            BranchStates        = $states
+            DefaultBranch       = $DefaultBranch
+            PullRequestsRequired = $PullRequestsRequired
+        }
     }
-    $defaultState = $states | Where-Object { [string]$_.BranchName -ieq $DefaultBranch } | Select-Object -First 1
-    if ($null -ne $defaultState -and $null -ne (Get-BranchSetupDevEnvironment -BranchState $defaultState)) {
-        $warnings += "Pull requests are required for '$DefaultBranch', but it has a DEV environment. Exports from DEV commit directly to the branch, so they will be blocked. Use a different branch for DEV, such as develop."
-    }
-    return @($warnings)
+    return @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot '.' -Facts $facts |
+            Where-Object { $_.Code -eq 'ALM-034' } |
+            ForEach-Object { "[$($_.Code)] $([string]$_.Message)" })
 }
 
 function Select-BranchEnvironmentMapping {

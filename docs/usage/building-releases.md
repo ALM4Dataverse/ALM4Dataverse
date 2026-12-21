@@ -144,13 +144,17 @@ solution contains a Code App whose `power.config.json` display name does not mat
 configured `codeApps` project, BUILD writes one warning naming the solution and app.
 
 The same diagnostic rules are used by guided setup, which can additionally supply live
-environment facts. Checks that need environment values, identities or other live data
-remain setup-only; BUILD does not guess when that evidence is unavailable. Warnings do
-not fail the build, and components already present in the solution folder are not
-reported as needing a mapping. Each warning has a stable ID and links to the
-[configuration warnings reference](../config/configuration-warnings.md). Suppressed
-findings write a plain informational line with the configured justification instead of
-a warning annotation; see [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings).
+environment facts. Every warning has a stable ID and a dedicated page in the
+[configuration warnings reference](../config/configuration-warnings.md), including
+live-only rules; those pages explain why BUILD marks them unassessed instead of guessing
+when environment values, identities or other live data are unavailable. Warnings do not
+fail the build, and components already present in the solution folder are not reported
+as needing a mapping. Suppressed findings write a plain informational line with the
+configured justification instead of a warning annotation; see
+[suppressing warnings](../config/configuration-warnings.md#suppressing-warnings).
+Repositories can also list warning IDs in `warningErrors` to make matching findings fail
+BUILD as errors; see
+[escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors).
 
 ## BUILD validation
 

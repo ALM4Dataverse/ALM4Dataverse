@@ -514,9 +514,9 @@ function Get-SetupConfigurationOwnershipWarning {
                     SharedDefaults           = @{}
                     HookStages               = @(Get-SetupDeploymentHookStageName)
                 }) |
-            Where-Object Code -eq 'ALM-WARN-002')
+            Where-Object Code -eq 'ALM-002')
     if ($findings.Count -eq 0) { return '' }
-    return "$($findings.Count) unsupported setting(s) are preserved but not understood by setup: $(@($findings | ForEach-Object ComponentName) -join ', ')."
+    return "$($findings.Count) unsupported setting(s) are preserved but not understood by setup [$(@($findings | ForEach-Object { [string]$_.Code } | Select-Object -Unique | Sort-Object) -join ', ')]: $(@($findings | ForEach-Object ComponentName) -join ', ')."
 }
 
 function Show-SetupConfigurationOwnershipForPath {

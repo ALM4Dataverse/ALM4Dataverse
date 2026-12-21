@@ -150,7 +150,8 @@ and warn when a prerequisite is missing:
 - `CMR_CONNECTION_REF_<app-key>` is required when the exported source app metadata
   (`cmr-apps/<key>/ms.config.json`) uses shared connections. Its JSON value maps
   connection reference names to target connection IDs. Setup can only check this after
-  the source metadata is in the repository; the CMR step warns while it is absent.
+  the source metadata is in the repository; the CMR step warns while it is absent
+  (`ALM-017` to `ALM-019` in [configuration warnings](../config/configuration-warnings.md)).
   Characters outside letters, digits and underscores in the app key are replaced with
   underscores in the variable name.
 - When the platform check cannot run, setup reports that prerequisites could not be

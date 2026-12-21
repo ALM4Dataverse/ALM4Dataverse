@@ -403,7 +403,7 @@ Describe 'Component mapping status and configuration persistence' {
             -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) `
             -Candidates @($candidate) `
             -SolutionEntries @($unmapped) `
-            -Suppressions @(@{ id = 'ALM-WARN-001'; scope = 'global'; reason = 'Tracked elsewhere.' }) `
+            -Suppressions @(@{ id = 'ALM-001'; scope = 'global'; reason = 'Tracked elsewhere.' }) `
             -RepositoryRoot $root | Should -Be ''
 
         $dataverseRecord = [pscustomobject]@{ uniquename = 'Contoso'; friendlyname = 'Contoso'; codeApps = @('code-apps/portal') }
@@ -444,6 +444,35 @@ Describe 'Component mapping status and configuration persistence' {
                 -Configuration @{ solutions = @(@{ name = 'Contoso'; codeApps = @() }) } `
                 -RepositoryRoot $root `
                 -Facts @{ ComponentCandidates = $candidates })[0].Message | Should -Match 'no codeApps entry'
+    }
+
+    It 'lists unmapped JavaScript and HTML web resources as editable mapping candidates' {
+        $root = Join-Path $TestDrive 'script-web-resource-candidates'
+        $solutionPath = Join-Path $root 'solutions/Contoso'
+        New-Item -ItemType Directory -Path (Join-Path $solutionPath 'WebResources/portal') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $solutionPath 'WebResources/portal/main.js') -Value 'console.log(1);'
+        Set-Content -LiteralPath (Join-Path $solutionPath 'WebResources/portal/index.html') -Value '<html />'
+        $solutionRecord = [pscustomobject]@{ uniquename = 'Contoso' }
+        $unmapped = @{ name = 'Contoso'; mappings = @() }
+
+        $candidates = @(Get-SetupSolutionComponentCandidateForRepository -RepositoryRoot $root -SolutionRecords @($solutionRecord))
+        @($candidates | Where-Object Kind -eq 'JavaScript web resource').Count | Should -Be 1
+        @($candidates | Where-Object Kind -eq 'HTML web resource').Count | Should -Be 1
+        $statuses = @(Get-SetupComponentMappingStatus -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root)
+        $statuses.Count | Should -Be 2
+        @($statuses | Where-Object { $_.IsMapped }).Count | Should -Be 0
+        $setupData = [pscustomobject]@{ Solutions = @($unmapped) }
+        Get-SetupComponentMappingSummary -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match '2 unmapped'
+        $warning = Get-SetupComponentMappingWarning -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root
+        $warning | Should -Match 'ALM-040'
+        $warning | Should -Match 'ALM-041'
+        Get-SetupComponentMappingWarning -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -Suppressions @(@{ id = 'ALM-040'; scope = 'global'; reason = 'Accepted.' }) -RepositoryRoot $root |
+            Should -Not -Match 'ALM-040'
+
+        $mapped = @{ name = 'Contoso'; mappings = @(@{ type = 'Folder'; source = 'webresources/portal'; destination = 'WebResources/portal' }) }
+        $mappedStatuses = @(Get-SetupComponentMappingStatus -Candidates $candidates -SolutionEntries @($mapped) -RepositoryRoot $root)
+        @($mappedStatuses | Where-Object { $_.IsMapped }).Count | Should -Be 2
+        Get-SetupComponentMappingWarning -SolutionData ([pscustomobject]@{ Solutions = @($mapped) }) -Candidates $candidates -SolutionEntries @($mapped) -RepositoryRoot $root | Should -Be ''
     }
 
     It 'preserves existing mapping and Code App properties while refreshing solution selection' {

@@ -497,7 +497,8 @@ function Get-DataverseServiceAccountUPN {
         [Parameter()][string]$EnvironmentName,
         [Parameter()][string]$ExistingValue,
         [Parameter()][string]$EnvironmentUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $menuItems = @()
@@ -552,7 +553,7 @@ function Get-DataverseServiceAccountUPN {
             $upn = Read-ServiceAccountUPN
         }
 
-        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId) {
+        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId -Suppressions $Suppressions) {
             return $upn
         }
     }

@@ -199,7 +199,7 @@ function Get-AlmConfigKeyCapability {
         '^(solutions)$' { return 'solutions' }
         '^(branches)$' { return 'environments-identities' }
         '^(deploymentAssurance)$' { return 'deployment-assurance' }
-        '^(warningSuppressions)$' { return 'configuration-warnings' }
+        '^(warningSuppressions|warningErrors)$' { return 'configuration-warnings' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
         default { return 'core' }
     }
@@ -546,7 +546,8 @@ function Test-AlmSetupFeatureConfigured {
             return ($workarounds.Contains('agentFileAttachmentPaths') -and $workarounds['agentFileAttachmentPaths'] -eq $false)
         }
         'configuration-warnings' {
-            return ($Configuration.Contains('warningSuppressions') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningSuppressions']))
+            return (($Configuration.Contains('warningSuppressions') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningSuppressions'])) -or
+                ($Configuration.Contains('warningErrors') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningErrors'])))
         }
         'hooks' {
             if (-not $Configuration.Contains('hooks')) { return $false }

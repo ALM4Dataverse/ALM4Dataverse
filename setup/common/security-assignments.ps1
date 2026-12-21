@@ -107,7 +107,8 @@ function Get-SetupSecurityAssignmentIssue {
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $issues = [System.Collections.Generic.List[object]]::new()
@@ -127,10 +128,6 @@ function Get-SetupSecurityAssignmentIssue {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Scope = 'Excluded environments'; Message = 'Excluded environments must be an array of strings.' })
         }
     }
-    if (@($exclude | Where-Object { $_ -eq '*' }).Count -gt 0) {
-        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Scope = 'Excluded environments'; Message = "The '*' pattern excludes every environment. Security assignments will never run." })
-    }
-
     $maxParallel = 1
     if ($Configuration.Contains('maxParallel') -and $null -ne $Configuration['maxParallel']) {
         if (-not [int]::TryParse([string]$Configuration['maxParallel'], [ref]$maxParallel) -or $maxParallel -lt 1 -or $maxParallel -gt 8) {
@@ -154,9 +151,6 @@ function Get-SetupSecurityAssignmentIssue {
         }
         if ([string]::IsNullOrWhiteSpace($name)) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Scope = $Label; Message = "$Label.name must not be empty." })
-        }
-        if ($type -eq 'Team' -and [bool](Get-OptionalObjectPropertyValue -InputObject $Principal -PropertyName 'systemManaged')) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Scope = $Label; Message = "Targets a system-managed/default team. Role or profile assignments affect every user in that business unit." })
         }
     }
 
@@ -195,9 +189,6 @@ function Get-SetupSecurityAssignmentIssue {
             }
             if ($mode -eq 'Replace' -and $principalSystemManaged) {
                 $issues.Add([pscustomobject]@{ Severity = 'Error'; Scope = $label; Message = "$label cannot use Replace with a system-managed/default team." })
-            }
-            if ($mode -eq 'Replace') {
-                $issues.Add([pscustomobject]@{ Severity = 'Warning'; Scope = $label; Message = 'Replace removes every other direct role for this principal in the selected business unit. Include Basic User if it should stay.' })
             }
             $roleIndex++
         }
@@ -242,6 +233,21 @@ function Get-SetupSecurityAssignmentIssue {
         }
     }
 
+    $diagnosticConfiguration = [ordered]@{
+        securityAssignments = $Configuration
+        warningSuppressions = @($Suppressions)
+    }
+    $facts = @{ ApplicationConfiguration = $diagnosticConfiguration }
+    foreach ($finding in @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts $facts |
+                Where-Object { $_.Code -in @('ALM-027', 'ALM-028', 'ALM-029') })) {
+        $scope = [string](Get-AlmDiagnosticPropertyValue -InputObject $finding -PropertyName 'Scope')
+        $issues.Add([pscustomobject]@{
+                Severity = 'Warning'
+                Scope    = $scope
+                Message  = [string]$finding.Message
+                Code     = [string]$finding.Code
+            })
+    }
     return @($issues.ToArray())
 }
 
@@ -252,13 +258,21 @@ function Get-SetupSecurityAssignmentWarning {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration)
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
 
-    $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $Configuration)
+    $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $Configuration -Suppressions $Suppressions)
     $errors = @($issues | Where-Object Severity -eq 'Error').Count
-    $warnings = @($issues | Where-Object Severity -eq 'Warning').Count
+    $warningIssues = @($issues | Where-Object Severity -eq 'Warning')
+    $warnings = $warningIssues.Count
     if ($errors -gt 0) { return "$errors security assignment error(s) must be fixed before apply." }
-    if ($warnings -gt 0) { return "$warnings security assignment warning(s); review Replace and system-managed team targets." }
+    if ($warnings -gt 0) {
+        $codes = @($warningIssues | ForEach-Object { [string]$_.Code } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique | Sort-Object)
+        $codeText = if ($codes.Count -gt 0) { " ($($codes -join ', '))" } else { '' }
+        return "$warnings security assignment warning(s)$codeText; review Replace and system-managed team targets."
+    }
     return ''
 }
 

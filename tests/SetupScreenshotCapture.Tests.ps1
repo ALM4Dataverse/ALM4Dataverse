@@ -776,6 +776,11 @@ Describe 'Setup screenshot capture infrastructure' {
         $scene.ExpectedText | Should -Be 'Add a warning suppression'
         $scene.WebActions[0].clickText | Should -Be 'Warning suppressions'
         $scene.WebWaitText | Should -Be 'Configuration warning suppressions'
+        foreach ($name in @('warning-suppression-actions', 'warning-suppression-edit', 'warning-suppression-add', 'warning-error-actions', 'warning-error-add')) {
+            $extra = Get-CaptureScene | Where-Object Name -eq $name
+            $extra.BodyName | Should -Be 'warning-suppressions-editor'
+            $extra.WebWaitText | Should -Not -BeNullOrEmpty
+        }
     }
 
     It 'opens data scheduling from the integrated data-entry menu' {

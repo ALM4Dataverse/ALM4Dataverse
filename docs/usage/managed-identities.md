@@ -227,7 +227,10 @@ writes changes. The **Managed identities** editor and the solutions step warn wh
 
 Setup cannot verify GitHub or Azure DevOps variable values or Entra resources; it lists
 the values you must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
-environment values and warnings** in the editor to see the full list.
+environment values and warnings** in the editor to see the full list. The managed
+identity and Entra warnings are catalogued from `ALM-005` to `ALM-016` and from `ALM-035`
+to `ALM-038`, with the live-only offline reasons in
+[configuration warnings](../config/configuration-warnings.md).
 
 ## Step 7: Build and deploy
 

@@ -2047,6 +2047,89 @@ function Get-CaptureScene {
             WebWaitText = 'Configuration warning suppressions'
         },
         [pscustomobject]@{
+            Name = 'warning-suppression-actions'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Remove suppression'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-001' }
+            )
+            WebWaitText = 'Suppression ALM-001 (solutions/ContosoApp)'
+        },
+        [pscustomobject]@{
+            Name = 'warning-suppression-edit'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Justification for suppressing this warning'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove suppression'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-001' }
+                [ordered]@{ waitText = 'Suppression ALM-001 (solutions/ContosoApp)'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Justification' }
+            )
+            WebWaitText = 'Justification for suppressing this warning'
+        },
+        [pscustomobject]@{
+            Name = 'warning-suppression-add'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Warning to suppress'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Add a warning suppression' }
+            )
+            WebWaitText = 'Warning to suppress'
+        },
+        [pscustomobject]@{
+            Name = 'warning-error-actions'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Stop treating as an error'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-007' }
+            )
+            WebWaitText = 'Stop treating as an error'
+        },
+        [pscustomobject]@{
+            Name = 'warning-error-add'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Warning to treat as an error'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Add an error-level warning' }
+            )
+            WebWaitText = 'Warning to treat as an error'
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -3487,8 +3570,8 @@ switch ($scene) {
     'github-apply-warnings' {
         Confirm-SetupWizardApplyWarning `
             -Warning @(
-                "Deployment app 'Example deployment app' is used by environments TEST and PROD. Best practice is a different deployment app for each environment.",
-                "Service account 'service@example.com' is used by environments TEST and PROD. Best practice is a different service account for each environment."
+                "[ALM-035] The deployment service principal is shared by environments TEST and PROD. Best practice is a different deployment service principal and a different service account for each environment.",
+                "[ALM-036] The deployment service principal authenticates with a client secret for environments TEST and PROD. Workload identity federation (WIF) is strongly recommended."
             ) `
             -ApplyActionName 'Apply changes' | Out-Null
     }
@@ -4231,7 +4314,7 @@ switch ($scene) {
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
                 Summary = '1 unmapped: 1 code app'
-                Warning = '1 suitable solution component is not mapped.'
+                Warning = '1 suitable solution component is not mapped (ALM-001).'
                 IsOptional = $true
                 Action = {}
             }
@@ -5396,11 +5479,12 @@ IsOptional = $true
             Invoke-SetupWarningSuppressionEditor `
                 -InitialSuppressions @(
                     [ordered]@{
-                        id     = 'ALM-WARN-001'
+                        id     = 'ALM-001'
                         scope  = 'solutions/ContosoApp'
                         reason = 'Code App source is maintained in another repository.'
                     }
                 ) `
+                -InitialErrors @('ALM-007') `
                 -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
@@ -5410,7 +5494,7 @@ IsOptional = $true
                     Name       = 'Warning suppressions'
                     IsComplete = $true
                     IsOptional = $true
-                    Summary    = '1 suppressed warning'
+                    Summary    = '1 suppressed warning; 1 warning treated as error'
                     Action     = $suppressionPrompt
                 }
             )

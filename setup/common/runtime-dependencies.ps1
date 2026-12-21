@@ -298,7 +298,7 @@ function Get-SetupRuntimeDependencyIssue {
         Errors stop setup because the pipeline installer rejects the same shape or
         selector. Lowering a shared module below its bundled minimum is an error
         because dependency installation fails that job. Compatibility advisories
-        come from the shared ALM-WARN-003 rule in the configuration diagnostics
+        come from the shared ALM-003 rule in the configuration diagnostics
         catalogue so setup and BUILD apply the same rules and suppressions.
     #>
     [CmdletBinding()]
@@ -399,7 +399,17 @@ function Get-SetupRuntimeDependencyIssue {
     }
 
     if (-not $defaultsAvailable) {
-        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'sharedDefaults'; Message = 'The shared alm-config-defaults.psd1 could not be read. Omitted values will not inherit a shared default, and reset actions remove the application override.' })
+        $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ SharedDefaultsAvailable = $false } |
+                Where-Object { $_.Code -eq 'ALM-039' })
+        foreach ($finding in $findings) {
+            $issues.Add([pscustomobject]@{
+                    Severity = 'Warning'
+                    Code     = [string]$finding.Code
+                    Key      = 'sharedDefaults'
+                    Message  = [string]$finding.Message
+                })
+        }
     }
     else {
         $application = [ordered]@{}
@@ -435,7 +445,7 @@ function Get-SetupRuntimeDependencyIssue {
                     ApplicationConfiguration = $application
                     SharedDefaults           = $defaultsConfig
                     HookStages               = @(Get-AlmConfigurationHookStageName)
-                } | Where-Object { $_.Code -eq 'ALM-WARN-003' })
+                } | Where-Object { $_.Code -eq 'ALM-003' })
         foreach ($finding in $findings) {
             $issues.Add([pscustomobject]@{
                     Severity = 'Warning'
@@ -471,7 +481,7 @@ function Get-SetupRuntimeDependencyWarning {
     if ($warnings.Count -eq 0) {
         return ''
     }
-    return "Review $($warnings.Count) runtime dependency warning(s): $($warnings[0].Message)"
+    return "Review $($warnings.Count) runtime dependency warning(s): $($warnings[0].Message) [$($warnings[0].Code)]"
 }
 
 function Assert-SetupRuntimeDependencyConfiguration {

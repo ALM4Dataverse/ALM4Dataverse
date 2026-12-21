@@ -16,7 +16,8 @@ See [Security assignments](../usage/security-assignments.md) for operating guida
 
 The step summary shows the number of role, profile, and membership rules and the number
 of exclusions. Warnings point out `Replace` rules, system-managed teams, or configuration
-errors that block Apply.
+errors that block Apply. Advisory warnings use the shared IDs `ALM-027` to `ALM-029`
+documented in [configuration warnings](../config/configuration-warnings.md).
 
 ![Security assignments editor with seeded role, profile, and membership rules](./screenshots/security-assignments-menu.png)
 

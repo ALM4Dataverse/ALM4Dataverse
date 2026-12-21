@@ -17,7 +17,9 @@ it. The same warning stays on the branch and environment step of the setup menu 
 the environment plan table until each environment has its own identities. Setup also
 warns when an application authenticates with a client secret, because workload identity
 federation (WIF) is strongly recommended. When you choose **Apply changes** and any
-warning remains, setup lists them and lets you go back or continue.
+warning remains, setup lists them and lets you go back or continue. These checks are
+live-only warnings `ALM-034` to `ALM-038` in
+[configuration warnings](../config/configuration-warnings.md).
 
 ## Service Account
 

@@ -106,7 +106,10 @@ function Get-SetupEnvironmentValueSourceIssue {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns every validation issue for the environment value sources.')]
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Sources)
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Sources,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
 
     $issues = [System.Collections.Generic.List[object]]::new()
     if ($null -eq $Sources) { return @() }
@@ -231,6 +234,22 @@ function Get-SetupEnvironmentValueSourceIssue {
             }
         }
     }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Sources)) {
+        $diagnosticConfiguration = [ordered]@{
+            environmentValueSources = $Sources
+            warningSuppressions     = @($Suppressions)
+        }
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ ApplicationConfiguration = $diagnosticConfiguration } |
+                Where-Object { $_.Code -eq 'ALM-030' })
+        foreach ($finding in $findings) {
+            $issues.Add([pscustomobject]@{
+                    Severity = 'Warning'
+                    Path     = 'environmentValueSources'
+                    Message  = "[$($finding.Code)] $([string]$finding.Message)"
+                    Code     = [string]$finding.Code
+                })
+        }
+    }
     return @($issues.ToArray())
 }
 
@@ -241,9 +260,12 @@ function Assert-SetupEnvironmentValueSources {
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates the configured environmentValueSources map as one collection.')]
     [CmdletBinding()]
-    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Sources)
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Sources,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
 
-    $issues = @(Get-SetupEnvironmentValueSourceIssue -Sources $Sources | Where-Object { $_.Severity -eq 'Error' })
+    $issues = @(Get-SetupEnvironmentValueSourceIssue -Sources $Sources -Suppressions $Suppressions | Where-Object { $_.Severity -eq 'Error' })
     if ($issues.Count -gt 0) { throw $issues[0].Message }
 }
 
@@ -1277,7 +1299,8 @@ function Write-SetupEnvironmentVariablesFiles {
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Sources,
-        [Parameter()][string]$PublishBranch = ''
+        [Parameter()][string]$PublishBranch = '',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $written = [System.Collections.Generic.List[object]]::new()
@@ -1311,10 +1334,33 @@ function Write-SetupEnvironmentVariablesFiles {
             $file = $entry.File
             $path = [string]$file.Path
             if ([string]::IsNullOrWhiteSpace($file.Branch)) {
-                Write-Warning "Environment variables file '$path' for '$($entry.EnvironmentName)' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
+                $diagnosticConfiguration = [ordered]@{
+                    environmentValueSources = $Sources
+                    warningSuppressions     = @($Suppressions)
+                }
+                $branchFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ ApplicationConfiguration = $diagnosticConfiguration } |
+                        Where-Object { $_.Code -eq 'ALM-030' })
+                $branchFinding = @($branchFindings | Where-Object { [string]$_.ComponentName -ieq [string]$entry.EnvironmentName } | Select-Object -First 1)
+                if ($branchFinding.Count -eq 0) {
+                    $branchFinding = @($branchFindings | Where-Object { [string]$_.ComponentName -eq 'variables' } | Select-Object -First 1)
+                }
+                foreach ($finding in $branchFinding) { Write-Warning "[$($finding.Code)] $([string]$finding.Message)" }
             }
             if (-not [string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $file.Branch -ine $PublishBranch) {
-                Write-Warning "Environment variables file '$path' for '$($entry.EnvironmentName)' is configured on branch '$($file.Branch)', not the publication branch '$PublishBranch'. Update that branch separately; setup did not overwrite it."
+                $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+                $facts = @{
+                    EnvironmentValuePublicationBranchState = @(
+                        @{
+                            Path            = $path
+                            EnvironmentName = [string]$entry.EnvironmentName
+                            Branch          = [string]$file.Branch
+                            PublishBranch   = $PublishBranch
+                        }
+                    )
+                }
+                $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts $facts |
+                        Where-Object { $_.Code -eq 'ALM-031' })
+                foreach ($finding in $findings) { Write-Warning "[$($finding.Code)] $([string]$finding.Message)" }
                 continue
             }
             $activeEntries.Add($entry)

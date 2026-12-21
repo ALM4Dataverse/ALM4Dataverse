@@ -1,4 +1,4 @@
-# ALM-WARN-003: Runtime dependency advisory
+# ALM-003: Runtime dependency advisory
 
 [Configuration warnings](../configuration-warnings.md) | This warning is reported by
 BUILD and guided setup.

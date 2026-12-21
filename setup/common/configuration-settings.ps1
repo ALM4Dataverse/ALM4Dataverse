@@ -517,7 +517,7 @@ function Invoke-SetupConfigurationSettingsEditor {
 
     $settings = Get-SetupConfigurationSettingMaps -Configuration $InitialSettings
     # Preserve non-map root settings carried beside these maps, such as
-    # warningSuppressions and sharepointpnp, so editing this step cannot drop them.
+    # warningSuppressions, warningErrors and sharepointpnp, so editing this step cannot drop them.
     if ($null -ne $InitialSettings) {
         foreach ($key in $InitialSettings.Keys) {
             if (-not $settings.Contains([string]$key)) {

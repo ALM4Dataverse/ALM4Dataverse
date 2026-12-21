@@ -76,20 +76,31 @@ function Write-AlmRepositoryConfigurationDiagnostic {
         [Parameter(Mandatory)][string]$BaseDirectory
     )
 
+    $findings = @()
     try {
         $facts = Get-AlmRepositoryDiagnosticFact -Configuration $Configuration -RepositoryRoot $BaseDirectory
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $Configuration -RepositoryRoot $BaseDirectory -Facts $facts -IncludeSuppressed)
-        foreach ($finding in $findings) {
-            if ([bool]$finding.Suppressed) {
-                Write-AlmCiInfo "Suppressed configuration warning [$($finding.Code)] $($finding.Message) Scope: $($finding.SuppressionScope). Reason: $($finding.SuppressionReason)"
-                continue
-            }
-            $details = if (-not [string]::IsNullOrWhiteSpace([string]$finding.DocumentationUrl)) { " Details: $($finding.DocumentationUrl)" } else { '' }
-            Write-AlmCiWarning "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
-        }
     }
     catch {
         Write-AlmCiDebug "Repository configuration diagnostics could not run: $($_.Exception.Message)"
+        return
+    }
+    $errorCodes = [System.Collections.Generic.List[string]]::new()
+    foreach ($finding in $findings) {
+        if ([bool]$finding.Suppressed) {
+            Write-AlmCiInfo "Suppressed configuration warning [$($finding.Code)] $($finding.Message) Scope: $($finding.SuppressionScope). Reason: $($finding.SuppressionReason)"
+            continue
+        }
+        $details = if (-not [string]::IsNullOrWhiteSpace([string]$finding.DocumentationUrl)) { " Details: $($finding.DocumentationUrl)" } else { '' }
+        if ([string]$finding.Severity -eq 'Error') {
+            Write-AlmCiError "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
+            if (-not $errorCodes.Contains([string]$finding.Code)) { $errorCodes.Add([string]$finding.Code) }
+            continue
+        }
+        Write-AlmCiWarning "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
+    }
+    if ($errorCodes.Count -gt 0) {
+        throw "Repository configuration produced $($errorCodes.Count) error-level warning rule(s) configured by warningErrors: $($errorCodes -join ', ')."
     }
 }
 

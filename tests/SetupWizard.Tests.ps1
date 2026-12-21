@@ -1803,7 +1803,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a mapping'
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
-        $script:optionalSolutionWarning | Should -Match '^Recommended'
+        $script:optionalSolutionWarning | Should -Match '^\[ALM-004\] Recommended'
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps') |

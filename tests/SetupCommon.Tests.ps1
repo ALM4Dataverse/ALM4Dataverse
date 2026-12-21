@@ -9930,7 +9930,7 @@ Describe 'Setup runtime dependencies' {
         $warningText | Should -Match 'scriptDependencies.lock.json'
         $warningText | Should -Match 'cache'
         $warningText | Should -Match 'not provided by the shared defaults'
-        @($warnings | Where-Object Code -eq 'ALM-WARN-003').Count | Should -Be $warnings.Count
+        @($warnings | Where-Object Code -eq 'ALM-003').Count | Should -Be $warnings.Count
         Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults |
             Should -Match 'Review .*runtime dependency warning\(s\): PAC CLI is overridden'
 
@@ -9941,10 +9941,10 @@ Describe 'Setup runtime dependencies' {
             nugetDependencies = @{ 'Custom.Package' = '1.0.0' }
         }
         @(Get-SetupRuntimeDependencyIssue -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
-                @{ id = 'ALM-WARN-003'; scope = 'global'; reason = 'Reviewed database override.' }
+                @{ id = 'ALM-003'; scope = 'global'; reason = 'Reviewed database override.' }
             ) | Where-Object Severity -eq 'Warning').Count | Should -Be 0
         Get-SetupRuntimeDependencyWarning -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
-            @{ id = 'ALM-WARN-003'; scope = 'global'; reason = 'Reviewed database override.' }
+            @{ id = 'ALM-003'; scope = 'global'; reason = 'Reviewed database override.' }
         ) | Should -Be ''
     }
 
@@ -10963,7 +10963,7 @@ Describe 'Configuration ownership reporting' {
         Get-SetupConfigurationOwnershipSummary -Ownership $ownership | Should -Match 'setup-managed'
         Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'unsupported setting'
         Get-SetupConfigurationOwnershipWarning -Configuration $config -Suppressions @(
-            @{ id = 'ALM-WARN-002'; scope = 'global'; reason = 'Accepted for migration.' }
+            @{ id = 'ALM-002'; scope = 'global'; reason = 'Accepted for migration.' }
         ) -UseExplicitSuppressions | Should -Be ''
     }
 

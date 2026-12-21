@@ -1,3 +1,27 @@
+function Get-SetupFederatedCredentialSetupWarning {
+    <#
+    .SYNOPSIS
+        Returns shared warning text for an Entra federated credential setup problem.
+    .DESCRIPTION
+        Delegates the live-only federated credential provisioning advisories to the
+        shared diagnostics catalogue so setup displays the same warning identity and
+        documentation link that later setup and BUILD reporting use.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Message,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Message)) { return @() }
+    $configuration = [ordered]@{ warningSuppressions = @($Suppressions) }
+    $facts = @{ FederatedCredentialSetupIssues = @($Message) }
+    return @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot '.' -Facts $facts |
+            Where-Object { $_.Code -eq 'ALM-038' } |
+            ForEach-Object { "[$($_.Code)] $([string]$_.Message)" })
+}
+
 function Initialize-EntraIdServicePrincipal {
     <#
     .SYNOPSIS
@@ -145,7 +169,8 @@ function Add-EntraIdFederatedCredential {
         [Parameter(Mandatory)][string]$CredentialName,
         [Parameter()][string]$Issuer,
         [Parameter()][string]$Description,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ([string]::IsNullOrWhiteSpace($Issuer)) {
@@ -187,7 +212,7 @@ function Add-EntraIdFederatedCredential {
         $existing = Invoke-RestMethod -Uri $listUri -Headers $headers -Method Get
     }
     catch {
-        Write-Warning "Failed to check for existing federated credentials: $($_.Exception.Message)"
+        foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message "Failed to check for existing federated credentials: $($_.Exception.Message)" -Suppressions $Suppressions)) { Write-Warning $warning }
     }
 
     $existingCredentials = if ($existing -and $existing.PSObject.Properties.Name -contains 'value') {

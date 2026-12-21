@@ -1411,7 +1411,7 @@ Write-Error 'simulated parallel script failure'
         $warnings = [System.Collections.Generic.List[string]]::new()
         Mock Write-AlmCiWarning {
             param($Message)
-            if ($Message -match 'ALM-WARN-001') { $warnings.Add($Message) }
+            if ($Message -match 'ALM-001') { $warnings.Add($Message) }
         }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
 <ImportExportXml>
@@ -1428,9 +1428,9 @@ Write-Error 'simulated parallel script failure'
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
 
         $warnings.Count | Should -Be 1
-        $warnings[0] | Should -Match '^\[ALM-WARN-001\]'
+        $warnings[0] | Should -Match '^\[ALM-001\]'
         $warnings[0] | Should -Match "Code App 'Customer Portal'"
-        $warnings[0] | Should -Match 'warnings/alm-warn-001-unmapped-solution-component\.md'
+        $warnings[0] | Should -Match 'warnings/alm-001-unmapped-solution-component\.md'
     }
 
     It 'suppresses a configured warning and writes its justification as a plain informational line' {
@@ -1438,11 +1438,11 @@ Write-Error 'simulated parallel script failure'
         $warnings = [System.Collections.Generic.List[string]]::new()
         Mock Write-AlmCiInfo {
             param($Message)
-            if ($Message -match 'ALM-WARN-001') { $info.Add($Message) }
+            if ($Message -match 'ALM-001') { $info.Add($Message) }
         }
         Mock Write-AlmCiWarning {
             param($Message)
-            if ($Message -match 'ALM-WARN-001') { $warnings.Add($Message) }
+            if ($Message -match 'ALM-001') { $warnings.Add($Message) }
         }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
 <ImportExportXml>
@@ -1461,7 +1461,7 @@ Write-Error 'simulated parallel script failure'
     assets = @('data')
     hooks = @{}
     warningSuppressions = @(
-        @{ id = 'ALM-WARN-001'; scope = 'solutions/Example'; reason = 'Source is managed elsewhere.' }
+        @{ id = 'ALM-001'; scope = 'solutions/Example'; reason = 'Source is managed elsewhere.' }
     )
 }
 '@
@@ -1469,14 +1469,14 @@ Write-Error 'simulated parallel script failure'
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
 
         $warnings.Count | Should -Be 0
-        @($info | Where-Object { $_ -match '^Suppressed configuration warning \[ALM-WARN-001\].*Scope: solutions/Example\. Reason: Source is managed elsewhere\.$' }).Count | Should -Be 1
+        @($info | Where-Object { $_ -match '^Suppressed configuration warning \[ALM-001\].*Scope: solutions/Example\. Reason: Source is managed elsewhere\.$' }).Count | Should -Be 1
     }
 
     It 'emits provider-specific warning syntax through the shared CI output helpers' {
         $output = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host {
             $text = @($Object | ForEach-Object { [string]$_ }) -join ' '
-            if ($text -match 'ALM-WARN-001') { $output.Add($text) }
+            if ($text -match 'ALM-001') { $output.Add($text) }
         }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
 <ImportExportXml>
@@ -1495,7 +1495,7 @@ Write-Error 'simulated parallel script failure'
             $env:GITHUB_ACTIONS = 'true'
             $env:TF_BUILD = ''
             & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-            @($output | Where-Object { $_ -match '^::warning::\[ALM-WARN-001\]' }).Count | Should -Be 1
+            @($output | Where-Object { $_ -match '^::warning::\[ALM-001\]' }).Count | Should -Be 1
 
             $output.Clear()
             $env:GITHUB_ACTIONS = ''
@@ -1503,7 +1503,7 @@ Write-Error 'simulated parallel script failure'
             Remove-Item -LiteralPath $script:artifactDirectory -Recurse -Force
             New-Item -ItemType Directory -Path (Join-Path $script:artifactDirectory 'solutions') -Force | Out-Null
             & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-            @($output | Where-Object { $_ -match '^##vso\[task\.logissue type=warning\]\[ALM-WARN-001%5D' }).Count | Should -Be 1
+            @($output | Where-Object { $_ -match '^##vso\[task\.logissue type=warning\]\[ALM-001%5D' }).Count | Should -Be 1
         }
         finally {
             $env:GITHUB_ACTIONS = $previousGitHub
@@ -1515,7 +1515,7 @@ Write-Error 'simulated parallel script failure'
         $warnings = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host {
             $text = @($Object | ForEach-Object { [string]$_ }) -join ' '
-            if ($text -match 'ALM-WARN-001') { $warnings.Add($text) }
+            if ($text -match 'ALM-001') { $warnings.Add($text) }
         }
         $appPath = Join-Path $script:sourceDirectory 'code-apps/portal'
         New-Item -ItemType Directory -Path (Join-Path $appPath 'dist') -Force | Out-Null
@@ -1547,6 +1547,37 @@ Write-Error 'simulated parallel script failure'
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
 
         $warnings.Count | Should -Be 0
+    }
+
+    It 'fails when a warning rule is promoted to an error' {
+        $errors = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiError {
+            param($Message)
+            $errors.Add($Message)
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/customizations.xml') -Value @'
+<ImportExportXml>
+  <CanvasApps>
+    <CanvasApp>
+      <Name>contoso_portal</Name>
+      <DisplayName>Customer Portal</DisplayName>
+      <CanvasAppType>4</CanvasAppType>
+    </CanvasApp>
+  </CanvasApps>
+</ImportExportXml>
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{}; mappings = @(); codeApps = @() })
+    assets = @('data')
+    hooks = @{}
+    warningErrors = @('ALM-001')
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*warningErrors*ALM-001*'
+        @($errors | Where-Object { $_ -match 'ALM-001' }).Count | Should -Be 1
     }
 
     It 'fails and records checker errors instead of passing them as clean checks' {

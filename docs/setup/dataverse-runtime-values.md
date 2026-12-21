@@ -25,7 +25,9 @@ missing. If any are missing, the item shows an amber warning icon and says **act
 needed**. Before applying changes, setup lists each warning and lets you return to
 review it or continue anyway. The warning remains until the required values are saved by
 the platform. Select the item to view or edit the connection references, environment
-variables and CMR prerequisites required by the selected solutions and CMR apps.
+variables and CMR prerequisites required by the selected solutions and CMR apps. Missing
+values are reported as the live-only warning `ALM-032`; see
+[configuration warnings](../config/configuration-warnings.md).
 
 Connection references always need a target connection ID. An environment variable with
 a default value is optional; setup still lets you override it for a target. Values are

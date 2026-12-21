@@ -649,7 +649,8 @@ function Invoke-AzDoSetupArtifactGeneration {
                 -RepositoryRoot $RepoRoot `
                 -BranchStates $BranchStates `
                 -Sources $SetupSettings['environmentValueSources'] `
-                -PublishBranch $Branch)
+                -PublishBranch $Branch `
+                -Suppressions @($SetupSettings['warningSuppressions']))
     }
 
     $runtimeSecretVariablesByEnvironment = @{}

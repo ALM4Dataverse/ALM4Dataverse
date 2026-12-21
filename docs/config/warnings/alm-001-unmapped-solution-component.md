@@ -1,4 +1,4 @@
-# ALM-WARN-001: Unmapped solution component
+# ALM-001: Unmapped solution component
 
 [Configuration warnings](../configuration-warnings.md) | This warning is reported by
 BUILD and guided setup.

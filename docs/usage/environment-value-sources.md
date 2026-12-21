@@ -18,8 +18,9 @@ the commands, see [`alm4d value-source`](../cli/value-source.md).
 Choose between GitHub or Azure DevOps variables (default) and a repository JSON file. Guided
 setup defaults to the repository default branch and recommends storing
 deployment values on a branch separate from the branches that build artifacts; choosing
-the current branch shows a warning because changing values there can invalidate artifact
-versions and labels.
+the current branch shows warning `ALM-030` because changing values there can invalidate
+artifact versions and labels. See
+[configuration warnings](../config/configuration-warnings.md).
 
 
 Choosing the branch shows the recommended separate-branch option and marks the current

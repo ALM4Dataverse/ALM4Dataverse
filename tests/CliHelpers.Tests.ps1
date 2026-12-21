@@ -118,7 +118,9 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmCommandCapability -CommandName 'solution add') | Should -Be 'solutions'
             (Get-AlmCommandCapability -CommandName 'warning list') | Should -Be 'configuration-warnings'
             (Get-AlmCommandCapability -CommandName 'warning add') | Should -Be 'configuration-warnings'
+            (Get-AlmCommandCapability -CommandName 'warning error add') | Should -Be 'configuration-warnings'
             (Get-AlmConfigKeyCapability -Key 'warningSuppressions') | Should -Be 'configuration-warnings'
+            (Get-AlmConfigKeyCapability -Key 'warningErrors') | Should -Be 'configuration-warnings'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'configuration-warnings') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'configuration-warnings') | Should -BeFalse
             (Get-AlmCommandCapability -CommandName 'branch list') | Should -Be 'core'

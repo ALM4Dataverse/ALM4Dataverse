@@ -464,6 +464,7 @@ function Get-SetupSolutionComponentCandidateForRepository {
     )
 
     $fileCandidates = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionRecords)
+    $scriptCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionRecords)
     $liveCandidates = @()
     if (@($SolutionRecords).Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($EnvironmentUrl)) {
         try {
@@ -476,7 +477,7 @@ function Get-SetupSolutionComponentCandidateForRepository {
             Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
         }
     }
-    return @(Merge-AlmSolutionComponentCandidate -Candidates (@($liveCandidates) + @($fileCandidates)))
+    return @(Merge-AlmSolutionComponentCandidate -Candidates (@($liveCandidates) + @($fileCandidates) + @($scriptCandidates)))
 }
 
 function Get-SetupComponentRelativePath {
@@ -1298,11 +1299,16 @@ function Get-SetupComponentMappingWarning {
     )
 
     if ($null -eq $SolutionData) { return '' }
-    $facts = @{ ComponentCandidates = @($Candidates); HookStages = @(Get-AlmConfigurationHookStageName) }
+    $facts = @{
+        ComponentCandidates        = @($Candidates)
+        ScriptWebResourceCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionEntries)
+        HookStages                 = @(Get-AlmConfigurationHookStageName)
+    }
     $configuration = @{ solutions = @($SolutionEntries); warningSuppressions = @($Suppressions) }
     $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $RepositoryRoot -Facts $facts)
     if ($findings.Count -eq 0) { return '' }
-    return "$($findings.Count) suitable solution component$(if ($findings.Count -eq 1) { '' } else { 's' }) is not mapped."
+    $codes = @($findings | ForEach-Object { [string]$_.Code } | Select-Object -Unique | Sort-Object)
+    return "$($findings.Count) suitable solution component$(if ($findings.Count -eq 1) { '' } else { 's' }) is not mapped ($($codes -join ', '))."
 }
 
 function Show-SetupComponentMappingTable {

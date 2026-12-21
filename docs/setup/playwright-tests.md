@@ -62,7 +62,8 @@ run only in the environments you choose.
     all slots. Setup runs the local Playwright auth project. Missing values, Node.js,
     dependencies, a browser or a failed sign-in only produce a warning; setup is never
     blocked. Existing secret values that were not re-entered in this run cannot be
-    tested.
+    tested. Configuration warnings and the live-only account value check are listed in
+    [configuration warnings](../config/configuration-warnings.md).
 12. Choose **Scaffold Playwright project** if the folder does not exist yet.
 13. Return to the setup map, preview, and apply.
 

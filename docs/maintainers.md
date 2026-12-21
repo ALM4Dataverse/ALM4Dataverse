@@ -86,7 +86,11 @@ following are true.
    Fork defaults merge under the application file, so never move application-specific
    values into the shared defaults.
 3. **Setup editor.** Add or extend the editor in [setup/common](../setup/common) using
-   the existing definition, validation, menu and writer patterns. The writer must change
+   the existing definition, validation, menu and writer patterns. Build every collection
+   and catalogue picker as a `Table` section with useful columns and row actions, every
+   editable object as a two-column `Form` section with an action section, and diagnostics
+   as tables; follow [guided setup UI and screenshots](#guided-setup-ui-and-screenshots)
+   instead of creating a plain option list. The writer must change
    only the selected value and preserve unrelated keys, comments and formatting. Use
    `Read-TextWithDefault`, `Read-YesNo`, `Read-MultilineText`, `Select-FromMenu` and the
    data-value parser rather than ad-hoc input; never execute scriptblocks.
@@ -168,12 +172,12 @@ installers embed the same source through
 
 Every warning rule has:
 
-1. A stable `ALM-WARN-NNN` ID. Do not reuse or renumber an existing ID.
+1. A stable `ALM-NNN` ID. Do not reuse or renumber an existing ID.
 2. A dedicated page for that warning ID under
    [docs/config/warnings](config/warnings), linked from the
    [configuration warnings index](config/configuration-warnings.md) and from the
    finding's `DocumentationUrl`. BUILD includes that link in its log warning. Each page
-   must be self-contained and use a heading of the form `# ALM-WARN-NNN: Title`.
+   must be self-contained and use a heading of the form `# ALM-NNN: Title`.
 3. A repository-only evaluator whenever configuration, repository files or checked-in
    solution manifests can determine the condition. Use a file parser as the offline
    alternative to live discovery instead of leaving the warning setup-only. For example,
@@ -183,50 +187,73 @@ Every warning rule has:
    cannot decide it. Do not guess from missing live data; the rule returns
    `NotAssessed` when a required fact source is absent.
 5. Focused tests for the rule and a setup regression test when setup uses the same rule.
-   The BUILD warning must stay advisory and must not duplicate a failure already reported
-   by configuration validation.
+   The BUILD warning must stay advisory by default and must not duplicate a failure
+   already reported by configuration validation. Escalation to an error is controlled by
+   the repository's `warningErrors` list, not by the rule itself.
 
 Update the warning index, the dedicated warning page, the CLI commands under the
 `warning` group, and maintainer guidance in the same change as a new rule. When a new
 setup warning is added, first check whether it can be evaluated offline or from files
 and add that path to the shared catalogue; setup-only warning logic is not an acceptable
-default.
+default. When a setup warning genuinely needs live facts, still add it to the catalogue
+with the required live fact and its `LiveOnly` reason, and explain on its page why
+offline evaluation cannot satisfy the condition. Do not omit a setup warning from the
+catalogue just because BUILD cannot assess it. Validation errors shown in setup's amber
+step summaries are not advisory warnings; keep them in the runtime validation path.
 
 ## Guided Setup UI and Screenshots
 
-Guided setup screens should use the shared menu vocabulary instead of ad-hoc lists:
+Every new or changed setup screen must use the shared rich menu vocabulary. Do not
+introduce a plain string-option list for a collection, catalogue picker or editable
+object, and do not leave a screen with only a label and no integrated actions. Decide the
+layout before writing the editor:
 
-- Use `Select-FromMenu -MenuSections` when a screen shows a collection or an editable
-  object.
-- Use a `Table` section for a collection. Give each row useful columns rather than a
-  single label, and attach actions to the row. Supported row actions are `Remove`,
-  `MoveUp` and `MoveDown`; selecting the row itself opens its editor. The solution order
-  screen in [solution-configuration.ps1](../setup/common/solution-configuration.ps1) is
-  the reference.
+- Use `Select-FromMenu -MenuSections` whenever a screen shows a collection, chooses from
+  known records or catalogues, or edits one object. Sections must cover every item exactly
+  once and action sections must set `IsAction = $true`.
+- Use a `Table` section for every collection and for every picker that chooses from known
+  records or catalogues, including long choice lists such as warning IDs. Give each row
+  useful columns rather than a single label (for example ID plus summary, or ID, scope and
+  justification), and attach actions to the row. Supported row actions are `Remove`,
+  `MoveUp` and `MoveDown`; use them where suitable, and confirm destructive row actions
+  with `Read-YesNo -DefaultNo`. Selecting the row itself opens its editor or picker. The
+  solution order screen in
+  [solution-configuration.ps1](../setup/common/solution-configuration.ps1) and the warning
+  suppression editor in
+  [warning-suppressions.ps1](../setup/common/warning-suppressions.ps1) are the references.
 - Use a two-column `Form` section with `Setting` and `Value` columns for one editable
-  object, with one row per field. The web host renders an edit action for each row. Keep
-  review, save, remove and done actions in a separate action section below the form, as
-  the advanced settings and managed identity editors do.
-- Keep every label and ordering stable between the console and browser. The web host
-  renders the same `Items` and `MenuSections`; each table or form row still needs a
-  stable menu item label for search and keyboard navigation.
+  object, with one row per field. Every form row must be genuinely editable; support
+  editing every field rather than rendering a read-only field with an edit affordance.
+  The web host renders an edit action for each row. Keep review, save, remove and done
+  actions in a separate action section below the form, as the advanced settings, managed
+  identity and warning suppression editors do.
+- Keep every label, row order and action index stable between the console and browser.
+  The web host renders the same `Items` and `MenuSections`; each table or form row still
+  needs a stable menu item label for search and keyboard navigation, and each menu item
+  index must line up with its entry in the actions list even when sections interleave
+  tables, forms and actions.
 - Render diagnostics as a table, using `Add-SetupWebContentBlock` for the browser and
   the Spectre table helpers for the console, as in
   `Show-SetupManagedIdentityDiagnostics`.
-- Cover the layout in Pester: assert table columns, row cells, row actions and action
-  indices, not only that a label appears.
+- Cover the layout in Pester: assert table columns, row cells, row actions, form rows and
+  editability, and action indices, not only that a label appears. Include add, edit,
+  row-action removal and field-edit paths for new collections and editors.
 
-Every new or changed setup screen also needs a generated screenshot scene:
+Every new or changed setup screen also needs generated screenshots:
 
 - Add a scene under
   [Capture-SetupScreenshots.ps1](../tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1)
-  and seed sample state so the image shows configured values, not an empty menu.
+  and seed sample state so every table, form and picker image shows configured rows and
+  values, not an empty menu.
 - Use `WebActions` and `WebWaitText` for the browser path and `Interactions` for the
-  console path. Capture each distinct menu, form, prompt, warning table and relevant
-  advanced-settings variant.
-- Regenerate affected scenes with
-  `pwsh -NoLogo -NoProfile -File ./tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1 -Scene <name>`.
-  Reference images selectively in guides, but keep the generated set complete.
+  console path. Capture each distinct screen and state: the main table, the selected-row
+  form or editor, each field edit prompt, the add/edit picker and the destructive
+  confirmation or removal action. Keep WebActions clicking the same seeded row or action
+  that Interactions navigates to.
+- Regenerate affected browser and console scenes with
+  `pwsh -NoLogo -NoProfile -File ./tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1 -Scene <name>`
+  and add `-Console` for the console image. Reference images selectively in guides, but
+  keep the generated set complete.
 - A scene body that reads the current scene name must use the switch variable (`$scene`)
   rather than an unrelated parameter name, and platform variants (`github-*`, `azdo-*`)
   must stay in sync with their source scene.

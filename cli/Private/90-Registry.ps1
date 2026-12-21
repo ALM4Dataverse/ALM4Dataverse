@@ -416,6 +416,7 @@ function Initialize-Alm4dCommandRegistry {
         @('config ownership', 'Classify configured and unknown keys.', 0, 1),
         @('warning list', 'List configured configuration warning suppressions.', 0, 0),
         @('warning show', 'Show configuration warning suppressions for one warning ID.', 1, 1),
+        @('warning error list', 'List configuration warning IDs promoted to errors.', 0, 0),
         @('branch list', 'List configured branches.', 0, 0), @('branch show', 'Show one branch.', 1, 1),
         @('environment list', 'List configured environments.', 0, 0), @('environment show', 'Show one environment.', 1, 1),
         @('solution list', 'List solutions in order.', 0, 0), @('solution show', 'Show one solution.', 1, 1),
@@ -510,6 +511,8 @@ function Initialize-Alm4dCommandRegistry {
         @('warning add', 'Add a configuration warning suppression.', @{ scope = 'String'; reason = 'String' }, 1, 1),
         @('warning set', 'Update the justification for a configuration warning suppression.', @{ scope = 'String'; reason = 'String' }, 1, 1),
         @('warning remove', 'Remove a configuration warning suppression.', @{ scope = 'String' }, 1, 1),
+        @('warning error add', 'Promote a configuration warning to an error.', @{}, 1, 1),
+        @('warning error remove', 'Stop promoting a configuration warning to an error.', @{}, 1, 1),
         @('shared source set', 'Set the shared workflow repository and ref.', @{}, 0, 0)
     )
     foreach ($entry in $mutating) {

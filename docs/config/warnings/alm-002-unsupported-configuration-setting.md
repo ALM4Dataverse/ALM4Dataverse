@@ -1,4 +1,4 @@
-# ALM-WARN-002: Unsupported configuration setting
+# ALM-002: Unsupported configuration setting
 
 [Configuration warnings](../configuration-warnings.md) | This warning is reported by
 BUILD and guided setup.

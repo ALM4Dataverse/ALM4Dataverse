@@ -254,6 +254,7 @@ function Select-OrderedSolution {
         [Parameter()][string]$InitialSolutionName,
         [Parameter()][System.Collections.IDictionary]$SolutionSettings,
         [Parameter()][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -282,6 +283,7 @@ function Select-OrderedSolution {
                 -SolutionIndex $initialSolutionIndex `
                 -SolutionSettings $SolutionSettings `
                 -RepositoryRoot $RepositoryRoot `
+                -Suppressions $Suppressions `
                 -HelpDocRelativePath $HelpDocRelativePath `
                 -HelpRef $HelpRef
             return @($actionResult.Solutions)
@@ -401,6 +403,7 @@ function Select-OrderedSolution {
                 -SolutionIndex $selectedSolutionIndex `
                 -SolutionSettings $SolutionSettings `
                 -RepositoryRoot $RepositoryRoot `
+                -Suppressions $Suppressions `
                 -HelpDocRelativePath $HelpDocRelativePath `
                 -HelpRef $HelpRef
             $selectedSolutions = @($actionResult.Solutions)
@@ -457,6 +460,7 @@ function Invoke-SetupSolutionActions {
         [Parameter(Mandatory)][int]$SolutionIndex,
         [Parameter()][System.Collections.IDictionary]$SolutionSettings,
         [Parameter()][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -525,6 +529,7 @@ function Invoke-SetupSolutionActions {
                     -Solution $Solutions[$index] `
                     -SolutionSettings $SolutionSettings `
                     -RepositoryRoot $RepositoryRoot `
+                    -Suppressions $Suppressions `
                     -HelpDocRelativePath $HelpDocRelativePath `
                     -HelpRef $HelpRef
             }
@@ -902,15 +907,42 @@ function Get-SetupManagedIdentityEnvironmentNames {
     return [string[]]@($names.ToArray())
 }
 
+function Get-SetupSolutionRecommendationWarning {
+    <#
+    .SYNOPSIS
+        Returns the shared recommendation when no solution is selected for Dataverse.
+    .DESCRIPTION
+        Delegates to the shared ALM-004 rule so guided setup and BUILD agree on the
+        condition, message and warning suppression handling.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][bool]$RequiresDataverse = $true,
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
+
+    $configuration = [ordered]@{
+        solutions           = @($Solutions)
+        requiresDataverse   = $RequiresDataverse
+        warningSuppressions = @($Suppressions)
+    }
+    $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot '.' -Facts @{ ApplicationConfiguration = $configuration } |
+            Where-Object { $_.Code -eq 'ALM-004' })
+    if ($findings.Count -eq 0) { return '' }
+    return (@($findings | ForEach-Object { "[$($_.Code)] $([string]$_.Message)" }) -join ' ')
+}
+
 function Get-SetupManagedIdentityDiagnostics {
     <#
     .SYNOPSIS
         Returns actionable setup warnings for one solution's managed identities.
     .DESCRIPTION
-        Checks required environment variables, literal shared identities, an error FIC
-        check without a certificate, records missing from the solution source,
-        unbound components, and source identities with no configuration entry.
-        These are setup guidance only; the runtime remains the authoritative validator.
+        Uses the shared diagnostic catalogue for managed identity configuration and
+        checked-in solution source checks. The environment variable reminder is a
+        live-only rule supplied with the current environment list; the runtime remains
+        the authoritative validator.
     .PARAMETER SolutionName
         Solution unique name.
     .PARAMETER SolutionEntry
@@ -919,6 +951,8 @@ function Get-SetupManagedIdentityDiagnostics {
         Setup working tree root.
     .PARAMETER EnvironmentNames
         Optional environment names from the current wizard state.
+    .PARAMETER Suppressions
+        Validated warningSuppressions entries from the setup configuration.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the diagnostic collection for one solution.')]
     [CmdletBinding()]
@@ -927,165 +961,42 @@ function Get-SetupManagedIdentityDiagnostics {
         [Parameter(Mandatory)][string]$SolutionName,
         [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionEntry,
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @()
+        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
+    $entry = [ordered]@{}
+    foreach ($key in @($SolutionEntry.Keys)) { $entry[[string]$key] = $SolutionEntry[$key] }
+    if (-not $entry.Contains('name') -or [string]::IsNullOrWhiteSpace([string]$entry['name'])) { $entry['name'] = $SolutionName }
+    $configuration = [ordered]@{
+        solutions           = @($entry)
+        warningSuppressions = @($Suppressions)
+    }
+    $environmentNameList = @(Get-SetupManagedIdentityEnvironmentNames -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames)
+    $facts = @{
+        ManagedIdentityCatalog          = @(Get-AlmManagedIdentityDiagnosticCatalog -Configuration $configuration -RepositoryRoot $RepositoryRoot)
+        ManagedIdentityEnvironmentNames = @($environmentNameList)
+    }
+    $setupCodes = @{}
+    foreach ($rule in @(Get-AlmConfigurationDiagnosticRuleDefinition)) {
+        $setupCode = Get-AlmDiagnosticPropertyValue -InputObject $rule -PropertyName 'SetupCode'
+        if (-not [string]::IsNullOrWhiteSpace([string]$setupCode)) { $setupCodes[[string]$rule.Code] = [string]$setupCode }
+    }
     $diagnostics = [System.Collections.Generic.List[object]]::new()
-    $addDiagnostic = {
-        param([string]$Severity, [string]$Code, [string]$IdentityName, [string]$Message)
+    foreach ($finding in @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $RepositoryRoot -Facts $facts)) {
+        if (-not $setupCodes.ContainsKey([string]$finding.Code)) { continue }
+        $identityName = [string](Get-AlmDiagnosticPropertyValue -InputObject $finding -PropertyName 'IdentityName')
         $diagnostics.Add([pscustomobject]@{
-                Severity     = $Severity
-                Code         = $Code
-                SolutionName = $SolutionName
-                IdentityName = $IdentityName
-                Message      = $Message
+                Severity     = 'Warning'
+                Code         = $setupCodes[[string]$finding.Code]
+                RuleId       = [string]$finding.Code
+                SolutionName = if (-not [string]::IsNullOrWhiteSpace([string]$finding.SolutionName)) { [string]$finding.SolutionName } else { $SolutionName }
+                IdentityName = $identityName
+                Message      = [string]$finding.Message
             })
     }
-
-    $hasSetting = $SolutionEntry.Contains('managedIdentities') -and $null -ne $SolutionEntry['managedIdentities']
-    $identities = @()
-    if ($hasSetting) {
-        $identities = @($SolutionEntry['managedIdentities'] | Where-Object { $_ -is [System.Collections.IDictionary] })
-    }
-    $source = Get-SetupManagedIdentitySource -SolutionName $SolutionName -RepositoryRoot $RepositoryRoot
-    $environmentNameList = @(Get-SetupManagedIdentityEnvironmentNames -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames)
-    $targetText = if ($environmentNameList.Count -gt 0) { $environmentNameList -join ', ' } else { 'every deployment environment' }
-    $requiredVariables = [ordered]@{}
-    $configuredNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-
-    if ($source.Exists -and @($source.Records).Count -gt 0) {
-        $recordNames = @($source.Records | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-        if (-not $SolutionEntry.Contains('managedIdentities') -or $null -eq $SolutionEntry['managedIdentities']) {
-            & $addDiagnostic 'Warning' 'ManagedIdentitySettingMissing' '' "Solution '$SolutionName' contains managed identity '$($recordNames -join ''', ''')' but managedIdentities is not configured. Add an entry or set managedIdentities = @() to assert none."
-        }
-        elseif ($identities.Count -eq 0) {
-            & $addDiagnostic 'Warning' 'ManagedIdentityAssertionFailed' '' "managedIdentities asserts no identities, but the solution source contains '$($recordNames -join ''', ''')'. BUILD will fail."
-        }
-    }
-
-    foreach ($identity in $identities) {
-        $identityName = ([string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')).Trim()
-        $identityLabel = if ([string]::IsNullOrWhiteSpace($identityName)) { 'unnamed identity' } else { $identityName }
-        if ([string]::IsNullOrWhiteSpace($identityName)) {
-            & $addDiagnostic 'Warning' 'ManagedIdentityNameMissing' '' "A managedIdentities entry for solution '$SolutionName' has no name."
-        }
-        else {
-            [void]$configuredNames.Add($identityName)
-        }
-
-        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'applicationId')
-        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'tenantId')
-        $certificatePath = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'certificatePath')
-        $checkMode = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'federatedCredentialCheck')
-        if ([string]::IsNullOrWhiteSpace($checkMode)) {
-            $checkMode = 'warn'
-        }
-        $component = Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'component'
-        $componentType = if ($component -is [System.Collections.IDictionary]) {
-            [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'type')
-        }
-        else {
-            ''
-        }
-        $componentName = if ($component -is [System.Collections.IDictionary]) {
-            [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'name')
-        }
-        else {
-            ''
-        }
-
-        $parsedGuid = [guid]::Empty
-        if ([guid]::TryParse($applicationId, [ref]$parsedGuid)) {
-            & $addDiagnostic 'Warning' 'ManagedIdentitySharedApplicationId' $identityLabel "Managed identity '$identityLabel' uses a literal application ID. Every environment will use the same identity; use `$(VARIABLE_NAME)` for a separate identity per environment."
-        }
-        elseif (-not (Test-SetupManagedIdentityIdentifierShape -Value $applicationId)) {
-            & $addDiagnostic 'Warning' 'ManagedIdentityApplicationIdInvalid' $identityLabel "Managed identity '$identityLabel' applicationId must be a GUID or a single `$(ENV_VAR)` placeholder."
-        }
-
-        if ($checkMode -eq 'error' -and [string]::IsNullOrWhiteSpace($certificatePath)) {
-            & $addDiagnostic 'Warning' 'ManagedIdentityErrorCheckWithoutCertificate' $identityLabel "Managed identity '$identityLabel' uses federatedCredentialCheck = 'error' but has no certificatePath. Deployment will fail because the FIC cannot be computed or verified."
-        }
-
-        $applicationVariable = Get-SetupManagedIdentityPlaceholderName -Value $applicationId
-        if (-not [string]::IsNullOrWhiteSpace($applicationVariable)) {
-            if (-not $requiredVariables.Contains($applicationVariable)) {
-                $requiredVariables[$applicationVariable] = [System.Collections.Generic.List[string]]::new()
-            }
-            $requiredVariables[$applicationVariable].Add($identityLabel)
-        }
-        $tenantVariable = if ([string]::IsNullOrWhiteSpace($tenantId)) {
-            'AZURE_TENANT_ID'
-        }
-        else {
-            Get-SetupManagedIdentityPlaceholderName -Value $tenantId
-        }
-        if (-not [string]::IsNullOrWhiteSpace($tenantVariable) -and $tenantVariable -ne 'AZURE_TENANT_ID') {
-            if (-not $requiredVariables.Contains($tenantVariable)) {
-                $requiredVariables[$tenantVariable] = [System.Collections.Generic.List[string]]::new()
-            }
-            $requiredVariables[$tenantVariable].Add($identityLabel)
-        }
-
-        if ($source.Exists -and -not [string]::IsNullOrWhiteSpace($identityName)) {
-            $recordMatches = @($source.Records | Where-Object { $_.Name -ieq $identityName })
-            if ($recordMatches.Count -eq 0) {
-                & $addDiagnostic 'Warning' 'ManagedIdentityRecordMissing' $identityLabel "Managed identity '$identityLabel' is not in the solution source. Add the managedidentity record to solution '$SolutionName' in DEV and export again."
-            }
-            else {
-                $identityId = [string]$recordMatches[0].Id
-                $bound = @($source.Components | Where-Object { $_.IdentityId -eq $identityId })
-                if (-not [string]::IsNullOrWhiteSpace($componentType)) {
-                    $componentMatches = @($bound | Where-Object {
-                            $_.Type -ieq $componentType -and
-                            ($_.Name -ieq $componentName -or $_.SimpleName -ieq $componentName)
-                        })
-                    if ($componentMatches.Count -eq 0) {
-                        & $addDiagnostic 'Warning' 'ManagedIdentityComponentUnbound' $identityLabel "Managed identity '$identityLabel' is not bound to $componentType '$componentName' in the solution source. Bind it in DEV and export again."
-                    }
-                    if ($componentType -ieq 'PluginPackage') {
-                        $assemblyMatches = @($source.Components | Where-Object {
-                                $_.Type -eq 'PluginAssembly' -and
-                                $_.SimpleName -ieq $componentName -and
-                                $_.IdentityId -eq $identityId
-                            })
-                        if ($assemblyMatches.Count -gt 0) {
-                            & $addDiagnostic 'Warning' 'ManagedIdentityAssemblyBinding' $identityLabel "Managed identity '$identityLabel' is also bound to plug-in assembly '$componentName'. Keep the binding on the package; the link does not carry between component types."
-                        }
-                    }
-                }
-                elseif ($bound.Count -eq 0) {
-                    & $addDiagnostic 'Warning' 'ManagedIdentityComponentUnbound' $identityLabel "Managed identity '$identityLabel' is not bound to any plug-in package or assembly in the solution source. Bind it in DEV and export again."
-                }
-            }
-        }
-    }
-
-    if ($hasSetting -and $identities.Count -gt 0) {
-        foreach ($record in @($source.Records)) {
-            if (-not [string]::IsNullOrWhiteSpace($record.Name) -and -not $configuredNames.Contains($record.Name)) {
-                & $addDiagnostic 'Warning' 'ManagedIdentityRecordUnconfigured' $record.Name "Solution '$SolutionName' contains managed identity '$($record.Name)' with no managedIdentities entry. Add one so deployment cannot use the development application ID."
-            }
-        }
-    }
-
-    if ($hasSetting -and $identities.Count -gt 0 -and -not $source.Exists) {
-        & $addDiagnostic 'Warning' 'ManagedIdentitySourceMissing' '' "Solution source folder 'solutions/$SolutionName' was not found. Export the solution before BUILD."
-    }
-
-    foreach ($variableName in $requiredVariables.Keys) {
-        $identityLabels = @($requiredVariables[$variableName] | Select-Object -Unique)
-        $identityText = if ($identityLabels.Count -eq 1) {
-            "managed identity '$($identityLabels[0])'"
-        }
-        else {
-            "managed identities $(@($identityLabels | ForEach-Object { "'$_'" }) -join ', ')"
-        }
-        & $addDiagnostic 'Warning' 'ManagedIdentityEnvironmentVariable' ($identityLabels -join ', ') "Set $variableName in $targetText for $identityText."
-    }
-
     return @($diagnostics.ToArray())
 }
-
 function Get-SetupManagedIdentityWarningSummary {
     <#
     .SYNOPSIS
@@ -1096,13 +1007,16 @@ function Get-SetupManagedIdentityWarningSummary {
         Setup working tree root.
     .PARAMETER EnvironmentNames
         Optional environment names from the current wizard state.
+    .PARAMETER Suppressions
+        Validated warningSuppressions entries from the setup configuration.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @()
+        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $warnings = [System.Collections.Generic.List[object]]::new()
@@ -1114,7 +1028,7 @@ function Get-SetupManagedIdentityWarningSummary {
         if ([string]::IsNullOrWhiteSpace($solutionName)) {
             continue
         }
-        foreach ($diagnostic in @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $solution -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames | Where-Object { $_.Severity -eq 'Warning' })) {
+        foreach ($diagnostic in @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $solution -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames -Suppressions $Suppressions | Where-Object { $_.Severity -eq 'Warning' })) {
             $warnings.Add($diagnostic)
         }
     }
@@ -1125,7 +1039,7 @@ function Get-SetupManagedIdentityWarningSummary {
     $environmentWarnings = @($warnings | Where-Object { $_.Code -eq 'ManagedIdentityEnvironmentVariable' })
     $primary = if ($environmentWarnings.Count -gt 0) { $environmentWarnings[0] } else { $warnings[0] }
     $suffix = if ($warnings.Count -gt 1) { " (+$($warnings.Count - 1) more)" } else { '' }
-    return "Managed identity warnings: $($primary.Message)$suffix Open Advanced settings > Managed identities for details."
+    return "Managed identity warnings: [$($primary.RuleId)] $($primary.Message)$suffix Open Advanced settings > Managed identities for details."
 }
 
 function Show-SetupManagedIdentityDiagnostics {
@@ -1199,6 +1113,7 @@ function Read-SetupManagedIdentityEntry {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Identity,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -1233,7 +1148,7 @@ function Read-SetupManagedIdentityEntry {
             name              = $SolutionName
             managedIdentities = @($Identity)
         }
-        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $SolutionName -SolutionEntry $diagnosticEntry -RepositoryRoot $RepositoryRoot)
+        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $SolutionName -SolutionEntry $diagnosticEntry -RepositoryRoot $RepositoryRoot -Suppressions $Suppressions)
         $warningCount = @($diagnostics | Where-Object { $_.Severity -eq 'Warning' }).Count
         $menuTitle = "Managed identity for solution '$SolutionName'"
         if ($warningCount -gt 0) {
@@ -1495,6 +1410,7 @@ function Invoke-SetupManagedIdentitySettingsEditor {
         [Parameter(Mandatory)]$Solution,
         [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
         [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -1518,7 +1434,7 @@ function Invoke-SetupManagedIdentitySettingsEditor {
     while ($true) {
         $identities = @((Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'managedIdentities') |
                 Where-Object { $null -ne $_ -and $_ -is [System.Collections.IDictionary] })
-        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot)
+        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot -Suppressions $Suppressions)
         $warningCount = @($diagnostics | Where-Object { $_.Severity -eq 'Warning' }).Count
         $menuTitle = "Managed identities for '$solutionName'"
         if ($warningCount -gt 0) {
@@ -1628,7 +1544,7 @@ function Invoke-SetupManagedIdentitySettingsEditor {
                 Show-SetupManagedIdentityDiagnostics -SolutionName $solutionName -Diagnostics $diagnostics
             }
             'Edit' {
-                $updated = Read-SetupManagedIdentityEntry -Identity $action.Identity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $updated = Read-SetupManagedIdentityEntry -Identity $action.Identity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -Suppressions $Suppressions -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($null -eq $updated) {
                     $entry['managedIdentities'] = @($identities | Where-Object { $_ -ne $action.Identity })
                 }
@@ -1648,7 +1564,7 @@ function Invoke-SetupManagedIdentitySettingsEditor {
                     name          = $name.Trim()
                     applicationId = "`$($suggestedVariable)"
                 }
-                $updated = Read-SetupManagedIdentityEntry -Identity $newIdentity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $updated = Read-SetupManagedIdentityEntry -Identity $newIdentity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -Suppressions $Suppressions -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($null -ne $updated) {
                     $entry['managedIdentities'] = @($identities + $updated)
                 }
@@ -1679,6 +1595,7 @@ function Invoke-SetupSolutionAdvancedSettings {
         [Parameter(Mandatory)]$Solution,
         [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
         [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -1719,7 +1636,7 @@ function Invoke-SetupSolutionAdvancedSettings {
         }
         $checkValue = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck'
         $managedIdentityWarningCount = @(
-            Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot |
+            Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot -Suppressions $Suppressions |
                 Where-Object { $_.Severity -eq 'Warning' }
         ).Count
 
@@ -1946,6 +1863,7 @@ function Invoke-SetupSolutionAdvancedSettings {
                         -Solution $Solution `
                         -SolutionSettings $SolutionSettings `
                         -RepositoryRoot $RepositoryRoot `
+                        -Suppressions $Suppressions `
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                 }
@@ -1982,6 +1900,7 @@ function Invoke-SetupSolutionSubItemAction {
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter(Mandatory)][string]$SolutionName,
         [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
         [Parameter()][string]$HelpRef
     )
@@ -2009,6 +1928,7 @@ function Invoke-SetupSolutionSubItemAction {
             -InitialSolutionName $SolutionName `
             -SolutionSettings $solutionSettings `
             -RepositoryRoot $RepositoryRoot `
+            -Suppressions $Suppressions `
             -HelpDocRelativePath $HelpDocRelativePath `
             -HelpRef $HelpRef)
 

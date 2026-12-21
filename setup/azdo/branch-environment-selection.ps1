@@ -121,7 +121,8 @@ function Get-AzDoEnvironmentConfiguration {
         [Parameter()][string]$ExistingServiceAccountUPN,
         [Parameter()][AllowEmptyString()][string]$ExistingServiceAccountBusinessUnit = '',
         [Parameter()][bool]$IsDevelopmentEnvironment = $false,
-        [Parameter()][bool]$IsBuildValidationEnvironment = $false
+        [Parameter()][bool]$IsBuildValidationEnvironment = $false,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $creds = Get-PowerPlatformSCCredential `
@@ -140,7 +141,8 @@ function Get-AzDoEnvironmentConfiguration {
             -EnvironmentName $EnvironmentName `
             -ExistingValue $ExistingServiceAccountUPN `
             -EnvironmentUrl $EnvironmentUrl `
-            -TenantId $TenantId
+            -TenantId $TenantId `
+            -Suppressions $Suppressions
         $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
             -EnvironmentName $EnvironmentName `
             -ExistingValue $ExistingServiceAccountBusinessUnit
@@ -209,6 +211,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
@@ -285,7 +288,8 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
             -EnvironmentName $environmentState.ShortName `
             -ExistingValue $environmentState.ServiceAccountUPN `
             -EnvironmentUrl $environmentState.Url `
-            -TenantId $TenantId
+            -TenantId $TenantId `
+            -Suppressions $Suppressions
     }.GetNewClosure()
     $selectServiceAccountBusinessUnit = {
         param($environmentState)
@@ -315,6 +319,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         InitialBaselineRelease            = $InitialBaselineRelease
         BaselineConfigured                = $BaselineConfigured
         OptionalConfiguration             = $OptionalConfiguration
+        Suppressions                      = $Suppressions
         HelpDocRelativePath               = $HelpDocRelativePath
         HelpRef                           = $HelpRef
     }
@@ -376,7 +381,8 @@ function Get-DataverseEnvironmentsSelection {
         [Parameter()][string]$TenantId,
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
         [Parameter()][string]$InitialEditEnvironmentName,
-        [Parameter()][switch]$InitialAddEnvironment
+        [Parameter()][switch]$InitialAddEnvironment,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
@@ -449,6 +455,7 @@ function Get-DataverseEnvironmentsSelection {
         -InitialAddEnvironment:$InitialAddEnvironment `
         -Heading $resolvedHeading `
         -Title 'Manage deployment environments' `
+        -Suppressions $Suppressions `
         -GuidanceLines @(
             'Select each deployment environment together with the credential and service-account ownership that should be used there.',
             'Review URL, auth, and service-account values before continuing because setup applies them to service connections, variable groups, and DEPLOY YAML.',
@@ -506,6 +513,7 @@ function Get-DataverseEnvironmentsSelection {
 
             return Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title 'Configure a deployment environment' `
+                -Suppressions $Suppressions `
                 -RequiresDataverse $requiresDataverse `
                 -DataverseEnvironmentPrompt 'Select a deployment environment' `
                 -PowerPlatformEnvironmentPrompt 'Select a Power Platform environment for this deployment stage' `
@@ -585,6 +593,7 @@ function Get-DataverseEnvironmentsSelection {
 
             return Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title "Configure deployment environment '$($environmentToEdit.ShortName)'" `
+                -Suppressions $Suppressions `
                 -RequiresDataverse $requiresDataverse `
                 -DataverseEnvironmentPrompt "Select the deployment environment for '$($environmentToEdit.ShortName)'" `
                 -PowerPlatformEnvironmentPrompt "Select the Power Platform environment for '$($environmentToEdit.ShortName)'" `
@@ -670,6 +679,7 @@ function Get-DataverseEnvironmentsSelection {
             }.GetNewClosure()
             $completedEnvironment = Invoke-AzDoEnvironmentConfigurationWizard `
                 -Title "Configure deployment environment '$($selectedEnvironment.ShortName)'" `
+                -Suppressions $Suppressions `
                 -RequiresDataverse $RequiresDataverse `
                 -DataverseEnvironmentPrompt "Resolve the Dataverse environment for existing deployment stage '$($selectedEnvironment.ShortName)'" `
                 -PowerPlatformEnvironmentPrompt "Resolve the Power Platform environment for existing deployment stage '$($selectedEnvironment.ShortName)'" `

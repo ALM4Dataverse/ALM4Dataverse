@@ -345,6 +345,15 @@ function Test-Alm4dConfigData {
                 })
         }
     }
+    if ($Config.Contains('warningErrors') -and $null -ne $Config['warningErrors']) {
+        foreach ($warningErrorIssue in @(Get-AlmWarningErrorIssue -Configuration $Config)) {
+            $issues.Add([pscustomobject]@{
+                    Severity = [string]$warningErrorIssue.Severity
+                    Path     = [string]$warningErrorIssue.Path
+                    Message  = [string]$warningErrorIssue.Message
+                })
+        }
+    }
     if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
         try {
             $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config

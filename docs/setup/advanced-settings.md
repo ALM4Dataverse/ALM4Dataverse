@@ -17,10 +17,12 @@ The setup map's **Advanced** step lets you configure:
 - **Environment value sources**: read non-sensitive variables from a repository JSON file
   and secrets from Azure Key Vault instead of GitHub or Azure DevOps storage. See
   [environment value sources](environment-value-sources.md).
-- **Warning suppressions**, which lists configured suppressions and requires a
-  justification when adding or editing one in browser or console setup; see
-  [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings) and
-  the [`alm4d warning` commands](../cli/warning.md).
+- **Warning suppressions and error-level warnings**, which list configured suppressions
+  (requiring a justification when adding or editing one) and warning IDs promoted to
+  BUILD errors in browser or console setup; see
+  [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings),
+  [escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors)
+  and the [`alm4d warning` commands](../cli/warning.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 
@@ -37,6 +39,30 @@ credentials, so review the branch environments before Apply. See
 [approach comparison](../config/github-secrets.md#approach-comparison).
 
 See [Automated Setup](automated-setup.md) for the first-run journey.
+
+## Warning suppressions and error-level warnings
+
+**Advanced > Warning suppressions** shows configured warning suppressions and warnings
+promoted to errors in tables with row **Remove** actions. Select a suppression row to
+edit its warning ID, scope or justification, or select its **Remove** action to delete it.
+Select an error-level warning row to change its warning ID or stop treating it as an
+error, or select **Add a warning suppression** or **Add an error-level warning** to
+suppress a warning or make a rule fail BUILD as an error. Suppression additions and
+edits require a justification. See
+[configuration warnings](../config/configuration-warnings.md#suppressing-warnings) and
+[escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors).
+
+![Warning suppressions and error-level warnings editor](./screenshots/warning-suppressions-editor.png)
+
+![Editing or removing a configured warning suppression](./screenshots/warning-suppression-actions.png)
+
+![Editing the justification for a warning suppression](./screenshots/warning-suppression-edit.png)
+
+![Choosing a warning ID to suppress](./screenshots/warning-suppression-add.png)
+
+![Choosing a warning ID to treat as an error](./screenshots/warning-error-add.png)
+
+![Removing an error-level warning rule](./screenshots/warning-error-actions.png)
 
 ## Job runners
 

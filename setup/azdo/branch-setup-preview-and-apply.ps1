@@ -31,6 +31,7 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][switch]$PreserveProviderValues
     )
 
@@ -103,7 +104,7 @@ function Set-AzDoEnvironmentConfiguration {
             $endpointParams.AuthType = 'Secret'
         }
 
-        $endpoint = Initialize-AzDoServiceEndpoint @endpointParams
+        $endpoint = Initialize-AzDoServiceEndpoint @endpointParams -Suppressions $Suppressions
 
         if ($creds.AuthType -eq 'WIF') {
             $endpointAuthorization = $null
@@ -140,14 +141,15 @@ function Set-AzDoEnvironmentConfiguration {
                         -Issuer $wifIssuer `
                         -Subject $wifSubject `
                         -CredentialName "AzDO-$safeOrgName-$safeProjectName-$safeSCName" `
-                        -Provider AzureDevOps)
+                        -Provider AzureDevOps `
+                        -Suppressions $Suppressions)
                 }
                 else {
-                    Write-Warning 'Could not determine Application Object ID. Federated credential not added - add it manually in Entra ID.'
+                    foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message 'Could not determine Application Object ID. Federated credential not added - add it manually in Entra ID.' -Suppressions $Suppressions)) { Write-Warning $warning }
                 }
             }
             else {
-                Write-Warning 'Service connection does not expose WIF issuer/subject properties. Federated credential not added - add it manually in Entra ID.'
+                foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message 'Service connection does not expose WIF issuer/subject properties. Federated credential not added - add it manually in Entra ID.' -Suppressions $Suppressions)) { Write-Warning $warning }
             }
         }
     }
@@ -677,6 +679,7 @@ function Invoke-AzDoBranchAwareSetupApply {
     return [pscustomobject]@{
         BranchStates                              = $branchStates
         EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
+        WarningSuppressions                       = @($ConfigurationSettings['warningSuppressions'])
         SolutionData                              = $WizardState.SolutionData
         RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
@@ -1634,6 +1637,7 @@ function Invoke-AzDoSetupPostApply {
 
     $branchStates = @($SetupResult.BranchStates)
     $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $warningSuppressions = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'WarningSuppressions')
     $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
     $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
     if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
@@ -1770,6 +1774,7 @@ function Invoke-AzDoSetupPostApply {
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $branchState.DevEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
                         -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                         -PublishBranch $publishBranch `
                         -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
@@ -1816,6 +1821,7 @@ function Invoke-AzDoSetupPostApply {
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
                         -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                         -PublishBranch $publishBranch `
                         -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
@@ -1850,6 +1856,7 @@ function Invoke-AzDoSetupPostApply {
                             -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $deploymentEnvironment.ShortName) { $playwrightAccounts } else { @() }) `
                             -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                             -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                             -PublishBranch $publishBranch `
                             -PreserveProviderValues:$preserveProviderValues
                     } | Out-Null
