@@ -790,6 +790,18 @@ Describe 'Setup screenshot capture infrastructure' {
         }
     }
 
+    It 'captures the static analysis editor and its npm ecosystem editor' {
+        $mainScene = Get-CaptureScene | Where-Object Name -eq 'static-analysis-editor'
+        $mainScene.ExpectedText | Should -Be 'Excluded project folders'
+        $mainScene.WebActions[0].clickText | Should -Be 'Static analysis'
+        $mainScene.WebWaitText | Should -Be 'Configure static analysis'
+
+        $npmScene = Get-CaptureScene | Where-Object Name -eq 'static-analysis-npm-editor'
+        $npmScene.ExpectedText | Should -Be 'Additional ESLint config files'
+        $npmScene.WebActions[0].clickText | Should -Be 'JavaScript and TypeScript checks'
+        $npmScene.WebWaitText | Should -Be 'Configure JavaScript and TypeScript (npm) checks'
+    }
+
     It 'opens data scheduling from the integrated data-entry menu' {
         $arrowDown = "$([char]27)[B"
         $scenes = @(Get-CaptureScene | Where-Object Name -in @('data-advanced-settings', 'data-advanced-max-parallel'))
@@ -830,6 +842,9 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'power-platform-environment-selection'
         $listedScenes | Should -Contain 'assets-and-hooks-step'
         $listedScenes | Should -Contain 'warning-suppressions-editor'
+        $listedScenes | Should -Contain 'warning-suppression-add'
+        $listedScenes | Should -Contain 'static-analysis-editor'
+        $listedScenes | Should -Contain 'static-analysis-npm-editor'
         $listedScenes | Should -Contain 'deployment-assurance-step'
         $listedScenes | Should -Contain 'deployment-assurance-editor'
         $listedScenes | Should -Contain 'playwright-tests-step'

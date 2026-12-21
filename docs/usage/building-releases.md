@@ -99,9 +99,8 @@ or Fabric workspace folders at their repository-relative paths. The `data/` entr
 above is only an example of a configured folder; it appears only if the repository
 configures a `data` folder or includes one in `assets`. Fabric workspace folders
 configured under `fabric.workspaces` are packaged automatically. `solution-check/`
-exists only when checks generate reports. `managed-identities.json` exists only when a
-solution configures `managedIdentities`; it contains public certificate hash material
-used to report federated identity credential values.
+exists only when checks generate reports. `managed-identities.json` exists only when a solution configures `managedIdentities`;
+it contains public certificate hash material used to report federated identity credential values.
 
 > [!NOTE]
 > **Advanced: packaged tooling.** The `alm` directory snapshots the shared repository,
@@ -138,13 +137,20 @@ Limit write access and never package secret values or sensitive data inadvertent
 ## Repository configuration warnings
 
 BUILD reports persistent repository configuration warnings before packing. These checks
-are read-only: they inspect `alm-config.psd1` and the checked-in unpacked solution files,
-and never connect to Dataverse, Entra or another external service. For example, when a
+are read-only: they inspect `alm-config.psd1`, the checked-in unpacked solution files and
+the project files that the static analysis rules check, such as `package.json`, ESLint
+configurations, `.csproj`, `Directory.Build.props` and `packages.config`. They never
+connect to Dataverse, Entra or another external service. For example, when a
 solution contains a Code App whose `power.config.json` display name does not match any
 configured `codeApps` project, BUILD writes one warning naming the solution and app.
+Static analysis checks report `ALM-100` to `ALM-114` when projects are missing the
+recommended ESLint package, configuration or lint script, or recommended .NET analyzer
+packages and settings.
 
 The same diagnostic rules are used by guided setup, which can additionally supply live
-environment facts. Every warning has a stable ID and a dedicated page in the
+environment facts; setup validates the `staticAnalysis` configuration itself while
+project compliance warnings are reported by BUILD. Every warning has a stable ID and a
+dedicated page in the
 [configuration warnings reference](../config/configuration-warnings.md), including
 live-only rules; those pages explain why BUILD marks them unassessed instead of guessing
 when environment values, identities or other live data are unavailable. Warnings do not

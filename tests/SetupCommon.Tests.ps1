@@ -10415,6 +10415,24 @@ Describe 'Setup runtime dependencies' {
         $updated.provider | Should -Be 'GitHub'
     }
 
+    It 'removes the static analysis block when all overrides are reset' {
+        $path = Join-Path $TestDrive 'static-analysis-reset.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    provider = 'GitHub'
+    staticAnalysis = @{
+        exclude = @('legacy/*')
+    }
+}
+'@
+
+        (Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ staticAnalysis = [ordered]@{} }) | Should -BeTrue
+
+        $updated = Get-AlmConfigForSetup -ConfigPath $path
+        $updated.Contains('staticAnalysis') | Should -BeFalse
+        $updated.provider | Should -Be 'GitHub'
+    }
+
     It 'rejects writing and removing the same dependency key' {
         $path = Join-Path $TestDrive 'alm-config-conflict.psd1'
         Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline

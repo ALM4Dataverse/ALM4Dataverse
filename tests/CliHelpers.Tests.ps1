@@ -123,6 +123,12 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmConfigKeyCapability -Key 'warningErrors') | Should -Be 'configuration-warnings'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'configuration-warnings') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'configuration-warnings') | Should -BeFalse
+            (Get-AlmConfigKeyCapability -Key 'staticAnalysis') | Should -Be 'static-analysis'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'static-analysis') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'static-analysis') | Should -BeFalse
+            (Get-AlmVersionProfileFeatureLabel -Capability 'static-analysis') | Should -Be 'static analysis checks'
+            (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{ staticAnalysis = @{ exclude = @('legacy/*') } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{}) | Should -BeFalse
             (Get-AlmCommandCapability -CommandName 'branch list') | Should -Be 'core'
             (Get-AlmVersionProfileAliases) | Should -Contain 'stable'
             $oldProfile = Resolve-AlmVersionProfile -Ref 'v1.26.1'

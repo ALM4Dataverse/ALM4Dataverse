@@ -8,8 +8,8 @@
     is atomic, so two runs cannot acquire the same resource set; the second fails
     with the current holder details or waits when configured. Leases include the
     owning PR, branch, commit, scenario and acquisition/expiry time. Expired leases
-    are advisory only: a maintainer must check the test resources and force-release
-    an abandoned lease rather than allowing automatic takeover.
+    are advisory only: verify the test resources before clearing an abandoned
+    lease rather than allowing automatic takeover.
 
     Dot-source this file for the helper functions or invoke it directly with
     -Status, -Release or -ForceRelease for a shared resource set.
@@ -24,7 +24,7 @@
 .PARAMETER LeaseId
     Lease ID returned by the harness for -Release.
 .PARAMETER ForceRelease
-    Removes the current holder without matching a run lease. Maintainer recovery only.
+    Removes the current holder without matching a run lease after verifying the shared resources.
 #>
 [CmdletBinding()]
 param(
@@ -302,7 +302,7 @@ function Format-SetupE2eLockHolder {
         'no PR recorded'
     }
     $status = "Setup E2E lock '$($Lock.Name)' in '$($Lock.Repository)' is held by $pullRequest (owner: $($lease.owner); branch: $($lease.branch); commit: $($lease.commit); scenario: $($lease.scenario); acquired: $($lease.acquiredAt); expires: $($lease.expiresAt); state: $($lease.state))."
-    return "$status Wait for that run to finish and release the lock. If the run is abandoned, a maintainer must verify the shared test repositories and environments are clean and then run e2e-lock.ps1 -ForceRelease."
+    return "$status Wait for that run to finish and resolve its lock. Release only a lease you received from your own run. If your run was abandoned, verify the shared test repositories and environments are clean, then release the lease with -Release -LeaseId or e2e-lock.ps1 -ForceRelease."
 }
 
 function Invoke-SetupE2eLock {
@@ -432,8 +432,9 @@ function Invoke-SetupE2eLockRelease {
         Releases an acquired setup E2E lease.
     .DESCRIPTION
         Verifies the current lock lease ID matches this run unless Force is specified,
-        then deletes the coordination tag ref. Force is the maintainer recovery path
-        for abandoned or corrupt locks and must only be used after checking resources.
+        then deletes the coordination tag ref. Force is the recovery path for
+        abandoned, corrupt or unreadable locks and must only be used after checking
+        the shared resources.
     .PARAMETER Lease
         Lease returned by Invoke-SetupE2eLock or Get-SetupE2eLock.
     .PARAMETER Force

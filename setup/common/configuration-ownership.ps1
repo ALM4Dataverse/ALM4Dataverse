@@ -130,7 +130,11 @@ function Get-SetupConfigurationOwnership {
         $status = if ($definitions.Contains($keyName)) { [string]$definitions[$keyName] } else { 'Unsupported' }
         $description = if ($keyName -eq 'd365Apps') {
             'Guided setup can select Dynamics 365 app packages and set minimum versions. EXPORT fills omitted minimum versions from the selected development environment.'
-        } else {
+        }
+        elseif ($keyName -eq 'staticAnalysis') {
+            'Guided setup edits static analysis checks, exclusions and ecosystem overrides; project ESLint and MSBuild files stay project-owned.'
+        }
+        else {
             switch ($status) {
             'Managed' { 'Setup may edit this setting.' }
             'Preserved' { 'Supported configuration; edit it manually because setup does not expose it.' }
