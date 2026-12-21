@@ -82,7 +82,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
     return [ordered]@{
         'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
-        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck', 'managedIdentities')
+        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck', 'managedIdentities', 'unmanagedCleanup')
         'd365Apps'                    = @('uniqueName', 'minimumVersion')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
         'cmrApps'                     = @('key', 'sourceNamePattern', 'displayName', 'deploymentMode', 'roleAssignments', 'connectionReferenceOverrides', 'appSettings', 'configurationFiles')

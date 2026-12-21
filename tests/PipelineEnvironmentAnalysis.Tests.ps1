@@ -2162,7 +2162,8 @@ throw 'Hook code was executed.'
         $report.Solutions[0].Installed | Should -BeFalse
         $report.Solutions[0].ConfirmedFindings.Kind | Should -Contain 'SolutionNotInstalled'
         Should -Invoke Export-DataverseSolution -Times 0 -Exactly
-        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter { $TableName -eq 'solution' }
+        # One lookup for solution comparison plus one each for the Remove and Delete cleanup preview plans.
+        Should -Invoke Get-DataverseRecord -Times 3 -Exactly -ParameterFilter { $TableName -eq 'solution' }
     }
 
     It 'lists root component types without identity and excludes them from identity findings' {

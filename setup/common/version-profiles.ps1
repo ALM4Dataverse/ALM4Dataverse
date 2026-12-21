@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '13'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -180,6 +180,7 @@ function Get-AlmConfigKeyCapability {
 
     switch -Regex ($Key) {
         '^(solutions\.managedIdentities)$' { return 'managed-identities' }
+        '^(solutions\.unmanagedCleanup)$' { return 'unmanaged-cleanup' }
         '^(classicPowerPagesSites)$' { return 'classic-pages' }
         '^(sharepointpnp)$' { return 'sharepoint-pnp' }
         '^(fabric|fabricCliVersion)$' { return 'fabric' }
@@ -317,6 +318,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'hooks' { return 'hooks' }
         'runner-configuration' { return 'job runner configuration' }
         'managed-identities' { return 'managed identities' }
+        'unmanaged-cleanup' { return 'stale unmanaged component cleanup' }
         'deployment-assurance' { return 'deployment assurance' }
         'workarounds' { return 'build workarounds' }
         'environments-identities' { return 'environments and identities' }
@@ -342,7 +344,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -527,6 +529,15 @@ function Test-AlmSetupFeatureConfigured {
             if (-not $Configuration.Contains('solutions')) { return $false }
             foreach ($solution in @($Configuration['solutions'])) {
                 if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('managedIdentities') -and $null -ne $solution['managedIdentities']) {
+                    return $true
+                }
+            }
+            return $false
+        }
+        'unmanaged-cleanup' {
+            if (-not $Configuration.Contains('solutions')) { return $false }
+            foreach ($solution in @($Configuration['solutions'])) {
+                if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('unmanagedCleanup') -and (Test-AlmSetupConfigurationValue -Value $solution['unmanagedCleanup'])) {
                     return $true
                 }
             }
@@ -879,6 +890,11 @@ function Get-AlmUnsupportedConfigKey {
     if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $managedIdentitiesCapability) -and
         (Test-AlmSetupFeatureConfigured -Capability $managedIdentitiesCapability -Configuration $Config)) {
         $unsupported += [pscustomobject]@{ Key = 'solutions.managedIdentities'; Capability = $managedIdentitiesCapability; Profile = [string]$VersionProfile.ProfileId }
+    }
+    $unmanagedCleanupCapability = Get-AlmConfigKeyCapability -Key 'solutions.unmanagedCleanup'
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $unmanagedCleanupCapability) -and
+        (Test-AlmSetupFeatureConfigured -Capability $unmanagedCleanupCapability -Configuration $Config)) {
+        $unsupported += [pscustomobject]@{ Key = 'solutions.unmanagedCleanup'; Capability = $unmanagedCleanupCapability; Profile = [string]$VersionProfile.ProfileId }
     }
     $deploymentAssuranceCapability = Get-AlmConfigKeyCapability -Key 'deploymentAssurance'
     if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $deploymentAssuranceCapability) -and

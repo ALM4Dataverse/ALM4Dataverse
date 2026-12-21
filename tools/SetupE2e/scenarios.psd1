@@ -436,6 +436,14 @@
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = 'Code app paths: code-apps/portal'; TimeoutSeconds = 30 }
 
+            @{ Action = 'Select'; Text = 'Unmanaged cleanup:' }
+            @{ Action = 'Wait'; Text = 'Unmanaged cleanup mode for'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Delete stale components that are safe to delete' }
+            @{ Action = 'Wait'; Text = 'Unmanaged cleanup: Delete'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Unmanaged cleanup: Delete' }
+            @{ Action = 'Select'; Text = 'Remove stale components from the solution only' }
+            @{ Action = 'Wait'; Text = 'Unmanaged cleanup: Remove'; TimeoutSeconds = 30 }
+
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }

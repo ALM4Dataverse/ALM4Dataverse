@@ -137,6 +137,8 @@ applies it with a direct commit to the default branch. Inspect the committed
 `alm-config.psd1` to confirm the global enabled, fail threshold and the per-solution fail
 threshold and enabled override were written, `assets` and `hooks` were added, and existing
 `serviceAccountUpnConfigKey`, `codeApps`, `codeAppPublishMethod` and mappings were kept.
+The unmanaged cleanup editor is toggled to Delete and back to Remove so the run verifies
+both labels without leaving a non-default cleanup mode in the shared test repository.
 After the apply, run BUILD and confirm its log contains both E2E hook messages, which
 proves the packaged repository hook and the shared `[alm]` hook executed.
 

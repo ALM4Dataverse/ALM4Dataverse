@@ -13,9 +13,11 @@
     possible drift because exports can contain environment-specific metadata.
     It also compares configured settings, supplied environment-variable and
     connection-reference values, supported site and Code App content, and
-    Dynamics 365 app versions configured in alm-config.psd1.
-    Runtime values are never written to reports. The script never imports,
-    publishes, updates or deletes Dataverse data.
+    Dynamics 365 app versions configured in alm-config.psd1. The report includes a
+    read-only preview of stale unmanaged component cleanup using the candidate
+    solution package and live target components; it never removes or deletes
+    components. Runtime values are never written to reports. The script never
+    imports, publishes, updates or deletes Dataverse data.
 .PARAMETER BaselineArtifactsPath
     Optional BUILD artifact directory representing the last successful deployment.
     Empty when no successful deployment pointer exists.
@@ -81,6 +83,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'unmanaged-cleanup.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
@@ -112,6 +115,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\code-app-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\deployment-hook-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-component-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\unmanaged-cleanup-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\configured-items-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\sharepoint-pnp-impact.ps1')
@@ -255,6 +259,15 @@ if ($requiresDataverse) {
     if ($null -eq $connection) {
         throw 'No default Dataverse connection is available. Connect to the target before running environment analysis.'
     }
+}
+$unmanagedCleanupPreview = if (-not $requiresDataverse) {
+    [pscustomobject]@{ Preview = $true; Status = 'NotConfigured'; Solutions = @() }
+}
+else {
+    Get-AlmUnmanagedCleanupPreview `
+        -SolutionNames $candidateSolutions `
+        -CandidateArtifactsPath $CandidateArtifactsPath `
+        -CandidateConfiguration $candidateConfiguration
 }
 $script:analysisComponentTypeCatalog = @{}
 $entityMetadata = @()
@@ -525,6 +538,7 @@ try {
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
         $fabricImpact.Status -ne 'NotConfigured' -or
         $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
+        $unmanagedCleanupPreview.Status -eq 'PartiallyAssessed' -or
         $unsupportedConfiguredComponents.Count -gt 0 -or
         $hasUnassessedSolutionImpact) {
         'PartiallyAssessed'
@@ -567,6 +581,7 @@ try {
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact
             Fabric = $fabricImpact
+            UnmanagedCleanup = $unmanagedCleanupPreview
             SecurityAssignments = $securityAssignmentPlan
             CodeApps = [pscustomobject]@{
                 Status = $codeAppStatus

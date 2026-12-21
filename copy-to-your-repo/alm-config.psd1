@@ -258,6 +258,11 @@
     #   # (optional) Deploy the unmanaged package instead of the managed package. IMPORT
     #   # always uses unmanaged packages.
     #   deployUnmanaged = $false
+    #   # (optional) Stale unmanaged component handling: 'Remove' (default) unlinks
+    #   # components no longer present in the solution package; 'Delete' also deletes
+    #   # unshared components whose resolved live delete operation is safe. Shared
+    #   # components are always only unlinked from this solution.
+    #   unmanagedCleanup = 'Remove'
     #   # (optional) Environment configuration key that contains the UPN of the Dataverse
     #   # user that owns and activates processes in this solution. Deployment uppercases
     #   # the key when reading the environment variable.

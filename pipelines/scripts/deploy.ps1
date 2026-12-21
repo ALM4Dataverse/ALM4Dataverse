@@ -42,6 +42,13 @@
     process to allow for custom pre- and post-deployment actions.
 .PARAMETER ArtifactsPath
     The path to the artifacts containing the solutions to deploy.
+    When unmanaged solutions are imported, stale components are planned before
+    staging, then cleaned after imports and dataMigrations. Remove (default) only
+    unlinks solution membership; Delete also executes a resolved live record or
+    metadata primitive for unshared, unblocked components. Components shared with
+    another solution are never deleted. Outcomes are verified after execution and
+    written to unmanaged-cleanup-report.json in the artifact; failed operations or
+    verification fail the run after the report is saved.
 .PARAMETER UseUnmanagedSolutions
     Forces unmanaged packages for every solution, overriding per-solution preferences.
 .PARAMETER Operation
@@ -99,6 +106,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'unmanaged-cleanup.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'deployment-assurance.ps1')
 . (Join-Path $PSScriptRoot 'deployment-preflight.ps1')
@@ -305,10 +313,13 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
         throw "Solution '$($solutionConfig.name)' codeAppPublishMethod '$codeAppPublishMethod' is invalid. Use 'solution' or 'pac'."
     }
 
+    $unmanagedCleanupMode = Get-AlmUnmanagedCleanupMode -SolutionConfig $solutionConfig
     $solutions += @{
         Name = $solutionPackage.Name
         File = Join-Path -Path $ArtifactsPath -ChildPath solutions -AdditionalChildPath $fileName
         DeployUnmanaged = $deployUnmanaged
+        UnmanagedCleanupMode = $unmanagedCleanupMode
+        CleanupPlan = $null
         ServiceAccountUpnConfigKey = $serviceAccountUpnKey
         CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
         CodeAppPublishMethod = $codeAppPublishMethod
@@ -496,6 +507,30 @@ finally {
 $connectionReferences = $preflightResult.ConnectionReferences
 $environmentVariables = $preflightResult.EnvironmentVariables
 
+# Unmanaged cleanup is planned before staging so operators see stale components
+# and their planned actions before any import mutates the environment.
+Write-Host "##[section]Preflighting stale unmanaged solution components"
+foreach ($solution in $solutions) {
+    if (-not $solution.DeployUnmanaged) {
+        continue
+    }
+    Write-Host "##[group]Preflighting unmanaged solution: $($solution.Name)"
+    $solution.CleanupPlan = Get-AlmUnmanagedCleanupPlan `
+        -SolutionName $solution.Name `
+        -SolutionFile $solution.File `
+        -Mode $solution.UnmanagedCleanupMode
+    if (@($solution.CleanupPlan.Items).Count -eq 0) {
+        Write-Host "No stale components found for unmanaged solution '$($solution.Name)'."
+    }
+    else {
+        foreach ($item in $solution.CleanupPlan.Items) {
+            $itemName = if ([string]::IsNullOrWhiteSpace([string]$item.ComponentName)) { $item.ObjectId } else { "$($item.ComponentName) [$($item.ObjectId)]" }
+            Write-Host "  Stale type $($item.ComponentType) $itemName -> $($item.Action)$(if ($item.Reason) { " ($($item.Reason))" })"
+        }
+    }
+    Write-Host "##[endgroup]"
+}
+
 # Holding solutions keep old components available until every dependent package
 # is staged and dataMigrations has run; removal upgrades then run most-dependent first.
 Write-AlmCiSection "Staging solutions"
@@ -556,6 +591,78 @@ if ($dataMigrationHookEntries.Count -gt 0) {
         $dataMigrationsHookSucceeded = $?
         Stop-AlmCiTimingPhase -Timer $dataMigrationsHookTiming -Status $(if ($dataMigrationsHookSucceeded) { 'Succeeded' } else { 'Failed' })
     }
+}
+
+# Unmanaged imports are additive. Remove obsolete solution memberships (or delete
+# only components proven safe in Delete mode) after imports and data migrations so
+# the source package and its data migration could still rely on old components.
+Write-Host "##[section]Cleaning stale unmanaged solution components"
+$unmanagedCleanupReports = [System.Collections.Generic.List[object]]::new()
+$unmanagedCleanupFailures = [System.Collections.Generic.List[object]]::new()
+foreach ($solution in $solutions) {
+    if (-not $solution.DeployUnmanaged) {
+        continue
+    }
+    Write-Host "##[group]Cleaning unmanaged solution: $($solution.Name)"
+    $cleanupReport = $null
+    try {
+        $cleanupReport = Invoke-AlmUnmanagedCleanup `
+            -SolutionName $solution.Name `
+            -SolutionFile $solution.File `
+            -Mode $solution.UnmanagedCleanupMode `
+            -Plan $solution.CleanupPlan
+    }
+    catch {
+        $unmanagedCleanupFailures.Add($_)
+        if ($_.TargetObject -is [pscustomobject] -and $_.TargetObject.PSObject.Properties['Verification']) {
+            $cleanupReport = $_.TargetObject
+        }
+        else {
+            $cleanupReport = [pscustomobject]@{
+                SchemaVersion  = 1
+                GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
+                SolutionName   = $solution.Name
+                Mode           = $solution.UnmanagedCleanupMode
+                Error          = [string]$_.Exception.Message
+                Summary        = [pscustomobject]@{ Total = 0; Removed = 0; Deleted = 0; Unlinked = 0; Skipped = 0; Failed = 1 }
+                Items          = @()
+                Verification   = [pscustomobject]@{ Status = 'Failed'; RemainingStaleCount = -1; RemainingRemovableCount = -1; Items = @(); Error = [string]$_.Exception.Message }
+            }
+        }
+    }
+    finally {
+        Write-Host "##[endgroup]"
+    }
+    if ($null -ne $cleanupReport) {
+        $unmanagedCleanupReports.Add($cleanupReport)
+    }
+}
+$aggregateCleanupReportError = $null
+if ($unmanagedCleanupReports.Count -gt 0) {
+    $aggregateCleanupReport = [pscustomobject]@{
+        SchemaVersion  = 1
+        GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
+        Solutions      = @($unmanagedCleanupReports.ToArray())
+    }
+    $cleanupReportPath = Join-Path $ArtifactsPath 'unmanaged-cleanup-report.json'
+    try {
+        Write-AlmUnmanagedCleanupReport -Path $cleanupReportPath -Report $aggregateCleanupReport
+        Write-Host "##[debug]Unmanaged cleanup report: $cleanupReportPath"
+    }
+    catch {
+        $aggregateCleanupReportError = $_
+        Write-AlmCiError "Could not write unmanaged cleanup report '$cleanupReportPath': $($_.Exception.Message)"
+    }
+}
+if ($unmanagedCleanupFailures.Count -gt 0) {
+    $firstFailure = $unmanagedCleanupFailures[0]
+    if ($firstFailure.Exception -is [System.Management.Automation.MethodInvocationException] -and $null -ne $firstFailure.Exception.InnerException) {
+        throw $firstFailure.Exception.InnerException
+    }
+    throw $firstFailure
+}
+if ($null -ne $aggregateCleanupReportError) {
+    throw $aggregateCleanupReportError
 }
 
 # Apply upgrades in reverse order (most dependent first)
