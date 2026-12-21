@@ -110,6 +110,24 @@ Guided setup can target an existing remote repository without a checkout folder:
 Setup clones the selected repository into a temporary working tree for the wizard. You only
 need a working folder for the setup script, handshake and logs.
 
+Launchers can also open guided setup for only a shared repository copy without an
+application repository:
+
+```powershell
+# Create and seed a new shared repository copy
+.\setup-github.ps1 -CreateSharedRepositoryOnly -NoBrowser
+.\setup-azdo.ps1 -CreateSharedRepositoryOnly -NoBrowser
+
+# Assess and update an existing shared repository copy
+.\setup-github.ps1 -SharedRepositoryOnly -NoBrowser
+.\setup-azdo.ps1 -SharedRepositoryOnly -NoBrowser
+```
+
+These switches skip the new/existing mode menu. Do not pass an application repository
+target or a fixed shared repository selection with them; the wizard selects or creates
+the shared repository itself and explains the consuming-repository follow-up at
+completion.
+
 ## Embedded wizard messages
 
 When the wizard is embedded (`window.parent !== window`), it posts messages to its launcher:
