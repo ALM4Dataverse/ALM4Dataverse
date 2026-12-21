@@ -464,6 +464,15 @@ Describe 'Deployment preflight and verification' {
         $skipContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $skipConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
         @(Invoke-AlmDeploymentVerificationHook -Context $skipContext -Config $skipConfig).Count | Should -Be 0
 
+        $namedHook = Join-Path $TestDrive 'named-hook.ps1'
+        $namedStepPath = (Join-Path $TestDrive 'alm-hook-step-name.txt').Replace("'", "''")
+        Set-Content -LiteralPath $namedHook -Value "param(`$Context); `$Context.StepName | Set-Content -LiteralPath '$namedStepPath'"
+        $namedConfig = @{ hooks = @{ postDeployVerification = @(@{ name = 'verify-named'; script = $namedHook }) } }
+        $namedContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $namedConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
+        $namedResults = @(Invoke-AlmDeploymentVerificationHook -Context $namedContext -Config $namedConfig)
+        $namedResults[0].Status | Should -Be 'Passed'
+        Get-Content -LiteralPath (Join-Path $TestDrive 'alm-hook-step-name.txt') | Should -Be 'verify-named'
+
         $resolved = Resolve-AlmHookPath -Path '[alm]/custom-hooks/verify.ps1'
         $resolved | Should -Be ($repoRoot + '/custom-hooks/verify.ps1')
     }

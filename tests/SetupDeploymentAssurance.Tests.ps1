@@ -97,8 +97,16 @@ Describe 'Guided setup deployment assurance configuration' {
         try {
             $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
             @(Get-SetupDeploymentHookStageName) | Should -Not -Contain 'postDeployVerification'
+            @(Get-SetupDeploymentHookStageName) | Should -Not -Contain 'preImport'
+            @(Get-SetupDeploymentHookStageName) | Should -Not -Contain 'preSolutionImport'
+            @(Get-SetupDeploymentHookStageName) | Should -Contain 'preDeploy'
+            $legacyAfterUpgrade = @{ hooks = @{ afterUpgrade = @('hooks/after.ps1') } }
+            @(Get-AlmUnsupportedConfigKey -Config $legacyAfterUpgrade -VersionProfile $script:SetupVersionProfile).Key | Should -Contain 'deploymentOrder'
             $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'current'
             @(Get-SetupDeploymentHookStageName) | Should -Contain 'postDeployVerification'
+            @(Get-SetupDeploymentHookStageName) | Should -Contain 'preImport'
+            @(Get-SetupDeploymentHookStageName) | Should -Contain 'postSolutionUpgrade'
+            @(Get-AlmUnsupportedConfigKey -Config $legacyAfterUpgrade -VersionProfile $script:SetupVersionProfile).Count | Should -Be 0
         }
         finally {
             if ($null -ne $previousProfile) {

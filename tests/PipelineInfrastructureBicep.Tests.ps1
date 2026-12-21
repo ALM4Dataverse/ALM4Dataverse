@@ -268,4 +268,33 @@ Describe 'Bicep infrastructure deployment' {
         }
         $script:deployments[0].Parameters.parameters.Count | Should -Be 0
     }
+
+    It 'keeps configured module indexes when modules deploy separately' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'first.bicep') -Value '// first'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'second.bicep') -Value '// second'
+        $savedSubscription = $env:ALM4DATAVERSE_TEST_MODULE_SUBSCRIPTION
+        try {
+            $env:ALM4DATAVERSE_TEST_MODULE_SUBSCRIPTION = 'example-subscription'
+            $modules = @(Get-AlmModuleConfiguration -Config @{
+                    modules = @(
+                        @{ type = 'bicep'; path = 'first.bicep'; scope = @{ type = 'subscription'; subscriptionId = 'ALM4DATAVERSE_TEST_MODULE_SUBSCRIPTION'; location = 'westus' } }
+                        @{ type = 'bicep'; path = 'second.bicep'; scope = @{ type = 'subscription'; subscriptionId = 'ALM4DATAVERSE_TEST_MODULE_SUBSCRIPTION'; location = 'westus' } }
+                    )
+                })
+            $modules[0].ModuleIndex | Should -Be 1
+            $modules[1].ModuleIndex | Should -Be 2
+            Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @($modules[1])
+            Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @($modules[0])
+            $names = @($script:deployments | ForEach-Object {
+                    $index = [array]::IndexOf($_.Arguments, '--name')
+                    [string]$_.Arguments[$index + 1]
+                })
+            $names[0] | Should -Match '^alm4dataverse-2-'
+            $names[1] | Should -Match '^alm4dataverse-1-'
+            $names[0] | Should -Not -Be $names[1]
+        }
+        finally {
+            $env:ALM4DATAVERSE_TEST_MODULE_SUBSCRIPTION = $savedSubscription
+        }
+    }
 }

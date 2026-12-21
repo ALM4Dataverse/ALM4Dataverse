@@ -27,6 +27,10 @@ The setup map's **Advanced** step lets you configure:
   excluded project folders and ecosystem overrides in a table-and-form editor with
   row actions. Setup never edits project files. See
   [recommended static analysis](static-analysis.md).
+- **Configure deployment order**, which manages item `dependsOn` dependencies and named
+  hook steps with dependencies. The effective plan is read-only, and defaults stay in
+  place unless changed; see
+  [configure deployment order](deployment-ordering.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 

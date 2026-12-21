@@ -61,9 +61,9 @@ function Get-AnalysisConfiguredHookPath {
     .SYNOPSIS
         Flattens deployment hook configuration into comparable path entries.
     .DESCRIPTION
-        Returns one entry per non-empty preDeploy, dataMigrations or postDeploy
-        hook, preserving hook order. Paths are normalized to forward slashes for
-        stable comparison; no hook is opened or executed.
+        Returns one entry per non-empty deployment hook stage entry, in resolved
+        execution order, preserving order for review. Paths are normalized to
+        forward slashes for stable comparison; no hook is opened or executed.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -79,15 +79,18 @@ function Get-AnalysisConfiguredHookPath {
     }
 
     $hooks = [System.Collections.Generic.List[object]]::new()
-    foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy', 'postDeployVerification')) {
-        $index = 0
+    foreach ($hookType in @(
+            'preDeploy', 'preImport', 'preSolutionImport', 'postSolutionImport', 'postImport',
+            'dataMigrations', 'postSolutionUpgrade', 'afterUpgrade', 'afterActivation',
+            'afterPublish', 'beforeData', 'afterData', 'afterSharePoint', 'postDeploy',
+            'postDeployVerification'
+        )) {
         foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
-            $index++
             $hooks.Add([pscustomobject]@{
                     HookType    = $hookType
-                    ConfigIndex = $index - 1
+                    ConfigIndex = [int]$hookEntry.ConfigIndex
                     Path        = $hookEntry.Path.Replace('\', '/')
-                    SkipWhenDataverseDisabled = $hookEntry.SkipWhenDataverseDisabled
+                    SkipWhenDataverseDisabled = [bool]$hookEntry.SkipWhenDataverseDisabled
                 })
         }
     }

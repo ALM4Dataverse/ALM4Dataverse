@@ -593,10 +593,13 @@ function Test-SetupDataEntry {
         }
     }
 
+    $dataDependenciesByName = @{}
     foreach ($entry in @($Entries)) {
         $name = Get-SetupDataJobName -Entry $entry
         $dependsOn = Get-SetupDataValue -Entry $entry -Name 'dependsOn'
+        $resolvedDataDependencies = [System.Collections.Generic.List[string]]::new()
         if ($null -eq $dependsOn) {
+            $dataDependenciesByName[$name] = @()
             continue
         }
         if ($dependsOn -is [string]) {
@@ -605,17 +608,39 @@ function Test-SetupDataEntry {
         if ($dependsOn -isnot [array]) {
             throw "Data entry '$name' dependsOn must be a job name or array of job names."
         }
-        foreach ($dependencyName in @($dependsOn)) {
-            if ($dependencyName -isnot [string] -or [string]::IsNullOrWhiteSpace($dependencyName)) {
+        foreach ($dependency in @($dependsOn)) {
+            if ($dependency -isnot [string] -or [string]::IsNullOrWhiteSpace($dependency)) {
                 throw "Data entry '$name' dependsOn must contain only non-empty job names."
             }
-            if ($dependencyName -ieq $name) {
+            $dependencyText = $dependency.Trim()
+            if ($dependencyText -match '^(?i)data:(.+)$') {
+                $dataDependencyName = $Matches[1].Trim()
+                if ($dataDependencyName -eq '*') {
+                    # Collection wildcards are validated by the deployment plan.
+                    continue
+                }
+                if ($dataDependencyName -ieq $name) {
+                    throw "Data entry '$name' must not depend on itself."
+                }
+                if (-not $entriesByName.ContainsKey($dataDependencyName)) {
+                    throw "Data entry '$name' depends on unknown job '$dataDependencyName'."
+                }
+                $resolvedDataDependencies.Add((Get-SetupDataJobName -Entry $entriesByName[$dataDependencyName]))
+                continue
+            }
+            if ($dependencyText -match '^(?i)(phase|solution|module|sharepoint|codeSite|classicSite|cmrApp|hook):') {
+                # Non-data deployment dependencies are validated by the deployment plan.
+                continue
+            }
+            if ($dependencyText -ieq $name) {
                 throw "Data entry '$name' must not depend on itself."
             }
-            if (-not $entriesByName.ContainsKey($dependencyName)) {
-                throw "Data entry '$name' depends on unknown job '$dependencyName'."
+            if (-not $entriesByName.ContainsKey($dependencyText)) {
+                throw "Data entry '$name' depends on unknown job '$dependencyText'."
             }
+            $resolvedDataDependencies.Add((Get-SetupDataJobName -Entry $entriesByName[$dependencyText]))
         }
+        $dataDependenciesByName[$name] = @($resolvedDataDependencies.ToArray())
     }
 
     # Reject dependency cycles so the runtime scheduler always has a ready job.
@@ -624,8 +649,7 @@ function Test-SetupDataEntry {
     while ($remaining.Count -gt 0) {
         $resolvedAny = $false
         foreach ($name in @($remaining)) {
-            $dependsOn = Get-SetupDataValue -Entry $entriesByName[$name] -Name 'dependsOn'
-            $unresolved = @(@($dependsOn) | Where-Object { $_ -is [string] -and $remaining.Contains($_) })
+            $unresolved = @($dataDependenciesByName[$name] | Where-Object { $remaining.Contains($_) })
             if ($unresolved.Count -eq 0) {
                 $null = $remaining.Remove($name)
                 $resolvedAny = $true
@@ -1873,12 +1897,12 @@ function Read-SetupDataDependency {
     }
     while ($true) {
         $dependsOnText = Read-TextWithDefault `
-            -Prompt "Depends on (comma-separated job names; blank waits for all previous entries; type 'none' for independent jobs)" `
+            -Prompt "Depends on (comma-separated step IDs or phase:<name>; blank uses defaults; type 'none' for no dependencies)" `
             -DefaultValue $dependsOnDefault `
             -AllowEmpty `
             -PromptGuidanceLines @(
-                'Only add dependencies when independent jobs may run in parallel.',
-                'Jobs without dependsOn keep the default serial chain.'
+                'Use data:<name>, module:<path>, sharepoint:<name>, codeSite:<path>, classicSite:<name>, cmrApp:<key>, hook:<name>, solution:<name>, solution:*, phase:<name> or collection wildcards such as data:*.',
+                'Data job names without a prefix remain valid; jobs without dependsOn keep the default serial chain.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
@@ -1889,9 +1913,12 @@ function Read-SetupDataDependency {
             return [pscustomobject]@{ Provided = $true; Names = @() }
         }
         $dependencies = @($dependsOnText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        $unknown = @($dependencies | Where-Object { $_ -ieq $EffectiveName -or @($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $_ }).Count -eq 0 })
+        $unknown = @($dependencies | Where-Object {
+                if ($_ -match '^(?i)(phase|solution|module|data|sharepoint|codeSite|classicSite|cmrApp|hook):') { return $false }
+                $_ -ieq $EffectiveName -or @($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $_ }).Count -eq 0
+            })
         if ($unknown.Count -gt 0) {
-            Write-Host "Unknown or self dependency: $($unknown -join ', '). Enter names of other data entries." -ForegroundColor Yellow
+            Write-Host "Unknown or self dependency: $($unknown -join ', '). Enter another data entry name or a qualified step reference such as phase:solutionsStaged." -ForegroundColor Yellow
             continue
         }
         return [pscustomobject]@{ Provided = $true; Names = $dependencies }

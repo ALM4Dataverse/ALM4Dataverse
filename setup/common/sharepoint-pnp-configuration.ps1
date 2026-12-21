@@ -19,7 +19,7 @@ function Get-SetupSharePointPnpConfiguration {
             throw 'Each sharepointpnp.sets entry must be a hashtable.'
         }
         $normalizedSet = [ordered]@{
-                name = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'name')
+                name = ([string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'name')).Trim()
                 path = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'path')
                 siteUrlEnvironmentVariable = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'siteUrlEnvironmentVariable')
                 export = if ($set.Contains('export')) { $set.export } else { $true }

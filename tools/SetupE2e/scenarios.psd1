@@ -1218,4 +1218,88 @@
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
     }
+    # Requires an existing configured repository with one data entry, a scripts
+    # folder containing e2e-post-deploy.ps1, and scripts packaged in assets.
+    'github-deployment-dependencies' = @{
+        Provider       = 'github'
+        Description    = 'Configures a data item dependency and a named postDeploy hook step in Advanced deployment order, previews the alm-config.psd1 change and applies it.'
+        SetupArguments = @('-ALM4DataverseRef', 'main')
+        Steps          = @(
+            @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Configure an existing repository' }
+            @{ Action = 'Wait'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Select'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Wait'; Text = 'Use existing Azure login' }
+            @{ Action = 'Select'; Text = 'Use existing Azure login' }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
+            @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'Choose the ALM4Dataverse version for this repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Choose publication method' }
+            @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
+            @{ Action = 'Select'; Text = 'Commit directly to ''main''' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
+            @{ Action = 'Wait'; Text = 'Configure branches and environments'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Configure deployment order' }
+            @{ Action = 'Wait'; Text = 'Configure deployment order'; TimeoutSeconds = 120 }
+            @{ Action = 'Capture'; Label = 'deployment-order' }
+
+            @{ Action = 'Select'; Text = 'Add named hook step' }
+            @{ Action = 'Wait'; Text = 'Named hook step name'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'e2e-step' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Named hook script path'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'scripts/e2e-post-deploy.ps1' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Which hook stage should this named step run in?'; TimeoutSeconds = 60 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Steps that must run first'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'phase:preDeploy' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Configure deployment order'; TimeoutSeconds = 60 }
+
+            @{ Action = 'Select'; Text = 'Configuration data:' }
+            @{ Action = 'Wait'; Text = 'Depends on for ''Configuration data:'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'phase:postImport' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Configure deployment order'; TimeoutSeconds = 60 }
+            @{ Action = 'Capture'; Label = 'deployment-order-edited' }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 300 }
+            @{ Action = 'Select'; Text = 'Back to setup' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Preview changes' }
+            @{ Action = 'Wait'; Text = 'Preview setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Capture'; Label = 'preview-changes' }
+            @{ Action = 'Select'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}} > Branch: main (commit to branch) > Update alm-config.psd1' }
+            @{ Action = 'Wait'; Text = 'Repository file changes'; TimeoutSeconds = 120 }
+            @{ Action = 'Capture'; Label = 'config-diff' }
+            @{ Action = 'Sleep'; Milliseconds = 500 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Back to setup changes'; Keys = '{ENTER}'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = 'Preview setup changes'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Done reviewing' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Ready to open'; TimeoutSeconds = 1800 }
+            @{ Action = 'Capture'; Label = 'setup-complete' }
+        )
+    }
 }

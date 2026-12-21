@@ -196,7 +196,7 @@ Describe 'Classic Power Pages runtime helpers' {
         $resolved = $mainDeploy.IndexOf('Resolve-ClassicPowerPagesDeploymentProfile -Site')
 
         $resolved | Should -BeGreaterThan 0
-        foreach ($mutation in 'Invoke-ConfiguredOrganizationSettingMap', 'Invoke-PowerPlatformSettingMap', 'Invoke-Hook -HookType "preDeploy"', 'Invoke-AlmInfrastructureModule') {
+        foreach ($mutation in 'Invoke-ConfiguredOrganizationSettingMap', 'Invoke-PowerPlatformSettingMap', 'Invoke-Hook -HookType "preDeploy"', "Invoke-DeploymentPlanItem -Phase 'preDeploy'") {
             $resolved | Should -BeLessThan $mainDeploy.IndexOf($mutation)
         }
     }

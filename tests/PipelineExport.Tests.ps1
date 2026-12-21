@@ -707,6 +707,38 @@ Set-Content -LiteralPath '$capturePath' -Value `$Context.TempDirectory
         }
     }
 
+    It 'normalizes data dependencies and ignores deployment-only anchors when exporting' {
+        $orderPath = Join-Path $TestDrive 'data-qualified-order.log'
+        $savedOrderPath = $env:ALM4DATAVERSE_TEST_DATA_ORDER
+        $env:ALM4DATAVERSE_TEST_DATA_ORDER = $orderPath
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{}
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+    dataJobs = @{ maxParallel = 1 }
+    data = @(
+        @{ name = 'second'; tableName = 'contoso_second'; path = 'data/second'; dependsOn = @('data:*') }
+        @{ name = 'first'; tableName = 'contoso_first'; path = 'data/first'; dependsOn = @('phase:postImport') }
+    )
+}
+'@
+        Mock Get-DataverseRecord {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_ORDER -Value $TableName
+            [pscustomobject]@{ Id = [guid]::NewGuid() }
+        }
+        Mock Set-DataverseRecordsFolder { }
+
+        try {
+            & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -EnvironmentName TEST -BranchName main -DefaultBranchName main
+            (Get-Content -LiteralPath $orderPath) -join ',' | Should -Be 'contoso_first,contoso_second'
+        }
+        finally {
+            $env:ALM4DATAVERSE_TEST_DATA_ORDER = $savedOrderPath
+        }
+    }
+
     It 'exports declarative data with cmdlet options, FetchXML and deletion markers' {
         Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
 @{

@@ -85,6 +85,18 @@ function Get-SetupSolutionCheckOverrideText {
     return $parts -join '; '
 }
 
+function Get-SetupSolutionCodeSitePathValue {
+    <#
+    .SYNOPSIS
+        Returns the repository path from a codeSites string or dependency-object entry.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$Value)
+    if ($Value -is [System.Collections.IDictionary]) { return [string]$Value['path'] }
+    return [string]$Value
+}
+
 function Get-SetupSolutionAdvancedSettingsSummary {
     <#
     .SYNOPSIS
@@ -107,7 +119,8 @@ function Get-SetupSolutionAdvancedSettingsSummary {
     $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
             Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeSites') |
-            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+            Where-Object { -not [string]::IsNullOrWhiteSpace((Get-SetupSolutionCodeSitePathValue -Value $_)) } |
+            ForEach-Object { Get-SetupSolutionCodeSitePathValue -Value $_ })
     $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
     if ([string]::IsNullOrWhiteSpace($publishMethod)) {
         $publishMethod = 'solution'
@@ -217,7 +230,8 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
             Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeSites') |
-            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+            Where-Object { -not [string]::IsNullOrWhiteSpace((Get-SetupSolutionCodeSitePathValue -Value $_)) } |
+            ForEach-Object { Get-SetupSolutionCodeSitePathValue -Value $_ })
     $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
     if ([string]::IsNullOrWhiteSpace($publishMethod)) {
         $publishMethod = 'solution'
@@ -1652,7 +1666,8 @@ function Invoke-SetupSolutionAdvancedSettings {
         $codeApps = @(Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeApps' |
                 Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
         $codeSites = @(Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeSites' |
-                Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+                Where-Object { -not [string]::IsNullOrWhiteSpace((Get-SetupSolutionCodeSitePathValue -Value $_)) } |
+                ForEach-Object { Get-SetupSolutionCodeSitePathValue -Value $_ })
         $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeAppPublishMethod')
         if ([string]::IsNullOrWhiteSpace($publishMethod)) {
             $publishMethod = 'solution'
@@ -1883,7 +1898,17 @@ function Invoke-SetupSolutionAdvancedSettings {
                             $entry['codeSites'] = @()
                         }
                         else {
-                            $entry['codeSites'] = @($validatedPaths | Select-Object -Unique)
+                            $existingCodeSites = @($entry['codeSites'])
+                            $entry['codeSites'] = @(
+                                foreach ($validatedPath in @($validatedPaths | Select-Object -Unique)) {
+                                    $existingEntry = $existingCodeSites | Where-Object { (Get-SetupSolutionCodeSitePathValue -Value $_) -ieq $validatedPath } | Select-Object -First 1
+                                    if ($null -ne $existingEntry -and $existingEntry -is [System.Collections.IDictionary]) {
+                                        $existingEntry['path'] = $validatedPath
+                                        $existingEntry
+                                    }
+                                    else { $validatedPath }
+                                }
+                            )
                         }
                     }
                     catch {

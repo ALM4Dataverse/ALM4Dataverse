@@ -129,6 +129,26 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmVersionProfileFeatureLabel -Capability 'static-analysis') | Should -Be 'static analysis checks'
             (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{ staticAnalysis = @{ exclude = @('legacy/*') } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{}) | Should -BeFalse
+            (Get-AlmCommandCapability -CommandName 'deployment-order show') | Should -Be 'deployment-order'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'deployment-order') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'deployment-order') | Should -BeFalse
+            (Get-AlmVersionProfileFeatureLabel -Capability 'deployment-order') | Should -Be 'deployment ordering'
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ data = @(@{ tableName = 'items'; dependsOn = @('phase:postImport') }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ hooks = @{ postDeploy = @(@{ name = 'final'; script = 'hooks/final.ps1' }) } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ hooks = @{ postDeploy = @(@{ path = 'hooks/final.ps1' }) } }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ hooks = @{ afterUpgrade = @('hooks/after.ps1') } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ hooks = @{ preImport = @() } }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ hooks = @{ postDeploy = @('hooks/post.ps1') } }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ modules = @(@{ path = 'infra/main.bicep'; dependsOn = @() }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ sharepointpnp = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core'; dependsOn = @('data:items') }) } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ classicPowerPagesSites = @(@{ name = 'portal'; path = 'pages/portal'; dependsOn = @('phase:customizationsPublished') }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ cmrApps = @(@{ key = 'app'; dependsOn = @('phase:sharePointDeployed') }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ solutions = @(@{ name = 'Core'; codeSites = @(@{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished') }) }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration @{ data = @(@{ tableName = 'items'; dependsOn = @() }); hooks = @{ postDeploy = @('hooks/final.ps1') } }) | Should -BeFalse
+            $oldOrderConfig = @{ data = @(@{ tableName = 'items'; dependsOn = @('phase:postImport') }) }
+            @(Get-AlmUnsupportedConfigKey -Config $oldOrderConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')) | Where-Object { $_.Key -eq 'deploymentOrder' } | Should -Not -BeNullOrEmpty
+            @(Get-AlmUnsupportedConfigKey -Config $oldOrderConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
+            (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('deployment-order') -FeatureName 'Configure deployment order') | Should -Match 'deployment ordering.*not supported'
             (Get-AlmCommandCapability -CommandName 'branch list') | Should -Be 'core'
             (Get-AlmVersionProfileAliases) | Should -Contain 'stable'
             $oldProfile = Resolve-AlmVersionProfile -Ref 'v1.26.1'

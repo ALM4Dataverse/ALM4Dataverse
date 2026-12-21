@@ -656,6 +656,9 @@ function Invoke-AlmDeploymentVerificationHook {
             ArtifactsPath         = $Context.ArtifactsPath
             UseUnmanagedSolutions = [bool]($Context.ContainsKey('UseUnmanagedSolutions') -and $Context.UseUnmanagedSolutions)
         }
+        if (-not [string]::IsNullOrWhiteSpace([string]$entry.Name)) {
+            $safeContext['StepName'] = [string]$entry.Name
+        }
         $message = "Verification hook '$($entry.Path)' passed."
         $status = 'Passed'
         try {

@@ -747,7 +747,7 @@ function Get-SetupConfiguredSourcePath {
             }
         }
         foreach ($codeSite in @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeSites'))) {
-            $path = [string]$codeSite
+            $path = Get-SetupSolutionCodeSitePathValue -Value $codeSite
             if (-not [string]::IsNullOrWhiteSpace($path) -and -not [System.IO.Path]::IsPathRooted($path)) {
                 $paths.Add($path.Replace('\', '/'))
             }
@@ -1123,9 +1123,9 @@ function Get-SetupComponentMappingItem {
         for ($codeAppIndex = 0; $codeAppIndex -lt $codeApps.Count; $codeAppIndex++) {
             $items.Add([pscustomobject]@{ Kind = 'Code App'; SolutionIndex = $solutionIndex; ItemIndex = $codeAppIndex; SolutionName = $solutionName; Value = [string]$codeApps[$codeAppIndex] })
         }
-        $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeSites') | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeSites') | Where-Object { -not [string]::IsNullOrWhiteSpace((Get-SetupSolutionCodeSitePathValue -Value $_)) })
         for ($codeSiteIndex = 0; $codeSiteIndex -lt $codeSites.Count; $codeSiteIndex++) {
-            $items.Add([pscustomobject]@{ Kind = 'Code Site'; SolutionIndex = $solutionIndex; ItemIndex = $codeSiteIndex; SolutionName = $solutionName; Value = [string]$codeSites[$codeSiteIndex] })
+            $items.Add([pscustomobject]@{ Kind = 'Code Site'; SolutionIndex = $solutionIndex; ItemIndex = $codeSiteIndex; SolutionName = $solutionName; Value = Get-SetupSolutionCodeSitePathValue -Value $codeSites[$codeSiteIndex] })
         }
     }
     return @($items.ToArray())
@@ -1645,7 +1645,7 @@ function Add-SetupComponentMappingToSolution {
 function Add-SetupCodeSiteToSolution {
     param([Parameter(Mandatory)]$Solution, [Parameter(Mandatory)][string]$Path)
     $codeSites = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeSites' | Where-Object { $null -ne $_ })
-    if (@($codeSites | Where-Object { [string]$_ -ieq $Path }).Count -eq 0) {
+    if (@($codeSites | Where-Object { (Get-SetupSolutionCodeSitePathValue -Value $_) -ieq $Path }).Count -eq 0) {
         $Solution['codeSites'] = @($codeSites) + @($Path)
     }
 }
@@ -1971,7 +1971,11 @@ function Invoke-SetupComponentMappingEditor {
                 elseif ($item.Kind -eq 'Code Site') {
                     $path = & $readCodeSitePath -Title "Code Site '$($item.Value)'" -InitialRelativePath ([string]$item.Value)
                     if ($null -ne $path) {
-                        $codeSites = @($solution.codeSites); $codeSites[$item.ItemIndex] = $path; $solution['codeSites'] = $codeSites; $changed = $true
+                        $codeSites = @($solution.codeSites)
+                        $existing = $codeSites[$item.ItemIndex]
+                        if ($existing -is [System.Collections.IDictionary]) { $existing['path'] = $path; $codeSites[$item.ItemIndex] = $existing }
+                        else { $codeSites[$item.ItemIndex] = $path }
+                        $solution['codeSites'] = $codeSites; $changed = $true
                     }
                 }
                 else {
@@ -1990,7 +1994,7 @@ function Invoke-SetupComponentMappingEditor {
                 $confirm = Read-YesNo -Prompt "Remove this $($item.Kind) from the setup configuration?" -DefaultNo
                 if (-not $confirm) { continue }
                 if ($item.Kind -eq 'Code App') { $solution['codeApps'] = @($solution.codeApps | Where-Object { $_ -ne $item.Value }) }
-                elseif ($item.Kind -eq 'Code Site') { $solution['codeSites'] = @($solution.codeSites | Where-Object { $_ -ne $item.Value }) }
+                elseif ($item.Kind -eq 'Code Site') { $solution['codeSites'] = @($solution.codeSites | Where-Object { (Get-SetupSolutionCodeSitePathValue -Value $_) -ne $item.Value }) }
                 else { $solution['mappings'] = @($solution.mappings | Where-Object { $_ -ne $item.Value }) }
                 $changed = $true
             }

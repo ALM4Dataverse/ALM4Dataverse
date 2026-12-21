@@ -8296,6 +8296,14 @@ Describe 'Setup data configuration' {
             Should -Throw '*must not depend on itself*'
         { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 'one'; path = 'data/one'; dependsOn = @('two') }, @{ tableName = 'account'; name = 'two'; path = 'data/two'; dependsOn = @('one') }) } |
             Should -Throw '*contain a cycle*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; dependsOn = @('data:missing') }) } |
+            Should -Throw '*unknown job*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 'one'; path = 'data/one'; dependsOn = @('data:two') }, @{ tableName = 'account'; name = 'two'; path = 'data/two'; dependsOn = @('data:one') }) } |
+            Should -Throw '*contain a cycle*'
+        { Test-SetupDataEntry -Entries @(
+                @{ tableName = 'contact'; path = 'data/contact'; dependsOn = @('phase:postImport', 'data:*') }
+                @{ tableName = 'account'; name = 'people'; path = 'data/people'; dependsOn = @('data:contact', 'solution:*') }
+            ) } | Should -Not -Throw
     }
 
     It 'serializes scriptblocks and round-trips them through the text editor' {
@@ -9318,6 +9326,7 @@ Describe 'Setup deployment assets and hooks' {
         $issues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration)
 
         $issues.Count | Should -Be 1
+        $issues[0].Severity | Should -Be 'Warning'
         $issues[0].Message | Should -Match 'Unknown hook stage'
     }
 
@@ -11274,6 +11283,20 @@ Describe 'SharePoint PnP setup configuration' {
         $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
         $issues.Message | Should -Contain "PnP template set name 'CORE' is duplicated."
         $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
+    }
+
+    It 'trims set names while loading and rejects whitespace duplicates' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                sets = @(
+                    @{ name = ' core '; path = 'sharepoint/core' }
+                    @{ name = 'CORE'; path = 'sharepoint/other' }
+                )
+            }
+        }
+        $configuration.Sets[0].name | Should -Be 'core'
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        $issues.Message | Should -Contain "PnP template set name 'CORE' is duplicated."
     }
 
     It 'rejects normalized paths shared by multiple export-enabled sets' {

@@ -65,6 +65,8 @@ them and DEPLOY deploys them automatically. Each entry must contain:
 - Optional `parameters`: a map whose keys are the parameter names exposed by the
   module. Values may be environment-variable names or descriptors with `env` and
   `optional = $true`.
+- Optional `dependsOn`: dependencies on deployment steps, phase anchors or collection
+  wildcards; see [Deployment dependencies](#deployment-dependencies).
 
 BUILD and deployment resolve parameters from the process environment. Required
 variables must be present; optional variables may be absent and are omitted so
@@ -140,7 +142,7 @@ modules = @(
 | --- | --- | --- |
 | `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `managedIdentities`, `deployUnmanaged` and other per-solution options. |
 | `classicPowerPagesSites` | Array of hashtables | Absent in the template; Power Pages sites exchanged with `pac pages`. See [Classic Power Pages sites](#classic-power-pages-sites). |
-| `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
+| `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. Modules accept optional `dependsOn`. |
 | `d365Apps` | Array of hashtables | Empty; optional Dynamics 365 app minimum versions, exported from DEV and enforced before deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
@@ -714,6 +716,160 @@ values and validates branch names and version formats before Apply; see
 > source commit, and exact CI run ID. Azure DevOps and GitHub keep the original
 > branch-suffixed build identity for deployment and baseline selection.
 
+### Deployment dependencies
+
+Deployment ordering is dependency-based and lives directly on configured items. There
+is no separate `deployment` root key. Modules, configuration data entries, SharePoint
+PnP sets, code sites, classic Power Pages sites, CMR apps and named hook entries can
+declare `dependsOn`; items without `dependsOn` keep the historical order.
+
+For diagrams of the default sequence and how overrides fit into it, see
+[deployment ordering concepts](../setup/deployment-ordering.md#concepts).
+
+```powershell
+@{
+    data = @(
+        @{
+            name      = 'contoso_settings'
+            dependsOn = @('phase:solutionsStaged')
+        }
+        @{
+            name      = 'contoso_details'
+            dependsOn = @('contoso_settings')   # existing bare data reference still works
+        }
+    )
+
+    sharepointpnp = @{
+        sets = @(
+            @{
+                name      = 'core-site'
+                path      = 'sharepoint/core-site'
+                dependsOn = @('data:contoso_settings')
+            }
+        )
+    }
+
+    hooks = @{
+        postDeploy = @(
+            @{
+                name      = 'verify-reference'
+                script    = 'hooks/verify.ps1'
+                dependsOn = @('data:contoso_details', 'hook:seed-reference')
+            }
+        )
+    }
+}
+```
+
+Supported item identifiers are case-insensitive:
+
+- `module:<path>` refers to a `modules` entry's repository `path`. Duplicate module
+  paths are rejected.
+- `data:<name>` refers to a `data` entry's `name` (or default `tableName`).
+- `sharepoint:<name>` refers to a `sharepointpnp.sets` entry's `name`.
+- `codeSite:<path>` refers to a solution `codeSites` path. The entry can be a string
+  shorthand or a hashtable with `path` and optional `dependsOn`.
+- `classicSite:<name>` refers to a `classicPowerPagesSites` entry's `name`.
+- `cmrApp:<key>` refers to a `cmrApps` entry's `key`; the entry can be a string
+  shorthand or a hashtable with `key` and optional `dependsOn`.
+- `hook:<name>` refers to a named hook entry. In a hook's own `dependsOn`, the
+  `hook:` prefix is optional.
+- `solution:<name>` refers to a configured solution; `solution:*` refers to all
+  configured solutions.
+
+Collection wildcards such as `module:*`, `data:*`, `sharepoint:*`, `codeSite:*`,
+`classicSite:*`, `cmrApp:*` and `hook:*` depend on every configured step of that kind
+except the dependent step itself. A wildcard that matches nothing is an error.
+
+`phase:<name>` anchors a step to the fixed deployment lifecycle. The canonical phases
+and their friendly aliases are:
+
+| Canonical phase | Friendly alias | Position |
+| --- | --- | --- |
+| `preDeploy` | `preDeploymentSettings`, `appsInstalled` | After pre-deployment settings and the `preDeploy` hook. |
+| `preImport` | — | Before solutions are staged. |
+| `postImport` | `solutionsStaged` | After solutions are staged and before `dataMigrations`. |
+| `dataMigrations` | — | After staging and before managed upgrades. |
+| `afterUpgrade` | `solutionsUpgraded` | After managed upgrades and before activation. |
+| `afterActivation` | `processesActivated` | After process activation and before publish. |
+| `afterPublish` | `customizationsPublished` | After publish and before uploads/data. |
+| `beforeData` | `contentUploaded` | After content uploads and before declarative data. |
+| `afterData` | — | After declarative data and before SharePoint PnP. |
+| `afterSharePoint` | `sharePointDeployed` | After SharePoint PnP and before CMR apps. |
+| `afterCmrApps` | `cmrAppsDeployed` | After CMR apps and before the `postDeploy` hook. |
+| `postDeploy` | — | After the `postDeploy` hook and before post-deployment settings. |
+| `postDeploySettings` | `postDeploymentSettings` | After post-deployment settings and before verification. |
+
+An item with no `dependsOn` uses its default phase: modules in `preDeploy`,
+configuration data in `beforeData`, SharePoint PnP sets in `afterData`, code sites and
+classic Power Pages sites in `afterPublish`, and CMR apps in `afterSharePoint`. Data
+entries without `dependsOn` keep the serial chain in listed order; their bare
+`dependsOn` references keep working. Explicit `dependsOn` replaces an item's default
+placement; its phase is the latest phase required by its dependencies. Hooks still run
+before items in their phase. Safety constraints remain fixed: apps are installed first,
+solutions are staged before migrations and upgrades, upgrades run in reverse dependency
+order, activation precedes publish, Power Pages and Code Apps upload after publish,
+post-deployment settings run after the `postDeploy` hook and verification runs last.
+Code sites, classic sites and CMR apps cannot be moved before `afterPublish`.
+
+Guided setup edits these dependencies under **Advanced > Configure deployment order**;
+see [configure deployment order in guided setup](../setup/deployment-ordering.md).
+Unknown references, unknown phases, invalid dependency shapes, cycles, cross-operation
+hook dependencies, hook dependencies on same/later items and unsafe phase moves fail
+before deployment side effects.
+
+#### Named hook entries
+
+Hook array entries can remain legacy script path strings (or legacy hashtables with
+`path` and optional `skipWhenDataverseDisabled`) or become named hashtables with
+`name`, `script`, optional `dependsOn` and optional `skipWhenDataverseDisabled`:
+
+```powershell
+hooks = @{
+    preImport = @(
+        'hooks/existing.ps1'
+        @{
+            name   = 'seed-reference-data'
+            script = 'hooks/seed.ps1'
+        }
+    )
+    postDeploy = @(
+        @{
+            name      = 'verify-configuration'
+            script    = 'hooks/verify.ps1'
+            dependsOn = @('hook:seed-reference-data', 'data:contoso_settings')
+        }
+    )
+}
+```
+
+A named entry requires a globally unique name matching the same identifier rules as
+configuration data jobs (letters, digits, `_`, `.` and `-`), a non-empty script path,
+optional `dependsOn` using the same references, phases and wildcards as items, and
+optional Boolean `skipWhenDataverseDisabled` with the same behavior as legacy entries.
+Hook-to-hook dependencies must be in the same operation family (deployment, export,
+build or verification) and same or earlier hook stage. A deployment hook cannot depend
+on an item in the same or a later phase because hooks run before items in their phase.
+The per-solution stages `preSolutionImport`, `postSolutionImport` and
+`postSolutionUpgrade` run once for each solution, so they cannot depend on a phase or
+solution milestone that completes only after all configured solutions reach that point;
+for example, `postSolutionImport` cannot depend on `phase:postImport` or `solution:*`,
+and `postSolutionUpgrade` cannot depend on `phase:afterUpgrade`.
+
+Within a hook stage:
+
+- legacy string entries run in listed order;
+- a named entry without `dependsOn` waits for the preceding entry in that stage;
+- a named entry with `dependsOn` waits for its named hook dependencies in the same
+  stage (dependencies in earlier stages are already satisfied);
+- `hook:*` waits for every other configured deployment hook, including legacy entries
+  in the same stage.
+
+Named and legacy hooks run at their configured stage in that resolved order. They
+receive the usual hook `-Context`, with `HookType` set to the stage name; named entries
+also receive `StepName`. Script paths use the same relative rules, `[alm]` placeholder,
+packaging requirements and failure behavior as other hooks. See [Hooks](#hooks).
+
 ### Dynamics 365 apps
 
 Declare Dynamics 365 app packages required by the application in `d365Apps`. Use
@@ -1066,6 +1222,8 @@ Each item is a key string or a hashtable:
   built output to an externally provided build target app, while `source` pushes
   source into a platform-managed target Git repository and supports repository role
   assignments.
+- **Dependencies** (`dependsOn`, optional): deployment steps, phases or wildcards this
+  app waits for; see [Deployment dependencies](#deployment-dependencies).
 - **Role assignment rules** (`roleAssignments`, optional): desired-state assignments
   described under [Role assignments](#role-assignments).
 - **Connection reference overrides** (`connectionReferenceOverrides`, optional):
@@ -1394,6 +1552,9 @@ enhanced (`2`) data models. Sites that are already solution components, such as
 enhanced data model sites you move with solutions, need no entry. Use
 `codeSites` on a solution for single-page-application code sites.
 
+Entries accept optional `dependsOn`; see
+[Deployment dependencies](#deployment-dependencies).
+
 ```powershell
 classicPowerPagesSites = @(
     @{
@@ -1489,7 +1650,9 @@ after the same secret-file name checks as code apps. DEPLOY uploads the compiled
 the solutions are published. Code sites support no deployment profiles, so keep
 environment-specific values out of the compiled bundle and read them at run time. Code sites
 need PAC CLI 1.44 or later, and the repository's pinned PAC version already satisfies it.
-Do not also list the project in `assets`.
+Do not also list the project in `assets`. A `codeSites` entry can be a path string or a
+hashtable with `path` and optional `dependsOn`; see
+[Deployment dependencies](#deployment-dependencies).
 
 The first upload creates an inactive site in the target environment. Activate it before
 the next upload to that environment: PAC updates the active site by name, but repeated
@@ -1852,7 +2015,7 @@ look them up. Deletion markers are processed in reverse order.
 | Property | Phase | Behavior |
 | --- | --- | --- |
 | `name` | Both | Dependency identifier for this job. Defaults to `tableName`. Must be unique across entries; set it when multiple entries use the same table. |
-| `dependsOn` | Both | Names of other entries this job waits for. When omitted, the job waits for every entry listed before it, preserving fully serial execution. `@()` makes the job independent. |
+| `dependsOn` | Both | Names of other entries or [deployment dependency](#deployment-dependencies) references this job waits for. When omitted, the job waits for every entry listed before it, preserving fully serial execution. `@()` makes the job independent. Deployment-only references such as `phase:` and `hook:` affect DEPLOY only; EXPORT waits only for data entries. |
 | `tableName` | Both | Table logical name. Required unless `fetchXml` supplies a single entity. |
 | `path` | Both | Folder relative to the repository or artifact root. Defaults to `data/<tableName>`. Must be unique and must not contain `..` segments. |
 | `columns`, `excludeColumns` | Export | Columns to export or exclude. Defaults to all non-system columns. Do not set both. |
@@ -1892,14 +2055,17 @@ writes records.
 
 #### Dependencies And Parallel Jobs
 
-The scheduler applies the same dependency graph to export, upsert and deletion phases:
+The scheduler applies the same dependency graph to export, upsert and deletion phases
+for data-entry dependencies. Deployment-only references such as `phase:`, `hook:` or
+item IDs do not schedule EXPORT jobs; EXPORT waits only for configured data entries:
 
 - Without `dependsOn`, an entry waits for every entry listed before it. This is the
   historical serial order and needs no connection cloning.
-- With `dependsOn`, an entry waits only for the named jobs. Independent entries can run
-  concurrently up to `dataJobs.maxParallel` (1 to 8; default 2). `maxParallel = 1`
-  forces sequential execution. Guided setup edits this value under the data step's
-  **Advanced settings** subitem and preserves other `dataJobs` keys.
+- With `dependsOn`, an entry waits only for the named jobs (or `data:<name>`
+  references). Independent entries can run concurrently up to `dataJobs.maxParallel`
+  (1 to 8; default 2). `maxParallel = 1` forces sequential execution. Guided setup edits
+  this value under the data step's **Advanced settings** subitem and preserves other
+  `dataJobs` keys.
 - Deletion inverts the graph: an entry is processed only after every entry that depends
   on it. The default chain therefore deletes in reverse listed order.
 - Entries with a custom `onDelete` scriptblock disable parallel execution for the
@@ -2069,7 +2235,8 @@ Guided setup can edit assets and hooks with the
 
 `sharepointpnp` declares one or more ordered SharePoint PnP template sets. The
 repository configuration contains paths and environment-variable names only;
-it never contains a site URL or other environment-specific value.
+it never contains a site URL or other environment-specific value. Each set accepts
+optional `dependsOn`; see [Deployment dependencies](#deployment-dependencies).
 
 ```powershell
 sharepointpnp = @{
@@ -2446,9 +2613,9 @@ only. See
 
 Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook stage is an ordered array of script paths relative to the repository root (or hook-entry hashtables) executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
 
-By default every hook runs in both Dataverse-enabled and Dataverse-independent
-repositories. Mark a hook that depends on a Dataverse connection or solution context
-so it is skipped when `requiresDataverse = $false`:
+A hook entry is a script path string, a legacy hashtable with a non-empty `path` and optional Boolean `skipWhenDataverseDisabled`, or a named hashtable with `name`, `script`, optional `dependsOn` and optional `skipWhenDataverseDisabled`. Unsupported properties and non-Boolean markers fail before any hook runs. Named entries and their dependency rules are described under [Deployment dependencies](#deployment-dependencies).
+
+By default every hook runs in both Dataverse-enabled and Dataverse-independent repositories. Mark a hook that depends on a Dataverse connection or solution context so it is skipped when `requiresDataverse = $false`:
 
 ```powershell
 hooks = @{
@@ -2459,13 +2626,7 @@ hooks = @{
 }
 ```
 
-A hook entry is either a script path string or a hashtable with a non-empty `path` and
-optional Boolean `skipWhenDataverseDisabled`. Unsupported properties and non-Boolean
-markers fail before any hook runs. Marked hooks still run normally when
-`requiresDataverse` is `$true`. When `requiresDataverse` is `$false`, no default
-Dataverse connection or `DATAVERSE_URL` is available to hooks; use target environment
-variables for Dataverse-independent hooks that need configuration values. Per-solution
-hook stages only run while Dataverse solutions are being exported or deployed.
+Marked hooks still run normally when `requiresDataverse` is `$true`. When `requiresDataverse` is `$false`, no default Dataverse connection or `DATAVERSE_URL` is available to hooks; use target environment variables for Dataverse-independent hooks that need configuration values. Per-solution hook stages only run while Dataverse solutions are being exported or deployed.
 
 Scripts can use the built-in `Rnwood.Dataverse.Data.PowerShell` PowerShell module to complete a wide range of activities. [See the project site](https://github.com/ALM4Dataverse/Rnwood.Dataverse.Data.PowerShell) for full documentation. The current environment is automatically set to the target environment.
 
@@ -2484,12 +2645,23 @@ hooks = @{
     parallelExportSolution = @()
     postExportSolution     = @()
     postExport             = @()
-    preDeploy              = @()
-    dataMigrations         = @()
-    postDeploy             = @()
-    postDeployVerification = @()
-    preBuild               = @()
-    postBuild              = @()
+    preDeploy                    = @()
+    preImport                    = @()
+    preSolutionImport            = @()
+    postSolutionImport           = @()
+    postImport                   = @()
+    dataMigrations               = @()
+    postSolutionUpgrade          = @()
+    afterUpgrade                 = @()
+    afterActivation              = @()
+    afterPublish                 = @()
+    beforeData                   = @()
+    afterData                    = @()
+    afterSharePoint              = @()
+    postDeploy                   = @()
+    postDeployVerification       = @()
+    preBuild                     = @()
+    postBuild                    = @()
 }
 ```
 
@@ -2505,11 +2677,24 @@ hooks = @{
 | `preBuild` | BUILD, IMPORT | Before solutions are packed. |
 | `postBuild` | BUILD, IMPORT | After solutions are packed and assets copied. |
 | `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
+| `preImport` | DEPLOY, IMPORT, BUILD validation | After package preparation and before solutions are staged. |
+| `preSolutionImport` | DEPLOY, IMPORT, BUILD validation | Before each solution is staged. Receives `SolutionName` and `SolutionIndex`. |
+| `postSolutionImport` | DEPLOY, IMPORT, BUILD validation | After each solution is staged. Receives `SolutionName` and `SolutionIndex`. |
+| `postImport` | DEPLOY, IMPORT, BUILD validation | After all solutions are staged and before `dataMigrations`. |
 | `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
-| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and configured `data` entries are deployed. |
+| `postSolutionUpgrade` | DEPLOY, IMPORT, BUILD validation | After each managed solution upgrade. Receives `SolutionName` and `SolutionIndex`. |
+| `afterUpgrade` | DEPLOY, IMPORT, BUILD validation | After managed solution upgrades and before process activation. |
+| `afterActivation` | DEPLOY, IMPORT, BUILD validation | After processes are activated and before publishing customizations. |
+| `afterPublish` | DEPLOY, IMPORT, BUILD validation | After customizations are published and before Power Pages/code app uploads. |
+| `beforeData` | DEPLOY, IMPORT, BUILD validation | After Power Pages/code app uploads and before declarative `data` deployment. |
+| `afterData` | DEPLOY, IMPORT, BUILD validation | After declarative `data` upserts/deletions and before SharePoint PnP deployment. |
+| `afterSharePoint` | DEPLOY, IMPORT, BUILD validation | After SharePoint PnP deployment and before CMR app deployment. |
+| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, configured `data`/SharePoint PnP/CMR work completed, and before post-deployment settings. |
 | `postDeployVerification` | DEPLOY, IMPORT, BUILD validation | After built-in verification checks and the mandatory managed-identity assertion. A failing verification hook fails deployment verification. |
 
-Hooks run in their listed order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
+Deployment hooks run at their configured stages together with configured items; see [Deployment dependencies](#deployment-dependencies).
+
+Hooks run in their resolved order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
 
 For a step-by-step guide to writing, testing and packaging a hook, including the
 authentication context available to it, see [Writing hooks](../usage/writing-hooks.md).
@@ -2540,8 +2725,10 @@ Each hook script receives a `$Context` parameter containing:
   - Per-solution hooks also receive a cloned `Connection`. In parallel export mode, the hook worker sets that clone as its default connection for the duration of the hook, so existing Dataverse commands resolve to the right client. Hooks can also pass `$Context.Connection` explicitly. Parallel hooks receive the shared `OperationBudget` and `CancellationToken`.
   - `postExportSolution` hook output is collected by solution in `SolutionHookResults` and passed to the `postExport` hook.
   - `parallelExportSolution` hook output is collected by solution in `ParallelExportSolutionHookResults` and passed to the `postExport` hook.
-  - **preDeploy, dataMigrations, postDeploy**: `ArtifactsPath`, `UseUnmanagedSolutions`. The switch is true for IMPORT, which forces unmanaged packages; DEPLOY and BUILD validation leave it false, even when a solution is configured with `deployUnmanaged`.
-  - **postDeployVerification**: the restricted deployment context `HookType`, `BaseDirectory`, `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`, `ArtifactsPath` and `UseUnmanagedSolutions`. It does not include `Config`, resolved runtime values, connection maps or secrets, and receipts store only a generic failure message rather than hook exception text.
+  - **preDeploy, preImport, preSolutionImport, postSolutionImport, postImport, dataMigrations, postSolutionUpgrade, afterUpgrade, afterActivation, afterPublish, beforeData, afterData, afterSharePoint, postDeploy**: `ArtifactsPath`, `UseUnmanagedSolutions`. The switch is true for IMPORT, which forces unmanaged packages; DEPLOY and BUILD validation leave it false, even when a solution is configured with `deployUnmanaged`.
+  - **preSolutionImport, postSolutionImport, postSolutionUpgrade** additionally receive `SolutionName` and `SolutionIndex` (one-based configured solution order).
+  - **postDeployVerification**: the restricted deployment context `HookType`, `BaseDirectory`, `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`, `ArtifactsPath` and `UseUnmanagedSolutions` (plus `StepName` for a named entry). It does not include `Config`, resolved runtime values, connection maps or secrets, and receipts store only a generic failure message rather than hook exception text.
+  - Named hashtable hook entries additionally receive `StepName` with their configured `name`. `HookType` remains the stage name for both legacy and named entries.
 
 The context does not name the target environment or say whether a deployment hook is
 running for DEPLOY or BUILD validation. If a hook must behave differently per target,

@@ -165,6 +165,14 @@ without changing project ESLint or MSBuild files. Run `github-static-analysis-re
 next to reset every override and confirm the `staticAnalysis` block is removed so the
 shared defaults apply again.
 
+`github-deployment-dependencies` expects an existing configured repository with one
+`data` entry, `scripts/e2e-post-deploy.ps1` present and `scripts` packaged in `assets`.
+It opens **Advanced > Configure deployment order**, adds a named `postDeploy` hook step
+with `dependsOn = @('phase:preDeploy')`, sets the data entry's `dependsOn` to
+`phase:postImport`, previews and applies. Confirm the committed `alm-config.psd1`
+contains the named hook entry and data `dependsOn`, and that other items and hooks were
+preserved.
+
 `github-build-export-tuning` expects an existing configured repository and an unchanged
 shared repository. It accepts the suggested shared workflow repository update strategy
 when one is pending, edits the default version base, adds a `release/1.x` branch override,

@@ -30,8 +30,12 @@ that the setting cannot express, see
    artifact. A folder that has not been exported yet is skipped, so you can commit the
    configuration before the first export.
 3. **DEPLOY**, **IMPORT** and **BUILD validation** create or update records in configured order
-   after customizations are published, then process deletion markers in reverse order,
-   and finally run the `postDeploy` hook. A folder missing from the artifact is skipped.
+   after customizations are published and any `beforeData` hooks, then process deletion
+   markers in reverse order within their phase. By default data runs before the
+   `afterData` hook, SharePoint PnP provisioning and the `postDeploy` hook; use
+   `dependsOn` references such as `phase:solutionsStaged` to move entries. See
+   [deployment order concepts](../setup/deployment-ordering.md#concepts). A folder missing
+   from the artifact is skipped.
 
 Because BUILD validation and IMPORT run the normal deployment script, configuration
 records are also applied to those environments. Treat the records as environment

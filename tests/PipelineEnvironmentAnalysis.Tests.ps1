@@ -407,7 +407,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $updates[0].Files.Path | Should -Contain 'PluginAssemblies/example_flow.dll'
         $updates[0].Files.Path | Should -Contain 'WebResources/example_flow/site.js'
         $updates[0].Files.Path | Should -Contain 'Other/example_flow.json'
-        $report.UnsupportedConfiguredComponents.Type | Should -Not -Contain 'SolutionPackageMapping'
+        @($report.UnsupportedConfiguredComponents | Where-Object { $null -ne $_ } | ForEach-Object { $_.Type }) | Should -Not -Contain 'SolutionPackageMapping'
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match 'Mapped to existing component; import effects are not simulated'
         $reportText | Should -Not -Match 'candidate-plugin|baseline-plugin|candidate-web-resource|baseline-web-resource|candidate-package-file|baseline-package-file'
@@ -424,7 +424,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
         $report.DeploymentImpact.ComponentUpdates.Status | Should -Contain 'UpdatesNotCompared'
         $report.DeploymentImpact.ComponentUpdates.Status | Should -Not -Contain 'Updated'
-        $report.UnsupportedConfiguredComponents.Type | Should -Not -Contain 'SolutionPackageMapping'
+        @($report.UnsupportedConfiguredComponents | Where-Object { $null -ne $_ } | ForEach-Object { $_.Type }) | Should -Not -Contain 'SolutionPackageMapping'
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match 'Not assessed'
         $summary | Should -Match 'PluginAssemblies/example_flow.dll'
@@ -2365,6 +2365,38 @@ Describe 'Environment analysis deployment surface inventory' {
         ($items | Where-Object Type -eq 'InfrastructureParameter').Name | Should -Be 'shared-network'
         ($items | Where-Object Type -eq 'DataBaseline').Reason | Should -Match 'not with the last deployed build'
     }
+
+    It 'marks configured deployment dependencies and dependency stages as not compared' {
+        $config = @{
+            solutions = @(@{ name = 'Example'; codeSites = @(@{ path = 'sites/portal'; dependsOn = @('phase:publish') }) })
+            data = @(@{ tableName = 'contoso_setting'; dependsOn = @('phase:postImport') })
+            hooks = @{ afterPublish = @(@{ name = 'seed'; script = 'hooks/seed.ps1'; dependsOn = @('data:contoso_setting') }) }
+        }
+
+        $items = @(Get-AnalysisUnsupportedConfiguredComponent -Config $config)
+        $order = @($items | Where-Object Type -eq 'DeploymentOrder')
+        $order.Count | Should -Be 1
+        $order[0].Status | Should -Be 'NotCompared'
+        $order[0].Reason | Should -Match 'does not simulate phase placement'
+        @($items | Where-Object { $_.Type -eq 'DeploymentHook' -and $_.ConfigPath -eq 'hooks.afterPublish[0]' }).Count | Should -Be 1
+        $reordered = @{
+            hooks = @{
+                postDeploy = @(
+                    @{ name = 'late'; script = 'hooks/late.ps1'; dependsOn = @('first') }
+                    @{ name = 'first'; script = 'hooks/first.ps1'; dependsOn = @() }
+                )
+            }
+        }
+        $reorderedItems = @(Get-AnalysisUnsupportedConfiguredComponent -Config $reordered)
+        ($reorderedItems | Where-Object ConfigPath -eq 'hooks.postDeploy[0]').Name | Should -Be 'hooks/late.ps1'
+        ($reorderedItems | Where-Object ConfigPath -eq 'hooks.postDeploy[1]').Name | Should -Be 'hooks/first.ps1'
+
+        $defaultItems = @(Get-AnalysisUnsupportedConfiguredComponent -Config @{
+                data = @(@{ tableName = 'plain'; path = 'data/plain' })
+                hooks = @{ postDeploy = @('hooks/plain.ps1') }
+            })
+        @($defaultItems | Where-Object Type -eq 'DeploymentOrder').Count | Should -Be 0
+    }
 }
 
 
@@ -2439,6 +2471,20 @@ Describe 'Environment analysis hook and code app helpers' {
         $againstLive.Status | Should -Be 'Assessed'
         $againstLive.UnsupportedItems | Should -BeNullOrEmpty
         $againstLive.Operations[0].ComparisonBasis | Should -Be 'Live target package'
+    }
+
+    It 'keeps original configured indices when hook dependencies reorder entries' {
+        $config = @{
+            hooks = @{
+                postDeploy = @(
+                    @{ name = 'late'; script = 'hooks/late.ps1'; dependsOn = @('first') }
+                    @{ name = 'first'; script = 'hooks/first.ps1'; dependsOn = @() }
+                )
+            }
+        }
+        $hooks = @(Get-AnalysisConfiguredHookPath -Config $config)
+        ($hooks | Where-Object Path -eq 'hooks/late.ps1').ConfigIndex | Should -Be 0
+        ($hooks | Where-Object Path -eq 'hooks/first.ps1').ConfigIndex | Should -Be 1
     }
 
     It 'resolves configured hook paths and artifact files defensively' {

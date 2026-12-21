@@ -86,6 +86,7 @@ function Get-GitHubBranchAwareSetupContext {
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
         Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
         CmrChanged = $false
+        DeploymentOrderChanged = $false
         Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
         FabricChanged = $false
         Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
@@ -1060,7 +1061,8 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter(Mandatory)][object]$WizardState,
         [Parameter()][object]$WarningSuppressionsGate = $null,
-        [Parameter()][object]$StaticAnalysisGate = $null
+        [Parameter()][object]$StaticAnalysisGate = $null,
+        [Parameter()][object]$DeploymentOrderGate = $null
     )
 
     # Re-deriving from the repository identity on every revisit discarded an
@@ -1208,6 +1210,11 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         }
     ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
+    $deploymentOrderStep = New-SetupDeploymentOrderWizardStep -WizardState $wizardState -HelpRef $documentationRef
+    if ($null -ne $DeploymentOrderGate) {
+        $deploymentOrderStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $DeploymentOrderGate.Reason -Force
+        $deploymentOrderStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $DeploymentOrderGate.Warning -Force
+    }
     $staticAnalysisStep = Get-SetupStaticAnalysisWizardStep -WizardState $wizardState -HelpRef $documentationRef
     if ($null -ne $StaticAnalysisGate) {
         $staticAnalysisStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $StaticAnalysisGate.Reason -Force
@@ -1218,7 +1225,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $WarningSuppressionsGate.Reason -Force
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $WarningSuppressionsGate.Warning -Force
     }
-    $advancedSteps = @($advancedSteps) + @($staticAnalysisStep) + @($warningSuppressionStep)
+    $advancedSteps = @($advancedSteps) + @($deploymentOrderStep) + @($staticAnalysisStep) + @($warningSuppressionStep)
 
     $null = Invoke-SetupWizard `
         -Title 'Advanced GitHub settings' `
@@ -1258,6 +1265,18 @@ function Test-GitHubBranchAwareSetupPreviewConfiguration {
     # Preview cannot report a thrown validation error the way Apply does,
     # so an invalid hand-edited dependency or tuning value returns to the
     # menu instead.
+    $deploymentOrderDataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+    $deploymentOrderErrors = @(Get-SetupDeploymentOrderIssue `
+            -WizardState $wizardState `
+            -RepositoryRoot $CloneRoot `
+            -Assets @($wizardState.AssetsAndHooks.Assets) `
+            -DataPath $deploymentOrderDataPaths `
+            -AssetsAndHooks $wizardState.AssetsAndHooks |
+            Where-Object { $_.Severity -eq 'Error' })
+    if ($deploymentOrderErrors.Count -gt 0) {
+        Write-Host "Fix the deployment order before previewing: $($deploymentOrderErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
     $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
             -Configuration $wizardState.RuntimeDependencies `
             -Defaults $wizardState.RuntimeDependencyDefaults |
@@ -1489,6 +1508,7 @@ function Invoke-GitHubBranchAwareSetupPreview {
             'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
             'Infrastructure modules'  = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
             'Build and export tuning' = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Deployment order'        = "$(Get-SetupDeploymentOrderSummary -WizardState $wizardState -AssetsAndHooks $wizardState.AssetsAndHooks)$(if ($wizardState.DeploymentOrderChanged) { ' (changed)' } else { '' })"
             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
             'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
@@ -1736,6 +1756,7 @@ function Invoke-GitHubBranchAwareSetup {
     $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
     $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
     $staticAnalysisGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('static-analysis') -FeatureName 'Static analysis' -Configuration $setupVersionConfiguration
+    $deploymentOrderGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-order') -FeatureName 'Configure deployment order' -Configuration $setupVersionConfiguration
 
     $repoOwnerId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'OwnerId')
     $repoId = [long](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'RepositoryId')
@@ -2494,10 +2515,11 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; deployment order and hooks; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
                 }
                 Warning = {
                     $suppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
+                    $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
                     $warnings = @(
                         Get-SetupRuntimeDependencyWarning `
                             -Configuration $wizardState.RuntimeDependencies `
@@ -2506,6 +2528,12 @@ function Invoke-GitHubBranchAwareSetup {
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
                         Get-SetupStaticAnalysisWarning -Configuration $wizardState.ConfigurationSettings['staticAnalysis']
                         Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
+                        Get-SetupDeploymentOrderWarning `
+                            -WizardState $wizardState `
+                            -RepositoryRoot $CloneRoot `
+                            -Assets @($wizardState.AssetsAndHooks.Assets) `
+                            -DataPath $dataPaths `
+                            -AssetsAndHooks $wizardState.AssetsAndHooks
                         Get-SetupConfigurationOwnershipWarning `
                             -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
                             -Suppressions $suppressions `
@@ -2522,6 +2550,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -EnvironmentValueSourceGate $environmentValueSourceGate `
                         -WarningSuppressionsGate $warningSuppressionsGate `
                         -StaticAnalysisGate $staticAnalysisGate `
+                        -DeploymentOrderGate $deploymentOrderGate `
                         -ProviderOptions $ProviderOptions `
                         -RepoFullName $RepoFullName `
                         -RepoIdentity $RepoIdentity `

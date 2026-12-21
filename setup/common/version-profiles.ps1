@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '13'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -170,6 +170,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(assurance|deployment assurance)(\s|$)') { return 'deployment-assurance' }
     if ($command -match '^(warning|warning suppression|configuration warnings)(\s|$)') { return 'configuration-warnings' }
     if ($command -match '^(static-analysis|static analysis)(\s|$)') { return 'static-analysis' }
+    if ($command -match '^(deployment-order|deployment order|deployment ordering)(\s|$)') { return 'deployment-order' }
     if ($command -match '^(deployment)(\s|$)') { return 'deployment' }
     if ($command -match '^(solution)(\s|$)') { return 'solutions' }
     return 'core'
@@ -327,6 +328,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'workarounds' { return 'build workarounds' }
         'configuration-warnings' { return 'configuration warning suppressions' }
         'static-analysis' { return 'static analysis checks' }
+        'deployment-order' { return 'deployment ordering' }
         'environments-identities' { return 'environments and identities' }
         'deployment' { return 'deployment strategy' }
         'solutions' { return 'solutions' }
@@ -350,7 +352,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -565,6 +567,61 @@ function Test-AlmSetupFeatureConfigured {
         }
         'static-analysis' {
             return ($Configuration.Contains('staticAnalysis') -and (Test-AlmSetupConfigurationValue -Value $Configuration['staticAnalysis']))
+        }
+        'deployment-order' {
+            $deploymentOrderOnlyStages = @(
+                'preImport', 'preSolutionImport', 'postSolutionImport', 'postImport',
+                'postSolutionUpgrade', 'afterUpgrade', 'afterActivation', 'afterPublish',
+                'beforeData', 'afterData', 'afterSharePoint'
+            )
+            if ($Configuration.Contains('hooks') -and $Configuration['hooks'] -is [System.Collections.IDictionary]) {
+                foreach ($stage in $Configuration['hooks'].Keys) {
+                    $stageValue = $Configuration['hooks'][$stage]
+                    if ([string]$stage -in $deploymentOrderOnlyStages -and (Test-AlmSetupConfigurationValue -Value $stageValue)) {
+                        return $true
+                    }
+                    foreach ($entry in @($stageValue)) {
+                        if ($entry -is [System.Collections.IDictionary] -and ($entry.Contains('name') -or $entry.Contains('script') -or $entry.Contains('dependsOn'))) {
+                            return $true
+                        }
+                    }
+                }
+            }
+            foreach ($key in @('modules', 'classicPowerPagesSites', 'cmrApps')) {
+                if (-not $Configuration.Contains($key) -or $null -eq $Configuration[$key] -or $Configuration[$key] -is [string] -or $Configuration[$key] -is [System.Collections.IDictionary]) { continue }
+                foreach ($entry in @($Configuration[$key])) {
+                    if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('dependsOn') -and $null -ne $entry['dependsOn']) { return $true }
+                }
+            }
+            if ($Configuration.Contains('data') -and $null -ne $Configuration['data'] -and $Configuration['data'] -isnot [string] -and $Configuration['data'] -isnot [System.Collections.IDictionary]) {
+                foreach ($entry in @($Configuration['data'])) {
+                    if ($entry -isnot [System.Collections.IDictionary] -or -not $entry.Contains('dependsOn') -or $null -eq $entry['dependsOn']) { continue }
+                    $dataDependencies = $entry['dependsOn']
+                    if ($dataDependencies -is [string]) { $dataDependencies = @($dataDependencies) }
+                    if ($dataDependencies -is [System.Collections.IEnumerable] -and $dataDependencies -isnot [System.Collections.IDictionary]) {
+                        foreach ($dependency in @($dataDependencies)) {
+                            if ($dependency -is [string] -and $dependency.Contains(':')) { return $true }
+                        }
+                    }
+                }
+            }
+            if ($Configuration.Contains('sharepointpnp') -and $Configuration['sharepointpnp'] -is [System.Collections.IDictionary] -and
+                $Configuration['sharepointpnp'].Contains('sets')) {
+                foreach ($entry in @($Configuration['sharepointpnp']['sets'])) {
+                    if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('dependsOn') -and $null -ne $entry['dependsOn']) { return $true }
+                }
+            }
+            if ($Configuration.Contains('solutions') -and $Configuration['solutions'] -isnot [System.Collections.IDictionary] -and $Configuration['solutions'] -isnot [string]) {
+                foreach ($solution in @($Configuration['solutions'])) {
+                    if ($solution -isnot [System.Collections.IDictionary] -or -not $solution.Contains('codeSites')) { continue }
+                    $codeSites = $solution['codeSites']
+                    if ($codeSites -is [string] -or $codeSites -is [System.Collections.IDictionary]) { continue }
+                    foreach ($entry in @($codeSites)) {
+                        if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('dependsOn') -and $null -ne $entry['dependsOn']) { return $true }
+                    }
+                }
+            }
+            return $false
         }
         'hooks' {
             if (-not $Configuration.Contains('hooks')) { return $false }
@@ -915,6 +972,10 @@ function Get-AlmUnsupportedConfigKey {
         $Config['hooks'].Contains('postDeployVerification') -and
         (Test-AlmSetupConfigurationValue -Value $Config['hooks']['postDeployVerification'])) {
         $unsupported += [pscustomobject]@{ Key = 'hooks.postDeployVerification'; Capability = $deploymentAssuranceCapability; Profile = [string]$VersionProfile.ProfileId }
+    }
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability 'deployment-order') -and
+        (Test-AlmSetupFeatureConfigured -Capability 'deployment-order' -Configuration $Config)) {
+        $unsupported += [pscustomobject]@{ Key = 'deploymentOrder'; Capability = 'deployment-order'; Profile = [string]$VersionProfile.ProfileId }
     }
     return @($unsupported)
 }

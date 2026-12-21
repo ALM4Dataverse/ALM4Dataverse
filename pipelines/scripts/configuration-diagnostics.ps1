@@ -617,7 +617,12 @@ function Test-AlmComponentMappingCandidate {
 
     if ($kind -eq 'Code Site') {
         foreach ($configuredPath in @((Get-AlmDiagnosticPropertyValue -InputObject $Solution -PropertyName 'codeSites'))) {
-            $path = [string]$configuredPath
+            $path = if ($configuredPath -is [System.Collections.IDictionary]) {
+                [string](Get-AlmDiagnosticPropertyValue -InputObject $configuredPath -PropertyName 'path')
+            }
+            else {
+                [string]$configuredPath
+            }
             if ([string]::IsNullOrWhiteSpace($path)) { continue }
             $siteConfigPath = Join-Path (Join-Path $RepositoryRoot $path) 'powerpages.config.json'
             if (-not (Test-Path -LiteralPath $siteConfigPath -PathType Leaf)) { continue }
@@ -1245,7 +1250,18 @@ function Get-AlmConfigurationHookStageName {
         'postExportSolution'
         'postExport'
         'preDeploy'
+        'preImport'
+        'preSolutionImport'
+        'postSolutionImport'
+        'postImport'
         'dataMigrations'
+        'postSolutionUpgrade'
+        'afterUpgrade'
+        'afterActivation'
+        'afterPublish'
+        'beforeData'
+        'afterData'
+        'afterSharePoint'
         'postDeploy'
         'postDeployVerification'
     )

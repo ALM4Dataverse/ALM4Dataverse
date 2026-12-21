@@ -10,6 +10,7 @@
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
 . (Join-Path $PSScriptRoot 'managed-identity.ps1')
 . (Join-Path $PSScriptRoot 'rest.ps1')
+. (Join-Path $PSScriptRoot 'deployment-order.ps1')
 
 function Get-SolutionPackagerMappingEntry {
     <#
@@ -1060,7 +1061,7 @@ function Get-AlmSharePointPnpConfiguration {
     foreach ($set in @($sets)) {
         $index++
         if ($set -isnot [System.Collections.IDictionary]) { throw "sharepointpnp.sets[$index] must be a hashtable." }
-        $name = [string]$set['name']
+        $name = ([string]$set['name']).Trim()
         $path = [string]$set['path']
         if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or $name -match '[\\/:*?"<>|]' -or -not $names.Add($name)) { throw "sharepointpnp.sets[$index] must have a unique, safe filename-compatible name." }
         if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) { throw "SharePoint PnP set '$name' path must be a non-empty repository-relative path." }
@@ -1405,11 +1406,12 @@ function Get-AlmModuleConfiguration {
         }
 
         $resolvedModules.Add([pscustomobject]@{
-                Type       = $type
-                Source     = [string]$module[$sourceKey]
-                IsPath     = ($sourceKey -eq 'path')
-                Scope      = $resolvedScope
-                Parameters = $parameters
+                Type        = $type
+                Source      = [string]$module[$sourceKey]
+                IsPath      = ($sourceKey -eq 'path')
+                ModuleIndex = $moduleIndex
+                Scope       = $resolvedScope
+                Parameters  = $parameters
             })
     }
 
@@ -1439,9 +1441,10 @@ function Invoke-AlmInfrastructureModule {
         [Parameter()][switch]$PlanOnly
     )
 
-    $moduleIndex = 0
+    $positionIndex = 0
     foreach ($module in @($Modules)) {
-        $moduleIndex++
+        $positionIndex++
+        $moduleIndex = if ($module.PSObject.Properties['ModuleIndex'] -and [int]$module.ModuleIndex -gt 0) { [int]$module.ModuleIndex } else { $positionIndex }
         if (-not $module.IsPath) {
             throw "Module $moduleIndex uses source '$($module.Source)'. Built-in deployment requires a repository path to a deployable Bicep template or Terraform root module."
         }
@@ -3148,7 +3151,10 @@ function Resolve-SolutionProjectPath {
         [string]$PropertyName,
 
         [Parameter(Mandatory = $true)]
-        [string]$Description
+        [string]$Description,
+
+        [Parameter()]
+        [switch]$AllowDependsOn
     )
 
     if (-not $Solution.ContainsKey($PropertyName) -or $null -eq $Solution[$PropertyName]) {
@@ -3168,6 +3174,14 @@ function Resolve-SolutionProjectPath {
     $resolvedPaths = @()
 
     foreach ($configuredPath in $configuredPaths) {
+        if ($configuredPath -is [System.Collections.IDictionary]) {
+            $allowedProperties = if ($AllowDependsOn) { @('path', 'dependsOn') } else { @('path') }
+            $unknown = @($configuredPath.Keys | Where-Object { [string]$_ -notin $allowedProperties })
+            if ($unknown.Count -gt 0) {
+                throw "Solution '$($Solution.name)' $PropertyName entry has unknown properties: $($unknown -join ', '). Supported properties: $($allowedProperties -join ', ')."
+            }
+            $configuredPath = [string]$configuredPath['path']
+        }
         if ($configuredPath -isnot [string] -or [string]::IsNullOrWhiteSpace($configuredPath)) {
             throw "Solution '$($Solution.name)' $PropertyName entries must be non-empty relative paths."
         }
@@ -3217,7 +3231,7 @@ function Get-SolutionCodeSitePath {
         [string]$BaseDirectory
     )
 
-    return @(Resolve-SolutionProjectPath -Solution $Solution -BaseDirectory $BaseDirectory -PropertyName 'codeSites' -Description 'Code site')
+    return @(Resolve-SolutionProjectPath -Solution $Solution -BaseDirectory $BaseDirectory -PropertyName 'codeSites' -Description 'Code site' -AllowDependsOn)
 }
 
 function Get-CodeSiteRuntimeManifest {
@@ -5532,11 +5546,11 @@ function Get-AlmDataEntry {
         }
 
         $entries.Add([pscustomobject]@{
-            Name             = $jobName
-            DependsOn        = @()
+            Name              = $jobName
+            DependsOn         = @()
             DependsOnProvided = $dependsOnProvided
-            PendingDependsOn = @($explicitDependsOn)
-            TableName        = $configuredTableName
+            PendingDependsOn  = @($explicitDependsOn)
+            TableName         = $configuredTableName
             Path             = $path
             FetchXml         = $fetchXml
             IdProperties     = $idProperties
@@ -5563,8 +5577,8 @@ function Get-AlmDataEntry {
             @($entry.PendingDependsOn)
         }
         else {
-            # No dependsOn keeps the historical behavior: every entry waits for all
-            # entries listed before it, so the default plan is fully serial.
+            # No dependsOn keeps the historical behavior: every entry waits for the
+            # entries listed before it, so the default plan remains fully serial.
             $previousNames = [System.Collections.Generic.List[string]]::new()
             for ($previousIndex = 0; $previousIndex -lt $entryIndex; $previousIndex++) {
                 $previousNames.Add($entries[$previousIndex].Name)
@@ -5575,6 +5589,30 @@ function Get-AlmDataEntry {
         $effectiveDependencies = [System.Collections.Generic.List[string]]::new()
         $seenDependencies = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($dependencyName in @($requestedDependencies)) {
+            if ($dependencyName -match '^(?i)data:(.+)$') {
+                $dataDependencyName = $Matches[1].Trim()
+                if ($dataDependencyName -eq '*') {
+                    if ($seenDependencies.Add('data:*')) { $effectiveDependencies.Add('data:*') }
+                    continue
+                }
+                if ($dataDependencyName -ieq $entry.Name) {
+                    throw "Configuration data job '$($entry.Name)' must not depend on itself."
+                }
+                if (-not $entriesByName.ContainsKey($dataDependencyName)) {
+                    throw "Configuration data job '$($entry.Name)' depends on unknown job '$dataDependencyName'."
+                }
+                $canonicalName = $entriesByName[$dataDependencyName].Name
+                if ($seenDependencies.Add($canonicalName)) {
+                    $effectiveDependencies.Add($canonicalName)
+                }
+                continue
+            }
+            if ($dependencyName -match '^(?i)(phase|solution|module|sharepoint|codeSite|classicSite|cmrApp|hook):') {
+                if ($seenDependencies.Add([string]$dependencyName)) {
+                    $effectiveDependencies.Add([string]$dependencyName)
+                }
+                continue
+            }
             if ($dependencyName -ieq $entry.Name) {
                 throw "Configuration data job '$($entry.Name)' must not depend on itself."
             }
@@ -5589,14 +5627,18 @@ function Get-AlmDataEntry {
     }
 
     # Kahn's algorithm detects cycles without relying on recursion depth. The
-    # default chain cannot cycle, but explicit dependsOn can.
+    # default chain cannot cycle, but explicit dependsOn can; expand data:* so
+    # wildcard dependencies participate in cycle detection for EXPORT too.
+    $allDataJobNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) { $null = $allDataJobNames.Add($entry.Name) }
     $remainingNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $entries) { $null = $remainingNames.Add($entry.Name) }
     while ($remainingNames.Count -gt 0) {
         $resolvedAny = $false
         foreach ($entryName in @($remainingNames)) {
             $entry = $entriesByName[$entryName]
-            $unresolvedDependencies = @($entry.DependsOn | Where-Object { $remainingNames.Contains($_) })
+            $effectiveDataDependencies = @(Get-AlmDataJobDependencyList -DependsOn @($entry.DependsOn) -EntryName $entry.Name -EntryNames $allDataJobNames)
+            $unresolvedDependencies = @($effectiveDataDependencies | Where-Object { $remainingNames.Contains($_) })
             if ($unresolvedDependencies.Count -eq 0) {
                 $null = $remainingNames.Remove($entryName)
                 $resolvedAny = $true
@@ -5608,6 +5650,45 @@ function Get-AlmDataEntry {
     }
 
     return $entries.ToArray()
+}
+
+function Get-AlmDataJobDependencyList {
+    <#
+    .SYNOPSIS
+        Expands data-job dependencies into canonical job names for scheduling.
+    .DESCRIPTION
+        Keeps dependencies on configured data jobs, expands data:* to every
+        other configured data job and ignores deployment-only anchors that
+        cannot schedule EXPORT or direct data deployment phases.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyCollection()][string[]]$DependsOn = @(),
+        [Parameter(Mandatory)][string]$EntryName,
+        [Parameter(Mandatory)][System.Collections.Generic.HashSet[string]]$EntryNames
+    )
+
+    $result = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($dependency in @($DependsOn)) {
+        if ([string]::IsNullOrWhiteSpace([string]$dependency)) { continue }
+        $dependencyName = [string]$dependency
+        if ($dependencyName -ieq 'data:*') {
+            $matched = $false
+            foreach ($candidate in $EntryNames) {
+                if ($candidate -ieq $EntryName) { continue }
+                $matched = $true
+                if ($seen.Add($candidate)) { $result.Add($candidate) }
+            }
+            if (-not $matched) { throw "Dependency 'data:*' matches no configured deployment steps for '$EntryName'." }
+            continue
+        }
+        if ($EntryNames.Contains($dependencyName) -and $seen.Add($dependencyName)) {
+            $result.Add($dependencyName)
+        }
+    }
+    return [string[]]@($result.ToArray())
 }
 
 function Get-AlmOperationTimeout {
@@ -5999,6 +6080,8 @@ function Invoke-AlmDataExport {
     }
 
     Write-AlmCiSection 'Exporting configuration data'
+    $entryNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) { $null = $entryNames.Add($entry.Name) }
     $jobs = @(foreach ($entry in $entries) {
         $entryLabel = "'$($entry.Name)' ($($entry.Path))"
         $parameters = Resolve-AlmDataParameterMap -Parameters $entry.ExportParameters -Context $context -EntryLabel $entryLabel -MapName 'exportParameters'
@@ -6020,7 +6103,7 @@ function Invoke-AlmDataExport {
         [pscustomobject]@{
             Name              = $entry.Name
             Label             = "Export configuration data $entryLabel"
-            DependsOn         = @($entry.DependsOn)
+            DependsOn         = @(Get-AlmDataJobDependencyList -DependsOn @($entry.DependsOn) -EntryName $entry.Name -EntryNames $entryNames)
             DependsOnProvided = [bool]$entry.DependsOnProvided
             ForceSequential   = $false
             Parameters        = $parameters
@@ -6046,25 +6129,42 @@ function Invoke-AlmDataDeploy {
         attachments round-trip. onDelete selects logged deletion, deactivation or
         no processing; a scriptblock receives the deletion records, normalized
         entry and deployment context and forces that phase to run sequentially.
-        Entries without dependsOn remain fully serial. Deployment is not
-        transactional and does not roll back completed jobs.
+        Entries without dependsOn remain fully serial. Deployment is not transactional
+        and does not roll back completed jobs.
     .PARAMETER Config
         Merged alm-config.psd1 hashtable.
     .PARAMETER BaseDirectory
         Artifact root containing the JSON folders.
     .PARAMETER AdditionalContext
         Deployment hook context merged into scriptblock context.
+    .PARAMETER Entries
+        Optional normalized data entries to deploy instead of resolving every
+        configured entry. Used when the deployment plan has already selected an
+        ordered subset for one phase; dependency edges outside this subset are assumed
+        to have completed already.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][string]$BaseDirectory,
-        [hashtable]$AdditionalContext = @{}
+        [hashtable]$AdditionalContext = @{},
+        [AllowNull()][AllowEmptyCollection()][object[]]$Entries = $null
     )
 
-    $entries = @(Get-AlmDataEntry -Config $Config)
+    if ($PSBoundParameters.ContainsKey('Entries')) {
+        $entries = @($Entries)
+    }
+    else {
+        $entries = @(Get-AlmDataEntry -Config $Config)
+    }
     if ($entries.Count -eq 0) {
         return
+    }
+    $phaseEntryNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) { $null = $phaseEntryNames.Add($entry.Name) }
+    $phaseDependenciesByName = @{}
+    foreach ($entry in $entries) {
+        $phaseDependenciesByName[$entry.Name] = @(Get-AlmDataJobDependencyList -DependsOn @($entry.DependsOn) -EntryName $entry.Name -EntryNames $phaseEntryNames)
     }
 
     $context = @{ HookType = 'postDeploy'; BaseDirectory = $BaseDirectory; Config = $Config }
@@ -6151,7 +6251,7 @@ function Invoke-AlmDataDeploy {
         [pscustomobject]@{
             Name              = $entry.Name
             Label             = "Upsert configuration data $entryLabel"
-            DependsOn         = @($entry.DependsOn)
+            DependsOn         = @($phaseDependenciesByName[$entry.Name])
             DependsOnProvided = [bool]$entry.DependsOnProvided
             ForceSequential   = $false
             InputPath         = $inputPath
@@ -6183,7 +6283,7 @@ function Invoke-AlmDataDeploy {
         [pscustomobject]@{
             Name              = $entry.Name
             Label             = "Process removed records for configuration data $entryLabel"
-            DependsOn         = @($entry.DependsOn)
+            DependsOn         = @($phaseDependenciesByName[$entry.Name])
             DependsOnProvided = [bool]$entry.DependsOnProvided
             ForceSequential   = ($null -ne $onDeleteScript)
             InputPath         = $inputPath
@@ -6205,14 +6305,16 @@ function Get-AlmHookEntries {
     .SYNOPSIS
         Normalizes one hook stage into ordered path entries.
     .DESCRIPTION
-        Each hook entry is either a script path string or a hashtable with a non-empty
-        path and an optional Boolean skipWhenDataverseDisabled marker. String entries
-        run in both Dataverse and Dataverse-independent modes. An entry marked
-        skipWhenDataverseDisabled = $true is skipped when the repository sets
-        requiresDataverse = $false instead of failing the run. Unsupported properties
-        and invalid markers fail before a hook executes.
+        Each hook entry is either a script path string, a legacy hashtable with a
+        non-empty path and an optional Boolean skipWhenDataverseDisabled marker, or a
+        named hashtable with name, script, optional dependsOn and optional
+        skipWhenDataverseDisabled. String and legacy entries run in both Dataverse and
+        Dataverse-independent modes. An entry marked skipWhenDataverseDisabled = $true
+        is skipped when the repository sets requiresDataverse = $false instead of failing
+        the run. Unsupported properties and invalid markers fail before a hook executes.
     .OUTPUTS
-        System.Management.Automation.PSCustomObject[] with Path and SkipWhenDataverseDisabled.
+        System.Management.Automation.PSCustomObject[] with Path, Script, Name, DependsOn,
+        ConfigIndex (zero-based original configured position) and SkipWhenDataverseDisabled.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the ordered hook entries for one stage as one collection.')]
@@ -6227,52 +6329,19 @@ function Get-AlmHookEntries {
         return @()
     }
 
-    $rawStage = $Config['hooks'][$HookType]
-    $rawEntries = if ($rawStage -is [string] -or $rawStage -is [System.Collections.IDictionary]) {
-        @($rawStage)
-    }
-    elseif ($rawStage -is [System.Collections.IEnumerable]) {
-        @($rawStage)
-    }
-    else {
-        @($rawStage)
-    }
-
-    $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($rawEntry in $rawEntries) {
-        if ($null -eq $rawEntry) { continue }
-        if ($rawEntry -is [string]) {
-            $path = $rawEntry.Trim()
-            if ([string]::IsNullOrWhiteSpace($path)) { continue }
-            $entries.Add([pscustomobject]@{
-                    Path                        = $path
-                    SkipWhenDataverseDisabled    = $false
-                })
-            continue
-        }
-        if ($rawEntry -isnot [System.Collections.IDictionary]) {
-            throw "Hooks.$HookType entries must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled."
-        }
-        $unknownProperties = @($rawEntry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
-        if ($unknownProperties.Count -gt 0) {
-            throw "Hooks.$HookType entry has unsupported properties: $($unknownProperties -join ', '). Supported properties: path, skipWhenDataverseDisabled."
-        }
-        if (-not $rawEntry.Contains('path') -or $rawEntry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($rawEntry['path'])) {
-            throw "Hooks.$HookType entry must specify a non-empty path."
-        }
-        $skipWhenDataverseDisabled = $false
-        if ($rawEntry.Contains('skipWhenDataverseDisabled') -and $null -ne $rawEntry['skipWhenDataverseDisabled']) {
-            if ($rawEntry['skipWhenDataverseDisabled'] -isnot [bool]) {
-                throw "Hooks.$HookType entry skipWhenDataverseDisabled must be `$true or `$false."
-            }
-            $skipWhenDataverseDisabled = [bool]$rawEntry['skipWhenDataverseDisabled']
-        }
-        $entries.Add([pscustomobject]@{
-                Path                        = ([string]$rawEntry['path']).Trim()
-                SkipWhenDataverseDisabled    = $skipWhenDataverseDisabled
+    $entries = @(Get-AlmHookStageEntryOrder -Config $Config -HookType $HookType)
+    $result = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in $entries) {
+        $result.Add([pscustomobject]@{
+                Path                      = [string]$entry.Script
+                Script                    = [string]$entry.Script
+                Name                      = [string]$entry.Name
+                DependsOn                 = @($entry.DependsOn)
+                ConfigIndex               = [int]$entry.Index - 1
+                SkipWhenDataverseDisabled = [bool]$entry.SkipWhenDataverseDisabled
             })
     }
-    return [object[]]@($entries.ToArray())
+    return [object[]]@($result.ToArray())
 }
 
 function Resolve-AlmHookPath {
@@ -6319,21 +6388,25 @@ function Invoke-Hook {
     )
 
     $skipDataverseHooks = -not (Test-AlmRequiresDataverse -Config $Config)
-    $hookEntries = @(Get-AlmHookEntries -Config $Config -HookType $HookType)
+    $hookEntries = @(Get-AlmHookStageEntryOrder -Config $Config -HookType $HookType)
     if ($hookEntries.Count -gt 0) {
         foreach ($hookEntry in $hookEntries) {
-            $hook = $hookEntry.Path
+            $hook = [string]$hookEntry.Script
             if ($hookEntry.SkipWhenDataverseDisabled -and $skipDataverseHooks) {
                 Write-Host "Skipping $HookType hook '$hook' because requiresDataverse is `$false and the hook is marked skipWhenDataverseDisabled."
                 continue
             }
-            Start-AlmCiGroup " Executing $HookType hook: $hook"
+            $hookDisplay = if ([string]::IsNullOrWhiteSpace($hookEntry.Name)) { $hook } else { "$($hookEntry.Name): $hook" }
+            Start-AlmCiGroup " Executing $HookType hook: $hookDisplay"
 
             # Hooks receive the same configuration object, not an isolated copy.
             $context = @{
                 HookType      = $HookType
                 BaseDirectory = $BaseDirectory
                 Config        = $Config
+            }
+            if (-not [string]::IsNullOrWhiteSpace($hookEntry.Name)) {
+                $context['StepName'] = [string]$hookEntry.Name
             }
             # Caller-supplied keys intentionally take precedence over the standard context.
             foreach ($key in $AdditionalContext.Keys) {

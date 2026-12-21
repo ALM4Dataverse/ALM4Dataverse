@@ -746,6 +746,21 @@
     # )
     modules = @()
 
+    # Optional deployment item dependencies. Any configured module, data entry,
+    # SharePoint PnP set, code site, classic Power Pages site or CMR app can declare
+    # dependsOn. Supported references: data:<name>, module:<path>, sharepoint:<name>,
+    # codeSite:<path>, classicSite:<name>, cmrApp:<key>, hook:<name>,
+    # solution:<name>, solution:*, phase:<name>, or collection wildcards such as
+    # data:*. Built-in safety rules always remain in force.
+    #
+    # Hook list entries may stay script path strings (or legacy hashtables with path
+    # and optional skipWhenDataverseDisabled) or become named hashtables with name,
+    # script, optional dependsOn and optional skipWhenDataverseDisabled. Named entries
+    # must use unique names and accept the same dependency references. The script
+    # receives HookType set to the stage name and StepName set to the entry name.
+    #
+    # Named hook scripts must also be packaged in assets or a data folder.
+
     # Dynamics 365 app packages required by this application. Use each package's
     # uniqueName from the Dynamics 365 Apps Matrix or Power Platform API. EXPORT
     # fills an omitted minimumVersion with the version installed in the connected
@@ -852,10 +867,21 @@
     # postExport additionally receives SolutionHookResults and
     # ParallelExportSolutionHookResults, keyed by solution name.
     #
-    # preDeploy, dataMigrations, postDeploy:
+    # All deployment hooks:
     #   - ArtifactsPath: path to the artifacts directory
     #   - UseUnmanagedSolutions: boolean indicating if unmanaged solutions are being deployed
+    # preSolutionImport, postSolutionImport and postSolutionUpgrade additionally receive:
+    #   - SolutionName and SolutionIndex (one-based configured solution order)
+    # Named hashtable hook entries also receive StepName with their configured name.
     #
+    # Hook scripts executed by the pipeline scripts. Each stage list accepts script
+    # path strings, legacy hashtables with path and optional skipWhenDataverseDisabled,
+    # or named hashtables with name, script, optional dependsOn and optional
+    # skipWhenDataverseDisabled.
+    # Deployment hooks support preDeploy, preImport, preSolutionImport,
+    # postSolutionImport, postImport, dataMigrations, postSolutionUpgrade, afterUpgrade,
+    # afterActivation, afterPublish, beforeData, afterData, afterSharePoint, postDeploy
+    # and postDeployVerification.
     hooks = @{
         # Entries are script paths or hashtables with path and optional
         # skipWhenDataverseDisabled = $true. Marked hooks are skipped when
@@ -881,8 +907,43 @@
         # Called by `pipelines/scripts/deploy.ps1` before staging/importing solutions.
         preDeploy  = @()
 
-        # Called by `pipelines/scripts/deploy.ps1` after publish customizations.
-        # Declarative 'data' entries are deployed before this hook runs.
+        # Called by `pipelines/scripts/deploy.ps1` after package preparation and before
+        # staging solutions. Items assigned to this stage run after the hook.
+        preImport = @()
+
+        # Called before each solution is staged. Context includes SolutionName and SolutionIndex.
+        preSolutionImport = @()
+
+        # Called after each solution is staged. Context includes SolutionName and SolutionIndex.
+        postSolutionImport = @()
+
+        # Called after all solutions are staged and before dataMigrations.
+        postImport = @()
+
+        # Called after each managed solution upgrade. Context includes SolutionName and SolutionIndex.
+        postSolutionUpgrade = @()
+
+        # Called after all solution upgrades and before processes are activated.
+        afterUpgrade = @()
+
+        # Called after processes are activated and before publishing customizations.
+        afterActivation = @()
+
+        # Called after customizations are published and before Power Pages/code app uploads.
+        afterPublish = @()
+
+        # Called after Power Pages/code app uploads and before declarative data deployment.
+        beforeData = @()
+
+        # Called after declarative data deployment and before SharePoint PnP deployment.
+        afterData = @()
+
+        # Called after SharePoint PnP deployment and before CMR app deployment.
+        afterSharePoint = @()
+
+        # Called by `pipelines/scripts/deploy.ps1` after CMR app deployment. Configured
+        # stage hooks run before items assigned to this stage; post-deployment settings
+        # and verification run after.
         postDeploy = @()
 
         # Called by `pipelines/scripts/build.ps1` before packing solutions.
