@@ -333,6 +333,7 @@ Describe 'GitHub shared-repository-only creation guided setup' {
         Mock Select-FromMenu { $script:githubCreationModeIndex }
         Mock New-GitHubSharedWorkflowRepository {
             param($UpstreamFullName, $RepositoryFullName, $CreationMode, $CurrentUser, [switch]$FailIfExists)
+            $null = $CurrentUser
             $script:githubCreateCalls.Add([pscustomobject]@{ UpstreamFullName = $UpstreamFullName; RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; FailIfExists = [bool]$FailIfExists })
             [pscustomobject]@{ RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; Created = $true; AlreadyExisted = $false }
         }
@@ -342,6 +343,7 @@ Describe 'GitHub shared-repository-only creation guided setup' {
         }
         Mock Invoke-GitHubSharedWorkflowRepositorySync {
             param($RepositoryFullName, $DefaultBranch, $WorkRoot, $UpstreamFullName, $UpstreamGitSource, $Reference, $UpdateStrategy, $AlignNewRepository, $CheckOnly, $CreateBackup)
+            $null = @($WorkRoot, $UpstreamFullName, $UpstreamGitSource, $CheckOnly, $CreateBackup)
             $script:githubCreateSyncCalls.Add([pscustomobject]@{ RepositoryFullName = $RepositoryFullName; DefaultBranch = $DefaultBranch; Reference = $Reference; UpdateStrategy = $UpdateStrategy; AlignNewRepository = [bool]$AlignNewRepository })
             [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
         }
@@ -455,6 +457,7 @@ Describe 'Azure DevOps shared-repository-only creation guided setup' {
         Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
         Mock Invoke-AzDoSharedRepositorySync {
             param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
+            $null = @($UpstreamGitSource, $AccessToken, $PromptForStrategy, $CreateBackup)
             $script:azdoCreateSyncCalls.Add([pscustomobject]@{ ProjectName = $ProjectName; RepositoryId = $RepositoryId; RepositoryName = $RepositoryName; RepositoryRemoteUrl = $RepositoryRemoteUrl; UpdateStrategy = $UpdateStrategy })
             [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
         }

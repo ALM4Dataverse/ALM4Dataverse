@@ -903,6 +903,7 @@ function New-GitHubSharedWorkflowRepository {
         PSCustomObject with RepositoryFullName, CreationMode, Created and AlreadyExisted.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The guided setup caller obtains explicit confirmation before calling this repository creation helper.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CurrentUser', Justification = 'Used by the nested repository creation callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(

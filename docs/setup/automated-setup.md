@@ -527,7 +527,8 @@ the new shared repository:
 ![Guidance on the shared repository creation completion screen](./screenshots/shared-repository-only-create-completion.png)
 
 The `alm4d shared create` command performs the same creation and seeding from the
-command line. See [Shared source commands](../cli/shared.md#create-a-shared-repository).
+command line. See [Create a shared repository](../usage/updating.md#create-a-shared-repository)
+and [shared source commands](../cli/shared.md#create-a-shared-repository).
 
 ## Update a shared repository only
 
@@ -560,7 +561,8 @@ do:
 ![Guidance on the shared repository setup completion screen](./screenshots/shared-repository-only-completion.png)
 
 See [Shared Repository Updates](shared-repository-updates.md) and
-[Update a shared repository](../usage/updating.md#update-a-shared-repository) for details.
+[Keep a shared copy up to date](../usage/updating.md#keep-a-shared-copy-up-to-date) for
+details.
 
 ## Re-Running Setup
 

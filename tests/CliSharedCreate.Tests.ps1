@@ -139,6 +139,7 @@ Describe 'alm4d shared create' {
             }
             Mock Invoke-Alm4dAzDoApi {
                 param($Organization, $Project, $Path, $Method = 'GET', $Body, [switch]$Optional, [switch]$OrganizationLevel)
+                $null = @($Optional, $OrganizationLevel)
                 $script:azdoApiCalls.Add([pscustomobject]@{ Organization = $Organization; Project = $Project; Path = $Path; Method = $Method; Body = $Body })
                 if ($Method -eq 'GET' -and $Path -like 'git/repositories?*') {
                     return @{ value = @($script:azdoReposExist | ForEach-Object { @{ name = $_ } }) }

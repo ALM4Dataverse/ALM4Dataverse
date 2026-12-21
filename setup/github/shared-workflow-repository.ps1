@@ -1056,7 +1056,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         $setup = $script:GitHubSharedRepositoryCreateSetup
         $state = $setup.State
         Write-Section -Message "Creating shared repository '$($state.Repository)'"
-        $created = New-GitHubSharedWorkflowRepository `
+        $null = New-GitHubSharedWorkflowRepository `
             -UpstreamFullName $setup.UpstreamFullName `
             -RepositoryFullName ([string]$state.Repository) `
             -CreationMode ([string]$state.CreationMode) `
