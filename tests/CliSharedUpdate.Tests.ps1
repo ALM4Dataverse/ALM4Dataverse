@@ -339,6 +339,7 @@ Describe 'alm4d shared update planning and apply' {
         $plan.ExitCode | Should -Be 0
         $hookPath = Join-Path $fixture.SharedBare 'hooks/pre-receive'
         Set-Content -LiteralPath $hookPath -Value "#!/bin/sh`necho rejected >&2`nexit 1`n" -NoNewline
+        if (-not $IsWindows) { & chmod +x $hookPath }
         $failed = Invoke-SharedUpdateCli -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
         $failed.ExitCode | Should -Be 5
         $failed.Envelope.status | Should -Be 'partial'
