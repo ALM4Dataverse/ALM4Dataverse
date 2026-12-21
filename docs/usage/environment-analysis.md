@@ -52,9 +52,13 @@ compared. **Not assessed** means the report could not compare that area. Neither
 there were no changes. The report does not simulate a deployment: it cannot always link
 changed package files to a specific component. Mapping paths and package metadata link
 files to existing components only when that match is unambiguous; other effects remain
-not assessed. The report compares deployment hook files by path and content, but it does
-not run hooks and does not claim to know their effects. Hook paths that are missing from
+not assessed. The report compares deployment hook files across all deployment hook
+stages by path and content, and reports changes to `skipWhenDataverseDisabled`, but it
+does not run hooks and does not claim to know their effects. Hook paths that are missing from
 the build or resolve outside the build artifact are marked **Not assessed**.
+Configured deployment ordering (`dependsOn` on items, phase anchors or named hook
+steps) is also marked **Not assessed**: the report does not simulate phase placement
+or how changed execution order affects deployment side effects.
 Classic Power Pages files are compared, but a deployment profile selected for the
 environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
@@ -247,6 +251,7 @@ These configured items and deployment behaviors could not be fully compared. The
 |---|---|---|---|
 | CMR app | cmrApps[0] | Contacts (ALM4Dataverse) | CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files with the environment. |
 | Deployment hook | hooks.preDeploy[0] | hooks/pre.ps1 | The report compares configured hook files between builds but does not run hooks or assess their effects. |
+| Deployment order | dependsOn | Deployment dependency ordering | Deployment resolves dependsOn references, phase anchors and named hook ordering at run time. The report does not simulate phase placement or compare the side effects of changed execution order. |
 | Process ownership and activation | solutions.Example.serviceAccountUpnConfigKey | Example | Deployment assigns the processes in this solution to the configured service account and activates them. The report does not compare process ownership or activation state. |
 | Customization publishing | solutions | Publish all customizations | Deployment publishes customizations after imports and process activation. Publishing can surface components and cascade changes; the report does not simulate it. |
 | Solution import behavior | solutions | Import, upgrade and same-version skip | Deployment chooses import, update, staged upgrade or skip based on the installed solution. The report compares package contents but does not simulate these decisions or holding solutions. |

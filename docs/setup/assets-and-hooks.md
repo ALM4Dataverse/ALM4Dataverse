@@ -66,11 +66,18 @@ than your application repository, the `[alm]` option accepts a typed path to it 
 those scripts are not shown in the repository browser. See
 [hooks](../config/alm-config.md#hooks).
 
+Named hook hashtable entries with `name`, `script`, optional `dependsOn` and optional
+`skipWhenDataverseDisabled` are preserved here and edited under **Advanced > Configure
+deployment order** (apart from their script path and skip marker); existing script paths
+remain plain strings.
+
 ![Hook stage menu with script actions](./screenshots/assets-and-hooks-hook-stage.png)
 
-Hooks run in the listed order. Use **Move a script up** and **Move a script down** to
-change that order before applying. Removing a script or clearing a stage asks for
-confirmation.
+Hooks run in their resolved order. Legacy script paths and named entries without
+`dependsOn` run in the listed order, while `dependsOn` orders named entries within a
+stage; see [named hook entries](../config/alm-config.md#named-hook-entries). Use
+**Move a script up** and **Move a script down** to change listed order before applying.
+Removing a script or clearing a stage asks for confirmation.
 
 The stage table shows each script's **Skipped without Dataverse** value. Select a script
 and choose **Skip when Dataverse is disabled** to mark it with

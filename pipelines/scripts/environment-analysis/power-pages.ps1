@@ -15,9 +15,11 @@ function Get-AnalysisConfiguredSiteImpact {
     foreach ($solution in @($Config['solutions'])) {
         if ($solution -isnot [System.Collections.IDictionary]) { continue }
         $solutionName = [string]$solution['name']
-        foreach ($relativePath in @($solution['codeSites'])) {
+        foreach ($configuredCodeSite in @($solution['codeSites'])) {
+            $relativePath = if ($configuredCodeSite -is [System.Collections.IDictionary]) { [string]$configuredCodeSite['path'] } else { [string]$configuredCodeSite }
+            if ([string]::IsNullOrWhiteSpace($relativePath)) { continue }
             try {
-                $manifest = Get-CodeSiteRuntimeManifest -CodeSitePath (Join-Path $ArtifactsPath ([string]$relativePath))
+                $manifest = Get-CodeSiteRuntimeManifest -CodeSitePath (Join-Path $ArtifactsPath $relativePath)
                 $codeSites.Add([pscustomobject]@{
                         Solution = $solutionName
                         ConfigPath = "solutions.$solutionName.codeSites"

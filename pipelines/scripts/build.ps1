@@ -1467,6 +1467,9 @@ $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
 # Dataverse solutions, PAC, or Dataverse-dependent configuration.
 if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
+    $null = @(Get-AlmDataEntry -Config $config)
+    Assert-AlmHookConfiguration -Config $config -Operation Build
+    $null = Assert-AlmDeploymentPlan -Config $config
     Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
     $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
@@ -1530,12 +1533,14 @@ $buildSettings = Get-AlmBuildSetting -Config $config
 $workaroundSettings = Get-AlmWorkaroundSetting -Config $config
 # BUILD artifacts require the minimum versions that EXPORT records from development.
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)
-# Validate declarative data before packing so configuration mistakes fail early.
+# Validate declarative data and hook dependencies before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 # Resolved module parameters stay local to build validation. Build hooks receive the
 # merged configuration with unresolved module declarations and environment-variable
 # names, so secrets resolved from the environment never enter Context.Config or logs.
 $resolvedModules = @(Get-AlmModuleConfiguration -Config $config)
+Assert-AlmHookConfiguration -Config $config -Operation Build
+$null = Assert-AlmDeploymentPlan -Config $config
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
 $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
 New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null

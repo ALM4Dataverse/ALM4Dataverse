@@ -1709,6 +1709,42 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'deployment-order-plan'
+            Provider = 'common'
+            ExpectedText = 'Configure deployment order'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'deployment-order-default-plan'
+            Provider = 'common'
+            ExpectedText = 'Configure deployment order'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'deployment-order-item-dependency'
+            Provider = 'common'
+            ExpectedText = 'Depends on for'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickRole = 'button'; name = 'Edit Configuration data: items'; exact = $true }
+            )
+            WebWaitText = "Depends on for 'Configuration data: items'"
+        },
+        [pscustomobject]@{
+            Name = 'deployment-order-add-step'
+            Provider = 'common'
+            ExpectedText = 'Named hook step name'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Add named hook step' }
+            )
+            WebWaitText = 'Named hook step name'
+        },
+        [pscustomobject]@{
             Name = 'sharepoint-pnp-menu'
             Provider = 'common'
             ExpectedText = 'Configure SharePoint PnP templates'
@@ -4564,6 +4600,61 @@ switch ($scene) {
         }
         $captureFabricDefaults = [pscustomobject]@{ FabricCliVersion = '1.9.0' }
     }
+    { $_ -in @('deployment-order-plan', 'deployment-order-default-plan', 'deployment-order-item-dependency', 'deployment-order-add-step') } {
+        $captureOrderRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-order'
+        New-Item -ItemType Directory -Path (Join-Path $captureOrderRoot 'hooks'), (Join-Path $captureOrderRoot 'data/items'), (Join-Path $captureOrderRoot 'infrastructure'), (Join-Path $captureOrderRoot 'sharepoint/core-site') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureOrderRoot 'hooks/existing.ps1') -Value 'param($Context)'
+        Set-Content -LiteralPath (Join-Path $captureOrderRoot 'hooks/seed.ps1') -Value 'param($Context)'
+        Set-Content -LiteralPath (Join-Path $captureOrderRoot 'infrastructure/main.bicep') -Value 'param location string'
+        $captureOrderHooks = if ($scene -eq 'deployment-order-default-plan') {
+            [pscustomobject]@{ Assets = @('hooks'); Hooks = [ordered]@{} }
+        }
+        else {
+            Get-SetupDeploymentAssetAndHookConfiguration -Config @{
+                assets = @('hooks')
+                hooks  = @{ preImport = @('hooks/existing.ps1', @{ name = 'seed-reference'; script = 'hooks/seed.ps1'; dependsOn = @() }) }
+            }
+        }
+        $captureOrderWizardState = [pscustomobject]@{
+            RepositoryRoot = $captureOrderRoot
+            DataEntries = if ($scene -eq 'deployment-order-default-plan') {
+                @(@{ name = 'items'; path = 'data/items' })
+            }
+            else {
+                @(@{ name = 'items'; path = 'data/items'; dependsOn = @('phase:solutionsStaged') })
+            }
+            Modules = [pscustomobject]@{ Modules = @(@{ type = 'bicep'; path = 'infrastructure/main.bicep' }); ShapeError = '' }
+            SharePointPnp = [pscustomobject]@{
+                SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                Sets = if ($scene -eq 'deployment-order-default-plan') {
+                    @([ordered]@{ name = 'core-site'; path = 'sharepoint/core-site'; siteUrlEnvironmentVariable = ''; export = $true })
+                }
+                else {
+                    @([ordered]@{ name = 'core-site'; path = 'sharepoint/core-site'; siteUrlEnvironmentVariable = ''; export = $true; dependsOn = @('data:items') })
+                }
+            }
+            ClassicPowerPagesSites = @()
+            SolutionData = [pscustomobject]@{ Solutions = @(@{ name = 'ContosoApp' }) }
+            CmrApps = @()
+            ConfigurationSettings = [ordered]@{}
+            AssetsAndHooks = $captureOrderHooks
+            DataEntriesChanged = $false
+            ModulesChanged = $false
+            SharePointPnpChanged = $false
+            ClassicPowerPagesSitesChanged = $false
+            AssetsAndHooksChanged = $false
+            DeploymentOrderChanged = $false
+        }
+        $action = {
+            Invoke-SetupDeploymentOrderEditor `
+                -WizardState $captureOrderWizardState `
+                -RepositoryRoot $captureOrderRoot `
+                -DataPath @('data/items') `
+                -HelpDocRelativePath 'docs/setup/deployment-ordering.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        & $action
+    }
     { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $captureSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
         sharepointpnp = @{
@@ -5125,6 +5216,20 @@ IsOptional = $true
 IsOptional = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configure deployment order'
+                Summary = 'Default deployment order'
+                IsComplete = $true
+                IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Warning suppressions'
+                Summary = 'No suppressed warnings'
+                IsComplete = $true
+                IsOptional = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -5261,6 +5366,20 @@ IsOptional = $true
                 Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
                 IsComplete = $true
 IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Configure deployment order'
+                Summary = 'Default deployment order'
+                IsComplete = $true
+                IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Warning suppressions'
+                Summary = 'No suppressed warnings'
+                IsComplete = $true
+                IsOptional = $true
                 Action = {}
             }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef

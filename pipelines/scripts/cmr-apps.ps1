@@ -3302,6 +3302,50 @@ function Write-CmrConfigurationFile {
     }
 }
 
+function Assert-CmrAppUniqueTargetDisplayNames {
+    <#
+    .SYNOPSIS
+        Rejects duplicate resolved CMR target display names before deployment mutates apps.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates all configured CMR target display names together as one collection.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config,
+
+        [Parameter(Mandatory)]
+        [string]$ArtifactsPath
+    )
+
+    $entries = @(Get-CmrAppEntry -Config $Config -BaseDirectory $ArtifactsPath)
+    if ($entries.Count -eq 0) {
+        return
+    }
+    $liquidVersion = Get-AlmNuGetDependencyVersion -Config $Config -PackageId 'DotLiquid' -DefaultVersion '2.3.260'
+    $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) {
+        $appArtifactPath = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $ArtifactsPath -Path $entry.AppPath
+        $manifest = Read-CmrArtifactManifest -AppArtifactPath $appArtifactPath
+        $manifestDisplayName = [string]$manifest['targetDisplayName']
+        if (-not [string]::IsNullOrWhiteSpace($entry.DisplayName) -and $entry.DisplayName -ne $manifestDisplayName) {
+            throw "Configured displayName for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
+        }
+        $displayNameTemplate = if ([string]::IsNullOrWhiteSpace($entry.DisplayName)) { $manifestDisplayName } else { $entry.DisplayName }
+        $resolvedDisplayName = Resolve-ConfiguredSettingValue `
+            -Value $displayNameTemplate `
+            -SettingMapName 'cmrApps' `
+            -SettingName "displayName for CMR app '$($entry.Key)'" `
+            -LiquidVersion $liquidVersion
+        $targetDisplayName = ([string]$resolvedDisplayName).Trim()
+        if ([string]::IsNullOrWhiteSpace($targetDisplayName)) {
+            throw "CMR displayName for '$($entry.RelativePath)' resolved to an empty value."
+        }
+        if (-not $targetNames.Add($targetDisplayName)) {
+            throw "Duplicate CMR display name '$targetDisplayName'."
+        }
+    }
+}
+
 function Deploy-CmrApp {
     <#
     .SYNOPSIS
@@ -3315,10 +3359,20 @@ function Deploy-CmrApp {
         [string]$ArtifactsPath,
 
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$EnvironmentContext
+        [System.Collections.IDictionary]$EnvironmentContext,
+
+        [Parameter()]
+        [Alias('AppIds')]
+        [AllowEmptyCollection()]
+        [string[]]$AppKeys = @()
     )
 
     $entries = @(Get-CmrAppEntry -Config $Config -BaseDirectory $ArtifactsPath)
+    if ($AppKeys.Count -gt 0) {
+        $wantedAppKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($appKey in $AppKeys) { $null = $wantedAppKeys.Add($appKey) }
+        $entries = @($entries | Where-Object { $wantedAppKeys.Contains([string]$_.Key) })
+    }
     if ($entries.Count -eq 0) {
         return
     }

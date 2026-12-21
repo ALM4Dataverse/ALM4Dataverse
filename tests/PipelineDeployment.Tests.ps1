@@ -9,6 +9,7 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $script:deployScript = Join-Path $repoRoot 'pipelines/scripts/deploy.ps1'
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+    . (Join-Path $repoRoot 'pipelines/scripts/cmr-apps.ps1')
     . (Join-Path $PSScriptRoot 'helpers/PesterMockHelpers.ps1')
 
     function Import-DataverseSolution {
@@ -967,6 +968,271 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
                 Should -Throw '*simulated import failure*'
         }
         finally { $global:LASTEXITCODE = $savedExitCode }
+    }
+
+    It 'runs extra deployment hooks and named hook steps in lifecycle order' {
+        $eventLogPath = Join-Path $TestDrive 'deployment-order-events.log'
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'steps'), (Join-Path $TestDrive 'hooks') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'hooks/log.ps1') -Value 'param($Context); $solution = if ($Context.ContainsKey("SolutionName")) { ":$($Context.SolutionName)" } else { "" }; Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "hook:$($Context.HookType)$solution"'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'steps/pre.ps1') -Value 'param($Context); Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "step:$($Context.StepName):$($Context.HookType)"'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'steps/post.ps1') -Value 'param($Context); Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "step:$($Context.StepName):$($Context.HookType)"'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'A' }, @{ name = 'B' })
+    hooks = @{
+        preDeploy = @('hooks/log.ps1')
+        preImport = @('hooks/log.ps1', @{ name = 'preStep'; script = 'steps/pre.ps1'; dependsOn = @() })
+        preSolutionImport = @('hooks/log.ps1')
+        postSolutionImport = @('hooks/log.ps1')
+        postImport = @('hooks/log.ps1')
+        dataMigrations = @('hooks/log.ps1')
+        postSolutionUpgrade = @('hooks/log.ps1')
+        afterUpgrade = @('hooks/log.ps1')
+        afterActivation = @('hooks/log.ps1')
+        afterPublish = @('hooks/log.ps1')
+        beforeData = @('hooks/log.ps1')
+        afterData = @('hooks/log.ps1')
+        afterSharePoint = @('hooks/log.ps1')
+        postDeploy = @('hooks/log.ps1', @{ name = 'postStep'; script = 'steps/post.ps1'; dependsOn = @('preStep') })
+    }
+}
+'@
+        $savedEventLogPath = $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG
+        $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG = $eventLogPath
+        try {
+            Mock Import-DataverseSolution {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "import:$([IO.Path]::GetFileNameWithoutExtension($InFile).Replace('_managed',''))"
+            }
+            Mock Invoke-DataverseSolutionUpgrade {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "upgrade:$SolutionName"
+            }
+            Mock Publish-DataverseCustomizations {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value 'publish'
+            }
+            Push-Location $TestDrive
+            try {
+                & $script:deployScript -ArtifactsPath $TestDrive
+            }
+            finally {
+                Pop-Location
+            }
+            $events = @(Get-Content -LiteralPath $eventLogPath)
+        }
+        finally {
+            $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG = $savedEventLogPath
+        }
+        ($events -join ',') | Should -Be 'hook:preDeploy,hook:preImport,step:preStep:preImport,hook:preSolutionImport:A,import:A,hook:postSolutionImport:A,hook:preSolutionImport:B,import:B,hook:postSolutionImport:B,hook:postImport,hook:dataMigrations,upgrade:B,hook:postSolutionUpgrade:B,upgrade:A,hook:postSolutionUpgrade:A,hook:afterUpgrade,hook:afterActivation,publish,hook:afterPublish,hook:beforeData,hook:afterData,hook:afterSharePoint,hook:postDeploy,step:postStep:postDeploy'
+    }
+
+    It 'places declarative data and modules by item dependsOn and phase anchors' {
+        $eventLogPath = Join-Path $TestDrive 'deployment-stage-events.log'
+        $savedEventLogPath = $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG
+        $savedSubscription = $env:AZURE_SUBSCRIPTION_ID
+        $savedResourceGroup = $env:AZURE_RESOURCE_GROUP
+        $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG = $eventLogPath
+        $env:AZURE_SUBSCRIPTION_ID = 'sub'
+        $env:AZURE_RESOURCE_GROUP = 'rg'
+        try {
+            Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    data = @(
+        @{ tableName = 'contoso_pre'; dependsOn = @('solution:*') }
+        @{ tableName = 'contoso_post'; dependsOn = @('phase:postDeploy') }
+    )
+    modules = @(
+        @{
+            type = 'bicep'
+            path = 'infrastructure/main.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'AZURE_SUBSCRIPTION_ID'; resourceGroup = 'AZURE_RESOURCE_GROUP' }
+            dependsOn = @('phase:afterData')
+        }
+    )
+    hooks = @{
+        preDeploy = @('hooks/preDeploy.ps1')
+        afterData = @('hooks/afterData.ps1')
+        postDeploy = @('hooks/postDeploy.ps1')
+    }
+}
+'@
+            Mock Invoke-Hook {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "hook:$HookType"
+            }
+            Mock Invoke-AlmDataDeploy {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "data:$(@($Entries | ForEach-Object { $_.Name } | Where-Object { $_ }) -join '+')"
+            }
+            Mock Invoke-AlmInfrastructureModule {
+                Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "module:$($Modules.Count)"
+            }
+            & $script:deployScript -ArtifactsPath $TestDrive
+            $events = @(Get-Content -LiteralPath $eventLogPath)
+        }
+        finally {
+            $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG = $savedEventLogPath
+            $env:AZURE_SUBSCRIPTION_ID = $savedSubscription
+            $env:AZURE_RESOURCE_GROUP = $savedResourceGroup
+        }
+        ($events -join ',') | Should -Be 'hook:preDeploy,data:contoso_pre,hook:afterData,module:1,hook:postDeploy,data:contoso_post'
+    }
+
+    Context 'Full deployment order matrix' {
+        BeforeEach {
+            $script:matrixLogPath = Join-Path $TestDrive "deployment-matrix-$([guid]::NewGuid().ToString('N')).log"
+            $script:matrixTimingPath = Join-Path $TestDrive "deployment-matrix-$([guid]::NewGuid().ToString('N')).json"
+            $script:matrixSavedEnvironment = @{
+                ALM4DATAVERSE_TEST_MATRIX_LOG = [Environment]::GetEnvironmentVariable('ALM4DATAVERSE_TEST_MATRIX_LOG')
+                ALM_TIMING_FILE               = [Environment]::GetEnvironmentVariable('ALM_TIMING_FILE')
+                DATAVERSE_URL                 = [Environment]::GetEnvironmentVariable('DATAVERSE_URL')
+                SHAREPOINT_SITE_URL           = [Environment]::GetEnvironmentVariable('SHAREPOINT_SITE_URL')
+                AZURE_SUBSCRIPTION_ID         = [Environment]::GetEnvironmentVariable('AZURE_SUBSCRIPTION_ID')
+                AZURE_RESOURCE_GROUP          = [Environment]::GetEnvironmentVariable('AZURE_RESOURCE_GROUP')
+            }
+            [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MATRIX_LOG', $script:matrixLogPath)
+            [Environment]::SetEnvironmentVariable('ALM_TIMING_FILE', $script:matrixTimingPath)
+            [Environment]::SetEnvironmentVariable('DATAVERSE_URL', 'https://test.crm11.dynamics.com')
+            [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+            [Environment]::SetEnvironmentVariable('AZURE_SUBSCRIPTION_ID', 'sub')
+            [Environment]::SetEnvironmentVariable('AZURE_RESOURCE_GROUP', 'rg')
+            New-Item -ItemType Directory -Path (Join-Path $TestDrive 'sites/portal'), (Join-Path $TestDrive 'pages/portal'), (Join-Path $TestDrive 'sharepoint/core'), (Join-Path $TestDrive 'infrastructure'), (Join-Path $TestDrive 'data/first'), (Join-Path $TestDrive 'data/second'), (Join-Path $TestDrive 'cmr-apps/contacts/dist'), (Join-Path $TestDrive 'hooks') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $TestDrive 'sharepoint/core/site.xml') -Value '<pnp:ProvisioningTemplate />'
+            Set-Content -LiteralPath (Join-Path $TestDrive 'infrastructure/main.bicep') -Value '// main'
+            Set-Content -LiteralPath (Join-Path $TestDrive 'infrastructure/second.bicep') -Value '// second'
+            Set-Content -LiteralPath (Join-Path $TestDrive 'cmr-apps/contacts/dist/index.html') -Value '<html/>'
+            [ordered]@{
+                schemaVersion        = 4
+                targetDisplayName    = 'Contacts (ALM4Dataverse)'
+                deploymentMode       = 'artifact'
+                buildPath            = 'dist'
+                buildEntryPoint      = 'index.html'
+                cloud                = 'public'
+                version              = '0.0'
+                connectionReferences = @()
+            } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $TestDrive 'cmr-apps/contacts/cmr-app.json')
+            Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; codeSites = @('sites/portal') })
+    modules = @(
+        @{
+            type = 'bicep'
+            path = 'infrastructure/main.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'AZURE_SUBSCRIPTION_ID'; resourceGroup = 'AZURE_RESOURCE_GROUP' }
+        }
+    )
+    data = @(
+        @{ tableName = 'contoso_first'; path = 'data/first' }
+        @{ tableName = 'contoso_second'; path = 'data/second' }
+    )
+    sharepointpnp = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core' }) }
+    classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal'; websiteId = '11111111-1111-1111-1111-111111111111' })
+    cmrApps = @('contacts')
+    hooks = @{
+        preDeploy = @('hooks/preDeploy.ps1')
+        preImport = @('hooks/preImport.ps1')
+        postImport = @('hooks/postImport.ps1')
+        dataMigrations = @('hooks/dataMigrations.ps1')
+        afterPublish = @('hooks/afterPublish.ps1')
+        beforeData = @('hooks/beforeData.ps1')
+        afterData = @('hooks/afterData.ps1')
+        afterSharePoint = @('hooks/afterSharePoint.ps1')
+        postDeploy = @('hooks/postDeploy.ps1')
+    }
+}
+'@
+            Mock Assert-AlmSharePointPnpPrerequisite {}
+            Mock Resolve-AlmSharePointPnpAuthenticationContext {}
+            Mock Invoke-AlmSharePointPnpDeploy {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "sharepoint:$(@($Sets | ForEach-Object Name) -join '+')"
+            }
+            Mock Invoke-AlmInfrastructureModule {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "module:$($Modules[0].Source)"
+            }
+            Mock Invoke-AlmDataDeploy {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "data:$(@($Entries | ForEach-Object Name) -join '+')"
+            }
+            Mock Publish-CodeSite {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value 'codeSite'
+            }
+            Mock Publish-ClassicPowerPagesSite {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "classicSite:$($Site.Name)"
+            }
+            Mock Deploy-CmrApp {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "cmrApp:$($AppKeys -join '+')"
+            }
+            Mock Import-DataverseSolution {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "import:$([IO.Path]::GetFileNameWithoutExtension($InFile).Replace('_managed',''))"
+            }
+            Mock Invoke-DataverseSolutionUpgrade {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "upgrade:$SolutionName"
+            }
+            Mock Publish-DataverseCustomizations {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value 'publish'
+            }
+            Mock Invoke-Hook {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "hook:$HookType"
+            }
+        }
+
+        AfterEach {
+            foreach ($name in $script:matrixSavedEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $script:matrixSavedEnvironment[$name])
+            }
+        }
+
+        It 'runs the default order for modules, data, SharePoint, code sites, classic sites, CMR apps and hooks' {
+            & $script:deployScript -ArtifactsPath $TestDrive
+
+            $events = @(Get-Content -LiteralPath $script:matrixLogPath)
+            ($events -join ',') | Should -Be 'hook:preDeploy,module:infrastructure/main.bicep,hook:preImport,import:Example,hook:postImport,hook:dataMigrations,upgrade:Example,publish,hook:afterPublish,codeSite,classicSite:Portal,hook:beforeData,data:contoso_first+contoso_second,hook:afterData,sharepoint:core,hook:afterSharePoint,cmrApp:contacts,hook:postDeploy'
+            $timingEntries = @((Get-Content -LiteralPath $script:matrixTimingPath -Raw | ConvertFrom-Json).entries)
+            foreach ($timingName in @('Deploy infrastructure modules', 'Deploy configuration data', 'Deploy SharePoint PnP templates', 'Deploy CMR apps', 'Verify managed identities')) {
+                @($timingEntries | Where-Object { $_.name -eq $timingName -and $_.status -eq 'Succeeded' }).Count | Should -BeGreaterThan 0
+            }
+            @($timingEntries | Where-Object { $_.name -like 'Upload Power Pages code site:*portal*' }).Count | Should -Be 1
+            @($timingEntries | Where-Object { $_.name -eq 'Upload classic Power Pages site: Portal' }).Count | Should -Be 1
+        }
+
+        It 'executes mixed explicit item dependencies and hook anchors through deploy' {
+            Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; codeSites = @(@{ path = 'sites/portal'; dependsOn = @('classicSite:Portal') }) })
+    modules = @(
+        @{
+            type = 'bicep'
+            path = 'infrastructure/main.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'AZURE_SUBSCRIPTION_ID'; resourceGroup = 'AZURE_RESOURCE_GROUP' }
+        }
+        @{
+            type = 'bicep'
+            path = 'infrastructure/second.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'AZURE_SUBSCRIPTION_ID'; resourceGroup = 'AZURE_RESOURCE_GROUP' }
+            dependsOn = @('sharepoint:core')
+        }
+    )
+    data = @(
+        @{ tableName = 'contoso_first'; path = 'data/first'; dependsOn = @('solution:*') }
+        @{ tableName = 'contoso_second'; path = 'data/second' }
+    )
+    sharepointpnp = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core'; dependsOn = @('data:contoso_second') }) }
+    classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal'; websiteId = '11111111-1111-1111-1111-111111111111' })
+    cmrApps = @(@{ key = 'contacts'; dependsOn = @('phase:customizationsPublished') })
+    hooks = @{
+        preDeploy = @('hooks/preDeploy.ps1')
+        preImport = @('hooks/preImport.ps1')
+        postImport = @('hooks/postImport.ps1')
+        dataMigrations = @('hooks/dataMigrations.ps1')
+        afterPublish = @('hooks/afterPublish.ps1')
+        beforeData = @('hooks/beforeData.ps1')
+        afterData = @('hooks/afterData.ps1')
+        afterSharePoint = @('hooks/afterSharePoint.ps1')
+        postDeploy = @(@{ name = 'final'; script = 'hooks/postDeploy.ps1'; dependsOn = @('data:contoso_second', 'solution:*') })
+    }
+}
+'@
+            & $script:deployScript -ArtifactsPath $TestDrive
+
+            $events = @(Get-Content -LiteralPath $script:matrixLogPath)
+            ($events -join ',') | Should -Be 'hook:preDeploy,module:infrastructure/main.bicep,hook:preImport,import:Example,hook:postImport,data:contoso_first,hook:dataMigrations,upgrade:Example,publish,hook:afterPublish,classicSite:Portal,codeSite,cmrApp:contacts,hook:beforeData,data:contoso_second,sharepoint:core,module:infrastructure/second.bicep,hook:afterData,hook:afterSharePoint,hook:postDeploy'
+        }
     }
 }
 

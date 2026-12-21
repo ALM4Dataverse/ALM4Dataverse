@@ -62,9 +62,13 @@ The `IMPORT` pipeline for each repo is used:
 IMPORT connects to the development target, runs the normal build process, then
 deploys every solution as an unmanaged package. IMPORT always uses unmanaged packages,
 regardless of each solution's `deployUnmanaged` setting. Enabled checker rules and
-`preBuild`/`postBuild` hooks run, followed by `preDeploy`, `dataMigrations`, configured
-[`data`](versioning-configuration-data.md) deployment, and `postDeploy`. There
-are no separate `preImport` or `postImport` hooks.
+`preBuild`/`postBuild` hooks run, followed by the normal deployment lifecycle:
+`preDeploy`, `preImport`, `preSolutionImport`, `postSolutionImport`, `postImport`,
+`dataMigrations`, `postSolutionUpgrade`, `afterUpgrade`, `afterActivation`, `afterPublish`,
+`beforeData`, `afterData`, `afterSharePoint` and `postDeploy`, plus configured
+[`data`](versioning-configuration-data.md) deployment. Optional item and hook
+`dependsOn` dependencies can move items or order hooks; see
+[deployment order concepts](../setup/deployment-ordering.md#concepts).
 
 Code Apps are built and published exactly as in BUILD and DEPLOY, so a configured app
 needs a committed npm lock file and must already be in its solution. See

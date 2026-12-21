@@ -110,6 +110,8 @@ $null = @(Get-AlmFabricConfiguration -Config $solutionsConfig -BaseDirectory $So
 # Repositories with requiresDataverse false support EXPORT without a Dataverse connection and reject
 # Dataverse-dependent settings before any API or filesystem work starts.
 if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operation 'EXPORT') {
+    $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+    Assert-AlmHookConfiguration -Config $solutionsConfig -Operation Export
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
     $exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
     foreach ($set in $exportableSharePointPnpSets) {
@@ -149,6 +151,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
 }
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+Assert-AlmHookConfiguration -Config $solutionsConfig -Operation Export
 $null = Export-AlmD365AppMinimumVersion -Config $solutionsConfig -SourceDirectory $SourceDirectory
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
 $exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)

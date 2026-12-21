@@ -916,6 +916,20 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($ConfigurationSettings.Contains('staticAnalysis')) {
         [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
     }
+    # Apply must not publish hand-edited dependency ordering that DEPLOY rejects.
+    $deploymentOrderAssetsAndHooks = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'AssetsAndHooks'
+    $deploymentOrderAssets = @(Get-OptionalObjectPropertyValue -InputObject $deploymentOrderAssetsAndHooks -PropertyName 'Assets' | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $deploymentOrderDataPaths = @(@(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataEntries') | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+    $deploymentOrderErrors = @(Get-SetupDeploymentOrderIssue `
+            -WizardState $WizardState `
+            -RepositoryRoot $CloneRoot `
+            -Assets $deploymentOrderAssets `
+            -DataPath $deploymentOrderDataPaths `
+            -AssetsAndHooks $deploymentOrderAssetsAndHooks |
+            Where-Object { $_.Severity -eq 'Error' })
+    if ($deploymentOrderErrors.Count -gt 0) {
+        throw "Deployment order has $($deploymentOrderErrors.Count) error(s); fix it before applying: $($deploymentOrderErrors[0].Message)"
+    }
     if ($null -ne $assetsAndHooks) {
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
         if ($assetAndHookErrors.Count -gt 0) {

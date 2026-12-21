@@ -39,13 +39,54 @@ function Get-AnalysisUnsupportedConfiguredComponent {
         }
     }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
-        foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy', 'postDeployVerification')) {
-            $hookIndex = 0
+        foreach ($hookType in @(
+                'preDeploy', 'preImport', 'preSolutionImport', 'postSolutionImport', 'postImport',
+                'dataMigrations', 'postSolutionUpgrade', 'afterUpgrade', 'afterActivation',
+                'afterPublish', 'beforeData', 'afterData', 'afterSharePoint', 'postDeploy',
+                'postDeployVerification'
+            )) {
             foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
-                $hookIndex++
-                & $addItem 'DeploymentHook' "hooks.$hookType[$($hookIndex - 1)]" $hookEntry.Path 'The report compares configured hook files between builds but does not run hooks or assess their effects. Hooks marked skipWhenDataverseDisabled are skipped when requiresDataverse is $false.'
+                & $addItem 'DeploymentHook' "hooks.$hookType[$([int]$hookEntry.ConfigIndex)]" $hookEntry.Path 'The report compares configured hook files between builds but does not run hooks or assess their effects. Hooks marked skipWhenDataverseDisabled are skipped when requiresDataverse is $false.'
             }
         }
+    }
+    $hasDeploymentDependencies = $false
+    foreach ($sectionName in @('modules', 'data', 'classicPowerPagesSites', 'cmrApps')) {
+        if ($Config.Contains($sectionName) -and $null -ne $Config[$sectionName]) {
+            foreach ($configuredEntry in @($Config[$sectionName])) {
+                if ($configuredEntry -is [System.Collections.IDictionary] -and $configuredEntry.Contains('dependsOn')) {
+                    $hasDeploymentDependencies = $true
+                }
+            }
+        }
+    }
+    if ($Config.Contains('sharepointpnp') -and $Config['sharepointpnp'] -is [System.Collections.IDictionary] -and
+        $Config['sharepointpnp'].Contains('sets') -and $null -ne $Config['sharepointpnp']['sets']) {
+        foreach ($configuredSet in @($Config['sharepointpnp']['sets'])) {
+            if ($configuredSet -is [System.Collections.IDictionary] -and $configuredSet.Contains('dependsOn')) {
+                $hasDeploymentDependencies = $true
+            }
+        }
+    }
+    foreach ($configuredSolution in @($solutions)) {
+        if ($configuredSolution -isnot [System.Collections.IDictionary] -or -not $configuredSolution.Contains('codeSites')) { continue }
+        foreach ($configuredCodeSite in @($configuredSolution['codeSites'])) {
+            if ($configuredCodeSite -is [System.Collections.IDictionary] -and $configuredCodeSite.Contains('dependsOn')) {
+                $hasDeploymentDependencies = $true
+            }
+        }
+    }
+    if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
+        foreach ($stageValue in @($Config['hooks'].Values)) {
+            foreach ($configuredHook in @($stageValue)) {
+                if ($configuredHook -is [System.Collections.IDictionary] -and ($configuredHook.Contains('dependsOn') -or $configuredHook.Contains('name'))) {
+                    $hasDeploymentDependencies = $true
+                }
+            }
+        }
+    }
+    if ($hasDeploymentDependencies) {
+        & $addItem 'DeploymentOrder' 'dependsOn' 'Deployment dependency ordering' 'Deployment resolves dependsOn references, phase anchors and named hook ordering at run time. The report does not simulate phase placement or compare the side effects of changed execution order.'
     }
     if ($Config.Contains('cmrApps') -and $null -ne $Config['cmrApps']) {
         $cmrApps = @($Config['cmrApps'])

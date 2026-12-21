@@ -155,6 +155,12 @@ deployment attempt. Behaviour, receipts and verification hooks are in
 They differ in their target and package selection: `DEPLOY` deploys the selected build to
 a deployment environment, `IMPORT` builds from source and deploys unmanaged packages to
 a development environment, and BUILD validation deploys to its validation environment.
+Optional item and hook [`dependsOn` dependencies](../config/alm-config.md#deployment-dependencies)
+can move individual items or add dependency ordering to hooks without changing items
+that keep their defaults. See
+[deployment order concepts](../setup/deployment-ordering.md#concepts) for diagrams of
+the default sequence and advanced overrides, and
+[configure deployment order in guided setup](../setup/deployment-ordering.md).
 
 1. **Wait for configured controls.** The workflow or pipeline waits for configured checks
    and approvals, such as the Azure DevOps exclusive lock and approval, or GitHub

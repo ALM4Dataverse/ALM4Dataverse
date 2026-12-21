@@ -237,6 +237,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $null = @($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
                 $false
             }
+            'Invoke-SetupDeploymentOrderEditor' = {
+                [CmdletBinding()]
+                param($WizardState, $RepositoryRoot, $DataPath, $HelpDocRelativePath, $HelpRef)
+                $null = @($RepositoryRoot, $DataPath, $HelpDocRelativePath, $HelpRef)
+                [pscustomobject]@{ AssetsAndHooks = $WizardState.AssetsAndHooks; Changed = $false; AssetsAndHooksChanged = $false; Issues = @() }
+            }
             'Invoke-SetupRuntimeDependencyEditor' = {
                 [CmdletBinding()]
                 param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
@@ -633,6 +639,68 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     -UseAlm4DataverseExtension $true `
                     -WizardState $wizardState
             } | Should -Throw '*SharePoint PnP configuration is invalid*'
+            Should -Invoke Publish-AzDoBranchSetupChange -Times 0 -Exactly
+        }
+    }
+
+    It 'blocks applying invalid deployment dependencies before publication' {
+        Mock Get-AlmSetupConfiguration { [ordered]@{} }
+        if ($Provider -eq 'GitHub') {
+            Mock Assert-SetupGitHubDeploymentStrategy {}
+            Mock Get-GitHubSetupRemovedBranchName { @() }
+            Mock Get-GitHubSetupDeployWorkflowDefinition { @() }
+        }
+        $wizardState = [pscustomobject]@{
+            BranchStates = @([pscustomobject]@{
+                    BranchName = 'main'
+                    BuildValidationEnabled = $false
+                    BuildValidationEnvironmentConfiguration = $null
+                    BuildValidationBaselineRelease = ''
+                    DeploymentEnvironments = @()
+                })
+            UseImmutableWifSubject = $true
+            SolutionData = $null
+            SolutionResult = $null
+            SolutionSourceBranch = $null
+            SolutionCheckerSettingsConfigured = $false
+            DataEntries = @([ordered]@{ name = 'items'; tableName = 'items'; path = 'data/items'; dependsOn = @('module:missing') })
+            DataEntriesChanged = $false
+            AssetsAndHooks = [pscustomobject]@{ Hooks = [ordered]@{} }
+            AssetsAndHooksChanged = $false
+            RuntimeDependenciesChanged = $false
+            BuildExportTuningChanged = $false
+            BuildExportTuning = $null
+            PublishPlan = [pscustomobject]@{ TargetBranch = 'main' }
+        }
+
+        if ($Provider -eq 'GitHub') {
+            {
+                Invoke-GitHubBranchAwareSetupApply `
+                    -CloneRoot $TestDrive `
+                    -CopyRoot $TestDrive `
+                    -DefaultBranch 'main' `
+                    -ExistingSetupState $script:existingState `
+                    -SharedWorkflowRepository 'owner/shared' `
+                    -SharedWorkflowReference 'stable' `
+                    -PromotionMode 'manual-gate-tag' `
+                    -WizardState $wizardState `
+                    -ProviderOptions ([ordered]@{ GitHubDeploymentPromotionMode = 'manual-gate-tag'; GitHubUseEnvironments = $true })
+            } | Should -Throw '*Deployment order has 1 error*unknown deployment step*'
+            Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
+        }
+        else {
+            {
+                Invoke-AzDoBranchAwareSetupApply `
+                    -MainRepoWorkingRoot $TestDrive `
+                    -MainRepo ([pscustomobject]@{ Name = 'repo' }) `
+                    -DefaultBranch 'main' `
+                    -AccessToken 'test-token' `
+                    -CopyRoot $TestDrive `
+                    -SharedRepositoryName 'shared' `
+                    -SharedRepositoryRef 'main' `
+                    -UseAlm4DataverseExtension $true `
+                    -WizardState $wizardState
+            } | Should -Throw '*Deployment order has 1 error*unknown deployment step*'
             Should -Invoke Publish-AzDoBranchSetupChange -Times 0 -Exactly
         }
     }

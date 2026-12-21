@@ -28,10 +28,15 @@ that run it, and the exact `$Context` values it receives.
 | Do per-solution work during export, such as extra files for that solution | `postExportSolution` or `parallelExportSolution` |
 | Generate or validate files before packing | `preBuild` |
 | Inspect or add to the packed artifact | `postBuild` |
-| Prepare the target before solutions are imported | `preDeploy` |
+| Prepare the target before solutions are imported | `preDeploy` or `preImport` |
+| Run custom work between or around individual solution imports and upgrades | `preSolutionImport`, `postSolutionImport` or `postSolutionUpgrade` |
 | Move data that needs both old and new schema | `dataMigrations` |
+| Run work after upgrades, activation or publish | `afterUpgrade`, `afterActivation` or `afterPublish` |
+| Run work before or after declarative configuration data | `beforeData` or `afterData` |
+| Run work after SharePoint PnP provisioning and before CMR apps | `afterSharePoint` |
 | Run custom data logic or finish setup after import | `postDeploy` |
 | Verify application behavior after built-in deployment checks | `postDeployVerification` |
+| Give hook scripts explicit dependency order within a stage | Named hook hashtable entries with `name`, `script` and `dependsOn` (see [Deployment dependencies](../config/alm-config.md#deployment-dependencies)) |
 
 Deployment hooks run in **three** situations: DEPLOY to a target, IMPORT to a
 development environment, and BUILD validation against its validation environment.
@@ -154,6 +159,34 @@ deployments reject configured infrastructure modules).
 
 Extra PowerShell modules come from [`scriptDependencies`](../config/alm-config.md#script-dependencies);
 they are installed and version-locked with the build.
+
+### Named Hook Entries
+
+A hook stage list can contain legacy script path strings, legacy hashtables with `path`
+and optional `skipWhenDataverseDisabled`, or named hashtables with `name`, `script`,
+optional `dependsOn` and optional `skipWhenDataverseDisabled`:
+
+```powershell
+hooks = @{
+    preImport = @(
+        'hooks/existing.ps1'
+        @{ name = 'seed-reference'; script = 'hooks/seed.ps1' }
+    )
+    postDeploy = @(
+        @{ name = 'verify'; script = 'hooks/verify.ps1'; dependsOn = @('hook:seed-reference', 'phase:contentUploaded') }
+    )
+}
+```
+
+Named and legacy entries receive the same `-Context`, with `HookType` set to the stage
+name. Named entries also receive `StepName`. Legacy strings and named entries without
+`dependsOn` run in listed order within a stage; `dependsOn` accepts named hooks plus
+item identifiers, phase anchors and collection wildcards such as `data:*`. Dependencies
+in earlier stages are already satisfied. Names must be unique across hook stages, and
+dependencies cannot cross operation families, point to later stages, or let a hook wait
+for an item in its own or a later phase. Per-solution stages (`preSolutionImport`,
+`postSolutionImport` and `postSolutionUpgrade`) run for each solution, so they cannot
+depend on milestones that complete only after all solutions reach that point.
 
 ### Settings And Secrets
 

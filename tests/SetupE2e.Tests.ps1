@@ -184,6 +184,7 @@ Describe 'Setup E2E scenarios' {
     It 'lists committed scenarios with descriptions' {
         $committed = Get-SetupE2eScenarioSet
         $committed.Contains('azdo-smoke') | Should -BeTrue
+        $committed.Contains('github-deployment-dependencies') | Should -BeTrue
     }
 
     It 'keeps the GitHub runtime dependency scenario focused on required setup and overrides' {

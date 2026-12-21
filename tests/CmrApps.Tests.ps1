@@ -1096,6 +1096,25 @@ Describe 'CMR app role assignments' {
 }
 
 Describe 'CMR app export and deployment' {
+    It 'rejects duplicate resolved target display names across configured apps' {
+        $artifactRoot = Join-Path $TestDrive 'duplicate-display-artifacts'
+        $firstId = [guid]::NewGuid().ToString()
+        $secondId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $firstId -TargetDisplayName 'Shared App'
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $secondId -TargetDisplayName 'Shared App'
+        $config = @{
+            cmrApps        = @($firstId, $secondId)
+            cmrCliVersion  = '1.2.0'
+            cmrNodeVersion = '24.11.1'
+        }
+        { Assert-CmrAppUniqueTargetDisplayNames -Config $config -ArtifactsPath $artifactRoot } |
+            Should -Throw "*Duplicate CMR display name 'Shared App'*"
+        $uniqueRoot = Join-Path $TestDrive 'unique-display-artifacts'
+        $null = Write-CmrTestArtifact -ArtifactsPath $uniqueRoot -AppId $firstId -TargetDisplayName 'First App'
+        $null = Write-CmrTestArtifact -ArtifactsPath $uniqueRoot -AppId $secondId -TargetDisplayName 'Second App'
+        { Assert-CmrAppUniqueTargetDisplayNames -Config $config -ArtifactsPath $uniqueRoot } | Should -Not -Throw
+    }
+
     It 'exports platform-managed source without its nested Git metadata' {
         $sourceRoot = Join-Path $TestDrive 'source'
         $appId = [guid]::NewGuid().ToString()

@@ -78,6 +78,7 @@ function Get-AzDoBranchAwareSetupContext {
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         CmrChanged = $false
+        DeploymentOrderChanged = $false
         Fabric = Get-SetupFabricConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         FabricChanged = $false
         Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
@@ -802,7 +803,8 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
         [Parameter(Mandatory)][AllowEmptyString()][string]$TenantId,
         [Parameter(Mandatory)][object]$WizardState,
         [Parameter()][object]$WarningSuppressionsGate = $null,
-        [Parameter()][object]$StaticAnalysisGate = $null
+        [Parameter()][object]$StaticAnalysisGate = $null,
+        [Parameter()][object]$DeploymentOrderGate = $null
     )
 
     $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
@@ -917,9 +919,14 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $WarningSuppressionsGate.Reason -Force
         $warningSuppressionStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $WarningSuppressionsGate.Warning -Force
     }
+    $deploymentOrderStep = New-SetupDeploymentOrderWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef
+    if ($null -ne $DeploymentOrderGate) {
+        $deploymentOrderStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $DeploymentOrderGate.Reason -Force
+        $deploymentOrderStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $DeploymentOrderGate.Warning -Force
+    }
     $null = Invoke-SetupWizard `
         -Title 'Advanced Azure DevOps settings' `
-        -Steps (@($runnerStep) + @($securityAssignmentStep) + @($ownershipStep) + @($staticAnalysisStep) + @($warningSuppressionStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
+        -Steps (@($runnerStep) + @($securityAssignmentStep) + @($ownershipStep) + @($staticAnalysisStep) + @($warningSuppressionStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep) + @($deploymentOrderStep)) `
         -ApplyAction { return $true } `
         -ApplyActionName 'Back to setup' `
         -ReturnToCaller `
@@ -954,6 +961,18 @@ function Test-AzDoBranchAwareSetupPreviewConfiguration {
     # Preview cannot report a thrown validation error the way Apply does,
     # so an invalid hand-edited dependency or tuning value returns to the
     # menu instead.
+    $deploymentOrderDataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+    $deploymentOrderErrors = @(Get-SetupDeploymentOrderIssue `
+            -WizardState $wizardState `
+            -RepositoryRoot $MainRepoWorkingRoot `
+            -Assets @($wizardState.AssetsAndHooks.Assets) `
+            -DataPath $deploymentOrderDataPaths `
+            -AssetsAndHooks $wizardState.AssetsAndHooks |
+            Where-Object { $_.Severity -eq 'Error' })
+    if ($deploymentOrderErrors.Count -gt 0) {
+        Write-Host "Fix the deployment order before previewing: $($deploymentOrderErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
     $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
             -Configuration $wizardState.RuntimeDependencies `
             -Defaults $wizardState.RuntimeDependencyDefaults |
@@ -1170,6 +1189,7 @@ function Invoke-AzDoBranchAwareSetupPreview {
             'Runtime dependencies'      = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
             'Infrastructure modules'    = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
             'Build and export tuning'   = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
+            'Deployment order'          = "$(Get-SetupDeploymentOrderSummary -WizardState $wizardState -AssetsAndHooks $wizardState.AssetsAndHooks)$(if ($wizardState.DeploymentOrderChanged) { ' (changed)' } else { '' })"
             'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
             'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
             'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
@@ -1424,6 +1444,7 @@ function Invoke-AzDoBranchAwareSetup {
     $deploymentAssuranceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-assurance') -FeatureName 'Configure deployment assurance' -Configuration $setupVersionConfiguration
     $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
     $staticAnalysisGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('static-analysis') -FeatureName 'Static analysis' -Configuration $setupVersionConfiguration
+    $deploymentOrderGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-order') -FeatureName 'Configure deployment order' -Configuration $setupVersionConfiguration
 
 
     $existingSetupState = Invoke-WithSpectreStatus -Status 'Inspecting existing Azure DevOps branch setup state...' -ScriptBlock {
@@ -2146,10 +2167,11 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
-                'Security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
+                'Security assignments; configuration ownership; environment value sources; runtime dependencies; deployment order and hooks; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
             }
             Warning = {
                 $suppressions = @($wizardState.ConfigurationSettings['warningSuppressions'])
+                $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
                 $warnings = @(
                     Get-SetupRuntimeDependencyWarning `
                         -Configuration $wizardState.RuntimeDependencies `
@@ -2158,6 +2180,12 @@ function Invoke-AzDoBranchAwareSetup {
                     Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
                     Get-SetupStaticAnalysisWarning -Configuration $wizardState.ConfigurationSettings['staticAnalysis']
                     Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
+                    Get-SetupDeploymentOrderWarning `
+                        -WizardState $wizardState `
+                        -RepositoryRoot $MainRepoWorkingRoot `
+                        -Assets @($wizardState.AssetsAndHooks.Assets) `
+                        -DataPath $dataPaths `
+                        -AssetsAndHooks $wizardState.AssetsAndHooks
                     Get-SetupConfigurationOwnershipWarning `
                         -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
                         -Suppressions $suppressions `
@@ -2179,7 +2207,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -TenantId $TenantId `
                     -WizardState $wizardState `
                     -WarningSuppressionsGate $warningSuppressionsGate `
-                    -StaticAnalysisGate $staticAnalysisGate
+                    -StaticAnalysisGate $staticAnalysisGate `
+                    -DeploymentOrderGate $deploymentOrderGate
             }
         },
         [pscustomobject]@{
