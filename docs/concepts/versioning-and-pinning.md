@@ -1,15 +1,19 @@
 # Versioning And Pinning
 
-Four different "versions" decide what runs your delivery pipeline, and confusing them
-is how repositories end up silently following a moving branch or, just as often,
-stranded on an old one. This page explains the model in one place: the shared ref your
-configuration names, the compatibility profile that version maps to, the shared
-template version your generated workflows and pipelines must match, and what BUILD freezes into an
-artifact. For the update procedure itself, see
+Four different "versions" decide what runs your delivery pipeline. Confusing them makes
+repositories follow a moving branch by accident or stay stranded on an old version. This
+page explains the model in one place. For the practical update steps, see
 [Updating And Customizing ALM4Dataverse](../usage/updating.md).
 
-> **Concepts first:** pinning is a reproducibility and supply-chain decision — what
-> code was reviewed, and when it changes. See
+```mermaid
+flowchart LR
+    A["Shared branch, tag, or commit<br/>selected in alm-config.psd1"] --> B["Compatibility profile<br/>which features that version supports"]
+    B --> C["Generated workflow and pipeline files<br/>shared template version they require"]
+    C --> D["BUILD artifact<br/>shared scripts, defaults, and dependency lock"]
+```
+
+> **Concepts first:** pinning is a reproducibility and supply-chain decision — what code
+> was reviewed, and when it changes. See
 > [dependencies and pinning](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/dependencies-and-pinning/)
 > and [scaling across repositories](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/scaling-across-repositories/)
 > in the Enterprise ALM guide.
@@ -97,6 +101,10 @@ for the command reference.
 - **Everyone:** never hand-edit generated workflows and pipelines to chase a template
   change. Regenerate them from configuration so the pin, the templates and the generated
   files agree.
+- **Shared repository copy:** an unmodified fork or Azure Repos copy should usually be
+  fast-forwarded from upstream. Use pull-request tracking only when the copy has local
+  changes or policy requires review. See
+  [Keep A Shared Copy Up To Date](../usage/updating.md#keep-a-shared-copy-up-to-date).
 
 ## What An Update Does Not Change
 

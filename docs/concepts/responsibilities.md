@@ -35,7 +35,8 @@ before production depends on the automation.
   any verification hooks completed, not that the application works. Preflight and
   post-deployment verification check declared state and configured smoke tests; they
   do not replace functional or user acceptance testing. Solution Checker checks package
-  quality, not behavior.
+  quality, not behavior. See [Quality And Validation](../usage/quality-and-validation.md)
+  for what each check covers and where it runs.
 - **Reviewing changes before they reach a deployment branch.** The generated workflows and pipelines
   don't require pull requests or status checks. Configure branch policies or rulesets
   yourself; see [branching strategies](../usage/branching-strategies.md).

@@ -1,5 +1,10 @@
 # Configure deployment assurance
 
+> [!NOTE]
+> **PREVIEW:** Deployment assurance is still being evaluated. See
+> [Preview And Experimental Features](../usage/preview-features.md) and the
+> [deployment assurance contract](../usage/deployment-assurance.md) for limits.
+
 This preview capability is part of the COMPARE/drift experience. The optional
 **Configure deployment assurance** step in guided setup controls preflight checks,
 post-deployment verification and opt-in backup checkpoints. All three are off by

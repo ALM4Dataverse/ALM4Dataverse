@@ -1,5 +1,17 @@
 # Frequently Asked Questions
 
+## Where Should I Start?
+
+Use [Start Here](start-here.md) to choose a guide for your task. For a first
+application, follow the [GitHub Actions](getting-started/quickstart-github.md) or
+[Azure DevOps](getting-started/quickstart-azdo.md) quickstart. For an existing
+application, start with [Automated Setup](setup/automated-setup.md) or
+[Updating And Customizing ALM4Dataverse](usage/updating.md).
+
+For ownership and limits before production, read
+[Responsibilities And Limits](concepts/responsibilities.md). For what the available
+checks prove, see [Quality And Validation](usage/quality-and-validation.md).
+
 ## Should I Use Azure DevOps Or GitHub?
 
 Start with the platform your organization already uses and licenses. Both run the same

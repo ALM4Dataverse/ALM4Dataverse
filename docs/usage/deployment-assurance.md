@@ -6,7 +6,8 @@ summaries even on failure, and can take a backup checkpoint before DEPLOY change
 target. All three parts are off by default. This page is the behaviour contract; for
 the editor, see [Configure deployment assurance](../setup/deployment-assurance.md), and
 for the configuration keys, see
-[Deployment assurance](../config/alm-config.md#deployment-assurance).
+[Deployment assurance](../config/alm-config.md#deployment-assurance). See
+[Preview And Experimental Features](preview-features.md) for current preview limits.
 
 > **Concepts first:** checks that only observe belong before mutation, and verification
 > is independent observation after it — not the deployment log repeating itself. See

@@ -144,6 +144,9 @@ with the latest stable release selected by default. It also has sections for the
 PowerShell module, Migration4Dataverse, the ALM4Dataverse Azure DevOps extensions and the
 ToolBox plugins.
 
+New here? Use [Start Here](https://alm4dataverse.github.io/stable/start-here/) to find
+the guide for setting up, configuring, running, updating, or automating your application.
+
 ### Set Up
 
 | Platform | Guides |
@@ -164,7 +167,8 @@ including [solutions and Solution Checker](https://alm4dataverse.github.io/stabl
 [Bicep and Terraform modules](https://alm4dataverse.github.io/stable/setup/infrastructure-modules/),
 [runtime and dependency versions](https://alm4dataverse.github.io/stable/setup/runtime-dependencies/),
 [build, export and deployment tuning](https://alm4dataverse.github.io/stable/setup/build-export-tuning/),
-[security assignments](https://alm4dataverse.github.io/stable/setup/security-assignments/) and
+[security assignments](https://alm4dataverse.github.io/stable/setup/security-assignments/),
+[recommended static analysis](https://alm4dataverse.github.io/stable/setup/static-analysis/) and
 [advanced settings](https://alm4dataverse.github.io/stable/setup/advanced-settings/). For applying a committed
 configuration without the wizard, see
 [Apply a Committed Configuration](https://alm4dataverse.github.io/stable/setup/apply-committed-config/). For
@@ -174,10 +178,11 @@ terminal-based setup, see [console setup](https://alm4dataverse.github.io/stable
 
 - [Branching strategies](https://alm4dataverse.github.io/stable/usage/branching-strategies/): choose development and promotion branches.
 - [Exporting changes](https://alm4dataverse.github.io/stable/usage/exporting-changes/): capture maker changes and understand version increments.
-- [Building releases](https://alm4dataverse.github.io/stable/usage/building-releases/): artifacts, checker reports, deployment validation, and GitHub Release cleanup.
+- [Building releases](https://alm4dataverse.github.io/stable/usage/building-releases/): packages, checker reports, configuration warnings, deployment validation, and GitHub Release cleanup.
+- [Quality and validation](https://alm4dataverse.github.io/stable/usage/quality-and-validation/): where configuration warnings, static analysis, Solution Checker, validation, Environment Analysis, and deployment assurance fit.
 - [Deploying](https://alm4dataverse.github.io/stable/usage/deploying/): select builds, promote, retry, redeploy, and plan recovery.
-- [Versioning configuration data](https://alm4dataverse.github.io/stable/usage/versioning-configuration-data/): export, FetchXML-query, and deploy configuration records declaratively.
-- [Importing changes](https://alm4dataverse.github.io/stable/usage/importing-changes/): synchronize development from source.
+- [Updating and customizing](https://alm4dataverse.github.io/stable/usage/updating/): shared-version upgrades, simple fork fast-forward, upstream tracking, re-running setup, and credential rotation.
+- [Preview and experimental features](https://alm4dataverse.github.io/stable/usage/preview-features/): current PREVIEW and EXPERIMENTAL capabilities and their limits.
 - [Troubleshooting](https://alm4dataverse.github.io/stable/usage/troubleshooting/): diagnose authentication, triggers, packaging, imports, and missing artifacts.
 
 ### Extend And Customize
@@ -186,13 +191,14 @@ terminal-based setup, see [console setup](https://alm4dataverse.github.io/stable
 - [Advanced data import and export with hooks](https://alm4dataverse.github.io/stable/config/example-hooks/data-import-export/): hook-based configuration-data moves when the declarative setting is not enough.
 - [Adding solutions, plug-ins, web resources, and Code Apps](https://alm4dataverse.github.io/stable/usage/adding-dataverse-components/): build components from source into solutions.
 - [Adding Azure resources](https://alm4dataverse.github.io/stable/usage/adding-azure-resources/): develop and deploy Bicep or Terraform alongside your application.
-- [Updating and customizing](https://alm4dataverse.github.io/stable/usage/updating/): shared-code upgrades, forks, re-running setup, and credential rotation.
 - [Upgrade notes](https://alm4dataverse.github.io/stable/usage/upgrade-notes/): breaking changes that need action when you move to a newer shared version.
 
 ### Reference
 
 - [ALM4Dataverse CLI](https://alm4dataverse.github.io/stable/cli/overview/): `alm4d` commands for setup, configuration, plans, operations and the dashboard, with an [agent guide](https://alm4dataverse.github.io/stable/cli/agents/).
 - [ALM configuration](https://alm4dataverse.github.io/stable/config/alm-config/): every application/default setting, merge behavior, hook context, checker, and timeout.
+- [Configuration warnings](https://alm4dataverse.github.io/stable/config/configuration-warnings/): stable `ALM-NNN` IDs, fix and suppression guidance, and BUILD error escalation.
+- [Recommended static analysis](https://alm4dataverse.github.io/stable/concepts/static-analysis/): project-owned npm and .NET analyzer packages and recommended defaults.
 - [Pipelines, actions, and scripts](https://alm4dataverse.github.io/stable/config/pipelines/): inputs, outputs, parameters, permissions, and direct PowerShell usage.
 - [Git tag catalog](https://alm4dataverse.github.io/stable/config/git-tags/): solution reservations, build identities, deployment pointers, gates, and cleanup metadata.
 - [GitHub variables and secrets](https://alm4dataverse.github.io/stable/config/github-secrets/): credentials, prefixes, secret selection, and OIDC.

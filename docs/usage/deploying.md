@@ -25,6 +25,9 @@ workflow with the exact Release/build identity. In `manual-gate-tag` mode, an
 operator starts deployment from Actions. Azure DevOps continues to use its
 selected pipeline resource artifact.
 
+Before promoting a build, see [Quality And Validation](quality-and-validation.md) for
+the checks that happen in setup, BUILD, before deployment, and after deployment.
+
 > [!NOTE]
 > Build versions and Git tags retain their branch suffix; there is no separate
 > stable build promotion step.

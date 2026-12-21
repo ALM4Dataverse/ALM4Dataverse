@@ -17,7 +17,9 @@ flowchart LR
 The `BUILD` workflow or pipeline creates a numbered package from your repository. You can
 deploy that same package to multiple environments without rebuilding it. You can also
 configure BUILD to deploy the package to a validation environment or run PAC Solution
-Checker on the packed solutions.
+Checker on the packed solutions. For where these checks fit beside setup warnings,
+static analysis, Environment Analysis, and deployment assurance, see
+[Quality And Validation](quality-and-validation.md).
 
 See the [Git tag catalog](../config/git-tags.md) for the source BUILD tag,
 solution content claims, deployment baseline pointers, and stable product

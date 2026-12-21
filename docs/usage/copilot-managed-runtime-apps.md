@@ -1,5 +1,10 @@
 # Copilot Managed Runtime apps
 
+> [!NOTE]
+> **PREVIEW and EXPERIMENTAL:** CMR automation uses a platform API that is still in
+> preview and may change. See
+> [Preview And Experimental Features](preview-features.md) for current feature limits.
+
 Deploy Copilot Managed Runtime (CMR) apps alongside Dataverse solutions from the same
 numbered build, including from repositories whose Power Platform environments do not
 include Dataverse. This page is the behaviour contract: app entries, deployment modes,

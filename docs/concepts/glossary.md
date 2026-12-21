@@ -108,6 +108,11 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 
 ## Tools And Acronyms
 
+- **PREVIEW / EXPERIMENTAL**: status labels for features still being evaluated. A
+  **PREVIEW** feature may produce incomplete or incorrect results; an **EXPERIMENTAL**
+  feature is optional and may require separate setup or change significantly. See
+  [Preview And Experimental Features](../usage/preview-features.md).
+
 - **SolutionPackager**: the Microsoft tool that unpacks a Dataverse solution into source
   files and packs those files back into a solution package.
 - **PAC / Power Platform CLI**: the Microsoft command-line tool (`pac`) used to export

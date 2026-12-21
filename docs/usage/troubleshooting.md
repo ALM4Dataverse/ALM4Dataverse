@@ -7,6 +7,11 @@ where the platform supports them. Record the operation, platform, branch/SHA, bu
 identity, target environment, and relevant error text. Do not post access tokens, client
 secrets, connection strings, or exported personal data in an issue.
 
+For what each check covers and where it should have caught a problem, see
+[Quality And Validation](quality-and-validation.md). For configuration warning IDs,
+fixes, and suppression rules, see
+[Configuration Warnings](../config/configuration-warnings.md).
+
 ## Setup Or Resource Authorization
 
 | Symptom | Check |
