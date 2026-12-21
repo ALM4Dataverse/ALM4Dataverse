@@ -937,6 +937,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         TenantId                    = $TenantId
         WebMode                     = [bool]$WebMode
         Authenticated               = $false
+        CurrentUser                 = ''
         OwnerEdited                 = $false
         State                       = [ordered]@{
             Owner               = $initialOwner
@@ -973,7 +974,10 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             Action = {
                 $setup = $script:GitHubSharedRepositoryCreateSetup
                 $authentication = Initialize-GitHubSetupAuthentication -TenantId $setup.TenantId -GitHubOnly
-                if ($authentication) { $setup.TenantId = [string]$authentication.TenantId }
+                if ($authentication) {
+                    $setup.TenantId = [string]$authentication.TenantId
+                    $setup.CurrentUser = [string]$authentication.GitHubUser
+                }
                 if (-not $setup.HasPreferredRepository -and -not $setup.OwnerEdited -and $authentication -and $authentication.GitHubUser) {
                     $setup.State.Owner = [string]$authentication.GitHubUser
                     & $setup.RefreshState
@@ -1060,7 +1064,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             -UpstreamFullName $setup.UpstreamFullName `
             -RepositoryFullName ([string]$state.Repository) `
             -CreationMode ([string]$state.CreationMode) `
-            -CurrentUser ([string]$script:ghUser) `
+            -CurrentUser ([string]$setup.CurrentUser) `
             -FailIfExists
         $repositoryDetails = Get-GitHubRepo -Owner ([string]$state.Owner) -Repo ([string]$state.RepositoryName)
         $defaultBranch = [string](Get-OptionalObjectPropertyValue `

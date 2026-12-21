@@ -236,7 +236,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'shared-repository-only-create-menu').ExpectedText |
             Should -Be 'Configure new shared repository'
         ($scenes | Where-Object Name -eq 'shared-repository-only-create-completion').ExpectedText |
-            Should -Be 'point alm-config.psd1'
+            Should -Be 'No application repository was changed'
         ($scenes | Where-Object Name -eq 'shared-repository-only-menu').ExpectedText |
             Should -Be 'Assess shared repository update'
         ($scenes | Where-Object Name -eq 'shared-repository-only-completion').ExpectedText |

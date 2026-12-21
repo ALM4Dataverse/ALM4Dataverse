@@ -302,7 +302,11 @@ Describe 'Shared repository creation guidance' {
     It 'explains how consuming repositories adopt a newly created shared repository' {
         $lines = @(Get-SetupSharedRepositoryCreatedGuidance)
         $lines.Count | Should -Be 3
-        ($lines -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($lines -join ' ') | Should -Match 'choose Configure an existing repository'
+        ($lines -join ' ') | Should -Match 'Set up a new application repository'
+        ($lines -join ' ') | Should -Match 'select this shared repository'
+        ($lines -join ' ') | Should -Match 'Preview and Apply'
+        ($lines -join ' ') | Should -Match 'saves the choice in alm-config.psd1'
         ($lines -join ' ') | Should -Match 'APPLY-CONFIG'
         ($lines -join ' ') | Should -Match 'pinned'
         ($lines -join ' ') | Should -Match 'move the ref forwards'
@@ -393,7 +397,8 @@ Describe 'GitHub shared-repository-only creation guided setup' {
         $script:githubCreateCompletion.SummaryValues['Repository type'] | Should -Be 'Public fork'
         $script:githubCreateCompletion.SummaryValues['Shared branch'] | Should -Be 'main'
         $script:githubCreateCompletion.SummaryValues['Actions access policy'] | Should -Be "Updated to 'organization'"
-        ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'choose Configure an existing repository'
+        ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'preview and apply'
         ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
     }
 
@@ -499,7 +504,7 @@ Describe 'Azure DevOps shared-repository-only creation guided setup' {
         $script:azdoCreateCompletion.AccessUrl | Should -Be 'https://dev.azure.com/ExampleOrg/ExampleProject/_git/shared'
         $script:azdoCreateCompletion.SummaryValues['Azure DevOps project'] | Should -Be 'ExampleProject'
         $script:azdoCreateCompletion.SummaryValues['Shared repository'] | Should -Be 'shared'
-        ($script:azdoCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($script:azdoCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'select this shared repository'
         ($script:azdoCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'pinned'
     }
 

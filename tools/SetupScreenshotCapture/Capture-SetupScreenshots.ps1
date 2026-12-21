@@ -178,10 +178,10 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'shared-repository-only-create-completion'
             Provider = 'common'
-            ExpectedText = 'point alm-config.psd1'
+            ExpectedText = 'No application repository was changed'
             Rows = 44
             Interactions = @()
-            WebWaitText = 'point alm-config.psd1'
+            WebWaitText = 'Configure an existing repository'
         },
         [pscustomobject]@{
             Name = 'shared-repository-only-menu'

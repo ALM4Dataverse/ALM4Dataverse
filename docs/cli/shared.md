@@ -45,12 +45,16 @@ reports the created repository, branch and commit. A failed create action stops 
 seeding. If the remote cannot be verified after pushing, the action is marked
 unconfirmed so it is not retried blindly.
 
-The created shared repository is not yet used by any application repository. Each
-consuming repository must point its `alm-config.psd1` at the new shared repository and
-run setup and apply. After that, repositories following a floating branch such as `main`
-or `stable` regenerate their generated workflow and pipeline files with `APPLY-CONFIG`
-when the template version changes; repositories pinned to a fixed version ref must run
-setup, move the ref forwards to the new version, and apply the changes.
+The created shared repository is not yet used by any application repository. In each
+consuming repository, run setup and choose **Configure an existing repository** (or
+**Set up a new application repository** for a new one). Select the new shared repository
+and the branch or version to follow when setup asks for the shared workflow repository,
+then preview and apply. Setup saves the choice in `alm-config.psd1`, regenerates the
+workflow and pipeline files, and continues from there. After that, repositories
+following a floating branch such as `main` or `stable` regenerate their generated
+workflow and pipeline files with `APPLY-CONFIG`, or by running setup and applying, when
+the template version changes; repositories pinned to a fixed version ref must run setup,
+move the ref forwards to the new version, and apply the changes.
 
 ### Update A Shared Repository
 

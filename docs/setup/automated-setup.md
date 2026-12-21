@@ -516,11 +516,15 @@ generated workflow or pipeline files.
 When creation finishes, the completion screen explains how consuming repositories adopt
 the new shared repository:
 
-- Each consuming repository runs setup and apply after pointing its `alm-config.psd1`
-  at the new shared repository and ref.
+- Each consuming repository runs setup, chooses **Configure an existing repository**
+  (or **Set up a new application repository** for a new repository), selects the new
+  shared repository and the branch or version to follow when setup asks for the shared
+  workflow repository, and then previews and applies the changes. Setup saves the choice
+  in `alm-config.psd1` and regenerates the workflow and pipeline files.
 - A repository that follows a floating branch, such as `main` or `stable`, receives
-  later shared updates automatically and runs `APPLY-CONFIG` or setup and apply to
-  regenerate its workflows and pipelines when the template version changes.
+  later shared updates automatically and runs `APPLY-CONFIG`, or re-runs setup and
+  applies the changes, to regenerate its workflows and pipelines when the template
+  version changes.
 - A repository pinned to a fixed version ref runs setup, moves the ref forwards to the
   new version, and applies the changes.
 

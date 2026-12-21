@@ -1997,7 +1997,9 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
                         Write-Warning 'Repository name cannot be empty.'
                         continue
                     }
-                    $conflict = @($existingRepositories | Where-Object { [string]$_.Name -ieq $repositoryName })
+                    $conflict = @($existingRepositories | Where-Object {
+                            $_ -and ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') -ieq $repositoryName)
+                        })
                     if ($conflict.Count -gt 0) {
                         throw "Shared repository '$repositoryName' already exists in project '$selectedProjectName'. Use Update a shared repository only to use it, or choose a different name."
                     }

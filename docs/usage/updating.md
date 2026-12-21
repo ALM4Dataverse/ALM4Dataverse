@@ -168,10 +168,13 @@ To create a shared repository copy without an application repository, use one of
   `ALM4Dataverse/ALM4Dataverse` at `stable`. See
   [shared source commands](../cli/shared.md#create-a-shared-repository).
 
-A newly created shared repository is not yet used by any application repository. Point
-each consuming repository's `alm-config.psd1` at the new repository and ref, then run
-setup and apply the changes. Repositories that follow a floating branch, such as `main`
-or `stable`, later use `APPLY-CONFIG` or setup and apply when the template version
+A newly created shared repository is not yet used by any application repository. In each
+consuming repository, run setup and choose **Configure an existing repository** (or
+**Set up a new application repository** for a new one). Select the new shared repository
+and the branch or version to follow when setup asks for the shared workflow repository,
+then preview and apply. Setup saves the choice in `alm-config.psd1` and regenerates the
+workflow and pipeline files. Repositories that follow a floating branch, such as `main`
+or `stable`, later use `APPLY-CONFIG`, or setup and apply, when the template version
 changes; repositories pinned to a fixed version ref must run setup, move the ref
 forwards to the new version, and apply the changes. The guided setup completion screen
 repeats this guidance.
