@@ -14,6 +14,16 @@ BeforeAll {
         [CmdletBinding()]
         param()
     }
+    function Get-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$TableName,
+            [System.Collections.IDictionary]$FilterValues,
+            [string[]]$Columns,
+            [int]$Top
+        )
+    }
     function Get-DataverseSolutionComponent {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these parameters.')]
         [CmdletBinding()]
