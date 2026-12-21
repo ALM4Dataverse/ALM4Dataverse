@@ -109,6 +109,10 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'azdo-menu-existing-repository'
         $scenes.Name | Should -Contain 'azdo-menu-unavailable-shared-repository'
         $scenes.Name | Should -Contain 'setup-mode-choice'
+        $scenes.Name | Should -Contain 'shared-repository-only-create-menu'
+        $scenes.Name | Should -Contain 'shared-repository-only-create-completion'
+        $scenes.Name | Should -Contain 'shared-repository-only-menu'
+        $scenes.Name | Should -Contain 'shared-repository-only-completion'
         $scenes.Name | Should -Contain 'cloud-selection'
         $scenes.Name | Should -Contain 'github-dashboard'
         $scenes.Name | Should -Contain 'github-dashboard-builds'
@@ -232,7 +236,15 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'github-shared-workflow-repository-existing').ExpectedText |
             Should -Be 'Use current shared workflow repository: example-org/ALM4Dataverse'
         ($scenes | Where-Object Name -eq 'setup-mode-choice').ExpectedText |
-            Should -Be 'Configure an existing repository'
+            Should -Be 'Update a shared repository only'
+        ($scenes | Where-Object Name -eq 'shared-repository-only-create-menu').ExpectedText |
+            Should -Be 'Configure new shared repository'
+        ($scenes | Where-Object Name -eq 'shared-repository-only-create-completion').ExpectedText |
+            Should -Be 'No application repository was changed'
+        ($scenes | Where-Object Name -eq 'shared-repository-only-menu').ExpectedText |
+            Should -Be 'Assess shared repository update'
+        ($scenes | Where-Object Name -eq 'shared-repository-only-completion').ExpectedText |
+            Should -Be 'run APPLY-CONFIG'
         ($scenes | Where-Object Name -eq 'azdo-project-selection').ExpectedText |
             Should -Be 'Example project'
         ($scenes | Where-Object Name -eq 'assets-and-hooks-step').ExpectedText |

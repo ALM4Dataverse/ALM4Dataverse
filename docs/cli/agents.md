@@ -169,10 +169,14 @@ from another unless exported with `plan export` and imported with `plan import`.
 
 ## Boundaries To Respect
 
-- `generate request`, `shared update` and `shared history backup` currently produce
-  blocked plans. Regeneration of generated workflow and pipeline files and shared history updates remain with the setup
-  scripts and the `APPLY-CONFIG` pipeline or workflow. Treat blockers as a stop
-  signal, not as an invitation to edit generated files directly.
+- `generate request` and `shared history backup` currently produce blocked plans.
+  Regeneration of generated workflow and pipeline files and shared history backups
+  remain with the setup scripts and the `APPLY-CONFIG` pipeline or workflow. Treat
+  blockers as a stop signal, not as an invitation to edit generated files directly.
+  `shared create` creates and seeds a shared repository copy when the target does not
+  exist; `shared update --strategy fast-forward` updates a configured shared repository
+  copy from upstream after planning and confirmation. Rebase, reset and backup plans
+  remain blocked with guidance.
 - `run watch` reports one state snapshot; use `run show` or `run logs` when polling
   from an automation loop.
 - `dashboard` (and `dashboard open`) launches an interactive process for a person.

@@ -879,6 +879,85 @@ function Confirm-GitHubSharedWorkflowBackup {
             -DefaultNo)
 }
 
+function New-GitHubSharedWorkflowRepository {
+    <#
+    .SYNOPSIS
+        Creates a public fork or private GitHub repository for shared workflow content.
+    .DESCRIPTION
+        Uses the GitHub CLI with the same arguments as guided setup's shared repository
+        creation. The caller must gather explicit confirmation before invoking this
+        helper. Existing repositories are reported so interactive setup can continue
+        while create-only setup can fail without replacing a repository the user did
+        not intend to change.
+    .PARAMETER UpstreamFullName
+        Canonical upstream repository used as the fork source.
+    .PARAMETER RepositoryFullName
+        New repository in owner/name form.
+    .PARAMETER CreationMode
+        Fork creates a public fork; Private creates a private repository.
+    .PARAMETER CurrentUser
+        Signed-in GitHub login used to decide whether --org is required for a fork.
+    .PARAMETER FailIfExists
+        Throws instead of returning when GitHub reports that the repository exists.
+    .OUTPUTS
+        PSCustomObject with RepositoryFullName, CreationMode, Created and AlreadyExisted.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The guided setup caller obtains explicit confirmation before calling this repository creation helper.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CurrentUser', Justification = 'Used by the nested repository creation callback.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamFullName,
+        [Parameter(Mandatory)][string]$RepositoryFullName,
+        [Parameter(Mandatory)][ValidateSet('Fork', 'Private')][string]$CreationMode,
+        [Parameter()][AllowEmptyString()][string]$CurrentUser = '',
+        [Parameter()][switch]$FailIfExists
+    )
+
+    $parts = $RepositoryFullName.Split('/', 2)
+    if ($parts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($parts[0]) -or [string]::IsNullOrWhiteSpace($parts[1])) {
+        throw "Shared workflow repository '$RepositoryFullName' must use owner/repository format."
+    }
+    $repositoryOwner = $parts[0]
+    $repositoryName = $parts[1]
+    if ($CreationMode -eq 'Fork') {
+        $createResult = Invoke-WithSpectreStatus -Status "Creating public fork '$RepositoryFullName' from '$UpstreamFullName'..." -ScriptBlock {
+            $createArgs = @('repo', 'fork', $UpstreamFullName, '--clone=false', '--fork-name', $repositoryName)
+            if ($repositoryOwner -ine $CurrentUser) {
+                $createArgs += @('--org', $repositoryOwner)
+            }
+            $createOutput = @(& gh @createArgs 2>&1)
+            return [pscustomobject]@{
+                ExitCode = $LASTEXITCODE
+                Output   = $createOutput
+            }
+        }
+    }
+    else {
+        $createResult = Invoke-WithSpectreStatus -Status "Creating private shared workflow repository '$RepositoryFullName'..." -ScriptBlock {
+            $createArgs = @('repo', 'create', $RepositoryFullName, '--private')
+            $createOutput = @(& gh @createArgs 2>&1)
+            return [pscustomobject]@{
+                ExitCode = $LASTEXITCODE
+                Output   = $createOutput
+            }
+        }
+    }
+
+    if ($createResult.ExitCode -ne 0) {
+        $errText = @($createResult.Output) -join "`n"
+        if ($errText -match 'already exists') {
+            if ($FailIfExists) {
+                throw "Shared workflow repository '$RepositoryFullName' already exists. Use Update a shared repository only to use it, or choose a different name."
+            }
+            Write-Host "Repository '$RepositoryFullName' already exists; continuing." -ForegroundColor Yellow
+            return [pscustomobject]@{ RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; Created = $false; AlreadyExisted = $true }
+        }
+        throw "Failed to create shared workflow repository '$RepositoryFullName': $errText"
+    }
+    return [pscustomobject]@{ RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; Created = $true; AlreadyExisted = $false }
+}
+
 function Initialize-GitHubSharedWorkflowFork {
     <#
     .SYNOPSIS
@@ -899,8 +978,9 @@ function Initialize-GitHubSharedWorkflowFork {
         existing repository details without checking or changing its version; a
         repository created during selection is still aligned because it has no usable
         history. UsePreferredRepository skips the selection prompt and resolves
-        PreferredRepositoryFullName directly. This interactive operation is not guarded
-        by ShouldProcess.
+        PreferredRepositoryFullName directly. ExistingOnly omits repository creation
+        so update-only flows cannot create or seed a repository before Preview and
+        Apply. This interactive operation is not guarded by ShouldProcess.
     .PARAMETER PreferredRepositoryFullName
         Existing repository offered first during selection, or resolved directly with
         UsePreferredRepository.
@@ -909,6 +989,9 @@ function Initialize-GitHubSharedWorkflowFork {
         repository created during selection is initialized from the upstream ref first.
     .PARAMETER UsePreferredRepository
         Skips the selection menu and loads PreferredRepositoryFullName directly.
+    .PARAMETER ExistingOnly
+        Offers and accepts only existing repositories, omitting the creation action.
+        Used by update-only setup so selection never creates or changes a repository.
     #>
     [CmdletBinding()]
     param(
@@ -918,7 +1001,8 @@ function Initialize-GitHubSharedWorkflowFork {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][string]$PreferredRepositoryFullName,
         [Parameter()][switch]$SelectOnly,
-        [Parameter()][switch]$UsePreferredRepository
+        [Parameter()][switch]$UsePreferredRepository,
+        [Parameter()][switch]$ExistingOnly
     )
 
     if ($UsePreferredRepository -and [string]::IsNullOrWhiteSpace($PreferredRepositoryFullName)) {
@@ -996,8 +1080,12 @@ function Initialize-GitHubSharedWorkflowFork {
         return -not $forkFullNameMap.ContainsKey($repoFullName.ToLowerInvariant())
     })
 
-    $menuItems += 'Create a new repository'
-    $menuActions += @{ Type = 'CreateNew' }
+    $actionItems = @()
+    if (-not $ExistingOnly) {
+        $menuItems += 'Create a new repository'
+        $menuActions += @{ Type = 'CreateNew' }
+        $actionItems = @('Create a new repository')
+    }
 
     foreach ($repo in $nonForkRepos) {
         $menuItems += "Use existing repository: $($repo.full_name)"
@@ -1016,7 +1104,7 @@ function Initialize-GitHubSharedWorkflowFork {
         $selection = Select-FromMenu `
             -Title "Select shared workflow repository" `
             -Items $menuItems `
-            -ActionItems @('Create a new repository') `
+            -ActionItems $actionItems `
             -PromptGuidanceLines @(
                 'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.',
                 'Enterprise teams should use a fork they control for change control and release management.'
@@ -1028,6 +1116,10 @@ function Initialize-GitHubSharedWorkflowFork {
         }
 
         $selectedAction = $menuActions[$selection]
+    }
+
+    if ($ExistingOnly -and $selectedAction.Type -eq 'CreateNew') {
+        throw 'Update-only setup requires an existing shared repository and cannot create one.'
     }
 
     $selectedSharedRepositoryFullName = $null
@@ -1085,42 +1177,13 @@ function Initialize-GitHubSharedWorkflowFork {
             Request-SetupWizardBack
         }
 
-        if ($creationModeSelection -eq 0) {
-            $createResult = Invoke-WithSpectreStatus -Status "Creating public fork '$selectedSharedRepositoryFullName' from '$UpstreamFullName'..." -ScriptBlock {
-                $createArgs = @('repo', 'fork', $UpstreamFullName, '--clone=false', '--fork-name', $repositoryName)
-                if ($repositoryOwner -ine $script:ghUser) {
-                    $createArgs += @('--org', $repositoryOwner)
-                }
-                $createOutput = @(& gh @createArgs 2>&1)
-                return [pscustomobject]@{
-                    ExitCode = $LASTEXITCODE
-                    Output   = $createOutput
-                }
-            }
-        }
-        else {
-            $createResult = Invoke-WithSpectreStatus -Status "Creating private shared workflow repository '$selectedSharedRepositoryFullName'..." -ScriptBlock {
-                $createArgs = @('repo', 'create', $selectedSharedRepositoryFullName, '--private')
-                $createOutput = @(& gh @createArgs 2>&1)
-                return [pscustomobject]@{
-                    ExitCode = $LASTEXITCODE
-                    Output   = $createOutput
-                }
-            }
-        }
-
-        if ($createResult.ExitCode -ne 0) {
-            $errText = @($createResult.Output) -join "`n"
-            if ($errText -match 'already exists') {
-                Write-Host "Repository '$selectedSharedRepositoryFullName' already exists; continuing." -ForegroundColor Yellow
-            }
-            else {
-                throw "Failed to create shared workflow repository '$selectedSharedRepositoryFullName': $errText"
-            }
-        }
-        else {
-            $createdNewSharedRepository = $true
-        }
+        $creationMode = if ($creationModeSelection -eq 0) { 'Fork' } else { 'Private' }
+        $createdRepository = New-GitHubSharedWorkflowRepository `
+            -UpstreamFullName $UpstreamFullName `
+            -RepositoryFullName $selectedSharedRepositoryFullName `
+            -CreationMode $creationMode `
+            -CurrentUser ([string]$script:ghUser)
+        $createdNewSharedRepository = [bool]$createdRepository.Created
     }
 
     $sharedRepoParts = $selectedSharedRepositoryFullName.Split('/', 2)
@@ -1169,7 +1232,7 @@ function Initialize-GitHubSharedWorkflowFork {
         try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared workflow repository; continuing cleanup.' }
     }
 
-    $resultRepository = Get-GitHubRepo -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+    $resultRepository = Wait-GitHubRepositoryReady -Owner $sharedRepoOwnerName -Repo $sharedRepoName
     if ($createdNewSharedRepository) {
         $resultRepository | Add-Member -NotePropertyName 'NewlyCreated' -NotePropertyValue $true
     }

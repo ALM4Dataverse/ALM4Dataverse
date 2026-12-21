@@ -68,12 +68,19 @@ Describe 'New-repository entrypoint routing' {
         $modeBranch = $entrypointAst.Find({
             param($node)
             $node -is [System.Management.Automation.Language.IfStatementAst] -and
-            $node.Clauses.Count -gt 0 -and
-            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$NewRepository' -and
-            $node.Extent.Text.Contains("'New or existing repository'")
+            $node.Extent.Text.Contains("'New or existing repository'") -and
+            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$SharedRepositoryOnly'
         }, $true)
         $modeBranch | Should -Not -BeNullOrEmpty
-        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $newRepositoryClause = @($modeBranch.Clauses | Where-Object { $_.Item1.Extent.Text.Trim() -eq '$NewRepository' })
+        $newRepositoryClause.Count | Should -Be 1
+        $newRepositoryClause[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $newRepositoryClause[0].Item2.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -Be 0
+        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:sharedRepositoryOnlyMode\s*=\s*\$true'
         $modeBranch.Clauses[0].Item2.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.CommandAst] -and
@@ -84,6 +91,24 @@ Describe 'New-repository entrypoint routing' {
             $node -is [System.Management.Automation.Language.CommandAst] -and
             $node.GetCommandName() -eq 'Select-FromMenu'
         }, $true).Count | Should -BeGreaterThan 0
+        $modeBranch.Extent.Text | Should -Match 'Update a shared repository only'
+        $modeBranch.Extent.Text | Should -Match 'Create a shared repository only'
+        $modeBranch.Extent.Text | Should -Match '\$script:createSharedRepositoryOnlyMode\s*=\s*\$setupModeChoice -eq 2'
+        $modeBranch.Extent.Text | Should -Match '\$script:sharedRepositoryOnlyMode\s*=\s*\$setupModeChoice -eq 3'
+
+        $sharedRepositoryCreateCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-AzDoSharedRepositoryCreateOnlySetup'
+        }, $true)
+        $sharedRepositoryCreateCall | Should -Not -BeNullOrEmpty
+
+        $sharedRepositoryOnlyCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-AzDoSharedRepositoryOnlySetup'
+        }, $true)
+        $sharedRepositoryOnlyCall | Should -Not -BeNullOrEmpty
 
         $initializationCall = $entrypointAst.Find({
             param($node)
@@ -103,12 +128,19 @@ Describe 'New-repository entrypoint routing' {
         $modeBranch = $entrypointAst.Find({
             param($node)
             $node -is [System.Management.Automation.Language.IfStatementAst] -and
-            $node.Clauses.Count -gt 0 -and
-            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$NewRepository' -and
-            $node.Extent.Text.Contains("'New or existing repository'")
+            $node.Extent.Text.Contains("'New or existing repository'") -and
+            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$SharedRepositoryOnly'
         }, $true)
         $modeBranch | Should -Not -BeNullOrEmpty
-        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $newRepositoryClause = @($modeBranch.Clauses | Where-Object { $_.Item1.Extent.Text.Trim() -eq '$NewRepository' })
+        $newRepositoryClause.Count | Should -Be 1
+        $newRepositoryClause[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $newRepositoryClause[0].Item2.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -Be 0
+        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:sharedRepositoryOnlyMode\s*=\s*\$true'
         $modeBranch.Clauses[0].Item2.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.CommandAst] -and
@@ -119,6 +151,24 @@ Describe 'New-repository entrypoint routing' {
             $node -is [System.Management.Automation.Language.CommandAst] -and
             $node.GetCommandName() -eq 'Select-FromMenu'
         }, $true).Count | Should -BeGreaterThan 0
+        $modeBranch.Extent.Text | Should -Match 'Update a shared repository only'
+        $modeBranch.Extent.Text | Should -Match 'Create a shared repository only'
+        $modeBranch.Extent.Text | Should -Match '\$script:createSharedRepositoryOnlyMode\s*=\s*\$setupModeChoice -eq 2'
+        $modeBranch.Extent.Text | Should -Match '\$script:sharedRepositoryOnlyMode\s*=\s*\$setupModeChoice -eq 3'
+
+        $sharedRepositoryCreateCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-GitHubSharedRepositoryCreateOnlySetup'
+        }, $true)
+        $sharedRepositoryCreateCall | Should -Not -BeNullOrEmpty
+
+        $sharedRepositoryOnlyCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-GitHubSharedRepositoryOnlySetup'
+        }, $true)
+        $sharedRepositoryOnlyCall | Should -Not -BeNullOrEmpty
 
         $initializationCall = $entrypointAst.Find({
             param($node)
@@ -289,6 +339,28 @@ Describe 'Azure DevOps repository selection and working trees' {
             $Items[0] -like 'Use current*' -and
             @($ActionItems) -contains 'Create a new repository'
         }
+    }
+
+    It 'limits shared repository selection to existing repositories when requested' {
+        $result = Select-AzDoSharedRepository -ProjectName project -PreferredRepositoryName shared -ExcludeRepositoryName main -ExistingOnly
+        $result.Id | Should -Be shared-id
+        Should -Invoke Add-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($Items).Count -eq 1 -and
+            @($Items) -notcontains 'Create a new repository' -and
+            @($ActionItems).Count -eq 0
+        }
+    }
+
+    It 'fails when existing-only shared repository selection has no candidate' {
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'main-id'; Name = 'main'; remoteUrl = 'https://example.invalid/main' }
+        }
+
+        { Select-AzDoSharedRepository -ProjectName project -ExcludeRepositoryName main -ExistingOnly } |
+            Should -Throw '*No existing shared repository is available*'
+        Should -Invoke Add-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
     }
 
     It 'automatically uses an accessible preferred shared repository' {
@@ -1103,6 +1175,28 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Should -Invoke Get-GitHubForkSyncState -Times 0 -Exactly
         Should -Invoke git -Times 0 -Exactly
+        Should -Invoke gh -Times 0 -Exactly
+    }
+
+    It 'omits repository creation from GitHub selection when existing repositories are required' -Skip:($Provider -ne 'GitHub') {
+        Mock Get-GitHubAccessibleForksOfRepository { @() }
+        Mock Get-GitHubAccessibleRepository { @([pscustomobject]@{ full_name = 'owner/current' }) }
+        $script:repositorySelection = 0
+
+        $result = Initialize-GitHubSharedWorkflowFork `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -SelectOnly `
+            -ExistingOnly
+
+        $result.nameWithOwner | Should -Be 'upstream/shared'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($Items) -notcontains 'Create a new repository' -and
+            @($ActionItems).Count -eq 0 -and
+            @($Items) -contains 'Use existing repository: owner/current'
+        }
         Should -Invoke gh -Times 0 -Exactly
     }
 

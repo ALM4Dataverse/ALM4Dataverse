@@ -286,7 +286,7 @@ function New-Alm4dPlanForChangeSet {
     if ($descriptor.Mode -eq 'Local' -and $Context.Global.ContainsKey('ConfigSource') -and -not [string]::IsNullOrWhiteSpace([string]$Context.Global.ConfigSource)) {
         $descriptor.ConfigSource = [string]$Context.Global.ConfigSource
     }
-    $creationIntents = @('repo create', 'provider project create', 'provider extension ensure')
+    $creationIntents = @('repo create', 'provider project create', 'provider extension ensure', 'shared create')
     $intentTypes = @($changeSet['intents'] | ForEach-Object { [string]$_['type'] })
     $creationOnly = $changeSet['kind'] -eq 'Action' -and @($intentTypes | Where-Object { $_ -notin $creationIntents }).Count -eq 0
     if ($creationOnly) {
@@ -605,7 +605,7 @@ function Get-Alm4dTargetForPlan {
         $descriptor[$key] = if ($Plan['selector'].ContainsKey($key)) { [string]$Plan['selector'][$key] } else { '' }
     }
     $descriptor.ConfigSource = if ($descriptor.Mode -eq 'Local') { $ConfigSource } else { '' }
-    $creationActions = @('provider.repo.create', 'provider.project.create', 'provider.extension.ensure')
+    $creationActions = @('provider.repo.create', 'provider.project.create', 'provider.extension.ensure', 'shared.repository.create', 'shared.repository.seed')
     $planActions = @($Plan['actions'] | ForEach-Object { [string]$_['type'] })
     if ($Plan['kind'] -eq 'Action' -and @($planActions | Where-Object { $_ -notin $creationActions }).Count -eq 0) {
         return New-Alm4dCreationTarget -Descriptor $descriptor
@@ -648,6 +648,80 @@ function Write-Alm4dPublishedFiles {
     return Publish-Alm4dRemoteFiles -Plan $Plan -Publication $publication -StateDir $StateDir
 }
 
+function Write-Alm4dGitAuthenticationConfig {
+    <#
+    .SYNOPSIS
+        Writes a host-scoped Git authorization header into an ephemeral repository config.
+    .DESCRIPTION
+        Preserves headers for other hosts so a shared update can authenticate to a
+        GitHub upstream and an Azure DevOps origin in the same temporary repository.
+        Removing authorization lines for the same host replaces any previous token.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes a temporary credential header only into an ephemeral repository that is cleared before deletion.')]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryPath,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$UrlPrefix,
+        [Parameter()][AllowEmptyString()][string]$Basic = ''
+    )
+
+    $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
+    $parent = Split-Path -Parent $gitConfigPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { $null = New-Item -ItemType Directory -Path $parent -Force }
+    $existing = if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) { [System.IO.File]::ReadAllText($gitConfigPath) } else { '' }
+    $targetHeader = if ($UrlPrefix) { "[http `"$UrlPrefix`"]" } else { '' }
+    $blocks = [System.Collections.Generic.List[object]]::new()
+    $leading = [System.Collections.Generic.List[string]]::new()
+    $current = $null
+    foreach ($line in @($existing -split "`r?`n")) {
+        if ($line -match '^\s*\[.+\]\s*$') {
+            if ($null -ne $current) { $blocks.Add($current) }
+            $current = @{ Header = $line.Trim(); Lines = [System.Collections.Generic.List[string]]::new() }
+        }
+        elseif ($null -ne $current) { $current.Lines.Add($line) }
+        else { $leading.Add($line) }
+    }
+    if ($null -ne $current) { $blocks.Add($current) }
+
+    $matched = $null
+    if (-not $targetHeader) {
+        foreach ($block in $blocks) {
+            $remaining = @($block.Lines | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
+            $block.Lines = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in $remaining) { $block.Lines.Add($line) }
+        }
+    }
+    else {
+        foreach ($block in $blocks) {
+            if ($block.Header -ieq $targetHeader) { $matched = $block; break }
+        }
+    }
+    if ($null -eq $matched -and $targetHeader -and $Basic) {
+        $matched = @{ Header = $targetHeader; Lines = [System.Collections.Generic.List[string]]::new() }
+        $blocks.Add($matched)
+    }
+    if ($null -ne $matched) {
+        $remaining = @($matched.Lines | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
+        $matched.Lines = [System.Collections.Generic.List[string]]::new()
+        foreach ($line in $remaining) { $matched.Lines.Add($line) }
+        if ($Basic) { $matched.Lines.Add("`textraheader = AUTHORIZATION: basic $Basic") }
+    }
+
+    $output = [System.Collections.Generic.List[string]]::new()
+    $leadingText = ($leading -join "`n").TrimEnd()
+    if ($leadingText) { $output.Add($leadingText) }
+    foreach ($block in $blocks) {
+        $lines = @($block.Lines)
+        $meaningful = @($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($matched -eq $block -and -not $Basic -and $meaningful.Count -eq 0) { continue }
+        if (-not $targetHeader -and $meaningful.Count -eq 0 -and $block.Header -match '^\[http "https://(?:github\.com|dev\.azure\.com)/"\]$') { continue }
+        $output.Add($block.Header)
+        foreach ($line in $lines) { $output.Add($line) }
+    }
+    [System.IO.File]::WriteAllText($gitConfigPath, (($output -join "`n").TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+    if ($Basic -and -not $script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $script:Alm4dGitAuthPaths.Add($RepositoryPath) }
+}
+
 function Set-Alm4dGitAuthentication {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes a temporary credential header only into an ephemeral repository that is cleared before deletion.')]
     param([Parameter(Mandatory)][string]$RepositoryPath, [Parameter(Mandatory)][string]$Provider)
@@ -665,16 +739,7 @@ function Set-Alm4dGitAuthentication {
     }
     if (-not $token) { return }
     $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$token"))
-    $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
-    $parent = Split-Path -Parent $gitConfigPath
-    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { $null = New-Item -ItemType Directory -Path $parent -Force }
-    $existing = if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) { [System.IO.File]::ReadAllText($gitConfigPath) } else { '' }
-    $lines = @($existing -split "`r?`n" | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
-    $content = ($lines -join "`n").TrimEnd()
-    if ($content) { $content += "`n" }
-    $content += "[http `"$urlPrefix`"]`n`textraheader = AUTHORIZATION: basic $basic`n"
-    [System.IO.File]::WriteAllText($gitConfigPath, $content, [System.Text.UTF8Encoding]::new($false))
-    if (-not $script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $script:Alm4dGitAuthPaths.Add($RepositoryPath) }
+    Write-Alm4dGitAuthenticationConfig -RepositoryPath $RepositoryPath -UrlPrefix $urlPrefix -Basic $basic
 }
 
 function Clear-Alm4dGitAuthentication {
@@ -685,11 +750,13 @@ function Clear-Alm4dGitAuthentication {
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Clears temporary credentials from an ephemeral repository before it is deleted.')]
     param([Parameter(Mandatory)][string]$RepositoryPath)
+    Write-Alm4dGitAuthenticationConfig -RepositoryPath $RepositoryPath -UrlPrefix '' -Basic ''
     $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
     if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) {
-        $existing = [System.IO.File]::ReadAllText($gitConfigPath)
-        $lines = @($existing -split "`r?`n" | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
-        [System.IO.File]::WriteAllText($gitConfigPath, ($lines -join "`n").TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
+        $content = [System.IO.File]::ReadAllText($gitConfigPath)
+        # Remove the empty host sections left after dropping our temporary headers.
+        $content = [regex]::Replace($content, '(?ms)^\[http "https://(?:github\.com|dev\.azure\.com)/"\]\r?\n(?=^\[|\z)', '')
+        [System.IO.File]::WriteAllText($gitConfigPath, $content.TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
     }
     while ($script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $null = $script:Alm4dGitAuthPaths.Remove($RepositoryPath) }
 }
@@ -876,6 +943,19 @@ function Invoke-Alm4dApplyPlan {
     if ($previousResult) { $actionResults = @($previousResult['actions']) }
     $byId = @{}
     foreach ($entry in $actionResults) { $byId[[string]$entry['id']] = $entry }
+
+    foreach ($action in @($plan['actions'])) {
+        $actionType = [string]$action['type']
+        if ($actionType -notin @('shared.repository.update', 'shared.repository.seed')) { continue }
+        $prior = if ($byId.ContainsKey([string]$action['id'])) { $byId[[string]$action['id']] } else { $null }
+        if ($null -ne $prior -and [string]$prior['status'] -in @('applied', 'skipped', 'unconfirmed')) { continue }
+        if ($actionType -eq 'shared.repository.update') {
+            Assert-Alm4dSharedUpdatePlanCurrent -Action $action
+        }
+        else {
+            Assert-Alm4dSharedCreatePlanCurrent -Action $action
+        }
+    }
 
     $fileWriteDone = $false
     $publicationResult = $null

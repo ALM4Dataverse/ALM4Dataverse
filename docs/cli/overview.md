@@ -326,10 +326,13 @@ snapshot` returns the current branches, environments and recent runs as structur
 data for scripts and agents.
 
 Some work is still delegated to the existing setup scripts in this build. `generate
-request`, `shared update` and `shared history backup` create blocked plans with an
-explanation instead of changing generated workflow and pipeline files or shared repository history. Use the
-setup scripts or the `APPLY-CONFIG` pipeline or workflow for those operations. `run
-watch` reports the current run state once rather than streaming updates.
+request` and `shared history backup` create blocked plans with an explanation instead
+of changing generated workflow and pipeline files or shared repository history. Use the
+setup scripts or the `APPLY-CONFIG` pipeline or workflow for those operations. `shared create` creates a shared
+repository copy and seeds it from upstream; rebase, reset and backup plans remain
+blocked. `shared update` performs fast-forward updates of a configured shared
+repository copy from its upstream target; rebase, reset and backup plans remain blocked.
+`run watch` reports the current run state once rather than streaming updates.
 
 ## Authentication And Secrets
 

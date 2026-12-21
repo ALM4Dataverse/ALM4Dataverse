@@ -504,6 +504,9 @@ function Invoke-AzDoSharedRepositorySync {
     Seed, FastForward, Rebase, Reset, None or LeaveUnchanged.
     .PARAMETER PromptForStrategy
     Uses the interactive confirmation and divergence menus instead of UpdateStrategy.
+    .PARAMETER CreateBackup
+    Creates a backup branch in the shared repository before a Rebase or Reset rewrite
+    when PromptForStrategy is not collecting that decision interactively.
     .OUTPUTS
     System.Management.Automation.PSCustomObject. UpdateKind, UpdateStatus, PendingUpdate,
     CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed.
@@ -519,7 +522,8 @@ function Invoke-AzDoSharedRepositorySync {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter(Mandatory)][string]$AccessToken,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
-        [Parameter()][switch]$PromptForStrategy
+        [Parameter()][switch]$PromptForStrategy,
+        [Parameter()][bool]$CreateBackup = $false
     )
 
     try {
@@ -698,6 +702,27 @@ function Invoke-AzDoSharedRepositorySync {
                             -RepositoryRoot $workRoot `
                             -TargetBranch $backupTargetBranch `
                             -AccessToken $AccessToken)
+                }
+            }
+
+            if (
+                $CreateBackup -and
+                -not $PromptForStrategy -and
+                $effectiveStrategy -in @('Rebase', 'Reset') -and
+                $result.UpdateKind -notin @('UpToDate', 'Ahead')
+            ) {
+                $backupTargetBranch = (& git -C $workRoot branch --show-current 2>$null | Out-String).Trim()
+                if ([string]::IsNullOrWhiteSpace($backupTargetBranch)) {
+                    throw "Could not identify the default branch of shared repository '$RepositoryName' for a backup."
+                }
+                $backup = New-SetupRepositoryBackupBranch `
+                    -RepositoryRoot $workRoot `
+                    -TargetBranch $backupTargetBranch `
+                    -AccessToken $AccessToken
+                if ($null -ne $backup) {
+                    $result | Add-Member -NotePropertyName BackupBranchCreated -NotePropertyValue $true -Force
+                    $result | Add-Member -NotePropertyName BackupBranchName -NotePropertyValue ([string]$backup.BackupBranch) -Force
+                    $result | Add-Member -NotePropertyName BackupSourceBranch -NotePropertyValue ([string]$backup.TargetBranch) -Force
                 }
             }
 
@@ -1378,4 +1403,732 @@ function Initialize-AzDoProjectAndRepository {
         InstalledExtensionsDuringSetup = @($installedExtensionsDuringSetup)
         SharedRepositorySelectionError = $sharedRepositorySelectionError
     }
+}
+
+function Invoke-AzDoSharedRepositoryOnlySetup {
+    <#
+    .SYNOPSIS
+        Runs guided setup for one Azure Repos shared repository without an application repository.
+    .DESCRIPTION
+        Authenticates with Azure DevOps, selects a project and shared repository,
+        assesses the shared copy against the configured template source, and applies
+        the chosen update strategy after Preview and Apply confirmation. Rebase and
+        Reset create a requested backup branch during Apply immediately before the
+        history rewrite. The completion screen explains how consuming repositories
+        adopt the update.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter(Mandatory)][string]$Reference,
+        [Parameter()][string]$PreferredSharedRepositoryName = '',
+        [Parameter()][string]$PreferredSharedRepositoryRef = '',
+        [Parameter()][string]$OrganizationName = '',
+        [Parameter()][string]$ProjectName = '',
+        [Parameter()][string]$TenantId = '',
+        [Parameter()][string]$PreferredUsername = '',
+        [Parameter()][switch]$WebMode
+    )
+
+    $script:AzDoSharedRepositoryOnlySetup = @{
+        UpstreamGitSource              = $UpstreamGitSource
+        Reference                      = $Reference
+        PreferredSharedRepositoryName  = $PreferredSharedRepositoryName
+        PreferredSharedRepositoryRef   = $PreferredSharedRepositoryRef
+        OrganizationName               = $OrganizationName
+        ProjectName                    = $ProjectName
+        TenantId                       = $TenantId
+        PreferredUsername              = $PreferredUsername
+        WebMode                        = [bool]$WebMode
+        Authenticated                  = $false
+        State                          = [ordered]@{
+            Organization        = ''
+            ProjectName         = ''
+            Repository          = $null
+            Name                = ''
+            Ref                 = ''
+            UpdateKind          = 'Unknown'
+            UpdateStatus        = ''
+            PendingUpdate       = $false
+            CanFastForward      = $false
+            IsAhead             = $false
+            UpdateStrategy      = ''
+            CreateBackup        = $false
+            Changed             = $false
+            BackupBranchCreated = $false
+            BackupBranchName    = ''
+            BackupSourceBranch  = ''
+        }
+    }
+
+    $script:AzDoSharedRepositoryOnlySetup.RefreshAssessment = {
+        $setup = $script:AzDoSharedRepositoryOnlySetup
+        $state = $setup.State
+        if ([string]::IsNullOrWhiteSpace([string]$state.Name)) { return }
+        $remoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $state.Repository -PropertyName 'remoteUrl')
+        if ([string]::IsNullOrWhiteSpace($remoteUrl)) {
+            $state.UpdateKind = 'Error'
+            $state.PendingUpdate = $false
+            $state.UpdateStatus = 'Check failed: Could not determine the shared repository remote URL.'
+            $state.UpdateStrategy = ''
+            return
+        }
+        $token = if ($script:adoAccessToken -and $script:adoAccessToken.Token) { [string]$script:adoAccessToken.Token } else { '' }
+        $updateState = Get-AzDoSharedRepositoryUpdateState `
+            -ProjectName ([string]$state.ProjectName) `
+            -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $state.Repository -PropertyName 'Id')) `
+            -RepositoryName ([string]$state.Name) `
+            -RepositoryRemoteUrl $remoteUrl `
+            -UpstreamGitSource $setup.UpstreamGitSource `
+            -Reference $setup.Reference `
+            -AccessToken $token `
+            -ContinueOnError
+        $state.UpdateKind = [string]$updateState.UpdateKind
+        $state.UpdateStatus = [string]$updateState.UpdateStatus
+        $state.PendingUpdate = [bool]$updateState.PendingUpdate
+        $state.CanFastForward = [bool]$updateState.CanFastForward
+        $state.IsAhead = [bool]$updateState.IsAhead
+        $state.UpdateStrategy = if ([bool]$state.PendingUpdate) { '' } else { 'None' }
+    }
+
+    $setupSteps = @(
+        [pscustomobject]@{
+            Name = 'Authenticate with Azure DevOps'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            LockAfterCompletion = $true
+            Summary = {
+                if ($script:AzDoSharedRepositoryOnlySetup.Authenticated) { 'Signed in to Azure DevOps' } else { 'Not signed in' }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                $authentication = Initialize-AzDoAuthentication -TenantId $setup.TenantId -PreferredUsername $setup.PreferredUsername
+                $script:adoAuthResult = $authentication.AuthResult
+                $script:adoAccessToken = $authentication.AccessToken
+                $script:secureToken = $authentication.SecureToken
+                $setup.Authenticated = $true
+            }
+            IsComplete = { [bool]$script:AzDoSharedRepositoryOnlySetup.Authenticated }
+        },
+        [pscustomobject]@{
+            Name = 'Select Azure DevOps organization'
+            HelpDocRelativePath = 'docs/setup/azdo-organisation-requirements.md'
+            Summary = {
+                $organization = [string]$script:AzDoSharedRepositoryOnlySetup.State.Organization
+                if ([string]::IsNullOrWhiteSpace($organization)) { 'Not selected' } else { $organization }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                $organization = Initialize-AzDoOrganization -OrganizationName $setup.OrganizationName
+                if (-not $organization) { Request-SetupWizardBack }
+                $setup.State.Organization = [string]$organization.Name
+                $script:orgName = [string]$organization.Name
+                $script:orgUri = [string]$organization.Uri
+            }
+            IsComplete = { -not [string]::IsNullOrWhiteSpace([string]$script:AzDoSharedRepositoryOnlySetup.State.Organization) }
+        },
+        [pscustomobject]@{
+            Name = 'Select project and shared repository'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $state = $script:AzDoSharedRepositoryOnlySetup.State
+                if ([string]::IsNullOrWhiteSpace([string]$state.Name)) { 'Not selected' }
+                else { "$($state.ProjectName)/$($state.Name) ($($state.Ref))" }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                $projects = @(Invoke-WithSpectreStatus -Status 'Retrieving Azure DevOps projects...' -ScriptBlock { Get-VSTeamProject })
+                if ($projects.Count -eq 0) {
+                    throw 'Shared repository setup requires an existing Azure DevOps project.'
+                }
+                $projectNames = @($projects | ForEach-Object { [string]$_.Name })
+                $selectedProject = $null
+                if (-not [string]::IsNullOrWhiteSpace([string]$setup.ProjectName)) {
+                    $selectedProject = $projects | Where-Object { [string]$_.Name -ieq [string]$setup.ProjectName } | Select-Object -First 1
+                    if ($null -eq $selectedProject) {
+                        throw "Project '$($setup.ProjectName)' is not accessible with the authenticated account or does not exist."
+                    }
+                }
+                else {
+                    $index = Select-FromMenu `
+                        -Title 'Select the Azure DevOps project that contains the shared repository' `
+                        -Items $projectNames `
+                        -PromptGuidanceLines @('Choose the existing project that hosts the shared ALM4Dataverse repository.') `
+                        -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                        -PromptGuidanceRef $setup.Reference
+                    if ($null -eq $index) { Request-SetupWizardBack }
+                    $selectedProject = $projects[$index]
+                }
+                $preferredRepository = [string]$setup.PreferredSharedRepositoryName
+                $repo = Select-AzDoSharedRepository `
+                    -ProjectName ([string]$selectedProject.Name) `
+                    -PreferredRepositoryName $preferredRepository `
+                    -UsePreferredIfAvailable:(-not [string]::IsNullOrWhiteSpace($preferredRepository)) `
+                    -ExistingOnly
+                $name = [string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'Name')
+                if ([string]::IsNullOrWhiteSpace($name)) { throw 'Shared repository selection did not return a repository name.' }
+                $defaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'defaultBranch')
+                $ref = if (
+                    -not [string]::IsNullOrWhiteSpace($preferredRepository) -and
+                    $name -ieq $preferredRepository -and
+                    -not [string]::IsNullOrWhiteSpace([string]$setup.PreferredSharedRepositoryRef)
+                ) {
+                    [string]$setup.PreferredSharedRepositoryRef
+                }
+                elseif (-not [string]::IsNullOrWhiteSpace($defaultBranch)) {
+                    ConvertFrom-GitRefToBranchName -Ref $defaultBranch
+                }
+                else { 'main' }
+                $state = $setup.State
+                $state.ProjectName = [string]$selectedProject.Name
+                $state.Repository = $repo
+                $state.Name = $name
+                $state.Ref = $ref
+                $state.UpdateKind = 'Unknown'
+                $state.UpdateStatus = ''
+                $state.PendingUpdate = $false
+                $state.UpdateStrategy = ''
+                $state.CreateBackup = $false
+                $state.Changed = $false
+                $state.BackupBranchCreated = $false
+                $state.BackupBranchName = ''
+                $state.BackupSourceBranch = ''
+                $setup.ProjectName = [string]$selectedProject.Name
+                Set-Alm4DataverseDocumentationSource -Repository $name -Ref $ref
+                & $setup.RefreshAssessment
+            }
+            IsComplete = { -not [string]::IsNullOrWhiteSpace([string]$script:AzDoSharedRepositoryOnlySetup.State.Name) }
+        },
+        [pscustomobject]@{
+            Name = 'Assess shared repository update'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                & $setup.RefreshAssessment
+                $state = $setup.State
+                if ([string]$state.UpdateKind -eq 'Error') {
+                    Write-Host $state.UpdateStatus -ForegroundColor Red
+                    Request-SetupWizardBack
+                }
+                Write-Section -Message 'Shared repository update assessment'
+                Show-KeyValueSummaryTable -Heading 'Shared repository assessment' -Values ([ordered]@{
+                    'Azure DevOps project' = [string]$state.ProjectName
+                    'Shared repository'    = [string]$state.Name
+                    'Shared branch'        = [string]$state.Ref
+                    'Template source'      = [string]$setup.UpstreamGitSource
+                    'Target version'       = [string]$setup.Reference
+                    'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+                    'Status'               = [string]$state.UpdateStatus
+                })
+            }
+            IsComplete = {
+                $updateKind = [string]$script:AzDoSharedRepositoryOnlySetup.State.UpdateKind
+                -not [string]::IsNullOrWhiteSpace([string]$script:AzDoSharedRepositoryOnlySetup.State.Name) -and
+                $updateKind -notin @('Unknown', 'Error')
+            }
+        },
+        [pscustomobject]@{
+            Name = 'Define shared repository update strategy'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryOnlySetup
+                & $setup.RefreshAssessment
+                $state = $setup.State
+                $state.CreateBackup = $false
+                $updateKind = [string]$state.UpdateKind
+                if ($updateKind -eq 'Error') {
+                    Write-Host $state.UpdateStatus -ForegroundColor Red
+                    Request-SetupWizardBack
+                }
+                if (-not [bool]$state.PendingUpdate) {
+                    $state.UpdateStrategy = 'None'
+                    Write-Host "Shared repository: $($state.UpdateStatus)" -ForegroundColor Green
+                    return
+                }
+                $repositoryName = [string]$state.Name
+                $menuItems = switch ($updateKind) {
+                    'Seed' {
+                        @(
+                            "Seed '$repositoryName' from '$($setup.Reference)'"
+                            "Leave '$repositoryName' empty"
+                        )
+                    }
+                    'FastForward' {
+                        @(
+                            "Fast-forward '$repositoryName' to '$($setup.Reference)'"
+                            "Leave '$repositoryName' unchanged"
+                        )
+                    }
+                    default {
+                        @(
+                            "Rebase '$repositoryName' onto '$($setup.Reference)'"
+                            "Reset '$repositoryName' to '$($setup.Reference)' (force push)"
+                            "Leave '$repositoryName' unchanged"
+                        )
+                    }
+                }
+                $strategies = switch ($updateKind) {
+                    'Seed' { @('Seed', 'LeaveUnchanged') }
+                    'FastForward' { @('FastForward', 'LeaveUnchanged') }
+                    default { @('Rebase', 'Reset', 'LeaveUnchanged') }
+                }
+                $selection = Select-FromMenu `
+                    -Title "Choose how to update shared repository '$repositoryName'" `
+                    -Items $menuItems `
+                    -PromptGuidanceLines @(
+                        "The repository differs from the selected ALM4Dataverse template source '$($setup.Reference)'.",
+                        'Rebase preserves local commits, reset force-aligns to the source ref, and leave keeps the current history.',
+                        'The selected update runs when you choose Apply.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                if ($null -eq $selection) { Request-SetupWizardBack }
+                $state.UpdateStrategy = [string]$strategies[$selection]
+                if ($state.UpdateStrategy -in @('Rebase', 'Reset') -and $updateKind -notin @('UpToDate', 'Ahead')) {
+                    $state.CreateBackup = Read-YesNo `
+                        -Prompt "Create a backup branch before rewriting shared repository '$repositoryName'?" `
+                        -PromptGuidanceLines @(
+                            "The backup will be created on '$repositoryName' from branch '$($state.Ref)' during Apply.",
+                            "It preserves only the shared repository's current history before the '$($state.UpdateStrategy)' operation.",
+                            'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                        -PromptGuidanceRef $setup.Reference `
+                        -DefaultNo
+                }
+                Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
+            }
+            IsComplete = {
+                $state = $script:AzDoSharedRepositoryOnlySetup.State
+                -not [string]::IsNullOrWhiteSpace([string]$state.Name) -and
+                [string]$state.UpdateKind -notin @('Unknown', 'Error') -and (
+                    -not [bool]$state.PendingUpdate -or
+                    -not [string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)
+                )
+            }
+        }
+    )
+
+    $previewAction = {
+        $setup = $script:AzDoSharedRepositoryOnlySetup
+        $state = $setup.State
+        if ([string]$state.UpdateKind -eq 'Error') {
+            Write-Host $state.UpdateStatus -ForegroundColor Red
+            return $false
+        }
+        $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
+        $planAction = if ([bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')) {
+            switch ($strategy) {
+                'Seed' { "Seed '$($state.Name)' from '$($setup.Reference)'" }
+                'FastForward' { "Fast-forward '$($state.Name)' to '$($setup.Reference)'" }
+                'Rebase' { "Rebase '$($state.Name)' onto '$($setup.Reference)'" }
+                'Reset' { "Reset '$($state.Name)' to '$($setup.Reference)'" }
+            }
+        }
+        else { 'No repository update required' }
+        Write-Section -Message 'Preview shared repository update'
+        Show-KeyValueSummaryTable -Heading 'Shared repository update plan' -Values ([ordered]@{
+            'Azure DevOps project' = [string]$state.ProjectName
+            'Shared repository'    = [string]$state.Name
+            'Shared branch'        = [string]$state.Ref
+            'Template source'      = [string]$setup.UpstreamGitSource
+            'Target version'       = [string]$setup.Reference
+            'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+            'Strategy'             = $strategy
+            'Backup branch'        = if ([bool]$state.CreateBackup) { 'Create before rewriting history' } else { 'None' }
+            'Planned change'       = $planAction
+        })
+        return $true
+    }
+
+    $applyAction = {
+        $setup = $script:AzDoSharedRepositoryOnlySetup
+        $state = $setup.State
+        $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
+        $shouldUpdate = [bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')
+        if ($shouldUpdate) {
+            Write-Section -Message "Updating shared repository '$($state.Name)'"
+            $token = if ($script:adoAccessToken -and $script:adoAccessToken.Token) { [string]$script:adoAccessToken.Token } else { '' }
+            $remoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $state.Repository -PropertyName 'remoteUrl')
+            $syncResult = Invoke-AzDoSharedRepositorySync `
+                -ProjectName ([string]$state.ProjectName) `
+                -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $state.Repository -PropertyName 'Id')) `
+                -RepositoryName ([string]$state.Name) `
+                -RepositoryRemoteUrl $remoteUrl `
+                -UpstreamGitSource ([string]$setup.UpstreamGitSource) `
+                -Reference ([string]$setup.Reference) `
+                -AccessToken $token `
+                -UpdateStrategy $strategy `
+                -CreateBackup ([bool]$state.CreateBackup)
+            $state.UpdateKind = [string]$syncResult.UpdateKind
+            $state.UpdateStatus = [string]$syncResult.UpdateStatus
+            $state.PendingUpdate = [bool]$syncResult.PendingUpdate
+            $state.Changed = [bool]$syncResult.Changed
+            $state.BackupBranchCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchCreated')
+            $state.BackupBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchName')
+            $state.BackupSourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupSourceBranch')
+        }
+        return [pscustomobject]@{
+            Organization        = [string]$state.Organization
+            ProjectName         = [string]$state.ProjectName
+            SharedRepository    = [string]$state.Name
+            SharedBranch        = [string]$state.Ref
+            TemplateSource      = [string]$setup.UpstreamGitSource
+            TargetVersion       = [string]$setup.Reference
+            UpdateKind          = [string]$state.UpdateKind
+            UpdateStatus        = [string]$state.UpdateStatus
+            Strategy            = $strategy
+            Changed             = [bool]$state.Changed
+            BackupBranchCreated = [bool]$state.BackupBranchCreated
+            BackupBranchName    = [string]$state.BackupBranchName
+        }
+    }
+
+    try {
+        $result = Invoke-SetupWizard `
+            -Title 'Azure DevOps shared repository setup' `
+            -Steps $setupSteps `
+            -PreviewAction $previewAction `
+            -PreviewActionName 'Preview shared repository update' `
+            -RequirePreview `
+            -ApplyAction $applyAction `
+            -ApplyActionName 'Apply shared repository update' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpRef $Reference `
+            -RequireSequentialSteps
+    }
+    catch {
+        if (
+            $_.Exception.Message -in @('Setup cancelled before changes were applied.', 'Setup exited without applying changes.') -or
+            (Test-IsSetupWizardBackException -Exception $_.Exception)
+        ) {
+            Write-Host 'Shared repository setup exited before applying changes.' -ForegroundColor Yellow
+            if ($WebMode) {
+                Show-SetupWebStopScreen -Title 'Shared repository setup stopped' -Message 'Setup exited before applying changes. Any changes completed during setup are not rolled back.'
+            }
+            return $null
+        }
+        throw
+    }
+    if ($null -eq $result) { return $null }
+
+    $projectName = [string]$result.ProjectName
+    $repositoryName = [string]$result.SharedRepository
+    Set-Alm4DataverseDocumentationSource -Repository $repositoryName -Ref ([string]$result.SharedBranch)
+    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } elseif ([string]$result.Strategy -eq 'LeaveUnchanged') { 'Left unchanged by request' } else { 'No update required' }
+    $backupText = if ([bool]$result.BackupBranchCreated -and -not [string]::IsNullOrWhiteSpace([string]$result.BackupBranchName)) { [string]$result.BackupBranchName } else { 'None' }
+    Show-SetupCompletionScreen `
+        -Heading 'Shared repository setup completed successfully!' `
+        -AccessLabel 'Open the shared repository' `
+        -AccessUrl "https://dev.azure.com/$([uri]::EscapeDataString([string]$result.Organization))/$([uri]::EscapeDataString($projectName))/_git/$([uri]::EscapeDataString($repositoryName))" `
+        -SummaryValues ([ordered]@{
+            'Azure DevOps project'   = $projectName
+            'Shared repository'      = $repositoryName
+            'Shared branch'          = [string]$result.SharedBranch
+            'Template source'        = [string]$result.TemplateSource
+            'Target version'         = [string]$result.TargetVersion
+            'Assessment'             = [string]$result.UpdateStatus
+            'Update strategy'        = [string]$result.Strategy
+            'Shared repository state' = $updatedText
+            'Backup branch'          = $backupText
+        }) `
+        -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
+        -NextStepLinks @(
+            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+        )
+    return $result
+}
+
+function Invoke-AzDoSharedRepositoryCreateOnlySetup {
+    <#
+    .SYNOPSIS
+        Runs guided setup that creates and seeds one Azure Repos shared repository without an application repository.
+    .DESCRIPTION
+        Authenticates with Azure DevOps, selects or creates a project, chooses the new
+        shared repository name, previews the planned creation, and creates and seeds
+        the repository from the configured template source only after Apply is
+        confirmed. The completion screen explains how consuming repositories adopt the
+        new shared repository.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter(Mandatory)][string]$Reference,
+        [Parameter()][string]$PreferredSharedRepositoryName = '',
+        [Parameter()][string]$OrganizationName = '',
+        [Parameter()][string]$ProjectName = '',
+        [Parameter()][string]$TenantId = '',
+        [Parameter()][string]$PreferredUsername = '',
+        [Parameter()][switch]$WebMode
+    )
+
+    $defaultRepositoryName = if (-not [string]::IsNullOrWhiteSpace($PreferredSharedRepositoryName)) { $PreferredSharedRepositoryName } else { 'ALM4Dataverse' }
+    $script:AzDoSharedRepositoryCreateSetup = @{
+        UpstreamGitSource              = $UpstreamGitSource
+        Reference                      = $Reference
+        PreferredSharedRepositoryName  = $PreferredSharedRepositoryName
+        OrganizationName               = $OrganizationName
+        ProjectName                    = $ProjectName
+        TenantId                       = $TenantId
+        PreferredUsername              = $PreferredUsername
+        WebMode                        = [bool]$WebMode
+        Authenticated                  = $false
+        State                          = [ordered]@{
+            Organization                 = ''
+            ProjectName                  = ''
+            ProjectCreatedDuringSetup    = $false
+            RepositoryName               = $defaultRepositoryName
+            Repository                   = ''
+            DefaultBranch                = 'main'
+            Created                      = $false
+            Changed                      = $false
+            UpdateStatus                 = ''
+        }
+    }
+
+    $script:AzDoSharedRepositoryCreateSetup.RefreshState = {
+        $setup = $script:AzDoSharedRepositoryCreateSetup
+        $state = $setup.State
+        if ([string]::IsNullOrWhiteSpace([string]$state.ProjectName) -or [string]::IsNullOrWhiteSpace([string]$state.RepositoryName)) {
+            $state.Repository = ''
+            return
+        }
+        $state.Repository = "$($state.ProjectName)/$($state.RepositoryName)"
+    }
+
+    $setupSteps = @(
+        [pscustomobject]@{
+            Name = 'Authenticate with Azure DevOps'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            LockAfterCompletion = $true
+            Summary = {
+                if ($script:AzDoSharedRepositoryCreateSetup.Authenticated) { 'Signed in to Azure DevOps' } else { 'Not signed in' }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryCreateSetup
+                $authentication = Initialize-AzDoAuthentication -TenantId $setup.TenantId -PreferredUsername $setup.PreferredUsername
+                $script:adoAuthResult = $authentication.AuthResult
+                $script:adoAccessToken = $authentication.AccessToken
+                $script:secureToken = $authentication.SecureToken
+                $setup.Authenticated = $true
+            }
+            IsComplete = { [bool]$script:AzDoSharedRepositoryCreateSetup.Authenticated }
+        },
+        [pscustomobject]@{
+            Name = 'Select Azure DevOps organization'
+            HelpDocRelativePath = 'docs/setup/azdo-organisation-requirements.md'
+            Summary = {
+                $organization = [string]$script:AzDoSharedRepositoryCreateSetup.State.Organization
+                if ([string]::IsNullOrWhiteSpace($organization)) { 'Not selected' } else { $organization }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryCreateSetup
+                $organization = Initialize-AzDoOrganization -OrganizationName $setup.OrganizationName
+                if (-not $organization) { Request-SetupWizardBack }
+                $setup.State.Organization = [string]$organization.Name
+                $script:orgName = [string]$organization.Name
+                $script:orgUri = [string]$organization.Uri
+            }
+            IsComplete = { -not [string]::IsNullOrWhiteSpace([string]$script:AzDoSharedRepositoryCreateSetup.State.Organization) }
+        },
+        [pscustomobject]@{
+            Name = 'Configure new shared repository'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $state = $script:AzDoSharedRepositoryCreateSetup.State
+                if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { 'Not configured' } else { "$($state.Repository) (new)" }
+            }
+            Action = {
+                $setup = $script:AzDoSharedRepositoryCreateSetup
+                $state = $setup.State
+                $projects = @(Invoke-WithSpectreStatus -Status 'Retrieving Azure DevOps projects...' -ScriptBlock { Get-VSTeamProject })
+                $projectNames = @($projects | ForEach-Object { [string]$_.Name })
+                $createProjectLabel = 'Create a new project'
+                while ($projectNames -contains $createProjectLabel) { $createProjectLabel += ' (new)' }
+                $selectedProjectName = ''
+                $createNewProject = $false
+                if (-not [string]::IsNullOrWhiteSpace([string]$setup.ProjectName)) {
+                    $matchingProject = @($projectNames | Where-Object { $_ -ieq [string]$setup.ProjectName })
+                    if ($matchingProject.Count -eq 0) {
+                        throw "Project '$($setup.ProjectName)' is not accessible with the authenticated account or does not exist."
+                    }
+                    $selectedProjectName = $matchingProject[0]
+                }
+                else {
+                    $menuItems = @($projectNames + @($createProjectLabel))
+                    $index = Select-FromMenu `
+                        -Title 'Select the Azure DevOps project that will host the shared repository' `
+                        -Items $menuItems `
+                        -ActionItems @($createProjectLabel) `
+                        -PromptGuidanceLines @(
+                            'Choose the existing project that should host the shared ALM4Dataverse repository.',
+                            'Use Create a new project only when no existing project should own the shared repository.'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                        -PromptGuidanceRef $setup.Reference
+                    if ($null -eq $index) { Request-SetupWizardBack }
+                    if ($index -eq ($menuItems.Count - 1)) { $createNewProject = $true }
+                    else { $selectedProjectName = $projectNames[$index] }
+                }
+                if ($createNewProject) {
+                    $newProjectName = ([string](Read-TextWithDefault -Prompt 'Enter the name for the new Azure DevOps project')).Trim()
+                    if ([string]::IsNullOrWhiteSpace($newProjectName)) { throw 'Azure DevOps project name cannot be empty.' }
+                    $createdProject = New-AzDoProject -Organization $script:orgName -ProjectName $newProjectName -Visibility private
+                    if (-not $createdProject) { throw "Project creation for '$newProjectName' did not return a project." }
+                    $selectedProjectName = if ($createdProject.name) { [string]$createdProject.name } else { $newProjectName }
+                    $state.ProjectCreatedDuringSetup = $true
+                    Write-Host "Created and selected project: $selectedProjectName"
+                }
+                else {
+                    $state.ProjectCreatedDuringSetup = $false
+                    Write-Host "Selected project: $selectedProjectName"
+                }
+                $existingRepositories = @(Invoke-WithSpectreStatus -Status "Checking repositories in project '$selectedProjectName'..." -ScriptBlock { Get-VSTeamGitRepository -ProjectName $selectedProjectName })
+                $defaultName = if ([string]::IsNullOrWhiteSpace([string]$state.RepositoryName)) { 'ALM4Dataverse' } else { [string]$state.RepositoryName }
+                while ($true) {
+                    $repositoryName = ([string](Read-TextWithDefault -Prompt 'Enter the name for the new shared repository' -DefaultValue $defaultName)).Trim()
+                    if ([string]::IsNullOrWhiteSpace($repositoryName)) {
+                        Write-Warning 'Repository name cannot be empty.'
+                        continue
+                    }
+                    $conflict = @($existingRepositories | Where-Object {
+                            $_ -and ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') -ieq $repositoryName)
+                        })
+                    if ($conflict.Count -gt 0) {
+                        throw "Shared repository '$repositoryName' already exists in project '$selectedProjectName'. Use Update a shared repository only to use it, or choose a different name."
+                    }
+                    break
+                }
+                $state.ProjectName = $selectedProjectName
+                $state.RepositoryName = $repositoryName
+                & $setup.RefreshState
+                Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$setup.Reference)
+            }
+            IsComplete = {
+                $state = $script:AzDoSharedRepositoryCreateSetup.State
+                -not [string]::IsNullOrWhiteSpace([string]$state.ProjectName) -and
+                -not [string]::IsNullOrWhiteSpace([string]$state.RepositoryName)
+            }
+        }
+    )
+
+    $previewAction = {
+        $setup = $script:AzDoSharedRepositoryCreateSetup
+        $state = $setup.State
+        $plannedChange = if ([bool]$state.ProjectCreatedDuringSetup) {
+            "Project '$($state.ProjectName)' was created during selection. Create repository '$($state.RepositoryName)' and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+        }
+        else {
+            "Create repository '$($state.RepositoryName)' in project '$($state.ProjectName)' and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+        }
+        Write-Section -Message 'Preview shared repository creation'
+        Show-KeyValueSummaryTable -Heading 'Shared repository creation plan' -Values ([ordered]@{
+            'Azure DevOps organization' = [string]$state.Organization
+            'Azure DevOps project'      = [string]$state.ProjectName
+            'Shared repository'         = [string]$state.RepositoryName
+            'Shared branch'             = [string]$state.DefaultBranch
+            'Template source'           = [string]$setup.UpstreamGitSource
+            'Target version'            = [string]$setup.Reference
+            'Planned change'            = $plannedChange
+        })
+        return $true
+    }
+
+    $applyAction = {
+        $setup = $script:AzDoSharedRepositoryCreateSetup
+        $state = $setup.State
+        Write-Section -Message "Creating shared repository '$($state.RepositoryName)'"
+        $created = Add-VSTeamGitRepository -ProjectName ([string]$state.ProjectName) -Name ([string]$state.RepositoryName)
+        $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $created -PropertyName 'Id')
+        if ([string]::IsNullOrWhiteSpace($repositoryId)) {
+            throw "Failed to create shared repository '$($state.RepositoryName)' in project '$($state.ProjectName)'."
+        }
+        $remoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $created -PropertyName 'remoteUrl')
+        if ([string]::IsNullOrWhiteSpace($remoteUrl)) {
+            $remoteUrl = "https://dev.azure.com/$([uri]::EscapeDataString([string]$state.Organization))/$([uri]::EscapeDataString([string]$state.ProjectName))/_git/$([uri]::EscapeDataString([string]$state.RepositoryName))"
+        }
+        $token = if ($script:adoAccessToken -and $script:adoAccessToken.Token) { [string]$script:adoAccessToken.Token } else { '' }
+        $syncResult = Invoke-AzDoSharedRepositorySync `
+            -ProjectName ([string]$state.ProjectName) `
+            -RepositoryId $repositoryId `
+            -RepositoryName ([string]$state.RepositoryName) `
+            -RepositoryRemoteUrl $remoteUrl `
+            -UpstreamGitSource ([string]$setup.UpstreamGitSource) `
+            -Reference ([string]$setup.Reference) `
+            -AccessToken $token `
+            -UpdateStrategy 'Seed'
+        $state.Created = $true
+        $state.Changed = [bool]$syncResult.Changed
+        $state.UpdateStatus = "Created and seeded from '$($setup.Reference)'."
+        return [pscustomobject]@{
+            Organization     = [string]$state.Organization
+            ProjectName      = [string]$state.ProjectName
+            SharedRepository = [string]$state.RepositoryName
+            SharedBranch     = [string]$state.DefaultBranch
+            TemplateSource   = [string]$setup.UpstreamGitSource
+            TargetVersion    = [string]$setup.Reference
+            UpdateStatus     = [string]$state.UpdateStatus
+            Strategy         = 'Seed'
+            Changed          = [bool]$state.Changed
+            Created          = [bool]$state.Created
+        }
+    }
+
+    try {
+        $result = Invoke-SetupWizard `
+            -Title 'Azure DevOps shared repository creation' `
+            -Steps $setupSteps `
+            -PreviewAction $previewAction `
+            -PreviewActionName 'Preview shared repository creation' `
+            -RequirePreview `
+            -ApplyAction $applyAction `
+            -ApplyActionName 'Create shared repository' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpRef $Reference `
+            -RequireSequentialSteps
+    }
+    catch {
+        if (
+            $_.Exception.Message -in @('Setup cancelled before changes were applied.', 'Setup exited without applying changes.') -or
+            (Test-IsSetupWizardBackException -Exception $_.Exception)
+        ) {
+            Write-Host 'Shared repository setup exited before applying changes.' -ForegroundColor Yellow
+            if ($WebMode) {
+                Show-SetupWebStopScreen -Title 'Shared repository setup stopped' -Message 'Setup exited before applying changes. Any changes completed during setup are not rolled back.'
+            }
+            return $null
+        }
+        throw
+    }
+    if ($null -eq $result) { return $null }
+
+    $state = $script:AzDoSharedRepositoryCreateSetup.State
+    Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$script:AzDoSharedRepositoryCreateSetup.Reference)
+    Show-SetupCompletionScreen `
+        -Heading 'Shared repository created successfully!' `
+        -AccessLabel 'Open the shared repository' `
+        -AccessUrl "https://dev.azure.com/$([uri]::EscapeDataString([string]$state.Organization))/$([uri]::EscapeDataString([string]$state.ProjectName))/_git/$([uri]::EscapeDataString([string]$state.RepositoryName))" `
+        -SummaryValues ([ordered]@{
+            'Azure DevOps organization' = [string]$state.Organization
+            'Azure DevOps project'      = [string]$state.ProjectName
+            'Shared repository'         = [string]$state.RepositoryName
+            'Shared branch'             = [string]$result.SharedBranch
+            'Template source'           = [string]$result.TemplateSource
+            'Target version'            = [string]$result.TargetVersion
+            'Shared repository state'   = [string]$result.UpdateStatus
+        }) `
+        -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
+        -NextStepLinks @(
+            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+            @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+        )
+    return $result
 }

@@ -2,8 +2,9 @@
 
 **Status:** implemented in [`cli/`](../../cli); see the [CLI guide](../cli/overview.md)
 and [agent guide](../cli/agents.md). Generated workflow and pipeline regeneration and
-shared-repository history updates remain blocked plans delegated to the existing setup
-flows.
+shared-repository history backups or rewrites remain blocked plans delegated to the
+existing setup flows. `alm4d shared update` performs fast-forward updates of a configured
+shared repository copy.
 
 This plan defines a command-line interface for ALM4Dataverse aimed at power users,
 scripts and coding agents. It covers every setup activity, and the day-2 operations
@@ -253,9 +254,10 @@ alm4d provider show (--github <owner> | --azdo <org>)
 alm4d provider project create --azdo <org>/<project> --process <process> [--visibility ...]
 alm4d provider extension ensure --azdo <org> --extension <id> [--publisher ...]
 
+alm4d shared create (--github <owner>/<repo> | --azdo <org>/<project>/<repo>) [--visibility private|public] [--branch <branch>] [--upstream-github <owner>/<repo>] [--upstream-ref <ref>]
 alm4d shared show TARGET
 alm4d shared source set TARGET (--source-local <path> | --source-github <owner>/<repo> | --source-azdo <org>/<project>/<repo>) [--source-ref <ref>] [--update-strategy seed|fast-forward|rebase|reset] [--backup]
-alm4d shared update TARGET --strategy fast-forward|rebase|reset [--backup]
+alm4d shared update TARGET [--strategy fast-forward|rebase|reset] [--backup on|off] [--upstream-github <owner>/<repo>] [--upstream-ref <ref>]
 alm4d shared history backup TARGET --branch <branch>
 
 alm4d publication show TARGET
@@ -266,11 +268,15 @@ alm4d cloud set TARGET <cloud>
 ```
 
 Creation selects a resource that may not exist yet, so those commands name their target
-with the creation flags rather than a repository selector. Shared-repository creation is
-covered by selecting a source and applying the resulting plan. `alm4d shared update` is
-only required to change existing shared history; normal configuration plans seed or
-fast-forward it when the selected strategy permits. Rebase and reset plans include the
-optional backup action and show it explicitly.
+with the creation flags rather than a repository selector. `alm4d shared create`
+creates and seeds a shared repository copy directly without an application repository;
+`alm4d shared source set` selects an existing shared source for an application
+repository. `alm4d shared update` changes existing shared history; normal configuration
+plans seed or fast-forward it when the selected strategy permits. Fast-forward is the
+default and currently the only applied update strategy; it rejects a diverged shared
+branch instead of rewriting history. Rebase, reset and history backup plans remain
+blocked, and rebase and reset plans include the optional backup action and show it
+explicitly.
 
 ### Branches, Environments, Identities And Values
 

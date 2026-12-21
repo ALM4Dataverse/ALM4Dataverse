@@ -39,14 +39,35 @@ The update timing differs by platform today:
   is selected, setup asks before **Preview** whether to create a backup branch. If
   chosen, setup creates that backup during **Apply**, immediately before rewriting
   history.
-- **Azure DevOps:** Setup performs an existing-repository update during repository
-  selection, before **Preview**, so Preview uses the updated templates. Setup asks about
-  a backup immediately before the history rewrite during selection. Creating and
-  initializing a new shared repository also happens before Preview.
+- **Azure DevOps:** During full setup, setup performs an existing-repository update
+  during repository selection, before **Preview**, so Preview uses the updated templates.
+  Setup asks about a backup immediately before the history rewrite during selection.
+  Creating and initializing a new shared repository also happens before Preview. In
+  [shared-repository-only mode](automated-setup.md#update-a-shared-repository-only), Azure
+  DevOps applies existing-repository updates at **Apply** and asks about a Rebase or Reset
+  backup before Preview. In
+  [create-only mode](automated-setup.md#create-a-shared-repository-only), repository
+  creation and seeding happen during **Apply**.
 
 A backup preserves only the shared repository's Git history. It does not back up
 secrets, application identities, variable groups, service connections, Dataverse
 environments, or other platform resources.
+
+To create a shared repository copy without an application repository, choose **Create a
+shared repository only** in guided setup or pass `-CreateSharedRepositoryOnly`. Setup
+creates and seeds the repository only after Preview and Apply confirmation, then shows
+[guidance for consuming repositories](automated-setup.md#create-a-shared-repository-only).
+From the command line, `alm4d shared create` creates a GitHub private repository or
+public fork, or an Azure Repos repository, and seeds it from the upstream ref. See
+[shared source commands](../cli/shared.md#create-a-shared-repository).
+
+To update only the shared repository from the command line, use
+`alm4d shared update` with its default `fast-forward` strategy. See
+[shared source commands](../cli/shared.md#update-a-shared-repository). It changes only
+the shared repository branch; each consuming repository still applies the update through
+`APPLY-CONFIG` or by running setup and applying its changes. Guided setup's
+**Update a shared repository only** mode or `-SharedRepositoryOnly` performs the same
+shared-repository-only update across the supported strategies.
 
 > [!IMPORTANT]
 > Review shared-repository history changes before accepting them. A backup is available
@@ -61,7 +82,9 @@ update automation. Fast-forward it from upstream instead:
   the upstream version you want, select that existing application repository, and choose
   the offered **Fast-forward** option. Setup compares the shared copy with the version
   setup is running from. On GitHub the update runs at Apply; on Azure DevOps it runs
-  during repository selection before Preview.
+  during repository selection before Preview. To update the shared copy without an
+  application repository, choose **Update a shared repository only** or pass
+  `-SharedRepositoryOnly`, or use `alm4d shared update` from the command line.
 - **On an unmodified GitHub fork without setup:** choose **Sync fork > Update branch**,
   or use a fast-forward-only Git merge from upstream.
 - **On an unmodified Azure Repos copy without setup:** use the same local fast-forward

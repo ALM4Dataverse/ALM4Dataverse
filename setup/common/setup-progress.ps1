@@ -408,6 +408,7 @@ function Show-SetupCompletionScreen {
         [Parameter(Mandatory)][string]$AccessUrl,
         [Parameter()][hashtable]$SummaryValues,
         [Parameter()][array]$NextStepLinks,
+        [Parameter()][AllowEmptyCollection()][string[]]$NextStepGuidance = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
         [Parameter()][AllowEmptyString()][string]$OutcomeMessage = ''
     )
@@ -432,6 +433,13 @@ function Show-SetupCompletionScreen {
 
     [Spectre.Console.AnsiConsole]::Write((New-SpectrePanel -Content ([Spectre.Console.Markup]::new(($heroLines -join [Environment]::NewLine))) -Header 'Ready to open' -BorderColor 'green3_1' -Expand -PaddingY 1))
     [Spectre.Console.AnsiConsole]::WriteLine()
+
+    $guidanceLines = @($NextStepGuidance | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($guidanceLines.Count -gt 0) {
+        $guidanceMarkup = @($guidanceLines | ForEach-Object { "- $(ConvertTo-SpectreMarkupLiteral -Text $_)" }) -join [Environment]::NewLine
+        [Spectre.Console.AnsiConsole]::Write((New-SpectrePanel -Content ([Spectre.Console.Markup]::new($guidanceMarkup)) -Header 'After this update' -BorderColor 'deepskyblue1' -Expand))
+        [Spectre.Console.AnsiConsole]::WriteLine()
+    }
 
     if ($NextStepLinks -and $NextStepLinks.Count -gt 0) {
         $linkMarkup = @(

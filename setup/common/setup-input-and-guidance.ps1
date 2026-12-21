@@ -1302,6 +1302,45 @@ function ConvertTo-Alm4DataverseDocumentationRepository {
     return $trimmed
 }
 
+function Get-SetupSharedRepositoryConsumerGuidance {
+    <#
+    .SYNOPSIS
+        Explains how consuming repositories adopt a shared-repository update.
+    .DESCRIPTION
+        Shared-repository updates move only the shared copy. Floating references
+        regenerate generated files with APPLY-CONFIG or setup; pinned references need
+        an explicit setup version move and apply.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    return [string[]]@(
+        'Shared repository updates do not edit any consuming application repository. If the shared workflow template version changed, each consuming repository that follows a floating branch (such as main or stable) must regenerate its generated workflow and pipeline files by running APPLY-CONFIG, or by running setup and applying the changes.'
+        'Each consuming repository pinned to a fixed version ref must run setup, move the ref forwards to the new version, and apply the changes.'
+    )
+}
+
+function Get-SetupSharedRepositoryCreatedGuidance {
+    <#
+    .SYNOPSIS
+        Explains how consuming repositories start using a newly created shared repository.
+    .DESCRIPTION
+        A shared-repository-only create run never edits an application repository.
+        Consuming repositories select the shared copy in setup, which records the
+        repository and ref in alm-config.psd1 and regenerates generated files.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    return [string[]]@(
+        'No application repository was changed. To use this shared repository, open setup for each application repository and choose Configure an existing repository (or Set up a new application repository for a new one). When setup asks for the shared workflow repository, select this shared repository, choose the branch or version you want to follow, then continue through Preview and Apply. Setup saves the choice in alm-config.psd1 and regenerates the workflow and pipeline files.'
+        'Repositories that follow a floating branch (such as main or stable) receive later shared updates automatically and must run APPLY-CONFIG, or run setup and apply, to regenerate their workflow and pipeline files when the template version changes.'
+        'Each repository pinned to a fixed version ref must run setup, move the ref forwards to the new version, and apply the changes.'
+    )
+}
+
 function Get-Alm4DataverseDocumentationRepository {
     # Explicit Repository wins over the setup-resolved source, then the public fallback.
     [CmdletBinding()]

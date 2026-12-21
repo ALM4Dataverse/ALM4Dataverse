@@ -164,9 +164,39 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'setup-mode-choice'
             Provider = 'common'
-            ExpectedText = 'Configure an existing repository'
+            ExpectedText = 'Update a shared repository only'
             Rows = 36
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'shared-repository-only-create-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure new shared repository'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'shared-repository-only-create-completion'
+            Provider = 'common'
+            ExpectedText = 'No application repository was changed'
+            Rows = 44
+            Interactions = @()
+            WebWaitText = 'Configure an existing repository'
+        },
+        [pscustomobject]@{
+            Name = 'shared-repository-only-menu'
+            Provider = 'common'
+            ExpectedText = 'Assess shared repository update'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'shared-repository-only-completion'
+            Provider = 'common'
+            ExpectedText = 'run APPLY-CONFIG'
+            Rows = 44
+            Interactions = @()
+            WebWaitText = 'After this update'
         },
         [pscustomobject]@{
             Name = 'cloud-selection'
@@ -2582,6 +2612,8 @@ function Get-CaptureScene {
     # each provider gets its own copy of the shared screens.
     $sharedAzDoSceneNames = @(
         'setup-mode-choice'
+        'shared-repository-only-create-menu'
+        'shared-repository-only-create-completion'
         'branch-strategy'
         'branch-name'
         'branch-mapping'
@@ -3452,12 +3484,119 @@ switch ($scene) {
         Select-FromMenu `
             -Title 'New or existing repository' `
             -ShowProductBrand `
-            -Items @('Set up a new application repository', 'Configure an existing repository') `
+            -Items @('Set up a new application repository', 'Configure an existing repository', 'Create a shared repository only', 'Update a shared repository only') `
             -PromptGuidanceLines @(
-                'Choose whether this run should create a new application repository or configure one that already exists.'
+                'Choose whether this run should create a new application repository, configure one that already exists, create a shared repository copy, or only assess and update an existing shared repository copy without an application repository.'
                 ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
+    }
+    'shared-repository-only-create-menu' {
+        $isAzDoCreation = $provider -eq 'azdo'
+        $creationSteps = if ($isAzDoCreation) {
+            @(
+                [pscustomobject]@{ Name = 'Authenticate with Azure DevOps'; Summary = 'Signed in to Azure DevOps'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Select Azure DevOps organization'; Summary = 'ExampleOrg'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Configure new shared repository'; Summary = 'ExampleProject/ALM4Dataverse (new)'; Action = {}; IsComplete = $true }
+            )
+        }
+        else {
+            @(
+                [pscustomobject]@{ Name = 'Authenticate with GitHub'; Summary = 'Signed in to GitHub'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Configure new shared repository'; Summary = 'example-org/ALM4Dataverse (public fork)'; Action = {}; IsComplete = $true }
+            )
+        }
+        Invoke-SetupWizard `
+            -Title $(if ($isAzDoCreation) { 'Azure DevOps shared repository creation' } else { 'GitHub shared repository creation' }) `
+            -Steps $creationSteps `
+            -PreviewAction { return $true } `
+            -PreviewActionName 'Preview shared repository creation' `
+            -RequirePreview `
+            -ApplyAction { return $null } `
+            -ApplyActionName 'Create shared repository' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' | Out-Null
+    }
+    'shared-repository-only-create-completion' {
+        $isAzDoCreation = $provider -eq 'azdo'
+        if ($isAzDoCreation) {
+            Show-SetupCompletionScreen `
+                -Heading 'Shared repository created successfully!' `
+                -AccessLabel 'Open the shared repository' `
+                -AccessUrl 'https://dev.azure.com/ExampleOrg/ExampleProject/_git/ALM4Dataverse' `
+                -SummaryValues ([ordered]@{
+                    'Azure DevOps organization' = 'ExampleOrg'
+                    'Azure DevOps project'      = 'ExampleProject'
+                    'Shared repository'         = 'ALM4Dataverse'
+                    'Shared branch'             = 'main'
+                    'Template source'           = 'https://github.com/ALM4Dataverse/ALM4Dataverse.git'
+                    'Target version'            = 'v1.2.3'
+                    'Shared repository state'   = "Created and seeded from 'v1.2.3'."
+                }) `
+                -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
+                -NextStepLinks @(
+                    @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+                )
+        }
+        else {
+            Show-SetupCompletionScreen `
+                -Heading 'Shared repository created successfully!' `
+                -AccessLabel 'Open the shared repository' `
+                -AccessUrl 'https://github.com/example-org/ALM4Dataverse' `
+                -SummaryValues ([ordered]@{
+                    'Shared repository'       = 'example-org/ALM4Dataverse'
+                    'Repository type'         = 'Public fork'
+                    'Shared branch'           = 'main'
+                    'Shared reference'        = 'stable'
+                    'Upstream repository'     = 'ALM4Dataverse/ALM4Dataverse'
+                    'Target version'          = 'v1.2.3'
+                    'Shared repository state' = "Created public fork and aligned to 'v1.2.3'."
+                    'Actions access policy'   = "Verified 'public'"
+                }) `
+                -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
+                -NextStepLinks @(
+                    @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+                )
+        }
+    }
+    'shared-repository-only-menu' {
+        Invoke-SetupWizard `
+            -Title 'GitHub shared repository setup' `
+            -Steps @(
+                [pscustomobject]@{ Name = 'Authenticate with GitHub'; Summary = 'Signed in to GitHub'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Select shared repository'; Summary = 'example-org/ALM4Dataverse (main)'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Assess shared repository update'; Summary = "Fast-forward from 'stable' is available."; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Define shared repository update strategy'; Summary = "Fast-forward to 'stable' on apply"; Action = {}; IsComplete = $true }
+            ) `
+            -PreviewAction { return $true } `
+            -PreviewActionName 'Preview shared repository update' `
+            -RequirePreview `
+            -ApplyAction { return $null } `
+            -ApplyActionName 'Apply shared repository update' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' | Out-Null
+    }
+    'shared-repository-only-completion' {
+        Show-SetupCompletionScreen `
+            -Heading 'Shared repository setup completed successfully!' `
+            -AccessLabel 'Open the shared repository' `
+            -AccessUrl 'https://github.com/example-org/ALM4Dataverse' `
+            -SummaryValues ([ordered]@{
+                'Shared repository'       = 'example-org/ALM4Dataverse'
+                'Shared branch'           = 'main'
+                'Shared reference'        = 'stable'
+                'Upstream repository'     = 'ALM4Dataverse/ALM4Dataverse'
+                'Target version'          = 'v1.2.3'
+                'Assessment'              = "Updated to 'v1.2.3'."
+                'Update strategy'         = 'FastForward'
+                'Shared repository state' = "Updated with 'FastForward'"
+                'Backup branch'           = 'None'
+            }) `
+            -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
+            -NextStepLinks @(
+                @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+                @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+            )
     }
     'cloud-selection' {
         $null = Invoke-SetupCloudConfigurationEditor `

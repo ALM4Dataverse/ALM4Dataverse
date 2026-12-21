@@ -458,10 +458,8 @@ Describe 'alm4d provider adapters in isolation' {
             $ensure.Summary | Should -Match 'GitHub environment'
             $remove = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.remove'; payload = @{ environment = 'TEST' } } -Plan $plan -Target $target -StateDir $TestDrive
             $remove.Summary | Should -Match 'Removed GitHub environment'
-            $backup = Invoke-Alm4dPlanAction -Action @{ type = 'shared.repository.backup'; payload = @{ branch = 'main' } } -Plan $plan -Target $target -StateDir $TestDrive
-            $backup.Summary | Should -Match 'backup request'
-            $update = Invoke-Alm4dPlanAction -Action @{ type = 'shared.repository.update'; payload = @{ strategy = 'fast-forward' } } -Plan $plan -Target $target -StateDir $TestDrive
-            $update.Summary | Should -Match 'configured'
+            { Invoke-Alm4dPlanAction -Action @{ type = 'shared.repository.backup'; payload = @{ branch = 'main' } } -Plan $plan -Target $target -StateDir $TestDrive } | Should -Throw '*not implemented*'
+            { Invoke-Alm4dPlanAction -Action @{ type = 'shared.repository.update'; payload = @{ strategy = 'rebase' } } -Plan $plan -Target $target -StateDir $TestDrive } | Should -Throw '*fast-forward*'
             { Invoke-Alm4dPlanAction -Action @{ type = 'repository.generate'; payload = @{} } -Plan $plan -Target $target -StateDir $TestDrive } | Should -Throw '*generation is not available*'
             $rotated = Invoke-Alm4dPlanAction -Action @{ type = 'provider.identity.secret.rotate'; payload = @{ name = 'deploy-test'; environment = 'TEST' } } -Plan $plan -Target $target -StateDir $TestDrive
             $rotated.Summary | Should -Match 'Rotated the client secret'

@@ -151,6 +151,34 @@ it. GitHub requires a literal value after `@` in `uses:` rather than an expressi
 A fork of another fork can track that intermediate fork by setting
 `UPSTREAM_REPOSITORY` as described in [Track Upstream Releases](#track-upstream-releases).
 
+### Create A Shared Repository
+
+To create a shared repository copy without an application repository, use one of these:
+
+- **Guided setup:** run `setup-github.ps1` or `setup-azdo.ps1` and choose **Create a
+  shared repository only**, or pass `-CreateSharedRepositoryOnly`. Setup shows a preview
+  and creates and seeds the repository only after you confirm. On GitHub, choose a public
+  fork or a private repository and configure the Actions access policy. On Azure DevOps,
+  choose an existing project or create one, then name the shared repository. See
+  [Create a shared repository only](../setup/automated-setup.md#create-a-shared-repository-only).
+- **CLI:** use `alm4d shared create --github <owner>/<repository> --visibility <private|public>`
+  for GitHub or
+  `alm4d shared create --azdo <organization>/<project>/<repository>` for Azure Repos.
+  Pass `--upstream-github` and `--upstream-ref` when the upstream is not
+  `ALM4Dataverse/ALM4Dataverse` at `stable`. See
+  [shared source commands](../cli/shared.md#create-a-shared-repository).
+
+A newly created shared repository is not yet used by any application repository. In each
+consuming repository, run setup and choose **Configure an existing repository** (or
+**Set up a new application repository** for a new one). Select the new shared repository
+and the branch or version to follow when setup asks for the shared workflow repository,
+then preview and apply. Setup saves the choice in `alm-config.psd1` and regenerates the
+workflow and pipeline files. Repositories that follow a floating branch, such as `main`
+or `stable`, later use `APPLY-CONFIG`, or setup and apply, when the template version
+changes; repositories pinned to a fixed version ref must run setup, move the ref
+forwards to the new version, and apply the changes. The guided setup completion screen
+repeats this guidance.
+
 ### Keep A Shared Copy Up To Date
 
 If your organization has a fork or copy that contains **no custom changes**, fast-forward
@@ -170,37 +198,54 @@ Fast-forwarding moves the branch forward to the upstream commit without creating
 commit. Git refuses a fast-forward if the copy has commits that upstream does not
 contain, so it cannot discard custom work.
 
-#### Recommended: Fast-forward Through Setup
+#### Recommended: Fast-forward Through Setup Or CLI
 
 If an existing application repository already uses your fork or Azure Repos copy, the
-easiest route is usually to run setup from the upstream version you want and select that
-application repository:
+easiest guided route is usually to run setup from the upstream version you want and
+select that application repository:
 
 1. Download and review the upstream ALM4Dataverse released setup script for the target
    version, or launch setup from that upstream version. Run it and choose **Configure an
    existing repository**, then select an application repository whose shared source is
    your fork or Azure Repos copy.
+   You can also choose **Update a shared repository only** or pass
+   `-SharedRepositoryOnly` to update the shared repository copy without opening an
+   application repository. Setup assesses the copy against the running ALM4Dataverse
+   version, shows a preview, and applies the update after you confirm.
 2. Setup compares the shared copy with the upstream version setup is running from. When
    the shared copy is behind and can fast-forward, setup offers **Fast-forward** to that
    version. Choose it.
 3. Apply the setup change. On GitHub, the update is part of the Apply plan. On Azure
-   DevOps, setup updates the shared repository during repository selection before
-   Preview, and uses the updated templates for the rest of setup.
+   DevOps, full setup updates the shared repository during repository selection before
+   Preview and uses the updated templates for the rest of setup; **Update a shared
+   repository only** applies the update during Apply.
 
-This updates the shared repository's default branch to the setup version without
-modifying the upstream repository. It does not move an application's pinned version. If
-you also choose to update the application version during setup, review the generated
-workflow and pipeline changes as part of the same update.
+From the command line, `alm4d shared update --strategy fast-forward`, or its default
+strategy, fast-forwards the shared repository configured for an application target from
+upstream. It resolves the configured shared branch and upstream target, plans the
+update, and uses a non-force push with remote verification. A diverged branch returns
+the non-retryable `shared_update_diverged` error with guidance; use a pull request or
+the setup wizard's Rebase or Reset strategy in that case. See
+[shared source commands](../cli/shared.md#update-a-shared-repository).
 
-At present, `alm4d` has no equivalent command that fast-forwards a fork from a separate
-upstream repository. `alm4d shared update` exists but currently returns a blocked plan,
-and `alm4d setup` runs setup from the application's configured shared repository and
-version. Use the full setup script from the upstream version for this route, or use one
-of the manual Git routes below.
+The shared repository changes do not edit any application repository. Each consuming
+application still needs follow-up according to how it pins the shared repository:
 
-Use the manual routes below when no application repository uses the copy yet, when you
-cannot run setup, when branch protection blocks direct pushes, or when the copy needs
-Rebase or Reset instead of fast-forward. Use
+- A repository that follows a floating branch, such as `main` or `stable`, runs its
+  `APPLY-CONFIG` pipeline or workflow, or re-runs setup and applies the changes, to
+  regenerate generated workflow and pipeline files for the new template version.
+- A repository pinned to a fixed version ref runs setup, moves the ref forwards to the new
+  version, and applies the changes.
+
+The guided setup completion screen repeats this guidance after a shared-only update.
+
+This does not move an application's pinned version. If you also choose to update the
+application version during full setup, review the generated workflow and pipeline changes
+as part of the same update.
+
+Use the manual routes below when no application repository uses the copy yet and you
+prefer not to run setup, when you cannot run setup, when branch protection blocks direct
+pushes, or when the copy needs Rebase or Reset instead of fast-forward. Use
 [upstream release tracking](#track-upstream-releases) when local changes must be merged
 through a reviewed pull request.
 
