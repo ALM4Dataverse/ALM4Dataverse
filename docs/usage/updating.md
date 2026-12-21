@@ -192,6 +192,12 @@ modifying the upstream repository. It does not move an application's pinned vers
 you also choose to update the application version during setup, review the generated
 workflow and pipeline changes as part of the same update.
 
+At present, `alm4d` has no equivalent command that fast-forwards a fork from a separate
+upstream repository. `alm4d shared update` exists but currently returns a blocked plan,
+and `alm4d setup` runs setup from the application's configured shared repository and
+version. Use the full setup script from the upstream version for this route, or use one
+of the manual Git routes below.
+
 Use the manual routes below when no application repository uses the copy yet, when you
 cannot run setup, when branch protection blocks direct pushes, or when the copy needs
 Rebase or Reset instead of fast-forward. Use
