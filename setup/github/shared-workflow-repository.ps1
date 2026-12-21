@@ -596,6 +596,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     UpstreamGitSource = $setup.UpstreamGitSource
                     Reference         = $setup.Reference
                     SelectOnly        = $true
+                    ExistingOnly      = $true
                 }
                 if (-not [string]::IsNullOrWhiteSpace($setup.PreferredRepositoryFullName)) {
                     $selectionParameters.PreferredRepositoryFullName = $setup.PreferredRepositoryFullName
@@ -861,7 +862,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
     $completionRepository = if (-not [string]::IsNullOrWhiteSpace([string]$state.Repository)) { [string]$state.Repository } else { $UpstreamFullName }
     $completionReference = if (-not [string]::IsNullOrWhiteSpace([string]$state.Reference)) { [string]$state.Reference } else { $Reference }
     Set-Alm4DataverseDocumentationSource -Repository $completionRepository -Ref $completionReference
-    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } else { 'No update required' }
+    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } elseif ([string]$result.Strategy -eq 'LeaveUnchanged') { 'Left unchanged by request' } else { 'No update required' }
     $backupText = if ([bool]$result.BackupBranchCreated -and -not [string]::IsNullOrWhiteSpace([string]$result.BackupBranchName)) { [string]$result.BackupBranchName } else { 'None' }
     Show-SetupCompletionScreen `
         -Heading 'Shared repository setup completed successfully!' `
@@ -1066,7 +1067,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             -CreationMode ([string]$state.CreationMode) `
             -CurrentUser ([string]$setup.CurrentUser) `
             -FailIfExists
-        $repositoryDetails = Get-GitHubRepo -Owner ([string]$state.Owner) -Repo ([string]$state.RepositoryName)
+        $repositoryDetails = Wait-GitHubRepositoryReady -Owner ([string]$state.Owner) -Repo ([string]$state.RepositoryName)
         $defaultBranch = [string](Get-OptionalObjectPropertyValue `
                 -InputObject (Get-OptionalObjectPropertyValue -InputObject $repositoryDetails -PropertyName 'defaultBranchRef') `
                 -PropertyName 'name')

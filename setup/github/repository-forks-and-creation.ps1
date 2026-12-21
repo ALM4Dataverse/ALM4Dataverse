@@ -978,8 +978,9 @@ function Initialize-GitHubSharedWorkflowFork {
         existing repository details without checking or changing its version; a
         repository created during selection is still aligned because it has no usable
         history. UsePreferredRepository skips the selection prompt and resolves
-        PreferredRepositoryFullName directly. This interactive operation is not guarded
-        by ShouldProcess.
+        PreferredRepositoryFullName directly. ExistingOnly omits repository creation
+        so update-only flows cannot create or seed a repository before Preview and
+        Apply. This interactive operation is not guarded by ShouldProcess.
     .PARAMETER PreferredRepositoryFullName
         Existing repository offered first during selection, or resolved directly with
         UsePreferredRepository.
@@ -988,6 +989,9 @@ function Initialize-GitHubSharedWorkflowFork {
         repository created during selection is initialized from the upstream ref first.
     .PARAMETER UsePreferredRepository
         Skips the selection menu and loads PreferredRepositoryFullName directly.
+    .PARAMETER ExistingOnly
+        Offers and accepts only existing repositories, omitting the creation action.
+        Used by update-only setup so selection never creates or changes a repository.
     #>
     [CmdletBinding()]
     param(
@@ -997,7 +1001,8 @@ function Initialize-GitHubSharedWorkflowFork {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][string]$PreferredRepositoryFullName,
         [Parameter()][switch]$SelectOnly,
-        [Parameter()][switch]$UsePreferredRepository
+        [Parameter()][switch]$UsePreferredRepository,
+        [Parameter()][switch]$ExistingOnly
     )
 
     if ($UsePreferredRepository -and [string]::IsNullOrWhiteSpace($PreferredRepositoryFullName)) {
@@ -1075,8 +1080,12 @@ function Initialize-GitHubSharedWorkflowFork {
         return -not $forkFullNameMap.ContainsKey($repoFullName.ToLowerInvariant())
     })
 
-    $menuItems += 'Create a new repository'
-    $menuActions += @{ Type = 'CreateNew' }
+    $actionItems = @()
+    if (-not $ExistingOnly) {
+        $menuItems += 'Create a new repository'
+        $menuActions += @{ Type = 'CreateNew' }
+        $actionItems = @('Create a new repository')
+    }
 
     foreach ($repo in $nonForkRepos) {
         $menuItems += "Use existing repository: $($repo.full_name)"
@@ -1095,7 +1104,7 @@ function Initialize-GitHubSharedWorkflowFork {
         $selection = Select-FromMenu `
             -Title "Select shared workflow repository" `
             -Items $menuItems `
-            -ActionItems @('Create a new repository') `
+            -ActionItems $actionItems `
             -PromptGuidanceLines @(
                 'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.',
                 'Enterprise teams should use a fork they control for change control and release management.'
@@ -1107,6 +1116,10 @@ function Initialize-GitHubSharedWorkflowFork {
         }
 
         $selectedAction = $menuActions[$selection]
+    }
+
+    if ($ExistingOnly -and $selectedAction.Type -eq 'CreateNew') {
+        throw 'Update-only setup requires an existing shared repository and cannot create one.'
     }
 
     $selectedSharedRepositoryFullName = $null
@@ -1219,7 +1232,7 @@ function Initialize-GitHubSharedWorkflowFork {
         try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared workflow repository; continuing cleanup.' }
     }
 
-    $resultRepository = Get-GitHubRepo -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+    $resultRepository = Wait-GitHubRepositoryReady -Owner $sharedRepoOwnerName -Repo $sharedRepoName
     if ($createdNewSharedRepository) {
         $resultRepository | Add-Member -NotePropertyName 'NewlyCreated' -NotePropertyValue $true
     }

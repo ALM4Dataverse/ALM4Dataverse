@@ -57,6 +57,16 @@
     Optional owner/repository in owner/name format to preselect as the shared workflow source in guided setup.
 .PARAMETER SharedRepositoryRef
     Optional branch, tag or commit to preselect for SharedRepository.
+.PARAMETER SharedRepositoryOnly
+    Runs guided setup to assess and update one existing shared repository copy without
+    an application repository. Cannot be combined with CreateSharedRepositoryOnly,
+    apply or commit modes, launcher operations, dashboard, NewRepository or an
+    application repository target.
+.PARAMETER CreateSharedRepositoryOnly
+    Runs guided setup to create and seed one shared repository copy without an
+    application repository. Cannot be combined with SharedRepositoryOnly, apply or
+    commit modes, launcher operations, dashboard, NewRepository or an application
+    repository target.
 .PARAMETER RepositoryFullName
     GitHub owner/name of an existing application repository. Supplying it without an
     apply/commit mode targets that repository in guided setup and clones it into a

@@ -2,6 +2,14 @@ param()
 
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    # Mock targets must exist on runners where the VSTeam module is not installed.
+    function Get-VSTeamProject {}
+    function Get-VSTeamGitRepository {}
+    function Add-VSTeamGitRepository {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Pester mock target signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Name', Justification = 'Pester mock target signature.')]
+        param($ProjectName, $Name)
+    }
     . (Join-Path $script:repoRoot 'tests/helpers/SpectreTestTypes.ps1')
     Add-TestSpectreType
     . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
@@ -43,6 +51,7 @@ Describe 'Shared repository completion guidance' {
 Describe 'GitHub shared-repository-only guided setup' {
     BeforeEach {
         $script:githubUpdateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:githubSelectionCalls = [System.Collections.Generic.List[object]]::new()
         $script:completion = $null
         $script:previewResult = $null
         $script:ALM4DataverseRef = 'v1.2.3'
@@ -54,6 +63,13 @@ Describe 'GitHub shared-repository-only guided setup' {
         Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
         Mock Publish-SetupWebIdentity { }
         Mock Initialize-GitHubSharedWorkflowFork {
+            param(
+                $UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference,
+                $PreferredRepositoryFullName, [switch]$SelectOnly, [switch]$UsePreferredRepository,
+                [switch]$ExistingOnly
+            )
+            $null = @($UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference, $PreferredRepositoryFullName, $UsePreferredRepository)
+            $script:githubSelectionCalls.Add([pscustomobject]@{ SelectOnly = [bool]$SelectOnly; ExistingOnly = [bool]$ExistingOnly })
             [pscustomobject]@{
                 nameWithOwner    = 'example-org/shared'
                 defaultBranchRef = @{ name = 'main' }
@@ -127,6 +143,18 @@ Describe 'GitHub shared-repository-only guided setup' {
         $script:completion.SummaryValues['Update strategy'] | Should -Be 'FastForward'
         $script:completion.NextStepGuidance.Count | Should -BeGreaterThan 0
         ($script:completion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
+        $script:githubSelectionCalls.Count | Should -Be 1
+        $script:githubSelectionCalls[0].SelectOnly | Should -BeTrue
+        $script:githubSelectionCalls[0].ExistingOnly | Should -BeTrue
+    }
+
+    It 'reports leaving a repository unchanged separately from having no update' {
+        $script:githubStrategyIndex = 1
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Strategy | Should -Be 'LeaveUnchanged'
+        $result.Changed | Should -BeFalse
+        @($script:githubUpdateCalls | Where-Object { -not $_.CheckOnly }).Count | Should -Be 0
+        $script:completion.SummaryValues['Shared repository state'] | Should -Be 'Left unchanged by request'
     }
 
     It 'confirms and defers a rebase backup to apply' {
@@ -154,6 +182,7 @@ Describe 'GitHub shared-repository-only guided setup' {
 Describe 'Azure DevOps shared-repository-only guided setup' {
     BeforeEach {
         $script:azdoUpdateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoSelectionCalls = [System.Collections.Generic.List[object]]::new()
         $script:azdoCompletion = $null
         $script:azdoPreviewResult = $null
         $script:azdoUpdateKind = 'FastForward'
@@ -164,6 +193,9 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
         Mock Get-VSTeamProject { @([pscustomobject]@{ Name = 'ExampleProject'; Id = 'project-1' }) }
         Mock Select-AzDoSharedRepository {
+            param($ProjectName, $PreferredRepositoryName, $ExcludeRepositoryName, [switch]$UsePreferredIfAvailable, [switch]$RequirePreferred, [switch]$ValidatePreferredOnly, [switch]$ExistingOnly)
+            $null = @($ProjectName, $PreferredRepositoryName, $ExcludeRepositoryName, $UsePreferredIfAvailable, $RequirePreferred, $ValidatePreferredOnly)
+            $script:azdoSelectionCalls.Add([pscustomobject]@{ ExistingOnly = [bool]$ExistingOnly })
             [pscustomobject]@{
                 Id            = 'repo-1'
                 Name          = 'shared'
@@ -240,6 +272,17 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         $script:azdoCompletion.SummaryValues['Shared repository'] | Should -Be 'shared'
         ($script:azdoCompletion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
         ($script:azdoCompletion.NextStepGuidance -join ' ') | Should -Match 'pinned'
+        $script:azdoSelectionCalls.Count | Should -Be 1
+        $script:azdoSelectionCalls[0].ExistingOnly | Should -BeTrue
+    }
+
+    It 'reports leaving a repository unchanged separately from having no update' {
+        $script:azdoStrategyIndex = 1
+        $result = Invoke-AzDoSharedRepositoryOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Strategy | Should -Be 'LeaveUnchanged'
+        $result.Changed | Should -BeFalse
+        $script:azdoUpdateCalls.Count | Should -Be 0
+        $script:azdoCompletion.SummaryValues['Shared repository state'] | Should -Be 'Left unchanged by request'
     }
 
     It 'records the backup choice for a diverged reset and creates it during apply' {
@@ -416,6 +459,24 @@ Describe 'GitHub shared-repository-only creation guided setup' {
         $script:githubCreateCompletion.SummaryValues['Shared branch'] | Should -Be 'trunk'
     }
 
+    It 'waits for a newly created repository to become visible before syncing' {
+        $script:githubRepoLookupAttempts = 0
+        Mock Get-GitHubRepo {
+            param($Owner, $Repo)
+            $script:githubRepoLookupAttempts++
+            if ($script:githubRepoLookupAttempts -lt 3) { throw "repository '$Owner/$Repo' is not visible yet" }
+            [pscustomobject]@{ nameWithOwner = "$Owner/$Repo"; defaultBranchRef = [pscustomobject]@{ name = 'main' } }
+        }
+        Mock Start-Sleep { }
+
+        $result = Invoke-GitHubSharedRepositoryCreateOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -PreferredRepositoryFullName 'example-org/shared'
+
+        $result.Created | Should -BeTrue
+        $script:githubRepoLookupAttempts | Should -Be 3
+        Should -Invoke Start-Sleep -Times 2 -Exactly
+        $script:githubCreateSyncCalls.Count | Should -Be 1
+    }
+
     It 'returns after an exited wizard without showing completion' {
         Mock Invoke-SetupWizard { throw 'Setup exited without applying changes.' }
         $result = Invoke-GitHubSharedRepositoryCreateOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -WebMode
@@ -517,6 +578,30 @@ Describe 'Azure DevOps shared-repository-only creation guided setup' {
         $script:azdoCreateProjectCalls[0].ProjectName | Should -Be 'CreatedProject'
         $script:azdoCreateRepositoryCalls[0].ProjectName | Should -Be 'CreatedProject'
         $script:azdoCreateCompletion.SummaryValues['Azure DevOps project'] | Should -Be 'CreatedProject'
+    }
+
+    It 'clears the created-project marker when the user reselects an existing project' {
+        Mock Invoke-SetupWizard {
+            param($Title, $Steps, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyAction, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $null = @($Title, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $configureStep = @($Steps | Where-Object { $_.Name -eq 'Configure new shared repository' })[0]
+            $script:azdoCreateMenuIndex = 1
+            & $configureStep.Action
+            $script:azdoCreateProjects = @(
+                [pscustomobject]@{ Name = 'ExampleProject'; Id = 'project-1' }
+                [pscustomobject]@{ Name = 'CreatedProject'; Id = 'new-project-id' }
+            )
+            $script:azdoCreateMenuIndex = 1
+            & $configureStep.Action
+            return & $ApplyAction
+        }
+
+        $result = Invoke-AzDoSharedRepositoryCreateOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+
+        $result.ProjectName | Should -Be 'CreatedProject'
+        $script:AzDoSharedRepositoryCreateSetup.State.ProjectCreatedDuringSetup | Should -BeFalse
+        $script:azdoCreateProjectCalls.Count | Should -Be 1
+        $script:azdoCreateRepositoryCalls.Count | Should -Be 1
     }
 
     It 'rejects a repository name that already exists in the project' {

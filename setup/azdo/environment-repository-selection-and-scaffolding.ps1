@@ -476,6 +476,9 @@ function Select-AzDoSharedRepository {
     Fails instead of opening the selection menu when PreferredRepositoryName is inaccessible.
     .PARAMETER ValidatePreferredOnly
     Returns the preferred repository when accessible, or null without opening the selection menu.
+    .PARAMETER ExistingOnly
+    Offers only existing repositories and omits the creation action. Used by update-only
+    setup so selection never creates a repository before Preview and Apply.
     .NOTES
     PreferredRepositoryName is promoted when available and otherwise seeds the new-name
     prompt. UsePreferredIfAvailable avoids the prompt when the preferred repository exists.
@@ -491,7 +494,8 @@ function Select-AzDoSharedRepository {
         [Parameter()][string]$ExcludeRepositoryName,
         [Parameter()][switch]$UsePreferredIfAvailable,
         [Parameter()][switch]$RequirePreferred,
-        [Parameter()][switch]$ValidatePreferredOnly
+        [Parameter()][switch]$ValidatePreferredOnly,
+        [Parameter()][switch]$ExistingOnly
     )
 
     if ($ValidatePreferredOnly -and ($UsePreferredIfAvailable -or $RequirePreferred)) {
@@ -553,14 +557,21 @@ function Select-AzDoSharedRepository {
         $menuActions += @{ Type = 'UseExisting'; Repo = $candidateRepo }
     }
 
-    $defaultNewName = if ([string]::IsNullOrWhiteSpace($PreferredRepositoryName)) { 'ALM4Dataverse' } else { $PreferredRepositoryName }
-    $menuItems += 'Create a new repository'
-    $menuActions += @{ Type = 'CreateNew'; DefaultName = $defaultNewName }
+    $actionItems = @()
+    if (-not $ExistingOnly) {
+        $defaultNewName = if ([string]::IsNullOrWhiteSpace($PreferredRepositoryName)) { 'ALM4Dataverse' } else { $PreferredRepositoryName }
+        $menuItems += 'Create a new repository'
+        $menuActions += @{ Type = 'CreateNew'; DefaultName = $defaultNewName }
+        $actionItems = @('Create a new repository')
+    }
+    elseif ($menuItems.Count -eq 0) {
+        throw "No existing shared repository is available in project '$ProjectName'. Use Create a shared repository only to create one, or choose another project."
+    }
 
     $selection = Select-FromMenu `
         -Title 'Select the shared repository that will host the ALM4Dataverse templates' `
         -Items $menuItems `
-        -ActionItems @('Create a new repository') `
+        -ActionItems $actionItems `
         -PromptGuidanceLines @(
             'Choose the shared repository that will store reusable ALM4Dataverse templates for this project.',
             'Use the existing shared repository when one is already referenced by your main repo to keep template source consistent.'
@@ -575,6 +586,9 @@ function Select-AzDoSharedRepository {
     if ($selectedAction.Type -eq 'UseExisting') {
         Write-Host "Selected shared repository: $($selectedAction.Repo.Name)"
         return $selectedAction.Repo
+    }
+    if ($ExistingOnly) {
+        throw 'Update-only setup requires an existing shared repository and cannot create one.'
     }
 
     while ($true) {

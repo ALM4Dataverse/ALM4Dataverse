@@ -1562,7 +1562,8 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 $repo = Select-AzDoSharedRepository `
                     -ProjectName ([string]$selectedProject.Name) `
                     -PreferredRepositoryName $preferredRepository `
-                    -UsePreferredIfAvailable:(-not [string]::IsNullOrWhiteSpace($preferredRepository))
+                    -UsePreferredIfAvailable:(-not [string]::IsNullOrWhiteSpace($preferredRepository)) `
+                    -ExistingOnly
                 $name = [string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'Name')
                 if ([string]::IsNullOrWhiteSpace($name)) { throw 'Shared repository selection did not return a repository name.' }
                 $defaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'defaultBranch')
@@ -1821,7 +1822,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
     $projectName = [string]$result.ProjectName
     $repositoryName = [string]$result.SharedRepository
     Set-Alm4DataverseDocumentationSource -Repository $repositoryName -Ref ([string]$result.SharedBranch)
-    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } else { 'No update required' }
+    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } elseif ([string]$result.Strategy -eq 'LeaveUnchanged') { 'Left unchanged by request' } else { 'No update required' }
     $backupText = if ([bool]$result.BackupBranchCreated -and -not [string]::IsNullOrWhiteSpace([string]$result.BackupBranchName)) { [string]$result.BackupBranchName } else { 'None' }
     Show-SetupCompletionScreen `
         -Heading 'Shared repository setup completed successfully!' `
@@ -1987,6 +1988,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
                     Write-Host "Created and selected project: $selectedProjectName"
                 }
                 else {
+                    $state.ProjectCreatedDuringSetup = $false
                     Write-Host "Selected project: $selectedProjectName"
                 }
                 $existingRepositories = @(Invoke-WithSpectreStatus -Status "Checking repositories in project '$selectedProjectName'..." -ScriptBlock { Get-VSTeamGitRepository -ProjectName $selectedProjectName })

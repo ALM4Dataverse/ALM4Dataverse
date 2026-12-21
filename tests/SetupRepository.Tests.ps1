@@ -341,6 +341,28 @@ Describe 'Azure DevOps repository selection and working trees' {
         }
     }
 
+    It 'limits shared repository selection to existing repositories when requested' {
+        $result = Select-AzDoSharedRepository -ProjectName project -PreferredRepositoryName shared -ExcludeRepositoryName main -ExistingOnly
+        $result.Id | Should -Be shared-id
+        Should -Invoke Add-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($Items).Count -eq 1 -and
+            @($Items) -notcontains 'Create a new repository' -and
+            @($ActionItems).Count -eq 0
+        }
+    }
+
+    It 'fails when existing-only shared repository selection has no candidate' {
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'main-id'; Name = 'main'; remoteUrl = 'https://example.invalid/main' }
+        }
+
+        { Select-AzDoSharedRepository -ProjectName project -ExcludeRepositoryName main -ExistingOnly } |
+            Should -Throw '*No existing shared repository is available*'
+        Should -Invoke Add-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+    }
+
     It 'automatically uses an accessible preferred shared repository' {
         $result = Select-AzDoSharedRepository -ProjectName project -PreferredRepositoryName shared -ExcludeRepositoryName main -UsePreferredIfAvailable
         $result.Id | Should -Be shared-id
@@ -1153,6 +1175,28 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Should -Invoke Get-GitHubForkSyncState -Times 0 -Exactly
         Should -Invoke git -Times 0 -Exactly
+        Should -Invoke gh -Times 0 -Exactly
+    }
+
+    It 'omits repository creation from GitHub selection when existing repositories are required' -Skip:($Provider -ne 'GitHub') {
+        Mock Get-GitHubAccessibleForksOfRepository { @() }
+        Mock Get-GitHubAccessibleRepository { @([pscustomobject]@{ full_name = 'owner/current' }) }
+        $script:repositorySelection = 0
+
+        $result = Initialize-GitHubSharedWorkflowFork `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -SelectOnly `
+            -ExistingOnly
+
+        $result.nameWithOwner | Should -Be 'upstream/shared'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($Items) -notcontains 'Create a new repository' -and
+            @($ActionItems).Count -eq 0 -and
+            @($Items) -contains 'Use existing repository: owner/current'
+        }
         Should -Invoke gh -Times 0 -Exactly
     }
 

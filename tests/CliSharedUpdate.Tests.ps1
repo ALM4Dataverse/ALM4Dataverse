@@ -355,6 +355,15 @@ Describe 'alm4d shared update planning and apply' {
 }
 
 Describe 'alm4d shared update authentication' {
+    It 'marks unconfirmed shared update outcomes as non-retryable errors' {
+        InModuleScope $script:moduleName {
+            $failure = ConvertTo-Alm4dErrorEnvelope -Command 'apply' -Code 'shared_update_unconfirmed' -Message 'Could not confirm the shared update.' -Hint 'Inspect the branch before retrying.' -ExitCode 4 -Details @{ unconfirmed = $true }
+            $failure.ExitCode | Should -Be 4
+            $failure.Envelope.errors[0].code | Should -Be 'shared_update_unconfirmed'
+            $failure.Envelope.errors[0].retryable | Should -BeFalse
+        }
+    }
+
     It 'writes host-scoped headers for GitHub and Azure DevOps together and clears both' {
         InModuleScope $script:moduleName {
             $repoPath = Join-Path $TestDrive ("auth-repo-" + [guid]::NewGuid().ToString('n'))

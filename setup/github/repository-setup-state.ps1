@@ -112,6 +112,48 @@ function Get-GitHubRepo {
     return (@($result) -join [Environment]::NewLine) | ConvertFrom-Json
 }
 
+function Wait-GitHubRepositoryReady {
+    <#
+    .SYNOPSIS
+        Waits until a newly created or forked GitHub repository is visible through gh.
+    .DESCRIPTION
+        GitHub fork and repository creation can return before the new repository is
+        readable through the API used by gh repo view. Polls Get-GitHubRepo a bounded
+        number of times and returns its repository details when visible. Throws after
+        the final attempt with the last lookup error so callers can tell the user the
+        repository may already exist.
+    .PARAMETER Owner
+        Repository owner login or organization.
+    .PARAMETER Repo
+        Repository name.
+    .PARAMETER Attempts
+        Maximum number of lookups, defaulting to the same 15 attempts as the CLI create flow.
+    .PARAMETER DelaySeconds
+        Delay between failed lookups.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter()][ValidateRange(1, 100)][int]$Attempts = 15,
+        [Parameter()][ValidateRange(0, 60)][int]$DelaySeconds = 2
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            return Get-GitHubRepo -Owner $Owner -Repo $Repo
+        }
+        catch {
+            $lastError = $_
+            if ($attempt -lt $Attempts -and $DelaySeconds -gt 0) {
+                Start-Sleep -Seconds $DelaySeconds
+            }
+        }
+    }
+    throw "GitHub did not report repository '$Owner/$Repo' as ready after $Attempts attempts: $($lastError.Exception.Message)"
+}
+
 function Get-GitHubRepositoryIdentity {
     <#
     .SYNOPSIS

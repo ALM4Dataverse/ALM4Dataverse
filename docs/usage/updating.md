@@ -15,13 +15,13 @@ Two choices control how your applications receive shared updates:
 
 Git calls a branch, tag, or commit a *reference*, often shortened to *ref*. The
 `alm-config.psd1` setting that selects the shared version is named `ref`, and generated
-workflow and pipeline files also use the word. This guide usually says ÔÇ£branch, tag, or
-commitÔÇØ instead. See [Versioning And Pinning](../concepts/versioning-and-pinning.md) for
+workflow and pipeline files also use the word. This guide usually says “branch, tag, or
+commit” instead. See [Versioning And Pinning](../concepts/versioning-and-pinning.md) for
 the full model of shared versions, compatibility profiles, and template versions.
 
 Most readers need one of these paths:
 
-| I want toÔÇª | Start with |
+| I want to… | Start with |
 | --- | --- |
 | Update a pinned application safely | [Pinned to a tag or commit](#pinned-to-a-tag-or-commit) |
 | Keep an unmodified fork or Azure copy current | [Keep a shared copy up to date](#keep-a-shared-copy-up-to-date) |

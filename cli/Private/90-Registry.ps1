@@ -575,7 +575,7 @@ function Invoke-Alm4dHelpOutput {
 
 function ConvertTo-Alm4dErrorEnvelope {
     param([string]$Command, [string]$Code, [string]$Message, [string]$Hint, [int]$ExitCode, [object]$Details = $null, [string]$OutputFormat = 'human')
-    $retryable = $Code -notin @('plan_stale', 'confirmation_required', 'confirmation_declined', 'partial_apply', 'outcome_unconfirmed', 'shared_update_diverged', 'shared_repository_exists', 'shared_repository_unconfirmed', 'shared_create_unconfirmed')
+    $retryable = $Code -notin @('plan_stale', 'confirmation_required', 'confirmation_declined', 'partial_apply', 'outcome_unconfirmed', 'shared_update_diverged', 'shared_update_unconfirmed', 'shared_repository_exists', 'shared_repository_unconfirmed', 'shared_create_unconfirmed')
     $errors = @([ordered]@{ code = $Code; message = $Message; hint = $Hint; retryable = $retryable; details = $Details })
     $envelope = [ordered]@{ schemaVersion = $script:Alm4dOutputSchemaVersion; command = $Command; status = 'failed'; exitCode = $ExitCode; data = $null; warnings = @(); errors = $errors }
     $lines = if ($OutputFormat -eq 'human') { @("Error: $Message") + $(if ($Hint) { @("Hint: $Hint") } else { @() }) } else { @(($envelope | ConvertTo-Json -Depth 30 -Compress)) }

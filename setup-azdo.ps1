@@ -58,6 +58,18 @@ and ALM4DataverseRef. Keeps the shared source fixed and checks it against commit
 Optional Azure DevOps repository name to preselect as the shared workflow repository.
 .PARAMETER SharedRepositoryRef
 Optional branch, tag or commit to preselect for SharedRepository.
+.PARAMETER SharedRepositoryOnly
+Runs guided setup to assess and update one existing shared repository copy without
+an application repository. Cannot be combined with CreateSharedRepositoryOnly,
+apply or commit modes, launcher operations, dashboard, NewRepository or a target
+RepositoryName. OrganizationName and ProjectName may be supplied to preselect the
+Azure DevOps project.
+.PARAMETER CreateSharedRepositoryOnly
+Runs guided setup to create and seed one shared repository copy without an
+application repository. Cannot be combined with SharedRepositoryOnly, apply or
+commit modes, launcher operations, dashboard, NewRepository or a target
+RepositoryName. OrganizationName and ProjectName may be supplied to preselect the
+Azure DevOps project.
 .PARAMETER SharedSourceProvider
 Provider hosting the template source used to seed or update the Azure Repos shared repository.
 GitHub sources are mirrored into the selected Azure Repos shared repository.

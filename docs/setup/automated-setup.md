@@ -507,7 +507,9 @@ public fork or a private repository. Setup creates the repository during Apply, 
 or aligns the shared branch from the ALM4Dataverse version in use, and configures its
 Actions access policy. On Azure DevOps, sign in, choose an existing project or create a
 new one, and name the shared repository; Apply creates the repository and seeds its
-`main` branch from the template source. This flow does not open, clone or change an
+`main` branch from the template source. Creating a new Azure DevOps project is a
+separate, confirmed write during that selection step; the shared repository is created
+only after you confirm **Apply**. This flow does not open, clone or change an
 application repository, does not edit `alm-config.psd1`, and does not regenerate
 generated workflow or pipeline files.
 
@@ -545,9 +547,11 @@ repository only** at the first prompt, or pass `-SharedRepositoryOnly` to skip t
 .\setup-azdo.ps1 -SharedRepositoryOnly
 ```
 
-Setup signs in to GitHub or Azure DevOps, selects the shared repository and its branch,
-assesses it against the running ALM4Dataverse version, and offers the same update
-strategies as full setup. It shows a Preview and applies the update only after you confirm
+Setup signs in to GitHub or Azure DevOps, selects an existing shared repository copy
+(or the public ALM4Dataverse repository directly on GitHub), assesses it against the
+running ALM4Dataverse version, and offers the same update strategies as full setup. This
+flow does not create a shared repository; use **Create a shared repository only** when
+none exists yet. It shows a Preview and applies the update only after you confirm
 **Apply**. This flow does not open, clone or change an application repository, does not
 edit `alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
 
