@@ -209,6 +209,7 @@ function Add-AlmSolutionFileWebResourceCandidate {
         }
     }
 
+    $scriptWebResourceExtensions = @('.js', '.mjs', '.cjs', '.html', '.htm')
     foreach ($group in @($groups.Values)) {
         $items = @($group)
         if ($items.Count -eq 0) { continue }
@@ -216,20 +217,24 @@ function Add-AlmSolutionFileWebResourceCandidate {
         $destination = "WebResources\$($first.GroupName.Replace('/', '\'))"
         $matchTokens = @($items | ForEach-Object { $_.Name; $_.GroupName } | Select-Object -Unique)
         $displayName = if ([string]::IsNullOrWhiteSpace([string]$first.DisplayName)) { $first.GroupName } else { [string]$first.DisplayName }
+        $scriptWebResourceOnly = @($items | Where-Object {
+                [System.IO.Path]::GetExtension(($_.Name -replace '\\', '/')).ToLowerInvariant() -notin $scriptWebResourceExtensions
+            }).Count -eq 0
         $Candidates.Add([pscustomobject]@{
-                Id                 = ''
-                SolutionId         = ''
-                SolutionName       = $SolutionName
-                Kind               = 'Web resource bundle'
-                Name               = [string]$first.GroupName
-                DisplayName        = "$displayName ($($items.Count) resource$(if ($items.Count -eq 1) { '' } else { 's' }))"
-                Destination        = $destination
-                MatchTokens        = $matchTokens
-                ComponentType      = 61
-                IsMapped           = $false
-                Mapping            = $null
-                Source             = 'SolutionFile'
-                ProvidedInSolution = Test-Path -LiteralPath (Join-Path $SolutionPath ($destination -replace '[\\/]', [System.IO.Path]::DirectorySeparatorChar))
+                Id                     = ''
+                SolutionId             = ''
+                SolutionName           = $SolutionName
+                Kind                   = 'Web resource bundle'
+                Name                   = [string]$first.GroupName
+                DisplayName            = "$displayName ($($items.Count) resource$(if ($items.Count -eq 1) { '' } else { 's' }))"
+                Destination            = $destination
+                MatchTokens            = $matchTokens
+                ComponentType          = 61
+                IsMapped               = $false
+                Mapping                = $null
+                Source                 = 'SolutionFile'
+                ProvidedInSolution     = Test-Path -LiteralPath (Join-Path $SolutionPath ($destination -replace '[\\/]', [System.IO.Path]::DirectorySeparatorChar))
+                ScriptWebResourceOnly  = $scriptWebResourceOnly
             })
     }
 }
@@ -1590,8 +1595,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ($status.IsMapped) { continue }
                     $candidate = $status.Candidate
                     if ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ProvidedInSolution')) { continue }
-                    $solutionName = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'SolutionName')
                     $kind = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'Kind')
+                    if ($kind -in @('JavaScript web resource', 'HTML web resource')) { continue }
+                    if ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ScriptWebResourceOnly')) { continue }
+                    $solutionName = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'SolutionName')
                     $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'DisplayName')
                     if ([string]::IsNullOrWhiteSpace($name)) {
                         $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'Name')
@@ -2361,7 +2368,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         $file = Get-AlmDiagnosticPropertyValue -InputObject $overrideVariables -PropertyName 'file'
                         if ($file -is [System.Collections.IDictionary]) {
                             foreach ($fileKey in @($file.Keys)) {
-                                if ([string]$fileKey -ieq 'branch') {
+                                if ([string]$fileKey -ieq 'branch' -and $null -ne $file[$fileKey]) {
                                     $branchSpecified = $true
                                     $branch = [string]$file[$fileKey]
                                     break

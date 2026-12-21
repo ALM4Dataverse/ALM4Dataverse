@@ -22,7 +22,8 @@ The warning names the solution and component. The component kind controls the ac
   site name.
 - **Plug-in assembly, plug-in package or web-resource bundle:** add a `mappings` entry
   whose source or destination token matches the component name. Web resources grouped
-  under one path prefix are matched by that prefix.
+  under one path prefix are matched by that prefix. A bundle that contains only
+  JavaScript or HTML web resources is reported by `ALM-040` or `ALM-041` instead.
 
 BUILD does not warn for a component that is already present at its expected location in
 the solution folder. For example, a plug-in assembly exported under `PluginAssemblies`

@@ -1090,6 +1090,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                 -Configuration $wizardState.SecurityAssignments `
                 -EnvironmentUrl $devEnvironmentUrl `
                 -TenantId $TenantId `
+                -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                 -HelpDocRelativePath 'docs/setup/security-assignments.md' `
                 -HelpRef $documentationRef
             if ($null -eq $result) { return }
@@ -1830,7 +1831,8 @@ function Invoke-GitHubBranchAwareSetup {
                     $null = & $updateDataverseRuntimeValueRequirementStateCommand `
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
-                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
+                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements `
+                        -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
@@ -1853,7 +1855,8 @@ function Invoke-GitHubBranchAwareSetup {
                     $runtimeValueRequirementsWarning = & $updateDataverseRuntimeValueRequirementStateCommand `
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
-                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
+                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements `
+                        -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `

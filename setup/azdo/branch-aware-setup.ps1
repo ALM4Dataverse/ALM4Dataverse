@@ -824,6 +824,7 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
                 -Configuration $wizardState.SecurityAssignments `
                 -EnvironmentUrl $devEnvironmentUrl `
                 -TenantId $TenantId `
+                -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
                 -HelpDocRelativePath 'docs/setup/security-assignments.md' `
                 -HelpRef $ALM4DataverseRef
             if ($null -eq $result) { return }
@@ -1517,7 +1518,8 @@ function Invoke-AzDoBranchAwareSetup {
                 $null = & $updateDataverseRuntimeValueRequirementStateCommand `
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
-                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
+                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                 $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `
@@ -1537,7 +1539,8 @@ function Invoke-AzDoBranchAwareSetup {
                 $runtimeValueRequirementsWarning = & $updateDataverseRuntimeValueRequirementStateCommand `
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
-                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
+                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                 $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `

@@ -1255,7 +1255,8 @@ function Update-SetupDataverseRuntimeValueRequirementState {
     param(
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][object[]]$BranchStates,
-        [Parameter(Mandatory)][scriptblock]$DiscoverSolutionsScriptBlock
+        [Parameter(Mandatory)][scriptblock]$DiscoverSolutionsScriptBlock,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ($null -eq $SolutionData) {
@@ -1300,6 +1301,14 @@ function Update-SetupDataverseRuntimeValueRequirementState {
             }
         }
     )
+    $suppressionSignature = @($Suppressions | ForEach-Object {
+            if ($null -eq $_) { return }
+            [ordered]@{
+                id     = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'id')
+                scope  = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'scope')
+                reason = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'reason')
+            }
+        })
     $inputSignature = [ordered]@{
         Solutions = @($solutionNames.ToArray())
         DevelopmentEnvironments = @($developmentEnvironments | ForEach-Object {
@@ -1308,6 +1317,7 @@ function Update-SetupDataverseRuntimeValueRequirementState {
                     Url = $_.Url
                 }
             })
+        WarningSuppressions = @($suppressionSignature)
     } | ConvertTo-Json -Depth 6 -Compress
 
     $cachedSignature = [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirementsInputSignature')
@@ -1355,10 +1365,11 @@ function Update-SetupDataverseRuntimeValueRequirementState {
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentFriendlyName' -Value '' -Force
 
     if ($developmentEnvironments.Count -eq 0) {
-        $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
-        $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warning } |
+        $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
+        $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+        $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
                 Where-Object { $_.Code -eq 'ALM-033' })
-        if ($diagnosticFindings.Count -gt 0) { $warning = [string]$diagnosticFindings[0].Message }
+        $warning = if ($diagnosticFindings.Count -gt 0) { "[$($diagnosticFindings[0].Code)] $([string]$diagnosticFindings[0].Message)" } else { '' }
         $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
         $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
         return $warning
@@ -1421,10 +1432,11 @@ function Update-SetupDataverseRuntimeValueRequirementState {
         }
     }
 
-    $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
-    $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warning } |
+    $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
+    $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+    $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
             Where-Object { $_.Code -eq 'ALM-033' })
-    if ($diagnosticFindings.Count -gt 0) { $warning = [string]$diagnosticFindings[0].Message }
+    $warning = if ($diagnosticFindings.Count -gt 0) { "[$($diagnosticFindings[0].Code)] $([string]$diagnosticFindings[0].Message)" } else { '' }
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
     return $warning

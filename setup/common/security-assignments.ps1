@@ -852,25 +852,30 @@ function Show-SetupSecurityAssignmentReview {
     #>
     [CmdletBinding()]
     param(
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
-    $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $Configuration)
+    $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $Configuration -Suppressions $Suppressions)
     if ($issues.Count -eq 0) {
         Write-Host 'No security assignment errors or warnings.' -ForegroundColor Green
         return
     }
-    $rows = @($issues | ForEach-Object { [string[]]@($_.Severity, $_.Scope, $_.Message) })
+    $issueRows = [System.Collections.Generic.List[object]]::new()
+    foreach ($issue in $issues) {
+        $issueRows.Add([string[]]@($issue.Severity, [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'Code'), [string]$issue.Scope, [string]$issue.Message))
+    }
+    $rows = @($issueRows.ToArray())
     if ($null -ne (Get-SetupWebHost)) {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = 'Security assignment review'
-                columns = @('Severity', 'Rule', 'Message')
+                columns = @('Severity', 'Rule', 'Scope', 'Message')
                 rows    = $rows
             })
         return
     }
-    $table = New-SpectreTable -Columns @('Severity', 'Rule', 'Message')
+    $table = New-SpectreTable -Columns @('Severity', 'Rule', 'Scope', 'Message')
     foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
     [Spectre.Console.AnsiConsole]::Write($table)
 }
@@ -890,6 +895,7 @@ function Invoke-SetupSecurityAssignmentEditor {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
         [Parameter()][AllowEmptyString()][string]$EnvironmentUrl = '',
         [Parameter()][AllowEmptyString()][string]$TenantId = '',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter()][AllowEmptyString()][string]$HelpRef = ''
     )
@@ -902,7 +908,7 @@ function Invoke-SetupSecurityAssignmentEditor {
     }
 
     while ($true) {
-        $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $current)
+        $issues = @(Get-SetupSecurityAssignmentIssue -Configuration $current -Suppressions $Suppressions)
         Write-Section `
             -Message 'Configure security assignments' `
             -GuidanceLines @(
@@ -1141,9 +1147,9 @@ function Invoke-SetupSecurityAssignmentEditor {
                     }
                 }
             }
-            'Review' { Show-SetupSecurityAssignmentReview -Configuration $current }
+            'Review' { Show-SetupSecurityAssignmentReview -Configuration $current -Suppressions $Suppressions }
             'Done' {
-                $finalIssues = @(Get-SetupSecurityAssignmentIssue -Configuration $current)
+                $finalIssues = @(Get-SetupSecurityAssignmentIssue -Configuration $current -Suppressions $Suppressions)
                 return [pscustomobject]@{
                     Configuration = $current
                     Changed       = $changed

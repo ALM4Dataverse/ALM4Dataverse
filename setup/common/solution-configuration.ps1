@@ -1068,8 +1068,13 @@ function Show-SetupManagedIdentityDiagnostics {
 
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($item in $items) {
+        $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'RuleId')
+        if ([string]::IsNullOrWhiteSpace($ruleId)) {
+            $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'Code')
+        }
         $rows.Add([string[]]@(
                 [string]$item.Severity
+                $(if ([string]::IsNullOrWhiteSpace($ruleId)) { '-' } else { $ruleId })
                 $(if ([string]::IsNullOrWhiteSpace([string]$item.IdentityName)) { '-' } else { [string]$item.IdentityName })
                 [string]$item.Message
             ))
@@ -1079,13 +1084,13 @@ function Show-SetupManagedIdentityDiagnostics {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = "Managed identity warnings for '$SolutionName'"
-                columns = @('Severity', 'Identity', 'Message')
+                columns = @('Severity', 'Rule', 'Identity', 'Message')
                 rows    = $rowArray
             })
         return
     }
 
-    $table = New-SpectreTable -Columns @('Severity', 'Identity', 'Message')
+    $table = New-SpectreTable -Columns @('Severity', 'Rule', 'Identity', 'Message')
     foreach ($row in $rowArray) {
         Add-SpectreTableRow -Table $table -Cells $row
     }

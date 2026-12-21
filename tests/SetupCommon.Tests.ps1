@@ -1873,9 +1873,17 @@ Describe 'Setup selector state transitions' {
             -BranchStates @($branch) `
             -DiscoverSolutionsScriptBlock $discoverSolutions
 
+        $warning | Should -Match '^\[ALM-033\]'
         $warning | Should -Match 'Could not assess runtime values'
         $warning | Should -Match 'SavedSolution'
         @($solutionData.RuntimeValueRequirements).Count | Should -Be 0
+        $suppressedWarning = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions `
+            -Suppressions @(@{ id = 'ALM-033'; scope = 'global'; reason = 'Accepted runtime assessment gap.' })
+        $suppressedWarning | Should -Be ''
+        $solutionData.RuntimeValueRequirementsWarning | Should -Be ''
     }
 
     It 'shows per-environment Dataverse values and keeps missing requirements in the warning' {
@@ -6890,15 +6898,23 @@ Describe 'Setup configuration and validation helpers' {
             $items | Should -Contain 'Managed identities: 1 (2 warning(s))'
         }
 
-        It 'renders the managed identity diagnostics table' {
+        It 'renders the managed identity diagnostics table with the preview rule ID' {
             $diagnostics = @(
                 [pscustomobject]@{
                     Severity     = 'Warning'
+                    RuleId       = 'ALM-005'
                     IdentityName = 'contoso-keyvault'
                     Message      = 'Set CONTOSO_KEYVAULT_APP_ID in TEST.'
                 }
             )
             { Show-SetupManagedIdentityDiagnostics -SolutionName Example -Diagnostics $diagnostics } | Should -Not -Throw
+
+            $script:managedIdentityReviewBlock = $null
+            Mock Get-SetupWebHost { return [pscustomobject]@{} }
+            Mock Add-SetupWebContentBlock { param($Block) $script:managedIdentityReviewBlock = $Block }
+            Show-SetupManagedIdentityDiagnostics -SolutionName Example -Diagnostics $diagnostics
+            $script:managedIdentityReviewBlock.columns | Should -Be @('Severity', 'Rule', 'Identity', 'Message')
+            $script:managedIdentityReviewBlock.rows[0][1] | Should -Be 'ALM-005'
         }
     }
 

@@ -210,8 +210,9 @@ Describe 'Shared configuration diagnostic rules' {
 
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
 
-        $findings.Count | Should -Be 4
-        @($findings | Where-Object Code -eq 'ALM-001').Count | Should -Be 3
+        $findings.Count | Should -Be 3
+        @($findings | Where-Object Code -eq 'ALM-001').Count | Should -Be 2
+        @($findings | Where-Object { $_.Code -eq 'ALM-001' -and $_.ComponentKind -eq 'Web resource bundle' }).Count | Should -Be 0
         @($findings | Where-Object Code -eq 'ALM-040').Count | Should -Be 1
         $codeAppFinding = $findings | Where-Object ComponentKind -eq 'Code App'
         $codeAppFinding.Code | Should -Be 'ALM-001'
@@ -360,7 +361,7 @@ Describe 'Shared configuration diagnostic rules' {
 
         @($active | Where-Object Code -eq 'ALM-001').Count | Should -Be 0
         $suppressed = @($all | Where-Object { $_.Code -eq 'ALM-001' -and $_.Suppressed })
-        $suppressed.Count | Should -Be 3
+        $suppressed.Count | Should -Be 2
         $suppressed[0].SuppressionReason | Should -Be 'Tracked in a separate project.'
         $suppressed[0].SuppressionScope | Should -Be 'solutions/Example'
         @(Get-AlmWarningSuppression -Configuration $application).Count | Should -Be 1
@@ -645,6 +646,7 @@ Describe 'Shared repository configuration rules' {
                 environments = @{
                     TEST = @{ variables = @{ mode = 'repository'; file = @{ path = 'environments/test.json'; branch = '' } } }
                     PROD = @{ variables = @{ mode = 'repository'; file = @{ path = 'environments/prod.json' } } }
+                    UAT  = @{ variables = @{ mode = 'repository'; file = @{ path = 'environments/uat.json'; branch = $null } } }
                 }
             }
         }
@@ -652,6 +654,7 @@ Describe 'Shared repository configuration rules' {
         $overrideFindings = @(Get-AlmConfigurationDiagnostic -Configuration $overrideConfig -RepositoryRoot $root -Facts $overrideFacts | Where-Object Code -eq 'ALM-030')
         @($overrideFindings | Where-Object ComponentName -eq 'TEST').Count | Should -Be 1
         @($overrideFindings | Where-Object ComponentName -eq 'PROD').Count | Should -Be 0
+        @($overrideFindings | Where-Object ComponentName -eq 'UAT').Count | Should -Be 0
     }
 
     It 'reports unavailable shared defaults without marking other dependency rules assessed' {
@@ -728,7 +731,7 @@ Describe 'Shared warning escalation rules' {
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
 
         $escalated = @($findings | Where-Object Code -eq 'ALM-001')
-        $escalated.Count | Should -Be 3
+        $escalated.Count | Should -Be 2
         $escalated[0].Severity | Should -Be 'Error'
         $escalated[0].Escalated | Should -BeTrue
         $escalated[0].Suppressed | Should -BeFalse
