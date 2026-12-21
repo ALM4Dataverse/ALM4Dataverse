@@ -1305,6 +1305,23 @@ function Get-CaptureScene {
             WebWaitText = 'Solution check override (current:'
         },
         [pscustomobject]@{
+            Name = 'solution-unmanaged-cleanup'
+            Provider = 'common'
+            ExpectedText = 'Remove stale components from the solution only'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Unmanaged cleanup' }
+            )
+            WebWaitText = "Unmanaged cleanup mode for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
             Name = 'component-mapping-menu'
             Provider = 'common'
             ExpectedText = 'Refresh repository and solution components'
@@ -4144,8 +4161,11 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu', 'solution-managed-identities', 'solution-managed-identity-editor', 'solution-managed-identity-name', 'solution-managed-identity-application-id', 'solution-managed-identity-tenant-id', 'solution-managed-identity-certificate', 'solution-managed-identity-certificate-type', 'solution-managed-identity-version', 'solution-managed-identity-component', 'solution-managed-identity-component-name', 'solution-managed-identity-fic-check', 'solution-managed-identity-warnings', 'solution-advanced-settings-managed-identities') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-unmanaged-cleanup', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu', 'solution-managed-identities', 'solution-managed-identity-editor', 'solution-managed-identity-name', 'solution-managed-identity-application-id', 'solution-managed-identity-tenant-id', 'solution-managed-identity-certificate', 'solution-managed-identity-certificate-type', 'solution-managed-identity-version', 'solution-managed-identity-component', 'solution-managed-identity-component-name', 'solution-managed-identity-fic-check', 'solution-managed-identity-warnings', 'solution-advanced-settings-managed-identities') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
+        if ($scene -eq 'solution-unmanaged-cleanup') {
+            $solutionSceneData.Settings['contoso_sales']['unmanagedCleanup'] = 'Delete'
+        }
         $managedIdentitySceneNames = @(
             'solution-managed-identities'
             'solution-managed-identity-editor'

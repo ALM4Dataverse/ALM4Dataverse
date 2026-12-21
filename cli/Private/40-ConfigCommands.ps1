@@ -523,6 +523,13 @@ function Invoke-Alm4dConfigIntent {
             $entry = if ($index -ge 0) { $list[$index] } else { [ordered]@{ name = $name } }
             if ($type -eq 'solution add' -and $entry -isnot [System.Collections.IDictionary]) { $entry = [ordered]@{ name = $name } }
             if (Test-Alm4dIntentOption -Options $o -Name 'unmanaged') { $entry['deployUnmanaged'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'unmanaged') }
+            if (Test-Alm4dIntentOption -Options $o -Name 'unmanaged-cleanup') {
+                $cleanupMode = [string](Get-Alm4dIntentOption -Options $o -Name 'unmanaged-cleanup')
+                if ($cleanupMode -inotmatch '^(Remove|Delete)$') {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "unmanaged-cleanup must be 'Remove' or 'Delete'."
+                }
+                $entry['unmanagedCleanup'] = if ($cleanupMode -ieq 'Delete') { 'Delete' } else { 'Remove' }
+            }
             if (Test-Alm4dIntentOption -Options $o -Name 'service-account-key') { $entry['serviceAccountUpnConfigKey'] = [string](Get-Alm4dIntentOption -Options $o -Name 'service-account-key') }
             if (Test-Alm4dIntentOption -Options $o -Name 'publish-method') { $entry['codeAppPublishMethod'] = [string](Get-Alm4dIntentOption -Options $o -Name 'publish-method') }
             if (Test-Alm4dIntentOption -Options $o -Name 'check') {

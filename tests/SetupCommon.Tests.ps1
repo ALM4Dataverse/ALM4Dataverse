@@ -1513,7 +1513,7 @@ Describe 'Setup selector state transitions' {
         $solutionTable.Rows[0].Cells | Should -Be @(
             '1'
             'One (one)'
-            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; managed identities: 0; check: default'
+            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; managed identities: 0; check: default; unmanaged cleanup: Remove'
         )
         $solutionTable.Rows[0].Actions.Name | Should -Contain 'Remove'
         @(Get-SetupWebContentQueue).Count | Should -Be 0
@@ -12405,5 +12405,55 @@ Describe 'Bounded setup identifiers' {
         $name = Get-BoundedSetupIdentifier -Value ('environment-analysis-' + ('a' * 300)) -MaxLength 256 -HashSource 'long|env' -Separator '-'
         $name.Length | Should -Be 256
         $name | Should -Match '-[0-9a-f]{8}$'
+    }
+}
+
+Describe 'Unmanaged cleanup solution settings' {
+    It 'reports the configured cleanup mode in the advanced settings summary and menu' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'main'
+            Get-SetupSolutionAdvancedSettingsSummary -Entry @{ unmanagedCleanup = 'Delete' } -Compact |
+                Should -Match 'cleanup: Delete'
+            Get-SetupSolutionAdvancedSettingsSummary -Entry @{ unmanagedCleanup = 'Delete' } |
+                Should -Match 'unmanaged cleanup: Delete'
+            @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry @{ unmanagedCleanup = 'Delete' }) |
+                Should -Contain 'Unmanaged cleanup: Delete'
+            (Test-AlmSetupFeatureConfigured -Capability 'unmanaged-cleanup' -Configuration @{ solutions = @(@{ name = 'Example'; unmanagedCleanup = 'Delete' }) }) | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'unmanaged-cleanup') | Should -BeFalse
+            (Get-AlmConfigKeyCapability -Key 'solutions.unmanagedCleanup') | Should -Be 'unmanaged-cleanup'
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'writes unmanagedCleanup and rejects invalid values' {
+        $configPath = Join-Path $TestDrive 'cleanup-config.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ solutions = @() }"
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; unmanagedCleanup = 'Delete' }
+        ) -Confirm:$false | Should -BeTrue
+        $content = Get-Content -LiteralPath $configPath -Raw
+        $content | Should -Match "unmanagedCleanup = 'Delete'"
+        { Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+                @{ name = 'Example'; unmanagedCleanup = 'Bogus' }
+            ) -Confirm:$false } | Should -Throw '*unmanagedCleanup*'
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; unmanagedCleanup = $null }
+        ) -Confirm:$false | Should -BeTrue
+        (Get-Content -LiteralPath $configPath -Raw) | Should -Not -Match 'unmanagedCleanup'
+    }
+
+    It 'reports nested solutions.unmanagedCleanup as unsupported for older version profiles' {
+        $oldConfig = @{ solutions = @(@{ name = 'Example'; unmanagedCleanup = 'Delete' }) }
+        $unsupported = @(Get-AlmUnsupportedConfigKey -Config $oldConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1'))
+        @($unsupported | Where-Object { $_.Key -eq 'solutions.unmanagedCleanup' }).Count | Should -Be 1
+        @(Get-AlmUnsupportedConfigKey -Config $oldConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
     }
 }
