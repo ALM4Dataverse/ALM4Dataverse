@@ -37,6 +37,9 @@
 .PARAMETER ReleaseLockOnSuccess
     Releases the lock automatically only when setup exits with code 0. By default the lock stays
     held after the run so cleanup and resource verification happen before an explicit release.
+.PARAMETER ReuseHeldLock
+    Reuses the shared-resource lock currently held by this operator instead of acquiring a new
+    lease. Use it to continue testing under the lock kept after an earlier run.
 .DESCRIPTION
     Runs the real setup script with the real environment, records every keystroke
     and rendered screen state, and writes a synchronised transcript, an asciinema
@@ -71,7 +74,8 @@ param(
     [Parameter()][int]$PullRequestNumber = 0,
     [Parameter()][string]$LockOwner = '',
     [Parameter()][int]$LockWaitSeconds = -1,
-    [Parameter()][switch]$ReleaseLockOnSuccess
+    [Parameter()][switch]$ReleaseLockOnSuccess,
+    [Parameter()][switch]$ReuseHeldLock
 )
 
 Set-StrictMode -Version Latest
@@ -326,7 +330,13 @@ function Get-SetupE2eScenarioSet {
         (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
     }
 
-    return Import-PowerShellDataFile -LiteralPath $resolvedPath
+    # PowerShell 7.7 enforces a token limit for data files that the full scenario
+    # catalogue exceeds. Older PowerShell versions accept the file without the switch.
+    $importParameters = @{ LiteralPath = $resolvedPath; ErrorAction = 'Stop' }
+    if ((Get-Command -Name 'Import-PowerShellDataFile').Parameters.ContainsKey('SkipLimitCheck')) {
+        $importParameters['SkipLimitCheck'] = $true
+    }
+    return Import-PowerShellDataFile @importParameters
 }
 
 function Resolve-SetupE2eScenario {
@@ -1064,6 +1074,7 @@ function Select-SetupE2eMenuItem {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $navigated = 0
     $filterState = 'None'
+    $filterGraceDeadline = [DateTime]::MinValue
     while ([DateTime]::UtcNow -lt $deadline) {
         $lines = @(Get-SetupE2eScreen -Session $Session)
         if (@($lines | Where-Object { $_ -match $selectedPattern }).Count -gt 0) {
@@ -1082,9 +1093,18 @@ function Select-SetupE2eMenuItem {
         if ($filterState -eq 'None' -and $searchable -and $hasMenuSelection) {
             Send-SetupE2eInput -Session $Session -InputText $Text
             $filterState = 'Filtered'
+            # Give the interactive search a moment to repaint and highlight its best
+            # match before navigating in the unfiltered list, which can select a
+            # stale neighbouring row.
+            $filterGraceDeadline = [DateTime]::UtcNow.AddSeconds(2)
             if ($SettleMilliseconds -gt 0) {
                 Start-Sleep -Milliseconds $SettleMilliseconds
             }
+            continue
+        }
+
+        if ($filterState -eq 'Filtered' -and [DateTime]::UtcNow -lt $filterGraceDeadline) {
+            Start-Sleep -Milliseconds 100
             continue
         }
 
@@ -1670,6 +1690,36 @@ function Complete-SetupE2eLockRun {
     }
 }
 
+function Get-SetupE2eReusableLock {
+    <#
+    .SYNOPSIS
+        Returns the shared-resource lease held by this operator for a continued run.
+    .DESCRIPTION
+        Used with -ReuseHeldLock after an earlier run left the lock held. The current
+        lease must exist and belong to the same owner so a run cannot take over
+        another operator's active lock. The original acquisition metadata remains
+        recorded in the lease.
+    .OUTPUTS
+        PSCustomObject describing the held lock lease.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Owner
+    )
+
+    $existing = Get-SetupE2eLock -Repository $Repository -Name $Name
+    if ($null -eq $existing) {
+        throw "No setup E2E lock '$Name' in '$Repository' is held to reuse. Run without -ReuseHeldLock to acquire one."
+    }
+    if ([string]$existing.Lease.owner -ne $Owner) {
+        throw "Refusing to reuse setup E2E lock '$Name' in '$Repository': it is held by $($existing.Lease.owner), not '$Owner'."
+    }
+    return $existing
+}
+
 if ($MyInvocation.InvocationName -eq '.') {
     return
 }
@@ -1725,18 +1775,24 @@ if ($Interactive) {
     $runDirectory = Initialize-SetupE2eRunDirectory -Root $runRoot -Label "$Provider-interactive"
     $setupScriptPath = Join-Path $repositoryRoot "setup-$Provider.ps1"
     $scenarioLabel = "$Provider-interactive"
-    $lease = Invoke-SetupE2eLock `
-        -Repository $lockOptions.Repository `
-        -Name $lockOptions.Name `
-        -Owner $lockMetadata.Owner `
-        -Branch $lockMetadata.Branch `
-        -Commit $lockMetadata.Commit `
-        -Scenario $scenarioLabel `
-        -PullRequestNumber $lockMetadata.PullRequestNumber `
-        -LeaseMinutes $lockOptions.LeaseMinutes `
-        -WaitSeconds $effectiveLockWaitSeconds `
-        -PollSeconds $lockOptions.PollSeconds
-    Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+    if ($ReuseHeldLock) {
+        $lease = Get-SetupE2eReusableLock -Repository $lockOptions.Repository -Name $lockOptions.Name -Owner $lockMetadata.Owner
+        Write-Output "Reusing held setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+    }
+    else {
+        $lease = Invoke-SetupE2eLock `
+            -Repository $lockOptions.Repository `
+            -Name $lockOptions.Name `
+            -Owner $lockMetadata.Owner `
+            -Branch $lockMetadata.Branch `
+            -Commit $lockMetadata.Commit `
+            -Scenario $scenarioLabel `
+            -PullRequestNumber $lockMetadata.PullRequestNumber `
+            -LeaseMinutes $lockOptions.LeaseMinutes `
+            -WaitSeconds $effectiveLockWaitSeconds `
+            -PollSeconds $lockOptions.PollSeconds
+        Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+    }
     $exitCode = $null
     try {
         $session = Open-SetupE2eSession `
@@ -1768,18 +1824,24 @@ $scenarioDefinition = Resolve-SetupE2eScenario -Name $Scenario -ScenarioSet $sce
 $scenarioProvider = if ([string]::IsNullOrWhiteSpace($scenarioDefinition.Provider)) { $Provider } else { $scenarioDefinition.Provider }
 $runDirectory = Initialize-SetupE2eRunDirectory -Root $runRoot -Label $Scenario
 $setupScriptPath = Join-Path $repositoryRoot "setup-$scenarioProvider.ps1"
-$lease = Invoke-SetupE2eLock `
-    -Repository $lockOptions.Repository `
-    -Name $lockOptions.Name `
-    -Owner $lockMetadata.Owner `
-    -Branch $lockMetadata.Branch `
-    -Commit $lockMetadata.Commit `
-    -Scenario $Scenario `
-    -PullRequestNumber $lockMetadata.PullRequestNumber `
-    -LeaseMinutes $lockOptions.LeaseMinutes `
-    -WaitSeconds $effectiveLockWaitSeconds `
-    -PollSeconds $lockOptions.PollSeconds
-Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+if ($ReuseHeldLock) {
+    $lease = Get-SetupE2eReusableLock -Repository $lockOptions.Repository -Name $lockOptions.Name -Owner $lockMetadata.Owner
+    Write-Output "Reusing held setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+}
+else {
+    $lease = Invoke-SetupE2eLock `
+        -Repository $lockOptions.Repository `
+        -Name $lockOptions.Name `
+        -Owner $lockMetadata.Owner `
+        -Branch $lockMetadata.Branch `
+        -Commit $lockMetadata.Commit `
+        -Scenario $Scenario `
+        -PullRequestNumber $lockMetadata.PullRequestNumber `
+        -LeaseMinutes $lockOptions.LeaseMinutes `
+        -WaitSeconds $effectiveLockWaitSeconds `
+        -PollSeconds $lockOptions.PollSeconds
+    Write-Output "Acquired setup E2E lock '$($lockOptions.Name)' in '$($lockOptions.Repository)' (lease $($lease.Lease.leaseId))."
+}
 $exitCode = $null
 try {
     $session = Open-SetupE2eSession `

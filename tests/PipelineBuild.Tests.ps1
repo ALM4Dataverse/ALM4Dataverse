@@ -436,6 +436,29 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.fabricCliVersion | Should -Be '1.10.0-rc.1'
     }
 
+    It 'emits ALM-100 series warnings for static analysis configuration gaps' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-1\d{2}') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    hooks = @{}
+}
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'package.json') -Value '{"name":"fixture","private":true}'
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        @($warnings | Where-Object { $_ -match '^\[ALM-102\]' }).Count | Should -BeGreaterThan 0
+        @($warnings | Where-Object { $_ -match '^\[ALM-103\]' }).Count | Should -BeGreaterThan 0
+        $warnings[0] | Should -Match 'warnings/alm-1\d{2}-[a-z0-9-]+\.md'
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'static-analysis') | Should -BeFalse
+    }
+
     It 'packages declarative data folders without listing them in assets' {
         New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'config/records/deletions') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'config/records/one.json') -Value '{}'

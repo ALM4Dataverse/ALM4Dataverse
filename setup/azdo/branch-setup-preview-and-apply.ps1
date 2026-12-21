@@ -598,6 +598,9 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
+    if ($ConfigurationSettings.Contains('staticAnalysis')) {
+        [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
+    }
     if ($null -ne $assetsAndHooks) {
         $dataPaths = @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $MainRepoWorkingRoot -Configuration $assetsAndHooks -DataPath $dataPaths | Where-Object { $_.Severity -eq 'Error' })

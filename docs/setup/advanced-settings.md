@@ -23,6 +23,10 @@ The setup map's **Advanced** step lets you configure:
   [suppressing warnings](../config/configuration-warnings.md#suppressing-warnings),
   [escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors)
   and the [`alm4d warning` commands](../cli/warning.md).
+- **Static analysis**: configure recommended npm ESLint and .NET analyzer checks,
+  excluded project folders and ecosystem overrides in a table-and-form editor with
+  row actions. Setup never edits project files. See
+  [recommended static analysis](static-analysis.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 

@@ -411,6 +411,7 @@ function Initialize-Alm4dCommandRegistry {
     $readCommands = @(
         @('repo show', 'Show application repository details.', 0, 0), @('shared show', 'Show the configured shared workflow source.', 0, 0),
         @('publication show', 'Show publication and promotion settings.', 0, 0), @('cloud show', 'Show the configured Microsoft cloud.', 0, 0),
+        @('static-analysis show', 'Show effective static analysis check settings.', 0, 0),
         @('config show', 'Show alm-config.psd1 values.', 0, 0), @('config validate', 'Validate the configuration.', 0, 0),
         @('config diff', 'Show uncommitted configuration changes.', 0, 0), @('config explain', 'Explain one configuration key.', 1, 1),
         @('config ownership', 'Classify configured and unknown keys.', 0, 1),
@@ -502,6 +503,7 @@ function Initialize-Alm4dCommandRegistry {
         @('runner set', 'Set job runner configuration.', @{ provider = 'String'; scope = 'String'; 'runs-on' = 'StringArray'; 'vm-image' = 'String'; pool = 'String'; demands = 'StringArray'; 'container-image' = 'String' }, 0, 0),
         @('tuning set', 'Set build, export, versioning or timeout tuning.', @{ 'version-default' = 'String'; 'branch-version' = 'StringArray'; 'export-parallel' = 'Bool'; 'export-max-parallel' = 'Int'; 'build-parallel' = 'Bool'; 'build-max-parallel' = 'Int'; 'version-collision-guard' = 'Bool'; 'import-timeout' = 'Int'; baseline = 'String' }, 0, 0),
         @('workaround set', 'Set build workaround settings.', @{ 'agent-file-attachment-paths' = 'Bool' }, 0, 0),
+        @('static-analysis set', 'Set static analysis check settings and exclusions.', @{ npm = 'Bool'; dotnet = 'Bool'; exclude = 'StringArray'; 'clear-exclude' = 'Switch'; reset = 'Switch' }, 0, 0),
         @('runtime set', 'Set a runtime dependency version.', @{ kind = 'String'; name = 'String'; version = 'String' }, 0, 0),
         @('runtime remove', 'Remove a runtime dependency override.', @{ kind = 'String'; name = 'String' }, 0, 0),
         @('deployment set', 'Set deployment strategy and credential storage.', @{ promotion = 'String'; 'use-environments' = 'Bool'; 'use-repository-variable-prefix' = 'Bool'; 'immutable-subject' = 'Bool'; 'use-extension' = 'Bool' }, 0, 0),

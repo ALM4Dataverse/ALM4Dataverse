@@ -761,3 +761,33 @@ Describe 'Setup E2E interactive control' {
         @($environment.Keys | Where-Object { $_ -ieq 'PATH' }).Count | Should -Be 1
     }
 }
+
+Describe 'Setup E2E held lock reuse' {
+    It 'reuses a lease held by the same operator' {
+        Mock Get-SetupE2eLock {
+            [pscustomobject]@{
+                Repository = 'example-owner/examples'
+                Name       = 'shared'
+                Lease      = [pscustomobject]@{ leaseId = 'lease-1'; owner = 'agent@host' }
+            }
+        }
+
+        $lease = Get-SetupE2eReusableLock -Repository 'example-owner/examples' -Name 'shared' -Owner 'agent@host'
+        $lease.Lease.leaseId | Should -Be 'lease-1'
+        Should -Invoke Get-SetupE2eLock -Times 1 -Exactly
+    }
+
+    It 'rejects a missing lease and a lease held by another operator' {
+        Mock Get-SetupE2eLock { $null }
+        { Get-SetupE2eReusableLock -Repository 'example-owner/examples' -Name 'shared' -Owner 'agent@host' } |
+            Should -Throw '*No setup E2E lock*held to reuse*'
+
+        Mock Get-SetupE2eLock {
+            [pscustomobject]@{
+                Lease = [pscustomobject]@{ leaseId = 'lease-2'; owner = 'other@host' }
+            }
+        }
+        { Get-SetupE2eReusableLock -Repository 'example-owner/examples' -Name 'shared' -Owner 'agent@host' } |
+            Should -Throw '*Refusing to reuse*other@host*'
+    }
+}

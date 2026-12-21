@@ -114,6 +114,19 @@ Describe 'alm4d warning commands' {
         $missingSet.Envelope.errors[0].code | Should -Be 'warning_suppression_not_found'
     }
 
+    It 'accepts static analysis warning IDs for suppression' {
+        $added = Invoke-Alm4dCli -Arguments @('warning', 'add', 'alm-103', '--reason', 'Lint script is added by the application team.', '--local', $script:Repo, '--output', 'json', '--yes') -StateDir $script:State
+        $added.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        $config.warningSuppressions[0].id | Should -Be 'ALM-103'
+        $config.warningSuppressions[0].scope | Should -Be 'global'
+
+        $shown = Invoke-Alm4dCli -Arguments @('warning', 'show', 'ALM-103', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $shown.ExitCode | Should -Be 0
+        $shown.Envelope.data.id | Should -Be 'ALM-103'
+        $shown.Envelope.data.suppressions.Count | Should -Be 1
+    }
+
     It 'validates the suppression shape and classifies ownership' {
         $configPath = Join-Path $script:Repo 'alm-config.psd1'
         $content = Get-Content -LiteralPath $configPath -Raw

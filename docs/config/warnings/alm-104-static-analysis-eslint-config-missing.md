@@ -1,0 +1,23 @@
+# ALM-104: Static analysis ESLint config missing
+
+[Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
+
+An npm project does not have a flat ESLint configuration file.
+
+## Why it appears
+
+No file from `staticAnalysis.ecosystems.npm.eslintConfigFiles` exists at the project root, so ESLint cannot load the recommended preset for the project.
+
+This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+
+## How to fix it
+
+Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from the repository `static-analysis/eslint/recommended.mjs` path.
+
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-104` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+
+## Related pages
+
+- [Recommended static analysis](../../setup/static-analysis.md)
+- [ALM configuration reference](../alm-config.md#recommended-static-analysis)
+- [Configuration warnings](../configuration-warnings.md)

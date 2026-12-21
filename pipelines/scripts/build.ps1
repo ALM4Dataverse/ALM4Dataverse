@@ -13,7 +13,9 @@
     automatically; a folder that has not been exported yet is skipped.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the build process
-    to allow for custom pre- and post-build actions.
+    to allow for custom pre- and post-build actions. BUILD also checks that detected
+    package projects use the recommended static analysis configuration and reports
+    mismatches as configuration warnings.
 
     Inline mapping buildCommand entries run after preBuild and before packing,
     allowing commands to produce mapped source files before their existence is
@@ -64,6 +66,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
+. (Join-Path $PSScriptRoot 'static-analysis.ps1')
 
 Write-AlmCiSection "Building Artifacts"
 

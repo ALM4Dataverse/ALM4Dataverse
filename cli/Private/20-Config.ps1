@@ -354,6 +354,17 @@ function Test-Alm4dConfigData {
                 })
         }
     }
+    if ($Config.Contains('staticAnalysis') -and $null -ne $Config['staticAnalysis']) {
+        try {
+            # Validate the merged settings so a partial application override still inherits
+            # the shared ecosystem requirements from alm-config-defaults.psd1.
+            $effectiveConfig = Get-Alm4dEffectiveConfig -Config $Config
+            $null = Get-AlmStaticAnalysisSettings -Config $effectiveConfig
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'staticAnalysis'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
         try {
             $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config

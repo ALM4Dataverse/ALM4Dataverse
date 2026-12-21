@@ -1105,4 +1105,34 @@
     # Optional warning IDs that must fail BUILD as full errors instead of advisory
     # warnings. Use documented IDs from docs/config/configuration-warnings.md.
     # warningErrors = @('ALM-007')
+
+    # Recommended static analysis checks. Guided setup edits these settings from the
+    # Advanced > Static analysis menu and does not edit project files. Copy the npm
+    # defaults from copy-to-your-repo/static-analysis/eslint/ into this repository's
+    # static-analysis/eslint/ folder, import recommended.mjs from each npm project's
+    # eslint.config.mjs, and configure each .csproj for recommended .NET analyzers.
+    # BUILD reports gaps as ALM-100 to ALM-116 configuration warnings. Ecosystem
+    # defaults (packages, presets, project files, MSBuild properties and accepted
+    # analysis modes) live in alm-config-defaults.psd1 under
+    # staticAnalysis.ecosystems so forks can override or disable them. Set
+    # staticAnalysis.ecosystems here to add application-specific values; arrays merge
+    # with the shared defaults.
+    # See docs/setup/static-analysis.md and docs/config/alm-config.md.
+    staticAnalysis = @{
+        # Repository-relative project directory wildcard patterns to leave out of the
+        # check, for example 'legacy/*' or 'tools/old-app'. * matches across folders.
+        # exclude = @(
+        #     'legacy/*'
+        # )
+
+        # Optional ecosystem overrides. Shared ecosystem rules live in
+        # alm-config-defaults.psd1; set enabled = $false here to skip one ecosystem.
+        # The dotnet defaults require DynamicsCrm.DevKit.Analyzers and
+        # DataverseAnalyzer in every project, in addition to the standard .NET
+        # analyzer settings. Override requiredAnalyzerPackages there to change them.
+        # ecosystems = @{
+        #     npm = @{ enabled = $false }
+        #     dotnet = @{ enabled = $false }
+        # }
+    }
 }

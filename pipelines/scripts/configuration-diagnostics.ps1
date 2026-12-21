@@ -1111,6 +1111,23 @@ function Get-AlmConfigurationWarningDocumentationUrl {
         'ALM-039' { 'warnings/alm-039-shared-dependency-defaults-unavailable.md' }
         'ALM-040' { 'warnings/alm-040-unmapped-javascript-web-resource.md' }
         'ALM-041' { 'warnings/alm-041-unmapped-html-web-resource.md' }
+        'ALM-100' { 'warnings/alm-100-static-analysis-preset-file-missing.md' }
+        'ALM-101' { 'warnings/alm-101-static-analysis-preset-file-outdated.md' }
+        'ALM-102' { 'warnings/alm-102-static-analysis-npm-dependency-missing.md' }
+        'ALM-103' { 'warnings/alm-103-static-analysis-npm-lint-script-missing.md' }
+        'ALM-104' { 'warnings/alm-104-static-analysis-eslint-config-missing.md' }
+        'ALM-105' { 'warnings/alm-105-static-analysis-eslint-preset-not-imported.md' }
+        'ALM-106' { 'warnings/alm-106-static-analysis-invalid-package-json.md' }
+        'ALM-107' { 'warnings/alm-107-static-analysis-dotnet-analyzer-package-missing.md' }
+        'ALM-108' { 'warnings/alm-108-static-analysis-invalid-project-file.md' }
+        'ALM-109' { 'warnings/alm-109-static-analysis-invalid-packages-config.md' }
+        'ALM-110' { 'warnings/alm-110-static-analysis-dotnet-analyzers-disabled.md' }
+        'ALM-111' { 'warnings/alm-111-static-analysis-dotnet-enable-analyzers-missing.md' }
+        'ALM-112' { 'warnings/alm-112-static-analysis-dotnet-analysis-mode-insufficient.md' }
+        'ALM-113' { 'warnings/alm-113-static-analysis-dotnet-analysis-mode-missing.md' }
+        'ALM-114' { 'warnings/alm-114-static-analysis-dotnet-analysis-level-insufficient.md' }
+        'ALM-115' { 'warnings/alm-115-static-analysis-legacy-analysis-level-missing.md' }
+        'ALM-116' { 'warnings/alm-116-static-analysis-legacy-analyzer-package-missing.md' }
         default { '' }
     }
     $documentationRef = $Ref
@@ -1206,6 +1223,9 @@ function Get-AlmConfigurationOwnershipDefinition {
         'solutionCheck'                    = 'Managed'
         'warningSuppressions'              = 'Managed'
         'warningErrors'                    = 'Managed'
+        # Static analysis checks are edited from Advanced setup while project ESLint
+        # and MSBuild files remain owned by the application projects.
+        'staticAnalysis'                   = 'Managed'
     }
 }
 
@@ -1579,7 +1599,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
     [OutputType([object[]])]
     param()
 
-    return @(
+    $rules = [System.Collections.Generic.List[object]]::new()
+    $rules.AddRange([object[]]@(
         [pscustomobject]@{
             Code          = 'ALM-001'
             Title         = 'Unmapped solution component'
@@ -2627,7 +2648,51 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 return @($findings.ToArray())
             }
         }
+    ))
+
+    $staticAnalysisRules = @(
+        @{ Code = 'ALM-100'; Title = 'Static analysis preset file missing'; Fix = 'Copy the configured recommended preset file from the ALM4Dataverse copy-to-your-repo folder into the repository path declared in staticAnalysis.ecosystems.npm.presetFiles.' }
+        @{ Code = 'ALM-101'; Title = 'Static analysis preset file outdated'; Fix = 'Replace the repository preset file with the current copy from the ALM4Dataverse copy-to-your-repo folder so recommended rules stay current.' }
+        @{ Code = 'ALM-102'; Title = 'Static analysis npm dependency missing'; Fix = 'Add the missing ESLint and preset packages to package.json or an ancestor workspace package.json, or update staticAnalysis.ecosystems.npm.requiredPackages.' }
+        @{ Code = 'ALM-103'; Title = 'Static analysis npm lint script missing'; Fix = 'Add a package.json lint script matching staticAnalysis.ecosystems.npm.lintScriptPattern, for example "lint": "eslint .".' }
+        @{ Code = 'ALM-104'; Title = 'Static analysis ESLint config missing'; Fix = 'Add one of the configured flat ESLint config files such as eslint.config.mjs at the project root.' }
+        @{ Code = 'ALM-105'; Title = 'Static analysis ESLint preset not imported'; Fix = 'Import the configured recommended ESLint preset from static-analysis/eslint/recommended.mjs in the project ESLint config.' }
+        @{ Code = 'ALM-106'; Title = 'Invalid static analysis package.json'; Fix = 'Fix the JSON syntax in package.json and ensure the root value is a JSON object.' }
+        @{ Code = 'ALM-107'; Title = 'Static analysis .NET analyzer package missing'; Fix = 'Reference every package in staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages through PackageReference, an Analyzer item, or packages.config.' }
+        @{ Code = 'ALM-108'; Title = 'Invalid static analysis .NET project file'; Fix = 'Fix the MSBuild XML in the project file and ensure it has a Project root element.' }
+        @{ Code = 'ALM-109'; Title = 'Invalid static analysis packages.config'; Fix = 'Fix the XML syntax in packages.config or remove the malformed legacy package file.' }
+        @{ Code = 'ALM-110'; Title = 'Static analysis .NET analyzers disabled'; Fix = 'Remove EnableNETAnalyzers=false from the project or an ancestor Directory.Build.props, or set it to true.' }
+        @{ Code = 'ALM-111'; Title = 'Static analysis .NET EnableNETAnalyzers missing'; Fix = 'Set EnableNETAnalyzers to true for .NET Framework, .NET Standard, or multi-target SDK-style projects.' }
+        @{ Code = 'ALM-112'; Title = 'Static analysis .NET analysis mode insufficient'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault, or use an accepted compound AnalysisLevel.' }
+        @{ Code = 'ALM-113'; Title = 'Static analysis .NET analysis mode missing'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault, or set AnalysisLevel to a compound value ending in an accepted mode.' }
+        @{ Code = 'ALM-114'; Title = 'Static analysis .NET analysis level insufficient'; Fix = 'Use a compound AnalysisLevel ending in Recommended, All, or AllEnabledByDefault, or set AnalysisMode directly.' }
+        @{ Code = 'ALM-115'; Title = 'Static analysis legacy .NET analysis level missing'; Fix = 'Set EffectiveAnalysisLevel on the legacy .NET Framework project, for example to 9.' }
+        @{ Code = 'ALM-116'; Title = 'Static analysis legacy .NET analyzer package missing'; Fix = 'Reference the legacy analyzer package through PackageReference, an Analyzer item, or packages.config.' }
     )
+
+    foreach ($definition in $staticAnalysisRules) {
+        $rules.Add([pscustomobject]@{
+                Code          = $definition.Code
+                Title         = $definition.Title
+                Fix           = $definition.Fix
+                RequiredFacts = @('StaticAnalysisIssues')
+                Evaluate      = {
+                    param($Context)
+                    $findings = [System.Collections.Generic.List[object]]::new()
+                    foreach ($issue in @($Context.Facts['StaticAnalysisIssues'] | Where-Object { $null -ne $_ -and [string]$_.Code -ieq [string]$Context.Rule.Code })) {
+                        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
+                                    -ComponentKind 'Static analysis' `
+                                    -ComponentName ([string]$issue.Project) `
+                                    -Message ([string]$issue.Message) `
+                                    -Fix ([string]$Context.Rule.Fix) `
+                                    -Source 'Repository'))
+                    }
+                    return @($findings.ToArray())
+                }
+            })
+    }
+
+    return @($rules.ToArray())
 }
 
 function Get-AlmWarningError {
@@ -2862,6 +2927,23 @@ function Get-AlmRepositoryDiagnosticFact {
         $defaultsFile = @($candidates | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1)
         if ($defaultsFile.Count -gt 0) { Import-PowerShellDataFile -LiteralPath $defaultsFile[0] } else { $null }
     }
+    $staticAnalysisIssues = $null
+    if (Get-Command -Name 'Get-AlmStaticAnalysisCompliance' -ErrorAction SilentlyContinue) {
+        try {
+            $staticAnalysisSettings = Get-AlmStaticAnalysisSettings -Config $Configuration
+            if ($staticAnalysisSettings.ecosystems.Count -eq 0) {
+                $staticAnalysisIssues = @()
+            }
+            else {
+                $compliance = Get-AlmStaticAnalysisCompliance -Config $Configuration -SourceDirectory $RepositoryRoot
+                $staticAnalysisIssues = @($compliance.Issues)
+            }
+        }
+        catch {
+            $staticAnalysisIssues = $null
+        }
+    }
+
     return @{
         ComponentCandidates      = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions)
         ApplicationConfiguration = $application
@@ -2871,5 +2953,6 @@ function Get-AlmRepositoryDiagnosticFact {
         CmrMetadata              = @(Get-AlmDiagnosticCmrMetadataFact -ApplicationConfiguration $application -RepositoryRoot $RepositoryRoot)
         ScriptWebResourceCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions)
         HookStages               = @(Get-AlmConfigurationHookStageName)
+        StaticAnalysisIssues     = $staticAnalysisIssues
     }
 }

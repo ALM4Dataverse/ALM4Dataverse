@@ -260,6 +260,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
                 return $edited
             }
+            'Invoke-SetupStaticAnalysisEditor' = {
+                [CmdletBinding()]
+                param($InitialConfiguration, $HelpDocRelativePath, $HelpRef)
+                $null = @($HelpDocRelativePath, $HelpRef)
+                return [pscustomobject]@{
+                    Configuration = $InitialConfiguration
+                    Changed       = $false
+                    Issues        = @()
+                }
+            }
         }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
         Mock Invoke-SetupDataConfigurationEditor {

@@ -215,4 +215,68 @@
         # Maximum number of solutions to check in parallel.
         maxParallel = 4
     }
+
+    # Recommended static analysis checks used by BUILD, grouped by ecosystem.
+    # The setting is edited from the Advanced setup menu and projects own
+    # their analyzer configuration. Ecosystem defaults are rules that forks and
+    # applications can override or disable without changing the shared scripts.
+    # See docs/config/alm-config.md and docs/setup/static-analysis.md.
+    staticAnalysis = @{
+        exclude = @()
+        ecosystems = @{
+            npm = @{
+                enabled = $true
+                requiredPackages = @(
+                    '@eslint/js'
+                    '@microsoft/eslint-plugin-power-apps'
+                    'eslint'
+                    'eslint-plugin-react-hooks'
+                    'globals'
+                    'typescript'
+                    'typescript-eslint'
+                )
+                presetFiles = @(
+                    @{
+                        repositoryPath = 'static-analysis/eslint/recommended.mjs'
+                        defaultPath = 'copy-to-your-repo/static-analysis/eslint/recommended.mjs'
+                    }
+                    @{
+                        repositoryPath = 'static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
+                        defaultPath = 'copy-to-your-repo/static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
+                    }
+                )
+                presetImport = 'static-analysis/eslint/recommended.mjs'
+                eslintConfigFiles = @(
+                    'eslint.config.mjs'
+                    'eslint.config.js'
+                    'eslint.config.cjs'
+                    'eslint.config.mts'
+                    'eslint.config.cts'
+                    'eslint.config.ts'
+                )
+                lintScriptName = 'lint'
+                lintScriptPattern = 'eslint'
+            }
+            dotnet = @{
+                enabled = $true
+                projectFilePattern = '*.csproj'
+                buildPropsFile = 'Directory.Build.props'
+                enableAnalyzersProperty = 'EnableNETAnalyzers'
+                analysisModeProperty = 'AnalysisMode'
+                analysisLevelProperty = 'AnalysisLevel'
+                legacyAnalysisLevelProperty = 'EffectiveAnalysisLevel'
+                acceptedAnalysisModes = @(
+                    'Recommended'
+                    'All'
+                    'AllEnabledByDefault'
+                )
+                legacyAnalyzerPackage = 'Microsoft.CodeAnalysis.NetAnalyzers'
+                legacyPackageConfigFile = 'packages.config'
+                requiredAnalyzerPackages = @(
+                    'DynamicsCrm.DevKit.Analyzers'
+                    'DataverseAnalyzer'
+                )
+            }
+        }
+    }
 }

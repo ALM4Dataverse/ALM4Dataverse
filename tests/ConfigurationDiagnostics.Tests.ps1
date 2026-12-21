@@ -1,6 +1,7 @@
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:repoRoot 'pipelines/scripts/configuration-diagnostics.ps1')
+    . (Join-Path $script:repoRoot 'pipelines/scripts/static-analysis.ps1')
 
     function Initialize-DiagnosticTestRepository {
         param(
@@ -378,6 +379,41 @@ Describe 'Shared configuration diagnostic rules' {
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $application -RepositoryRoot $root -Facts @{ ComponentCandidates = @(); ApplicationConfiguration = $application; SharedDefaults = @{} })
 
         @($findings | Where-Object Code -eq 'ALM-002').Count | Should -Be 1
+    }
+
+    It 'reports static analysis compliance issues as ALM-100 series warnings and suppresses them' {
+        $root = Join-Path $TestDrive 'static-analysis-warnings'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'package.json') -Value '{"name":"fixture","private":true}'
+        $defaults = Import-PowerShellDataFile -LiteralPath (Join-Path $script:repoRoot 'alm-config-defaults.psd1')
+        $application = @{
+            solutions      = @()
+            staticAnalysis = @{ ecosystems = $defaults.staticAnalysis.ecosystems }
+        }
+
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $application -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $application -RepositoryRoot $root -Facts $facts)
+
+        @($facts.StaticAnalysisIssues).Count | Should -BeGreaterThan 0
+        $dependencyFinding = @($findings | Where-Object Code -eq 'ALM-102')
+        $dependencyFinding.Count | Should -BeGreaterThan 0
+        $dependencyFinding[0].ComponentKind | Should -Be 'Static analysis'
+        $dependencyFinding[0].ComponentName | Should -Be '.'
+        $dependencyFinding[0].DocumentationUrl | Should -Match 'warnings/alm-102-static-analysis-npm-dependency-missing\.md$'
+        @($findings | Where-Object Code -eq 'ALM-103').Count | Should -BeGreaterThan 0
+
+        $suppressedApplication = @{
+            solutions           = @()
+            staticAnalysis      = @{ ecosystems = $defaults.staticAnalysis.ecosystems }
+            warningSuppressions = @(@{ id = 'ALM-103'; reason = 'Lint runs in a separate repository.' })
+        }
+        $suppressedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $suppressedApplication -RepositoryRoot $root
+        $active = @(Get-AlmConfigurationDiagnostic -Configuration $suppressedApplication -RepositoryRoot $root -Facts $suppressedFacts)
+        $all = @(Get-AlmConfigurationDiagnostic -Configuration $suppressedApplication -RepositoryRoot $root -Facts $suppressedFacts -IncludeSuppressed)
+
+        @($active | Where-Object Code -eq 'ALM-103').Count | Should -Be 0
+        @($all | Where-Object { $_.Code -eq 'ALM-103' -and $_.Suppressed }).Count | Should -BeGreaterThan 0
+        @($active | Where-Object Code -eq 'ALM-102').Count | Should -BeGreaterThan 0
     }
 
     It 'assigns every rule a unique ID and its own documentation page' {
