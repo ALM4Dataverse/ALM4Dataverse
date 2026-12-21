@@ -740,6 +740,13 @@ Describe 'Setup screenshot capture infrastructure' {
         ($advancedScene.WebActions[1])['clickText'] | Should -Be 'Advanced settings'
     }
 
+    It 'captures the unmanaged cleanup choices with Delete selected' {
+        $cleanupScene = Get-CaptureScene | Where-Object Name -eq 'solution-unmanaged-cleanup'
+        $cleanupScene.ExpectedText | Should -Be 'Remove stale components from the solution only'
+        $cleanupScene.WebWaitText | Should -Be "Unmanaged cleanup mode for 'Contoso Sales (contoso_sales)'"
+        $cleanupScene.WebActions[2].clickText | Should -Be 'Unmanaged cleanup'
+    }
+
     It 'captures the shipped Solution Checker reset value from the rendered form' {
         $resetScene = Get-CaptureScene | Where-Object Name -eq 'solution-checker-reset'
         ($resetScene.WebActions[0])['clickText'] | Should -Be 'Reset to shipped defaults'

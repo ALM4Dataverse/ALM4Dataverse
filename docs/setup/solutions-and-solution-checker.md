@@ -13,6 +13,17 @@ form with its own Edit action; Done remains below the fields. Existing mappings 
 unrelated checker settings are retained. Code App and Code Site paths are validated;
 [component mappings](component-mappings.md) can also discover and edit them.
 
+**Unmanaged cleanup** chooses what happens to components in a target unmanaged solution
+that are missing from the imported package. **Remove** is the default and only unlinks
+their solution membership; **Delete** also deletes unshared components when a safe live
+delete operation resolves. Components in another solution are always only unlinked.
+The option requires an ALM4Dataverse version that supports stale unmanaged component
+cleanup; setup hides it for older versions. Components in another solution, system or
+managed metadata, and anything whose shared membership, layers, dependencies or delete
+target cannot be verified are never deleted; only this solution's membership is removed.
+
+![Unmanaged cleanup choices in the advanced solution settings](./screenshots/solution-unmanaged-cleanup.png)
+
 Managed identity settings require ALM4Dataverse v1.37.1 or a branch that follows automatic
 updates and includes support for them. When the configured version does not support them,
 setup hides this editor and version validation reports any configured `managedIdentities`

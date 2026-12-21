@@ -23,7 +23,7 @@ Read the report in the run summary. Download the analysis artifact whose name in
   such as solution versions, components, and customizations. Without a recorded
   deployment, the report cannot check drift.
 - **Deployment impact** shows changes the proposed build may make, including solution
-  components, configured data records, settings, environment variables, connection
+  components, a read-only stale unmanaged component cleanup preview, configured data records, settings, environment variables, connection
   references, Dynamics 365 app installs or upgrades, Power Pages sites, Code App files,
   security assignments, and infrastructure plans. Security assignments show planned
   additions and removals for direct roles, column security profiles, and owner-team
@@ -226,6 +226,16 @@ No SharePoint template folders are configured.
 Assessment: **Not configured**. Workspace item folders are listed, but this report does not connect to Fabric or compare workspace definitions.
 
 No Fabric workspaces are configured.
+
+### Unmanaged component cleanup preview
+
+**PREVIEW:** This section plans stale unmanaged component cleanup without simulating an import or changing Dataverse. Review these items before choosing Remove or Delete.
+
+Assessment: **Not applicable**. Remove unlinks solution membership only; Delete also removes unshared components when a live delete operation resolves safely.
+
+#### Example
+
+Configured mode: Remove. Target: managed target solution (cleanup not applicable). Status: **Not applicable**.
 
 ## Other configured items
 

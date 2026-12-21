@@ -1,3 +1,10 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidGlobalVars',
+    '',
+    Justification = 'Pester mock scriptblocks need shared fixture state across isolated scopes.'
+)]
+param()
+
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $script:deployScript = Join-Path $repoRoot 'pipelines/scripts/deploy.ps1'
@@ -73,6 +80,93 @@ BeforeAll {
         [CmdletBinding()]
         param([switch]$GetDefault)
         return [pscustomobject]@{ IsReady = $true; GetDefault = $GetDefault }
+    }
+    function Clear-DataverseMetadataCache { [CmdletBinding()] param() }
+    function Get-DataverseEntityMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding()]
+        param([switch]$ExcludeAttributes, [switch]$ExcludeRelationships, [switch]$ExcludePrivileges, [string]$EntityName)
+    }
+    function Get-DataverseAttributeMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding()]
+        param([string]$EntityName, [string]$AttributeName)
+    }
+    function Get-DataverseRelationshipMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding()]
+        param([string]$EntityName, [string]$RelationshipName)
+    }
+    function Get-DataverseOptionSetMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding()]
+        param([string]$EntityName, [string]$Name)
+    }
+    function Get-DataverseEntityKeyMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding()]
+        param([string]$EntityName, [string]$KeyName)
+    }
+    function Get-DataverseComponentDependency {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([guid]$ObjectId, [int]$ComponentType, [switch]$RequiredBy, [switch]$Dependent)
+    }
+    function Get-DataverseSolutionFileComponent {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$SolutionFile, [switch]$IncludeSubcomponents)
+    }
+    function Get-DataverseSolutionComponent {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$SolutionName, [switch]$IncludeImpliedSubcomponents)
+    }
+    function Remove-DataverseSolutionComponent {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$SolutionName, [guid]$ComponentId, [int]$ComponentType, [switch]$IfExists)
+    }
+    function Remove-DataverseEntityMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$EntityName)
+    }
+    function Remove-DataverseAttributeMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$EntityName, [string]$AttributeName)
+    }
+    function Remove-DataverseRelationshipMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$SchemaName)
+    }
+    function Remove-DataverseOptionSetMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$Name, [switch]$IfExists)
+    }
+    function Remove-DataverseEntityKeyMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Empty mock stub; no state changes occur.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
+        [CmdletBinding(SupportsShouldProcess)]
+        param([string]$EntityName, [string]$KeyName)
     }
     function Connect-PnPOnline {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -1044,6 +1138,110 @@ Describe 'Declarative configuration data deployment' {
 
         { & $script:deployScript -ArtifactsPath $TestDrive } | Should -Not -Throw
         Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'contoso_pending' }
+    }
+
+    It 'writes the unmanaged cleanup report and continues remaining solutions when one fails' {
+        $artifactPath = Join-Path $TestDrive 'cleanup-deploy'
+        $solutionsPath = Join-Path $artifactPath 'solutions'
+        New-Item -ItemType Directory -Path $solutionsPath -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($solutionName in @('Example', 'Second')) {
+            $packagePath = Join-Path $solutionsPath "$solutionName.zip"
+            $stream = [System.IO.File]::Open($packagePath, [System.IO.FileMode]::CreateNew)
+            try {
+                $zip = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create)
+                try {
+                    $entry = $zip.CreateEntry('solution.xml')
+                    $writer = [System.IO.StreamWriter]::new($entry.Open())
+                    try {
+                        $writer.Write("<ImportExportXml><SolutionManifest><UniqueName>$solutionName</UniqueName><RootComponents /></SolutionManifest></ImportExportXml>")
+                    }
+                    finally { $writer.Dispose() }
+                }
+                finally { $zip.Dispose() }
+            }
+            finally { $stream.Dispose() }
+        }
+        Set-Content -LiteralPath (Join-Path $artifactPath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(
+        @{ name = 'Example'; deployUnmanaged = $true; unmanagedCleanup = 'Remove' }
+        @{ name = 'Second'; deployUnmanaged = $true; unmanagedCleanup = 'Remove' }
+    )
+    hooks = @{}
+}
+'@
+        $global:AlmCleanupTestSolutionIds = @{
+            [guid]::NewGuid().ToString('D') = 'Example'
+            [guid]::NewGuid().ToString('D') = 'Second'
+        }
+        $global:AlmCleanupTestRows = @{}
+        $global:AlmCleanupTestComponentIds = @{}
+        foreach ($id in $global:AlmCleanupTestSolutionIds.Keys) {
+            $solutionName = $global:AlmCleanupTestSolutionIds[$id]
+            $componentId = [guid]::NewGuid()
+            $global:AlmCleanupTestComponentIds[$solutionName] = $componentId
+            $global:AlmCleanupTestRows[$id] = [System.Collections.Generic.List[object]]::new()
+            $global:AlmCleanupTestRows[$id].Add([pscustomobject]@{
+                    solutioncomponentid = [guid]::NewGuid(); solutionid = [guid]$id
+                    componenttype = 29; objectid = $componentId
+                    rootsolutioncomponentid = $null; rootcomponentbehavior = 0; ismetadata = $false
+                })
+        }
+        $secondComponentId = $global:AlmCleanupTestComponentIds['Second']
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'systemuser') {
+                return @([pscustomobject]@{ fullname = 'Service Account'; systemuserid = 'user-id' })
+            }
+            if ($TableName -eq 'solution') {
+                $requestedName = [string]$FilterValues.uniquename
+                foreach ($id in $global:AlmCleanupTestSolutionIds.Keys) {
+                    if ($global:AlmCleanupTestSolutionIds[$id] -eq $requestedName) {
+                        return @([pscustomobject]@{ solutionid = [guid]$id; uniquename = $requestedName; ismanaged = $false; version = '1.0.0.0' })
+                    }
+                }
+                return @()
+            }
+            if ($TableName -eq 'solutioncomponent') {
+                if ($FilterValues.ContainsKey('solutionid')) {
+                    $id = ([guid]$FilterValues.solutionid).ToString('D')
+                    return @($global:AlmCleanupTestRows[$id])
+                }
+                return @()
+            }
+            return @()
+        }
+        Mock Import-DataverseSolution {}
+        Mock Invoke-DataverseSolutionUpgrade {}
+        Mock Publish-DataverseCustomizations {}
+        Mock Remove-DataverseSolutionComponent {
+            if ($SolutionName -eq 'Example') { throw 'remove denied' }
+            if ($SolutionName -eq 'Second') {
+                foreach ($id in $global:AlmCleanupTestSolutionIds.Keys) {
+                    if ($global:AlmCleanupTestSolutionIds[$id] -eq 'Second') { $global:AlmCleanupTestRows[$id].Clear() }
+                }
+            }
+        }
+
+        try {
+            { & $script:deployScript -ArtifactsPath $artifactPath } | Should -Throw '*Unmanaged cleanup failed*'
+
+            $reportPath = Join-Path $artifactPath 'unmanaged-cleanup-report.json'
+            (Test-Path -LiteralPath $reportPath -PathType Leaf) | Should -BeTrue
+            $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+            @($report.Solutions).Count | Should -Be 2
+            $failedSolution = @($report.Solutions | Where-Object SolutionName -eq 'Example')[0]
+            $failedSolution.Summary.Failed | Should -Be 1
+            $succeededSolution = @($report.Solutions | Where-Object SolutionName -eq 'Second')[0]
+            $succeededSolution.Summary.Removed | Should -Be 1
+            $succeededSolution.Verification.Status | Should -Be 'Passed'
+            Should -Invoke Remove-DataverseSolutionComponent -Times 1 -Exactly -ParameterFilter {
+                $SolutionName -eq 'Second' -and $ComponentId -eq $secondComponentId
+            }
+        }
+        finally {
+            Remove-Variable -Name AlmCleanupTestSolutionIds, AlmCleanupTestRows, AlmCleanupTestComponentIds -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 }
 

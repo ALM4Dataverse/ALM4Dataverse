@@ -183,6 +183,9 @@ Describe 'alm4d configuration helpers' {
             $oldManagedConfig = @{ solutions = @(@{ name = 'Core'; managedIdentities = @(@{ name = 'vault' }) }) }
             @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.28.0')) | Where-Object { $_.Key -eq 'solutions.managedIdentities' } | Should -Not -BeNullOrEmpty
             @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')).Count | Should -Be 0
+            $oldCleanupConfig = @{ solutions = @(@{ name = 'Core'; unmanagedCleanup = 'Delete' }) }
+            @(Get-AlmUnsupportedConfigKey -Config $oldCleanupConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')) | Where-Object { $_.Key -eq 'solutions.unmanagedCleanup' } | Should -Not -BeNullOrEmpty
+            @(Get-AlmUnsupportedConfigKey -Config $oldCleanupConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
             (Get-AlmVersionProfileFeatureLabel -Capability 'managed-identities') | Should -Be 'managed identities'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'deployment-assurance') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'deployment-assurance') | Should -BeFalse

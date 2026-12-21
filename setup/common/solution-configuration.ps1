@@ -116,6 +116,11 @@ function Get-SetupSolutionAdvancedSettingsSummary {
     $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
             Where-Object { $null -ne $_ }).Count
     $managedIdentitiesSupported = Test-SetupVersionCapabilitySupported -Capability 'managed-identities'
+    $unmanagedCleanupSupported = Test-SetupVersionCapabilitySupported -Capability 'unmanaged-cleanup'
+    $unmanagedCleanup = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'unmanagedCleanup')
+    if ([string]::IsNullOrWhiteSpace($unmanagedCleanup)) {
+        $unmanagedCleanup = 'Remove'
+    }
 
     if ($Compact) {
         $parts = @()
@@ -140,6 +145,9 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         if ($checkText -ne 'default') {
             $parts += "check: $checkText"
         }
+        if ($unmanagedCleanupSupported -and $unmanagedCleanup -ne 'Remove') {
+            $parts += "cleanup: $unmanagedCleanup"
+        }
         return $parts -join '; '
     }
 
@@ -154,6 +162,9 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         $parts += "managed identities: $managedIdentityCount"
     }
     $parts += "check: $checkText"
+    if ($unmanagedCleanupSupported) {
+        $parts += "unmanaged cleanup: $unmanagedCleanup"
+    }
     return $parts -join '; '
 }
 
@@ -214,6 +225,10 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
     $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
             Where-Object { $null -ne $_ }).Count
+    $unmanagedCleanup = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'unmanagedCleanup')
+    if ([string]::IsNullOrWhiteSpace($unmanagedCleanup)) {
+        $unmanagedCleanup = 'Remove'
+    }
 
     $items = @(
         "Deploy unmanaged package: $(if ($deployUnmanaged) { 'true' } else { 'false' })"
@@ -226,6 +241,9 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
         $items += "Managed identities: $managedIdentityCount$(if ($ManagedIdentityWarningCount -gt 0) { " ($ManagedIdentityWarningCount warning(s))" })"
     }
     $items += "Solution check override: $checkText"
+    if (Test-SetupVersionCapabilitySupported -Capability 'unmanaged-cleanup') {
+        $items += "Unmanaged cleanup: $unmanagedCleanup"
+    }
     return @($items)
 }
 
@@ -1666,8 +1684,8 @@ function Invoke-SetupSolutionAdvancedSettings {
         Edits the supported advanced alm-config.psd1 settings for one solution.
     .DESCRIPTION
         Edits the deployUnmanaged flag, service-account configuration key, Code App
-        paths and publish method, Power Pages Code Site paths, and the per-solution
-        solutionCheck.enabled override.
+        paths and publish method, Power Pages Code Site paths, unmanaged cleanup
+        mode, and the per-solution solutionCheck.enabled override.
         Other mappings and checker settings are preserved. Code App and Code Site paths
         are validated against the repository before they are stored. Changes stay in the supplied
         settings map; publication writes them with the rest of setup.
@@ -1742,6 +1760,10 @@ function Invoke-SetupSolutionAdvancedSettings {
         }
         $advancedSettingLabels.Add('Solution check override')
         $advancedMenuActions.Add('Check')
+        if (Test-SetupVersionCapabilitySupported -Capability 'unmanaged-cleanup') {
+            $advancedSettingLabels.Add('Unmanaged cleanup')
+            $advancedMenuActions.Add('UnmanagedCleanup')
+        }
         $advancedMenuActions.Add('Done')
         $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry -ManagedIdentityWarningCount $managedIdentityWarningCount)
         $advancedMenuItems = @($advancedSettingItems) + @('Done')
@@ -1798,6 +1820,30 @@ function Invoke-SetupSolutionAdvancedSettings {
                     -PromptGuidanceRef $HelpRef
                 if ($null -ne $modeSelection) {
                     $entry['deployUnmanaged'] = ($modeSelection -eq 1)
+                }
+            }
+            'UnmanagedCleanup' {
+                $currentCleanup = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'unmanagedCleanup')
+                if ([string]::IsNullOrWhiteSpace($currentCleanup)) { $currentCleanup = 'Remove' }
+                $cleanupSelection = Select-FromMenu `
+                    -Title "Unmanaged cleanup mode for '$solutionLabel' (current: $currentCleanup)" `
+                    -Items @(
+                        'Remove stale components from the solution only'
+                        'Delete stale components that are safe to delete'
+                    ) `
+                    -PromptGuidanceLines @(
+                        'Remove is the default: obsolete unmanaged component memberships are unlinked, but the records or metadata remain in the environment.'
+                        'Delete also calls the resolved live delete operation for unshared, unblocked components. Components in another solution are only removed from this solution.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $cleanupSelection) {
+                    if ($cleanupSelection -eq 1) {
+                        $entry['unmanagedCleanup'] = 'Delete'
+                    }
+                    else {
+                        $entry['unmanagedCleanup'] = $null
+                    }
                 }
             }
             'ServiceAccount' {
@@ -2027,7 +2073,7 @@ function Set-AlmConfigSolutionsInFile {
     .PARAMETER Solutions
         Objects or hashtables with name and optional truthy deployUnmanaged. The
         editable advanced fields (mappings, codeApps, codeSites, codeAppPublishMethod,
-        serviceAccountUpnConfigKey and solutionCheck) are written when present; a
+        serviceAccountUpnConfigKey, solutionCheck, managedIdentities and unmanagedCleanup) are written when present; a
         present null removes a declaration that setup owns and an empty
         mappings/codeApps array drops it. Other incoming fields are ignored; names
         are single-quote escaped. For each name, the first case-insensitive existing
@@ -2142,7 +2188,7 @@ function Set-AlmConfigSolutionsInFile {
                     break
                 }
             }
-            $ownedPropertyNames = @('mappings', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck', 'managedIdentities')
+            $ownedPropertyNames = @('mappings', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck', 'managedIdentities', 'unmanagedCleanup')
             $incomingOwnedProperties = @($ownedPropertyNames | Where-Object {
                     $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
                 })
@@ -2169,6 +2215,9 @@ function Set-AlmConfigSolutionsInFile {
                         [void]$writtenOwnedProperties.Add($propertyName)
                         if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
                             throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
+                        }
+                        if ($propertyName -eq 'unmanagedCleanup' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('Remove', 'Delete')) {
+                            throw "Solution '$solutionName' unmanagedCleanup '$ownedValue' is invalid. Use 'Remove' or 'Delete'."
                         }
                         if ($null -eq $ownedValue) { continue }
                         if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {
@@ -2197,6 +2246,9 @@ function Set-AlmConfigSolutionsInFile {
                 }
                 if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
                     throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
+                }
+                if ($propertyName -eq 'unmanagedCleanup' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('Remove', 'Delete')) {
+                    throw "Solution '$solutionName' unmanagedCleanup '$ownedValue' is invalid. Use 'Remove' or 'Delete'."
                 }
                 if ($null -eq $ownedValue) { continue }
                 if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {

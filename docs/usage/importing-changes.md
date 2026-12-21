@@ -76,9 +76,17 @@ pinned Fabric CLI and the development target's configured workspace GUID.
 > [!NOTE]
 > **Advanced: import behavior.** Unmanaged imports use `NoUpgrade` mode and do not set
 > overwrite-unmanaged-customizations. They still use same-version skipping, so IMPORT
-> does not force unchanged-version packages to reimport. It is not an environment reset
-> or a mechanism to remove all obsolete unmanaged components. Any existing pending
+> does not force unchanged-version packages to reimport. After imports and `dataMigrations`, IMPORT cleans components that are in the target solution but absent
+> from the imported package: by default (`unmanagedCleanup = 'Remove'`) it removes only
+> their membership in that solution; with `'Delete'` it also deletes unshared
+> components when a live delete operation resolves safely. Components in another
+> solution are only unlinked. The stale plan is printed before staging, outcomes are
+> verified afterward, and the structured report is written to
+> `unmanaged-cleanup-report.json` in the artifact. IMPORT is not an environment reset. Any existing pending
 > solution upgrades need particular care.
+
+Configure [guided setup](../setup/automated-setup.md) or the solution's **Advanced
+settings** to choose `Remove` (default) or `Delete` for a solution.
 
 Target settings come from the [Azure DevOps development variable group](../config/azdo-environment-variable-group.md)
 or [GitHub environment/prefixed configuration](../setup/github-variables.md). Secrets
