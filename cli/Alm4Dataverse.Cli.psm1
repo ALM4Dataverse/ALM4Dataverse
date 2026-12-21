@@ -34,6 +34,7 @@ foreach ($file in @(
         'Private/30-Lifecycle.ps1',
         'Private/40-ConfigCommands.ps1',
         'Private/50-Operations.ps1',
+        'Private/60-SharedUpdate.ps1',
         'Private/90-Registry.ps1'
     )) {
     . (Join-Path $PSScriptRoot $file)

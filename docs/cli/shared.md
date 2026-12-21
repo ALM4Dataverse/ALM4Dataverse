@@ -1,32 +1,67 @@
 # Shared source commands
 
-Show or set the shared ALM4Dataverse repository and ref, or plan shared repository updates and history backups.
+Create or update a shared ALM4Dataverse repository copy, or show and set the shared repository used by an application repository.
 
-`shared update` and `shared history backup` currently produce blocked plans. Use setup or APPLY-CONFIG for regeneration of generated workflow and pipeline files and shared history changes. To fast-forward an unmodified fork from upstream, run the upstream setup script and select an existing application repository that uses the fork, or use Git directly; see [updating and customizing](../usage/updating.md#keep-a-shared-copy-up-to-date).
+`shared create` creates a shared repository copy and seeds or aligns it from a GitHub upstream repository. It supports a private GitHub repository, a public GitHub fork, and a private Azure Repos repository. `shared update` supports the safe `fast-forward` strategy for a configured GitHub fork or Azure Repos copy. Neither command edits an application repository's `alm-config.psd1`, pinned version, or generated workflow and pipeline files. `--strategy rebase`, `--strategy reset` and `shared history backup` currently produce blocked plans with guidance to use the setup wizard instead.
 
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `alm4d shared history backup` | Action | Required | Not required | Yes | Plan a backup of shared repository history. |
+| `alm4d shared create` | Action | Required | Required | Yes | Plan and apply creation of a shared repository copy from upstream. |
+| `alm4d shared history backup` | Action | Required | Required | Yes | Plan a backup of shared repository history. The command currently returns a blocked plan. |
 | `alm4d shared show` | Read | Required | Not required | No | Show the configured shared workflow source. |
 | `alm4d shared source set` | Configuration | Required | Not required | Yes | Set the shared workflow repository and ref. |
-| `alm4d shared update` | Action | Required | Not required | Yes | Plan an update of the shared repository. |
+| `alm4d shared update` | Action | Required | Required | Yes | Plan and apply a fast-forward update of the shared repository from upstream. |
 
 ## Arguments And Options
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
+| `alm4d shared create` | none | `--visibility <private\|public>`: repository type, default `private`. `private` creates a private GitHub repository or Azure Repos repository seeded from upstream. `public` creates a public GitHub fork and aligns the target branch to upstream; Azure Repos supports `private` only. `--branch <branch>`: branch to create or align in the new shared repository, default `main`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag or commit to seed or align from; defaults to `stable`. |
 | `alm4d shared history backup` | none | `--branch <branch>`: shared repository branch to back up. The command currently returns a blocked plan. |
 | `alm4d shared show` | none | none |
 | `alm4d shared source set` | none | `--source-github <owner/repository>` or `--source-azdo <organization>/<project>/<repository>` (one required): shared ALM4Dataverse source. `--source-ref <ref>`: shared branch, tag or commit; defaults to the configured `ref`. `--source-local <path>`: accepted only to report that a local shared source cannot be recorded. |
-| `alm4d shared update` | none | `--strategy <fast-forward\|rebase\|reset>`: intended shared update strategy. `--backup <on\|off>`: create a backup before updating. The command currently returns a blocked plan. |
+| `alm4d shared update` | none | `--strategy <fast-forward\|rebase\|reset>`: shared update strategy; defaults to `fast-forward`, which is the only supported strategy and rejects history that has diverged. `--backup <on\|off>`: create a backup before updating; fast-forward keeps existing history and rejects `--backup on`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag or commit to fast-forward to; defaults to the configured shared `ref`. |
 
 ## Shared Options And Behavior
 
 See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
 selectors, output modes, on/off values, plans and change sets, version compatibility and
 help.
+
+### Create A Shared Repository
+
+Use `--github owner/repository` or `--azdo organization/project/repository` to name the
+shared repository to create. A local target produces a blocked plan. The target
+repository must not already exist; if it does, the plan is blocked with guidance to use
+`shared source set` instead. The plan also resolves the upstream ref and fails before
+apply when the upstream ref cannot be found.
+
+`shared create` plans two actions: create the repository through the platform API, then
+seed or align the new branch from the upstream commit. Before apply, the command checks
+that the upstream ref has not moved. Successful apply verifies the new branch tip and
+reports the created repository, branch and commit. A failed create action stops before
+seeding. If the remote cannot be verified after pushing, the action is marked
+unconfirmed so it is not retried blindly.
+
+The created shared repository is not yet used by any application repository. Each
+consuming repository must point its `alm-config.psd1` at the new shared repository and
+run setup and apply. After that, repositories following a floating branch such as `main`
+or `stable` regenerate their generated workflow and pipeline files with `APPLY-CONFIG`
+when the template version changes; repositories pinned to a fixed version ref must run
+setup, move the ref forwards to the new version, and apply the changes.
+
+### Update A Shared Repository
+
+`shared update` resolves the configured shared repository and branch from the
+application target's `alm-config.psd1`, compares the shared branch with the upstream
+target, and records the shared repository, branch, current commit, target commit,
+upstream version, strategy, and backup status in the plan. Apply after confirmation
+fast-forwards the shared branch and verifies the remote tip. A stale plan is rejected
+with `plan_stale`, and diverged history is rejected with the non-retryable
+`shared_update_diverged` error. Resolve divergence through a pull request or the setup
+wizard's Rebase or Reset strategies.
 
 ## Related Pages
 

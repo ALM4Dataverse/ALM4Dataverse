@@ -1302,6 +1302,45 @@ function ConvertTo-Alm4DataverseDocumentationRepository {
     return $trimmed
 }
 
+function Get-SetupSharedRepositoryConsumerGuidance {
+    <#
+    .SYNOPSIS
+        Explains how consuming repositories adopt a shared-repository update.
+    .DESCRIPTION
+        Shared-repository updates move only the shared copy. Floating references
+        regenerate generated files with APPLY-CONFIG or setup; pinned references need
+        an explicit setup version move and apply.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    return [string[]]@(
+        'Shared repository updates do not edit any consuming application repository. If the shared workflow template version changed, each consuming repository that follows a floating branch (such as main or stable) must regenerate its generated workflow and pipeline files by running APPLY-CONFIG, or by running setup and applying the changes.'
+        'Each consuming repository pinned to a fixed version ref must run setup, move the ref forwards to the new version, and apply the changes.'
+    )
+}
+
+function Get-SetupSharedRepositoryCreatedGuidance {
+    <#
+    .SYNOPSIS
+        Explains how consuming repositories start using a newly created shared repository.
+    .DESCRIPTION
+        A shared-repository-only create run never edits an application repository.
+        Consuming repositories must point at the shared copy, then follow the same
+        regeneration rules as shared updates for floating and pinned references.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    return [string[]]@(
+        'No consuming application repository was changed. In each application repository, point alm-config.psd1 at this shared repository and ref, then run setup and apply the changes.'
+        'Repositories that follow a floating branch (such as main or stable) receive later shared updates automatically and must run APPLY-CONFIG to regenerate generated workflow and pipeline files when the template version changes.'
+        'Each repository pinned to a fixed version ref must run setup, move the ref forwards to the new version, and apply the changes.'
+    )
+}
+
 function Get-Alm4DataverseDocumentationRepository {
     # Explicit Repository wins over the setup-resolved source, then the public fallback.
     [CmdletBinding()]

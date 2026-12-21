@@ -5009,6 +5009,7 @@ function Show-SetupWebCompletionScreen {
         [Parameter(Mandatory)][string]$AccessUrl,
         [Parameter()][hashtable]$SummaryValues,
         [Parameter()][array]$NextStepLinks,
+        [Parameter()][AllowEmptyCollection()][string[]]$NextStepGuidance = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
         [Parameter()][AllowEmptyString()][string]$OutcomeMessage = ''
     )
@@ -5082,6 +5083,7 @@ function Show-SetupWebCompletionScreen {
         url   = $AccessUrl
     }
     $prompt['nextSteps'] = $nextSteps
+    $prompt['nextStepGuidance'] = @($NextStepGuidance | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $script:SetupWebFinished = $true
     $script:SetupWebWizard = $null
     $script:SetupWebPrompt = $prompt

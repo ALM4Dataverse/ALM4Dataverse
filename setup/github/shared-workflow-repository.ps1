@@ -479,3 +479,709 @@ function Get-GitHubSharedWorkflowRepositoryUpdateSummary {
     }
     return "No action needed. $updateStatus"
 }
+
+function Invoke-GitHubSharedRepositoryOnlySetup {
+    <#
+    .SYNOPSIS
+        Runs guided setup for one GitHub shared repository without an application repository.
+    .DESCRIPTION
+        Authenticates with GitHub, selects an existing shared repository copy or the
+        upstream repository, assesses its update state against the setup reference,
+        and applies the selected strategy after Preview and Apply confirmation. No
+        application repository is cloned, edited, or required. The completion screen
+        explains how consuming repositories adopt the updated shared history.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamFullName,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter(Mandatory)][string]$Reference,
+        [Parameter()][string]$DefaultOwner = 'ALM4Dataverse',
+        [Parameter()][string]$PreferredRepositoryFullName = '',
+        [Parameter()][string]$PreferredReference = '',
+        [Parameter()][string]$TenantId = '',
+        [Parameter()][switch]$WebMode
+    )
+
+    $script:SharedRepositoryOnlySetup = @{
+        UpstreamFullName            = $UpstreamFullName
+        UpstreamGitSource           = $UpstreamGitSource
+        Reference                   = $Reference
+        DefaultOwner                = if ([string]::IsNullOrWhiteSpace($DefaultOwner)) { 'ALM4Dataverse' } else { $DefaultOwner }
+        PreferredRepositoryFullName = $PreferredRepositoryFullName
+        PreferredReference          = $PreferredReference
+        TenantId                    = $TenantId
+        WebMode                     = [bool]$WebMode
+        Authenticated               = $false
+        State                       = [ordered]@{
+            Repository                      = ''
+            Reference                       = ''
+            IsUpstreamRepository            = $false
+            ValidationError                 = ''
+            NewlyCreated                    = $false
+            UpdateKind                      = 'Unknown'
+            PendingUpdate                   = $false
+            UpdateStatus                    = ''
+            UpdateStrategy                  = ''
+            DefaultBranch                   = ''
+            CreateBackupBeforeUpdate        = $false
+            CanFastForward                  = $false
+            IsAhead                         = $false
+            MatchesCanonicalUpstreamDefault = $false
+            Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
+        }
+    }
+
+    $script:SharedRepositoryOnlySetup.RefreshAssessment = {
+        $setup = $script:SharedRepositoryOnlySetup
+        $state = $setup.State
+        if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { return }
+        if ([bool]$state.NewlyCreated) {
+            [void](Update-GitHubSharedWorkflowRepositoryState `
+                -RepositoryState $state `
+                -UpstreamFullName $setup.UpstreamFullName `
+                -DefaultOwner $setup.DefaultOwner `
+                -UpstreamGitSource $setup.UpstreamGitSource `
+                -Reference $setup.Reference `
+                -AccessPolicyCheckOnly)
+            $state.UpdateKind = 'UpToDate'
+            $state.PendingUpdate = $false
+            $state.UpdateStatus = "Created and aligned to '$($setup.Reference)'."
+            $state.UpdateStrategy = 'None'
+            return
+        }
+        [void](Update-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $state `
+            -UpstreamFullName $setup.UpstreamFullName `
+            -DefaultOwner $setup.DefaultOwner `
+            -UpstreamGitSource $setup.UpstreamGitSource `
+            -Reference $setup.Reference `
+            -CheckOnly `
+            -ContinueOnCheckError)
+    }
+
+    $setupSteps = @(
+        [pscustomobject]@{
+            Name = 'Authenticate with GitHub'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            LockAfterCompletion = $true
+            Summary = {
+                if ($script:SharedRepositoryOnlySetup.Authenticated) { 'Signed in to GitHub' } else { 'Not signed in' }
+            }
+            Action = {
+                $setup = $script:SharedRepositoryOnlySetup
+                $authentication = Initialize-GitHubSetupAuthentication -TenantId $setup.TenantId -GitHubOnly
+                if ($authentication) { $setup.TenantId = [string]$authentication.TenantId }
+                $setup.Authenticated = $true
+                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $setup.Reference -Repository $setup.UpstreamFullName }
+            }
+            IsComplete = { [bool]$script:SharedRepositoryOnlySetup.Authenticated }
+        },
+        [pscustomobject]@{
+            Name = 'Select shared repository'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $state = $script:SharedRepositoryOnlySetup.State
+                if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { 'Not selected' }
+                else { "$($state.Repository) ($($state.Reference))" }
+            }
+            Action = {
+                $setup = $script:SharedRepositoryOnlySetup
+                $selectionParameters = @{
+                    UpstreamFullName  = $setup.UpstreamFullName
+                    DefaultOwner      = $setup.DefaultOwner
+                    UpstreamGitSource = $setup.UpstreamGitSource
+                    Reference         = $setup.Reference
+                    SelectOnly        = $true
+                }
+                if (-not [string]::IsNullOrWhiteSpace($setup.PreferredRepositoryFullName)) {
+                    $selectionParameters.PreferredRepositoryFullName = $setup.PreferredRepositoryFullName
+                    $selectionParameters.UsePreferredRepository = $true
+                }
+                $selected = Initialize-GitHubSharedWorkflowFork @selectionParameters
+                $repository = [string]$selected.nameWithOwner
+                if ([string]::IsNullOrWhiteSpace($repository)) {
+                    throw 'Shared repository selection did not return owner/repository.'
+                }
+                $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+                        -InputObject (Get-OptionalObjectPropertyValue -InputObject $selected -PropertyName 'defaultBranchRef') `
+                        -PropertyName 'name')
+                if ([string]::IsNullOrWhiteSpace($defaultBranch)) { $defaultBranch = 'main' }
+                $reference = if ($repository -ieq $setup.UpstreamFullName) {
+                    $setup.Reference
+                }
+                elseif (
+                    -not [string]::IsNullOrWhiteSpace($setup.PreferredReference) -and
+                    $repository -ieq $setup.PreferredRepositoryFullName
+                ) {
+                    $setup.PreferredReference
+                }
+                else {
+                    Get-GitHubSharedWorkflowRepositoryReference `
+                        -Repository $repository `
+                        -UpstreamRepository $setup.UpstreamFullName `
+                        -DefaultBranch $defaultBranch `
+                        -UpstreamReference $setup.Reference
+                }
+                $state = $setup.State
+                $state.Repository = $repository
+                $state.Reference = $reference
+                $state.DefaultBranch = $defaultBranch
+                $state.IsUpstreamRepository = $repository -ieq $setup.UpstreamFullName
+                $state.NewlyCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $selected -PropertyName 'NewlyCreated')
+                $state.UpdateKind = 'Unknown'
+                $state.PendingUpdate = $false
+                $state.UpdateStatus = ''
+                $state.UpdateStrategy = ''
+                $state.Changed = $false
+                Set-Alm4DataverseDocumentationSource -Repository $repository -Ref $reference
+                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $reference -Repository $repository }
+                & $setup.RefreshAssessment
+            }
+            IsComplete = { -not [string]::IsNullOrWhiteSpace([string]$script:SharedRepositoryOnlySetup.State.Repository) }
+        },
+        [pscustomobject]@{
+            Name = 'Assess shared repository update'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $setup = $script:SharedRepositoryOnlySetup
+                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+            }
+            Action = {
+                $setup = $script:SharedRepositoryOnlySetup
+                & $setup.RefreshAssessment
+                $state = $setup.State
+                if ([string]$state.UpdateKind -eq 'Error') {
+                    Write-Host $state.UpdateStatus -ForegroundColor Red
+                    Request-SetupWizardBack
+                }
+                $branch = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
+                Write-Section -Message 'Shared repository update assessment'
+                Show-KeyValueSummaryTable -Heading 'Shared repository assessment' -Values ([ordered]@{
+                    'Shared repository'  = [string]$state.Repository
+                    'Shared branch'      = $branch
+                    'Shared reference'   = [string]$state.Reference
+                    'Upstream repository' = [string]$setup.UpstreamFullName
+                    'Target version'     = [string]$setup.Reference
+                    'Assessment'         = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+                    'Status'             = [string]$state.UpdateStatus
+                })
+            }
+            IsComplete = {
+                $updateKind = [string]$script:SharedRepositoryOnlySetup.State.UpdateKind
+                -not [string]::IsNullOrWhiteSpace([string]$script:SharedRepositoryOnlySetup.State.Repository) -and
+                $updateKind -notin @('Unknown', 'Error')
+            }
+        },
+        [pscustomobject]@{
+            Name = 'Define shared repository update strategy'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $setup = $script:SharedRepositoryOnlySetup
+                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+            }
+            Action = {
+                $setup = $script:SharedRepositoryOnlySetup
+                & $setup.RefreshAssessment
+                $state = $setup.State
+                $state.CreateBackupBeforeUpdate = $false
+                $updateKind = [string]$state.UpdateKind
+                if ($updateKind -eq 'Error') {
+                    Write-Host $state.UpdateStatus -ForegroundColor Red
+                    Request-SetupWizardBack
+                }
+                if ($updateKind -eq 'Seed') {
+                    $state.UpdateStrategy = 'Seed'
+                    Write-Host "The empty shared repository will be seeded from '$($setup.Reference)' when you choose Apply." -ForegroundColor Yellow
+                    return
+                }
+                if (-not [bool]$state.PendingUpdate) {
+                    $state.UpdateStrategy = 'None'
+                    Write-Host "Shared repository: $($state.UpdateStatus)" -ForegroundColor Green
+                    return
+                }
+                $selectedRepository = [string]$state.Repository
+                if ([bool]$state.NewlyCreated) {
+                    $state.UpdateStrategy = if ($updateKind -eq 'Align') { 'Reset' } else { 'FastForward' }
+                    return
+                }
+                $menuItems = switch ($updateKind) {
+                    'Align' {
+                        @(
+                            "Reset '$selectedRepository' to '$($setup.Reference)' (force push)"
+                            "Leave '$selectedRepository' unchanged"
+                        )
+                    }
+                    'FastForward' {
+                        @(
+                            "Fast-forward '$selectedRepository' to '$($setup.Reference)'"
+                            "Leave '$selectedRepository' unchanged"
+                        )
+                    }
+                    default {
+                        @(
+                            "Rebase '$selectedRepository' onto '$($setup.Reference)'"
+                            "Reset '$selectedRepository' to '$($setup.Reference)' (force push)"
+                            "Leave '$selectedRepository' unchanged"
+                        )
+                    }
+                }
+                $strategies = switch ($updateKind) {
+                    'Align' { @('Reset', 'LeaveUnchanged') }
+                    'FastForward' { @('FastForward', 'LeaveUnchanged') }
+                    default { @('Rebase', 'Reset', 'LeaveUnchanged') }
+                }
+                $selection = Select-FromMenu `
+                    -Title "Choose how to update shared repository '$selectedRepository'" `
+                    -Items $menuItems `
+                    -PromptGuidanceLines @(
+                        "The repository differs from the ALM4Dataverse version '$($setup.Reference)'.",
+                        'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
+                        'The selected update runs when you choose Apply.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                if ($null -eq $selection) { Request-SetupWizardBack }
+                $state.UpdateStrategy = [string]$strategies[$selection]
+                if ($state.UpdateStrategy -in @('Rebase', 'Reset')) {
+                    $state.CreateBackupBeforeUpdate = Confirm-GitHubSharedWorkflowBackup `
+                        -RepositoryFullName $selectedRepository `
+                        -DefaultBranch ([string]$state.DefaultBranch) `
+                        -UpdateStrategy ([string]$state.UpdateStrategy)
+                }
+                Write-Host "Shared repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
+            }
+            IsComplete = {
+                $state = $script:SharedRepositoryOnlySetup.State
+                -not [string]::IsNullOrWhiteSpace([string]$state.Repository) -and
+                [string]$state.UpdateKind -notin @('Unknown', 'Error') -and (
+                    -not [bool]$state.PendingUpdate -or
+                    -not [string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)
+                )
+            }
+        }
+    )
+
+    $previewAction = {
+        $setup = $script:SharedRepositoryOnlySetup
+        $state = $setup.State
+        if ([string]$state.UpdateKind -eq 'Error') {
+            Write-Host $state.UpdateStatus -ForegroundColor Red
+            return $false
+        }
+        $branch = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
+        $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
+        $planAction = if ([bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')) {
+            switch ($strategy) {
+                'Seed' { "Seed '$($state.Repository)' from '$($setup.Reference)'" }
+                'FastForward' { "Fast-forward '$($state.Repository)' to '$($setup.Reference)'" }
+                'Rebase' { "Rebase '$($state.Repository)' onto '$($setup.Reference)'" }
+                'Reset' { "Reset '$($state.Repository)' to '$($setup.Reference)'" }
+            }
+        }
+        else { 'No repository update required' }
+        Write-Section -Message 'Preview shared repository update'
+        Show-KeyValueSummaryTable -Heading 'Shared repository update plan' -Values ([ordered]@{
+            'Shared repository'   = [string]$state.Repository
+            'Shared branch'       = $branch
+            'Upstream repository' = [string]$setup.UpstreamFullName
+            'Target version'      = [string]$setup.Reference
+            'Assessment'          = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+            'Strategy'            = $strategy
+            'Backup branch'       = if ([bool]$state.CreateBackupBeforeUpdate) { 'Create before rewriting history' } else { 'None' }
+            'Planned change'      = $planAction
+        })
+        return $true
+    }
+
+    $applyAction = {
+        $setup = $script:SharedRepositoryOnlySetup
+        $state = $setup.State
+        $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
+        $shouldUpdate = [bool]$state.PendingUpdate -and -not [bool]$state.IsUpstreamRepository -and $strategy -notin @('None', 'LeaveUnchanged')
+        if ($shouldUpdate) {
+            Write-Section -Message "Updating shared repository '$($state.Repository)'"
+            [void](Update-GitHubSharedWorkflowRepositoryState `
+                -RepositoryState $state `
+                -UpstreamFullName $setup.UpstreamFullName `
+                -DefaultOwner $setup.DefaultOwner `
+                -UpstreamGitSource $setup.UpstreamGitSource `
+                -Reference $setup.Reference `
+                -UpdateStrategy $strategy `
+                -CreateBackup ([bool]$state.CreateBackupBeforeUpdate))
+            $state.UpdateStrategy = $strategy
+        }
+        return [pscustomobject]@{
+            Repository          = [string]$state.Repository
+            Branch              = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
+            Reference           = [string]$state.Reference
+            UpstreamRepository  = [string]$setup.UpstreamFullName
+            TargetVersion       = [string]$setup.Reference
+            UpdateKind          = [string]$state.UpdateKind
+            UpdateStatus        = [string]$state.UpdateStatus
+            Strategy            = $strategy
+            Changed             = [bool]$state.Changed
+            BackupBranchCreated = [bool]$state.BackupBranchCreated
+            BackupBranchName    = [string]$state.BackupBranchName
+        }
+    }
+
+    try {
+        $result = Invoke-SetupWizard `
+            -Title 'GitHub shared repository setup' `
+            -Steps $setupSteps `
+            -PreviewAction $previewAction `
+            -PreviewActionName 'Preview shared repository update' `
+            -RequirePreview `
+            -ApplyAction $applyAction `
+            -ApplyActionName 'Apply shared repository update' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpRef $Reference `
+            -RequireSequentialSteps
+    }
+    catch {
+        if (
+            $_.Exception.Message -in @('Setup cancelled before changes were applied.', 'Setup exited without applying changes.') -or
+            (Test-IsSetupWizardBackException -Exception $_.Exception)
+        ) {
+            Write-Host 'Shared repository setup exited before applying changes.' -ForegroundColor Yellow
+            if ($WebMode) {
+                Show-SetupWebStopScreen -Title 'Shared repository setup stopped' -Message 'Setup exited before applying changes. Any changes completed during setup are not rolled back.'
+            }
+            return $null
+        }
+        throw
+    }
+    if ($null -eq $result) { return $null }
+
+    $state = $script:SharedRepositoryOnlySetup.State
+    $completionRepository = if (-not [string]::IsNullOrWhiteSpace([string]$state.Repository)) { [string]$state.Repository } else { $UpstreamFullName }
+    $completionReference = if (-not [string]::IsNullOrWhiteSpace([string]$state.Reference)) { [string]$state.Reference } else { $Reference }
+    Set-Alm4DataverseDocumentationSource -Repository $completionRepository -Ref $completionReference
+    $updatedText = if ([bool]$result.Changed) { "Updated with '$($result.Strategy)'" } else { 'No update required' }
+    $backupText = if ([bool]$result.BackupBranchCreated -and -not [string]::IsNullOrWhiteSpace([string]$result.BackupBranchName)) { [string]$result.BackupBranchName } else { 'None' }
+    Show-SetupCompletionScreen `
+        -Heading 'Shared repository setup completed successfully!' `
+        -AccessLabel 'Open the shared repository' `
+        -AccessUrl "https://github.com/$completionRepository" `
+        -SummaryValues ([ordered]@{
+            'Shared repository'      = $completionRepository
+            'Shared branch'          = [string]$result.Branch
+            'Shared reference'       = [string]$result.Reference
+            'Upstream repository'    = [string]$result.UpstreamRepository
+            'Target version'         = [string]$result.TargetVersion
+            'Assessment'             = [string]$result.UpdateStatus
+            'Update strategy'        = [string]$result.Strategy
+            'Shared repository state' = $updatedText
+            'Backup branch'          = $backupText
+        }) `
+        -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
+        -NextStepLinks @(
+            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+        )
+    return $result
+}
+
+function Invoke-GitHubSharedRepositoryCreateOnlySetup {
+    <#
+    .SYNOPSIS
+        Runs guided setup that creates one GitHub shared repository copy without an application repository.
+    .DESCRIPTION
+        Authenticates with GitHub, collects the owner, repository name and creation mode,
+        previews the planned repository creation, and creates and seeds the repository
+        only after Apply is confirmed. Public forks and private repositories are aligned
+        to Reference and have their Actions access policy configured. The completion
+        screen explains how consuming repositories adopt the new shared repository.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamFullName,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter(Mandatory)][string]$Reference,
+        [Parameter()][string]$DefaultOwner = 'ALM4Dataverse',
+        [Parameter()][string]$PreferredRepositoryFullName = '',
+        [Parameter()][string]$TenantId = '',
+        [Parameter()][switch]$WebMode
+    )
+
+    $upstreamOwner = 'ALM4Dataverse'
+    $upstreamName = 'ALM4Dataverse'
+    $upstreamParts = $UpstreamFullName.Split('/', 2)
+    if ($upstreamParts.Count -eq 2) {
+        $upstreamOwner = $upstreamParts[0]
+        $upstreamName = $upstreamParts[1]
+    }
+    $preferredOwner = $upstreamOwner
+    $preferredName = $upstreamName
+    $hasPreferredRepository = -not [string]::IsNullOrWhiteSpace($PreferredRepositoryFullName)
+    if ($hasPreferredRepository) {
+        $preferredParts = $PreferredRepositoryFullName.Split('/', 2)
+        if ($preferredParts.Count -eq 2) {
+            $preferredOwner = $preferredParts[0]
+            $preferredName = $preferredParts[1]
+        }
+    }
+    $initialOwner = if ($hasPreferredRepository) { $preferredOwner } elseif (-not [string]::IsNullOrWhiteSpace($DefaultOwner)) { $DefaultOwner } else { $upstreamOwner }
+
+    $script:GitHubSharedRepositoryCreateSetup = @{
+        UpstreamFullName            = $UpstreamFullName
+        UpstreamGitSource           = $UpstreamGitSource
+        Reference                   = $Reference
+        DefaultOwner                = $DefaultOwner
+        PreferredRepositoryFullName = $PreferredRepositoryFullName
+        HasPreferredRepository      = $hasPreferredRepository
+        TenantId                    = $TenantId
+        WebMode                     = [bool]$WebMode
+        Authenticated               = $false
+        OwnerEdited                 = $false
+        State                       = [ordered]@{
+            Owner               = $initialOwner
+            RepositoryName      = $preferredName
+            CreationMode        = ''
+            Repository          = ''
+            Reference           = $Reference
+            DefaultBranch       = 'main'
+            Created             = $false
+            Changed             = $false
+            UpdateStatus        = ''
+            AccessPolicyStatus  = ''
+        }
+    }
+
+    $script:GitHubSharedRepositoryCreateSetup.RefreshState = {
+        $setup = $script:GitHubSharedRepositoryCreateSetup
+        $state = $setup.State
+        if ([string]::IsNullOrWhiteSpace([string]$state.Owner) -or [string]::IsNullOrWhiteSpace([string]$state.RepositoryName)) {
+            $state.Repository = ''
+            return
+        }
+        $state.Repository = "$($state.Owner)/$($state.RepositoryName)"
+    }
+
+    $setupSteps = @(
+        [pscustomobject]@{
+            Name = 'Authenticate with GitHub'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            LockAfterCompletion = $true
+            Summary = {
+                if ($script:GitHubSharedRepositoryCreateSetup.Authenticated) { 'Signed in to GitHub' } else { 'Not signed in' }
+            }
+            Action = {
+                $setup = $script:GitHubSharedRepositoryCreateSetup
+                $authentication = Initialize-GitHubSetupAuthentication -TenantId $setup.TenantId -GitHubOnly
+                if ($authentication) { $setup.TenantId = [string]$authentication.TenantId }
+                if (-not $setup.HasPreferredRepository -and -not $setup.OwnerEdited -and $authentication -and $authentication.GitHubUser) {
+                    $setup.State.Owner = [string]$authentication.GitHubUser
+                    & $setup.RefreshState
+                }
+                $setup.Authenticated = $true
+                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $setup.Reference -Repository $setup.UpstreamFullName }
+            }
+            IsComplete = { [bool]$script:GitHubSharedRepositoryCreateSetup.Authenticated }
+        },
+        [pscustomobject]@{
+            Name = 'Configure new shared repository'
+            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            Summary = {
+                $state = $script:GitHubSharedRepositoryCreateSetup.State
+                if ([string]::IsNullOrWhiteSpace([string]$state.Repository) -or [string]::IsNullOrWhiteSpace([string]$state.CreationMode)) { 'Not configured' }
+                elseif ([string]$state.CreationMode -eq 'Fork') { "$($state.Repository) (public fork)" }
+                else { "$($state.Repository) (private)" }
+            }
+            Action = {
+                $setup = $script:GitHubSharedRepositoryCreateSetup
+                $state = $setup.State
+                $state.Owner = ([string](Read-TextWithDefault -Prompt 'Shared workflow repository owner (user or organization)' -DefaultValue ([string]$state.Owner))).Trim()
+                if ([string]::IsNullOrWhiteSpace([string]$state.Owner)) {
+                    throw 'Shared workflow repository owner cannot be empty.'
+                }
+                $setup.OwnerEdited = $true
+                while ($true) {
+                    $state.RepositoryName = ([string](Read-TextWithDefault -Prompt 'Shared workflow repository name' -DefaultValue ([string]$state.RepositoryName))).Trim()
+                    if ($state.RepositoryName -match '^[A-Za-z0-9._-]+$') { break }
+                    Write-Warning 'Repository name contains invalid characters. Use letters, numbers, dot (.), underscore (_), or hyphen (-).'
+                }
+                & $setup.RefreshState
+                $creationModeSelection = Select-FromMenu `
+                    -Title "How should '$($state.Repository)' be created?" `
+                    -Items @('Public (fork)', 'Private') `
+                    -PromptGuidanceLines @(
+                        'Choose whether the shared workflow repository should be a public fork of upstream or a private repository.',
+                        'The repository is created during Apply, after Preview and confirmation.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                if ($null -eq $creationModeSelection) { Request-SetupWizardBack }
+                $state.CreationMode = if ($creationModeSelection -eq 0) { 'Fork' } else { 'Private' }
+                $state.UpdateStatus = if ($state.CreationMode -eq 'Fork') { "Fork and align to '$($setup.Reference)'." } else { "Create and seed from '$($setup.Reference)'." }
+                Set-Alm4DataverseDocumentationSource -Repository ([string]$state.Repository) -Ref ([string]$state.Reference)
+                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $setup.Reference -Repository ([string]$state.Repository) }
+            }
+            IsComplete = {
+                $state = $script:GitHubSharedRepositoryCreateSetup.State
+                -not [string]::IsNullOrWhiteSpace([string]$state.Repository) -and
+                -not [string]::IsNullOrWhiteSpace([string]$state.CreationMode)
+            }
+        }
+    )
+
+    $previewAction = {
+        $setup = $script:GitHubSharedRepositoryCreateSetup
+        $state = $setup.State
+        $modeText = if ([string]$state.CreationMode -eq 'Fork') { 'Public fork' } else { 'Private repository' }
+        $plannedChange = if ([string]$state.CreationMode -eq 'Fork') {
+            "Create public fork from '$($setup.UpstreamFullName)' and align '$($state.DefaultBranch)' to '$($setup.Reference)'."
+        }
+        else {
+            "Create private repository and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+        }
+        Write-Section -Message 'Preview shared repository creation'
+        Show-KeyValueSummaryTable -Heading 'Shared repository creation plan' -Values ([ordered]@{
+            'Shared repository'  = [string]$state.Repository
+            'Repository type'    = $modeText
+            'Shared branch'      = [string]$state.DefaultBranch
+            'Shared reference'   = [string]$state.Reference
+            'Upstream repository' = [string]$setup.UpstreamFullName
+            'Target version'     = [string]$setup.Reference
+            'Planned change'     = $plannedChange
+        })
+        return $true
+    }
+
+    $applyAction = {
+        $setup = $script:GitHubSharedRepositoryCreateSetup
+        $state = $setup.State
+        Write-Section -Message "Creating shared repository '$($state.Repository)'"
+        $created = New-GitHubSharedWorkflowRepository `
+            -UpstreamFullName $setup.UpstreamFullName `
+            -RepositoryFullName ([string]$state.Repository) `
+            -CreationMode ([string]$state.CreationMode) `
+            -CurrentUser ([string]$script:ghUser) `
+            -FailIfExists
+        $repositoryDetails = Get-GitHubRepo -Owner ([string]$state.Owner) -Repo ([string]$state.RepositoryName)
+        $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+                -InputObject (Get-OptionalObjectPropertyValue -InputObject $repositoryDetails -PropertyName 'defaultBranchRef') `
+                -PropertyName 'name')
+        if ([string]::IsNullOrWhiteSpace($defaultBranch)) { $defaultBranch = 'main' }
+        $state.DefaultBranch = $defaultBranch
+
+        $workParent = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-ShareCreate-" + [guid]::NewGuid().ToString('n'))
+        $workRoot = Join-Path $workParent 'repo'
+        New-DirectoryIfMissing -Path $workParent
+        try {
+            $syncParameters = @{
+                RepositoryFullName = [string]$state.Repository
+                DefaultBranch      = $defaultBranch
+                WorkRoot           = $workRoot
+                UpstreamFullName   = $setup.UpstreamFullName
+                UpstreamGitSource  = $setup.UpstreamGitSource
+                Reference          = $setup.Reference
+            }
+            if ([string]$state.CreationMode -eq 'Fork') {
+                $syncParameters.UpdateStrategy = 'Reset'
+                $syncParameters.AlignNewRepository = $true
+            }
+            else {
+                $syncParameters.UpdateStrategy = 'Seed'
+            }
+            $syncResult = Invoke-GitHubSharedWorkflowRepositorySync @syncParameters
+        }
+        finally {
+            if (Test-Path -LiteralPath $workParent) {
+                try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared repository create clone; continuing cleanup.' }
+            }
+        }
+        $accessPolicy = Initialize-GitHubSharedWorkflowAccessPolicy -Owner ([string]$state.Owner) -Repo ([string]$state.RepositoryName)
+        $policyChanged = [bool](Get-OptionalObjectPropertyValue -InputObject $accessPolicy -PropertyName 'Changed')
+        $policyVerified = [bool](Get-OptionalObjectPropertyValue -InputObject $accessPolicy -PropertyName 'Verified')
+        $policyAccessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $accessPolicy -PropertyName 'AccessLevel')
+        $state.AccessPolicyStatus = if ($policyChanged) {
+            "Updated to '$policyAccessLevel'"
+        }
+        elseif ($policyVerified -and -not [string]::IsNullOrWhiteSpace($policyAccessLevel)) {
+            "Verified '$policyAccessLevel'"
+        }
+        elseif ($policyVerified) {
+            'Verified'
+        }
+        else {
+            'Not verified'
+        }
+        $state.Created = $true
+        $state.Changed = [bool]$syncResult.Changed
+        $state.UpdateStatus = if ([string]$state.CreationMode -eq 'Fork') {
+            "Created public fork and aligned to '$($setup.Reference)'."
+        }
+        else {
+            "Created private repository and seeded from '$($setup.Reference)'."
+        }
+        return [pscustomobject]@{
+            Repository          = [string]$state.Repository
+            CreationMode        = [string]$state.CreationMode
+            Branch              = [string]$state.DefaultBranch
+            Reference           = [string]$state.Reference
+            UpstreamRepository  = [string]$setup.UpstreamFullName
+            TargetVersion       = [string]$setup.Reference
+            UpdateStatus        = [string]$state.UpdateStatus
+            AccessPolicyStatus  = [string]$state.AccessPolicyStatus
+            Changed             = [bool]$state.Changed
+            Created             = [bool]$state.Created
+        }
+    }
+
+    try {
+        $result = Invoke-SetupWizard `
+            -Title 'GitHub shared repository creation' `
+            -Steps $setupSteps `
+            -PreviewAction $previewAction `
+            -PreviewActionName 'Preview shared repository creation' `
+            -RequirePreview `
+            -ApplyAction $applyAction `
+            -ApplyActionName 'Create shared repository' `
+            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpRef $Reference `
+            -RequireSequentialSteps
+    }
+    catch {
+        if (
+            $_.Exception.Message -in @('Setup cancelled before changes were applied.', 'Setup exited without applying changes.') -or
+            (Test-IsSetupWizardBackException -Exception $_.Exception)
+        ) {
+            Write-Host 'Shared repository setup exited before applying changes.' -ForegroundColor Yellow
+            if ($WebMode) {
+                Show-SetupWebStopScreen -Title 'Shared repository setup stopped' -Message 'Setup exited before applying changes. Any changes completed during setup are not rolled back.'
+            }
+            return $null
+        }
+        throw
+    }
+    if ($null -eq $result) { return $null }
+
+    $state = $script:GitHubSharedRepositoryCreateSetup.State
+    Set-Alm4DataverseDocumentationSource -Repository ([string]$state.Repository) -Ref ([string]$state.Reference)
+    $modeText = if ([string]$state.CreationMode -eq 'Fork') { 'Public fork' } else { 'Private repository' }
+    Show-SetupCompletionScreen `
+        -Heading 'Shared repository created successfully!' `
+        -AccessLabel 'Open the shared repository' `
+        -AccessUrl "https://github.com/$($state.Repository)" `
+        -SummaryValues ([ordered]@{
+            'Shared repository'       = [string]$state.Repository
+            'Repository type'         = $modeText
+            'Shared branch'           = [string]$state.DefaultBranch
+            'Shared reference'        = [string]$state.Reference
+            'Upstream repository'     = [string]$result.UpstreamRepository
+            'Target version'          = [string]$result.TargetVersion
+            'Shared repository state' = [string]$result.UpdateStatus
+            'Actions access policy'   = [string]$result.AccessPolicyStatus
+        }) `
+        -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
+        -NextStepLinks @(
+            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
+            @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+        )
+    return $result
+}

@@ -441,10 +441,19 @@ function Get-Alm4dActionPlan {
         $null = Add-Alm4dPlanAction -Actions $actions -Type 'approval.decide' -Title "$(if ($decision -eq 'approved') { 'Approve' } else { 'Reject' }) approval $approvalId" -Summary "Submit the $decision decision to the provider." -Payload @{ approvalId = $approvalId; decision = $decision; reason = [string](Get-Alm4dIntentOption -Options $o -Name 'reason') }
     }
     elseif ($type -eq 'shared update') {
-        $blockers.Add('Shared-repository history updates are still owned by the setup scripts in this build; no history was changed.')
+        $sharedPlan = Get-Alm4dSharedUpdatePlan -Target $Target -Intent $Intent
+        foreach ($warning in @($sharedPlan.Warnings)) { if ($warning) { $warnings.Add([string]$warning) } }
+        foreach ($blocker in @($sharedPlan.Blockers)) { if ($blocker) { $blockers.Add([string]$blocker) } }
+        foreach ($action in @($sharedPlan.Actions)) { if ($null -ne $action) { $actions.Add($action) } }
+    }
+    elseif ($type -eq 'shared create') {
+        $sharedPlan = Get-Alm4dSharedCreatePlan -Target $Target -Intent $Intent
+        foreach ($warning in @($sharedPlan.Warnings)) { if ($warning) { $warnings.Add([string]$warning) } }
+        foreach ($blocker in @($sharedPlan.Blockers)) { if ($blocker) { $blockers.Add([string]$blocker) } }
+        foreach ($action in @($sharedPlan.Actions)) { if ($null -ne $action) { $actions.Add($action) } }
     }
     elseif ($type -eq 'shared history backup') {
-        $blockers.Add('Shared-repository backup branches are still owned by the shared-repository update flow in this build; no branch was created.')
+        $blockers.Add('Shared-repository history backups are not implemented by alm4d yet, so no branch was created. Use the setup wizard before a Rebase or Reset update, or create a backup branch manually.')
     }
     elseif ($type -eq 'provider project create') {
         $orgProject = [string]$p[0]
@@ -891,17 +900,18 @@ function Invoke-Alm4dPlanAction {
         'repository.generate' {
             Stop-Alm4d -ExitCode 4 -Code 'generation_unavailable' -Message 'Caller generation is not available as a standalone action in this build of alm4d. Run alm4d setup --apply-config to regenerate callers.' -Hint 'No files or provider resources were changed.'
         }
+        'shared.repository.create' {
+            return Invoke-Alm4dSharedRepositoryCreateAction -Action $Action
+        }
+        'shared.repository.seed' {
+            return Invoke-Alm4dSharedRepositorySeedAction -Action $Action
+        }
         'shared.repository.update' {
-            $strategy = [string]$payload['strategy']
-            $sharedRepo = [string](Get-Alm4dMapValue -Map $p.Config -Key 'repository')
-            $sharedRef = [string](Get-Alm4dMapValue -Map $p.Config -Key 'ref')
-            if (-not $sharedRepo -or -not $sharedRef) { Stop-Alm4d -ExitCode 4 -Code 'shared_source_missing' -Message 'Configure the shared repository and ref before updating it.' }
-            return [pscustomobject]@{ Summary = "Shared repository '$sharedRepo' is configured at '$sharedRef' using $strategy. No rewrite was required by this plan." }
+            if ($p.Provider -notin @('GitHub', 'azDO')) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Shared repository updates require a GitHub or Azure DevOps application target.' }
+            return Invoke-Alm4dSharedRepositoryUpdateAction -Action $Action
         }
         'shared.repository.backup' {
-            $sharedRepo = [string](Get-Alm4dMapValue -Map $p.Config -Key 'repository')
-            if (-not $sharedRepo) { Stop-Alm4d -ExitCode 4 -Code 'shared_source_missing' -Message 'Configure the shared repository before creating a backup branch.' }
-            return [pscustomobject]@{ Summary = "Recorded backup request for shared repository '$sharedRepo' branch '$($payload['branch'])'." }
+            Stop-Alm4d -ExitCode 4 -Code 'unsupported_action' -Message 'Shared-repository history backups are not implemented by alm4d yet; no branch was created.' -Hint 'Use the setup wizard before a Rebase or Reset update, or create a backup branch manually.'
         }
         default { Stop-Alm4d -ExitCode 1 -Code 'unsupported_action' -Message "No apply handler exists for action type '$($Action['type'])'." }
     }

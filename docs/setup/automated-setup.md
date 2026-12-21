@@ -210,8 +210,12 @@ and revisit them later. The terminal and browser show the activity log.
 
 ### 1. Select the application and shared repositories
 
-1. Choose **Set up a new application repository** or **Configure an existing repository**,
-   then sign in. Setup can initialize an empty existing repository.
+1. Choose **Set up a new application repository**, **Configure an existing
+   repository**, **Create a shared repository only**, or **Update a shared repository
+   only**, then sign in. Setup can initialize an empty existing repository. To create or
+   update a shared repository copy without an application repository, see
+   [Create a shared repository only](#create-a-shared-repository-only) and
+   [Update a shared repository only](#update-a-shared-repository-only).
 2. Select or create the application repository. For Azure DevOps, also select the
    organization and project. Keep the ALM4Dataverse extension enabled unless you must
    use Microsoft tooling only; WIF requires it.
@@ -257,7 +261,10 @@ and revisit them later. The terminal and browser show the activity log.
 > after the repository-creation confirmation. Existing GitHub shared-workflow history
 > updates are deferred until Apply; newly created repositories are initialized during
 > selection. Preview marks completed early operations as **Already applied**; it does not
-> undo them.
+> undo them. The separate [Create a shared repository only](#create-a-shared-repository-only)
+> and [Update a shared repository only](#update-a-shared-repository-only) flows do not
+> open an application repository; Create defers repository creation and seeding until
+> Apply, and Update defers history changes until Apply.
 
 ### 2. Configure branches and environments
 
@@ -482,6 +489,78 @@ or [Azure DevOps quickstart](../getting-started/quickstart-azdo.md#2-export-your
 to export solutions, check the build and deploy it to test. A build before the first
 export can fail because solution source is not present yet. Configure branch policies or
 PR validation separately; setup does not create them.
+
+## Create a shared repository only
+
+To create a shared repository copy without an application repository, run either setup
+script and choose **Create a shared repository only** at the first prompt, or pass
+`-CreateSharedRepositoryOnly` to skip the prompt:
+
+```powershell
+.\setup-github.ps1 -CreateSharedRepositoryOnly
+.\setup-azdo.ps1 -CreateSharedRepositoryOnly
+```
+
+Setup shows a Preview and creates and seeds the repository only after you confirm
+**Apply**. On GitHub, choose the repository owner and name and whether to create a
+public fork or a private repository. Setup creates the repository during Apply, seeds
+or aligns the shared branch from the ALM4Dataverse version in use, and configures its
+Actions access policy. On Azure DevOps, sign in, choose an existing project or create a
+new one, and name the shared repository; Apply creates the repository and seeds its
+`main` branch from the template source. This flow does not open, clone or change an
+application repository, does not edit `alm-config.psd1`, and does not regenerate
+generated workflow or pipeline files.
+
+![Creating a shared repository in guided setup](./screenshots/shared-repository-only-create-menu.png)
+
+When creation finishes, the completion screen explains how consuming repositories adopt
+the new shared repository:
+
+- Each consuming repository runs setup and apply after pointing its `alm-config.psd1`
+  at the new shared repository and ref.
+- A repository that follows a floating branch, such as `main` or `stable`, receives
+  later shared updates automatically and runs `APPLY-CONFIG` or setup and apply to
+  regenerate its workflows and pipelines when the template version changes.
+- A repository pinned to a fixed version ref runs setup, moves the ref forwards to the
+  new version, and applies the changes.
+
+![Guidance on the shared repository creation completion screen](./screenshots/shared-repository-only-create-completion.png)
+
+The `alm4d shared create` command performs the same creation and seeding from the
+command line. See [Shared source commands](../cli/shared.md#create-a-shared-repository).
+
+## Update a shared repository only
+
+To roll a shared repository copy forward to a newer ALM4Dataverse version without
+changing any application repository, run either setup script and choose **Update a shared
+repository only** at the first prompt, or pass `-SharedRepositoryOnly` to skip the prompt:
+
+```powershell
+.\setup-github.ps1 -SharedRepositoryOnly
+.\setup-azdo.ps1 -SharedRepositoryOnly
+```
+
+Setup signs in to GitHub or Azure DevOps, selects the shared repository and its branch,
+assesses it against the running ALM4Dataverse version, and offers the same update
+strategies as full setup. It shows a Preview and applies the update only after you confirm
+**Apply**. This flow does not open, clone or change an application repository, does not
+edit `alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
+
+![Updating a shared repository in guided setup](./screenshots/shared-repository-only-menu.png)
+
+When the update finishes, the completion screen explains what consuming repositories must
+do:
+
+- A repository that follows a floating branch, such as `main` or `stable`, runs
+  `APPLY-CONFIG` or re-runs setup and applies the changes to regenerate its workflows and
+  pipelines.
+- A repository pinned to a fixed version ref runs setup, moves the ref forwards to the new
+  version, and applies the changes.
+
+![Guidance on the shared repository setup completion screen](./screenshots/shared-repository-only-completion.png)
+
+See [Shared Repository Updates](shared-repository-updates.md) and
+[Update a shared repository](../usage/updating.md#update-a-shared-repository) for details.
 
 ## Re-Running Setup
 

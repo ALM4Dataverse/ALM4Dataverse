@@ -525,8 +525,9 @@ function Initialize-Alm4dCommandRegistry {
     Register-Alm4dCommand -Command 'repo initialize' -Summary 'Plan seeding an empty application repository.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Mutating $true
     Register-Alm4dCommand -Command 'provider project create' -Summary 'Plan creation of an Azure DevOps project.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ process = 'String'; visibility = 'String' } -MinPositionals 1 -MaxPositionals 1 -Mutating $true
     Register-Alm4dCommand -Command 'provider extension ensure' -Summary 'Plan installation of an Azure DevOps extension.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ organization = 'String'; extension = 'String'; publisher = 'String' } -Mutating $true
-    Register-Alm4dCommand -Command 'shared update' -Summary 'Plan an update of the shared repository.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ strategy = 'String'; backup = 'Bool' } -Mutating $true
-    Register-Alm4dCommand -Command 'shared history backup' -Summary 'Plan a backup of shared repository history.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ branch = 'String' } -Mutating $true
+    Register-Alm4dCommand -Command 'shared create' -Summary 'Plan and apply creation of a shared repository copy from upstream.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ visibility = 'String'; branch = 'String'; 'upstream-github' = 'String'; 'upstream-ref' = 'String' } -Mutating $true -RequiresAuth $true
+    Register-Alm4dCommand -Command 'shared update' -Summary 'Plan and apply a fast-forward update of the shared repository from upstream.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ strategy = 'String'; backup = 'Bool'; 'upstream-github' = 'String'; 'upstream-ref' = 'String' } -Mutating $true -RequiresAuth $true
+    Register-Alm4dCommand -Command 'shared history backup' -Summary 'Plan a backup of shared repository history.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ branch = 'String' } -Mutating $true -RequiresAuth $true
 
     foreach ($operation in @('generate', 'export', 'build', 'compare', 'deploy')) {
         $options = @{ branch = 'String' }
@@ -574,7 +575,7 @@ function Invoke-Alm4dHelpOutput {
 
 function ConvertTo-Alm4dErrorEnvelope {
     param([string]$Command, [string]$Code, [string]$Message, [string]$Hint, [int]$ExitCode, [object]$Details = $null, [string]$OutputFormat = 'human')
-    $retryable = $Code -notin @('plan_stale', 'confirmation_required', 'confirmation_declined', 'partial_apply', 'outcome_unconfirmed')
+    $retryable = $Code -notin @('plan_stale', 'confirmation_required', 'confirmation_declined', 'partial_apply', 'outcome_unconfirmed', 'shared_update_diverged', 'shared_repository_exists', 'shared_repository_unconfirmed', 'shared_create_unconfirmed')
     $errors = @([ordered]@{ code = $Code; message = $Message; hint = $Hint; retryable = $retryable; details = $Details })
     $envelope = [ordered]@{ schemaVersion = $script:Alm4dOutputSchemaVersion; command = $Command; status = 'failed'; exitCode = $ExitCode; data = $null; warnings = @(); errors = $errors }
     $lines = if ($OutputFormat -eq 'human') { @("Error: $Message") + $(if ($Hint) { @("Hint: $Hint") } else { @() }) } else { @(($envelope | ConvertTo-Json -Depth 30 -Compress)) }
@@ -635,7 +636,7 @@ function Invoke-Alm4dCli {
                 Positionals = @($commandArgs.Positionals); Options = $commandArgs.Options
                 Global = $global; StateDir = $resolvedStateDir; OutputFormat = $outputFormat
             }
-            $skipVersionGating = $commandName -in @('repo create', 'provider project create', 'provider extension ensure', 'repo initialize')
+            $skipVersionGating = $commandName -in @('repo create', 'provider project create', 'provider extension ensure', 'repo initialize', 'shared create')
             $hasResolvableConfig = $false
             if ([bool]$spec['Target'] -and $spec['Kind'] -notin @('Session', 'Lifecycle') -and -not $skipVersionGating) {
                 $target = Get-Alm4dTargetForContext -Context $context

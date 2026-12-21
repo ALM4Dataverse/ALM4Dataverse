@@ -123,6 +123,12 @@ param(
     [switch]$ApplyConfig,
 
     [Parameter()]
+    [switch]$SharedRepositoryOnly,
+
+    [Parameter()]
+    [switch]$CreateSharedRepositoryOnly,
+
+    [Parameter()]
     [switch]$Console,
 
     [Parameter()]
@@ -320,12 +326,28 @@ if ($LauncherMode -eq 'ListSharedRefs' -and ($ApplyConfig -or $Commit -or $Previ
 $providedTargetParameters = @(@($OrganizationName, $ProjectName, $RepositoryName) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 $guidedExistingRepository = (
     -not $launcherOperation -and
+    -not $SharedRepositoryOnly -and
+    -not $CreateSharedRepositoryOnly -and
     $providedTargetParameters.Count -gt 0 -and
     -not $ApplyConfig -and
     -not $Commit -and
     -not $PreviewOnly -and
     -not $useConfiguredSource
 )
+if ($SharedRepositoryOnly -and (
+        $CreateSharedRepositoryOnly -or $launcherOperation -or $ApplyConfig -or $Commit -or $PreviewOnly -or
+        $Dashboard -or $NewRepository -or $useConfiguredSource -or
+        -not [string]::IsNullOrWhiteSpace($RepositoryName)
+    )) {
+    throw 'SharedRepositoryOnly cannot be combined with CreateSharedRepositoryOnly, ApplyConfig, Commit, PreviewOnly, Dashboard, NewRepository, ConfiguredSharedRepository or an application repository name.'
+}
+if ($CreateSharedRepositoryOnly -and (
+        $SharedRepositoryOnly -or $launcherOperation -or $ApplyConfig -or $Commit -or $PreviewOnly -or
+        $Dashboard -or $NewRepository -or $useConfiguredSource -or
+        -not [string]::IsNullOrWhiteSpace($RepositoryName)
+    )) {
+    throw 'CreateSharedRepositoryOnly cannot be combined with SharedRepositoryOnly, ApplyConfig, Commit, PreviewOnly, Dashboard, NewRepository, ConfiguredSharedRepository or an application repository name.'
+}
 if ($NewRepository -and (
         $launcherOperation -or $ApplyConfig -or $Commit -or $PreviewOnly -or
         $Dashboard -or $useConfiguredSource -or $providedTargetParameters.Count -gt 0
@@ -600,21 +622,39 @@ if ($LauncherMode -eq 'SignIn') {
     return
 }
 
-if ($NewRepository) {
+if ($SharedRepositoryOnly) {
+    $script:sharedRepositoryOnlyMode = $true
+    $script:createSharedRepositoryOnlyMode = $false
     $script:existingSetupMode = $false
+}
+elseif ($CreateSharedRepositoryOnly) {
+    $script:sharedRepositoryOnlyMode = $false
+    $script:createSharedRepositoryOnlyMode = $true
+    $script:existingSetupMode = $false
+}
+elseif ($NewRepository) {
+    $script:existingSetupMode = $false
+    $script:sharedRepositoryOnlyMode = $false
+    $script:createSharedRepositoryOnlyMode = $false
 }
 elseif ($guidedExistingRepository) {
     $script:existingSetupMode = $true
+    $script:sharedRepositoryOnlyMode = $false
+    $script:createSharedRepositoryOnlyMode = $false
 }
 elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
     $script:existingSetupMode = $true
+    $script:sharedRepositoryOnlyMode = $false
+    $script:createSharedRepositoryOnlyMode = $false
 }
 else {
     $setupModeChoice = Select-FromMenu `
         -Title 'New or existing repository' `
         -ShowProductBrand `
-        -Items @('Set up a new application repository', 'Configure an existing repository') `
-        -PromptGuidanceLines @('Choose whether this run should create a new application repository or configure one that already exists.') `
+        -Items @('Set up a new application repository', 'Configure an existing repository', 'Create a shared repository only', 'Update a shared repository only') `
+        -PromptGuidanceLines @(
+            'Choose whether this run should create a new application repository, configure one that already exists, create a shared repository copy, or only assess and update an existing shared repository copy without an application repository.'
+        ) `
         -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $setupModeChoice) {
@@ -622,6 +662,35 @@ else {
     }
 
     $script:existingSetupMode = $setupModeChoice -eq 1
+    $script:createSharedRepositoryOnlyMode = $setupModeChoice -eq 2
+    $script:sharedRepositoryOnlyMode = $setupModeChoice -eq 3
+}
+
+if ($script:createSharedRepositoryOnlyMode) {
+    $null = Invoke-AzDoSharedRepositoryCreateOnlySetup `
+        -UpstreamGitSource $sharedTemplateGitSource `
+        -Reference $sharedTemplateRef `
+        -PreferredSharedRepositoryName $SharedRepository `
+        -OrganizationName $OrganizationName `
+        -ProjectName $ProjectName `
+        -TenantId $TenantId `
+        -PreferredUsername $PreferredUsername `
+        -WebMode:$webMode
+    return
+}
+
+if ($script:sharedRepositoryOnlyMode) {
+    $null = Invoke-AzDoSharedRepositoryOnlySetup `
+        -UpstreamGitSource $sharedTemplateGitSource `
+        -Reference $sharedTemplateRef `
+        -PreferredSharedRepositoryName $SharedRepository `
+        -PreferredSharedRepositoryRef $SharedRepositoryRef `
+        -OrganizationName $OrganizationName `
+        -ProjectName $ProjectName `
+        -TenantId $TenantId `
+        -PreferredUsername $PreferredUsername `
+        -WebMode:$webMode
+    return
 }
 
 #region Azure DevOps Setup

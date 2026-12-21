@@ -1,0 +1,518 @@
+param()
+
+BeforeAll {
+    $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $script:repoRoot 'tests/helpers/SpectreTestTypes.ps1')
+    Add-TestSpectreType
+    . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $script:repoRoot 'tests/helpers/SetupTestHelpers.ps1')
+    foreach ($entryPoint in @('setup-github.ps1', 'setup-azdo.ps1')) {
+        $providerAst = Get-SetupProviderAst -RepositoryRoot $script:repoRoot -EntryPoint $entryPoint
+        foreach ($definition in $providerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+}
+
+Describe 'Shared repository completion guidance' {
+    It 'describes both floating and pinned consuming-repository follow-up steps' {
+        $lines = @(Get-SetupSharedRepositoryConsumerGuidance)
+        $lines.Count | Should -Be 2
+        ($lines -join ' ') | Should -Match 'APPLY-CONFIG'
+        ($lines -join ' ') | Should -Match 'floating branch'
+        ($lines -join ' ') | Should -Match 'pinned'
+        ($lines -join ' ') | Should -Match 'move the ref forwards'
+    }
+
+    It 'renders completion guidance in console and browser completion screens' {
+        Show-SetupCompletionScreen -Heading Done -AccessLabel Repository -AccessUrl 'https://example.invalid/repo' -SummaryValues @{ Repository = 'repo' } -NextStepGuidance @('Run APPLY-CONFIG for floating refs', 'Run setup and move the ref forwards for pinned refs')
+        ([Spectre.Console.AnsiConsole]::Output | Out-String) | Should -Match 'Run APPLY-CONFIG for floating refs'
+
+        Mock Read-SetupWebPromptAction { }
+        Mock Publish-SetupWebState { }
+        Mock Add-SetupWebActivity { }
+        Mock Register-SetupLauncherTerminalState { }
+        Mock Get-SetupWebPromptBase { [ordered]@{ id = 'complete-1'; kind = 'complete' } }
+        $script:SetupWebFinished = $false
+        $script:SetupWebInteractiveVersion = 0
+        Show-SetupWebCompletionScreen -Heading Done -AccessLabel Repository -AccessUrl 'https://example.invalid/repo' -SummaryValues @{ Repository = 'repo' } -NextStepGuidance @('Run APPLY-CONFIG for floating refs')
+        $script:SetupWebPrompt['nextStepGuidance'][0] | Should -Be 'Run APPLY-CONFIG for floating refs'
+    }
+}
+
+Describe 'GitHub shared-repository-only guided setup' {
+    BeforeEach {
+        $script:githubUpdateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:completion = $null
+        $script:previewResult = $null
+        $script:ALM4DataverseRef = 'v1.2.3'
+        $script:githubUpdateKind = 'FastForward'
+        $script:githubBackupConfirmed = $false
+        $script:githubStrategyIndex = 0
+        $script:githubApplyResult = $null
+
+        Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
+        Mock Publish-SetupWebIdentity { }
+        Mock Initialize-GitHubSharedWorkflowFork {
+            [pscustomobject]@{
+                nameWithOwner    = 'example-org/shared'
+                defaultBranchRef = @{ name = 'main' }
+                NewlyCreated     = $false
+            }
+        }
+        Mock Set-Alm4DataverseDocumentationSource { }
+        Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
+        Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
+        Mock Confirm-GitHubSharedWorkflowBackup { $script:githubBackupConfirmed }
+        Mock Select-FromMenu { $script:githubStrategyIndex }
+        Mock Show-SetupCompletionScreen {
+            param($Heading, $AccessLabel, $AccessUrl, $SummaryValues, $NextStepGuidance, $NextStepLinks)
+            $script:completion = @{
+                Heading          = $Heading
+                AccessLabel      = $AccessLabel
+                AccessUrl        = $AccessUrl
+                SummaryValues    = $SummaryValues
+                NextStepGuidance = @($NextStepGuidance)
+                NextStepLinks    = @($NextStepLinks)
+            }
+        }
+        Mock Update-GitHubSharedWorkflowRepositoryState {
+            param($RepositoryState, $UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference, $CheckOnly, $ContinueOnCheckError, $UpdateStrategy, $CreateBackup, $AccessPolicyCheckOnly)
+            $null = @($UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $ContinueOnCheckError, $AccessPolicyCheckOnly)
+            $script:githubUpdateCalls.Add([pscustomobject]@{
+                    RepositoryState = $RepositoryState
+                    CheckOnly       = [bool]$CheckOnly
+                    UpdateStrategy  = [string]$UpdateStrategy
+                    CreateBackup    = [bool]$CreateBackup
+                })
+            if ($CheckOnly) {
+                $RepositoryState.UpdateKind = $script:githubUpdateKind
+                $RepositoryState.PendingUpdate = $script:githubUpdateKind -ne 'UpToDate'
+                $RepositoryState.UpdateStatus = if ($script:githubUpdateKind -eq 'Diverged') { "Diverged from '$Reference'; define an update strategy." } else { "Fast-forward from '$Reference' is available." }
+                $RepositoryState.CanFastForward = $script:githubUpdateKind -eq 'FastForward'
+                $RepositoryState.IsAhead = $false
+                $RepositoryState.UpdateStrategy = ''
+            }
+            else {
+                $RepositoryState.Changed = $true
+                $RepositoryState.UpdateStatus = "Updated to '$Reference'."
+                $RepositoryState.BackupBranchCreated = [bool]$CreateBackup
+                $RepositoryState.BackupBranchName = if ($CreateBackup) { 'alm4dataverse-setup-backup/main/20260101T000000000Z' } else { '' }
+            }
+        }
+        Mock Invoke-SetupWizard {
+            param($Title, $Steps, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyAction, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $null = @($Title, $PreviewActionName, $RequirePreview, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            foreach ($step in @($Steps)) { & $step.Action }
+            $script:previewResult = & $PreviewAction
+            return & $ApplyAction
+        }
+    }
+
+    It 'assesses, previews and applies a fast-forward update and shows consumer guidance' {
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Changed | Should -BeTrue
+        $result.Strategy | Should -Be 'FastForward'
+        $result.Repository | Should -Be 'example-org/shared'
+        $result.Branch | Should -Be 'main'
+        $script:previewResult | Should -BeTrue
+        $applyCalls = @($script:githubUpdateCalls | Where-Object { -not $_.CheckOnly })
+        $applyCalls.Count | Should -Be 1
+        $applyCalls[0].UpdateStrategy | Should -Be 'FastForward'
+        $applyCalls[0].CreateBackup | Should -BeFalse
+        $script:completion.Heading | Should -Be 'Shared repository setup completed successfully!'
+        $script:completion.AccessUrl | Should -Be 'https://github.com/example-org/shared'
+        $script:completion.SummaryValues['Shared repository'] | Should -Be 'example-org/shared'
+        $script:completion.SummaryValues['Shared branch'] | Should -Be 'main'
+        $script:completion.SummaryValues['Update strategy'] | Should -Be 'FastForward'
+        $script:completion.NextStepGuidance.Count | Should -BeGreaterThan 0
+        ($script:completion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
+    }
+
+    It 'confirms and defers a rebase backup to apply' {
+        $script:githubUpdateKind = 'Diverged'
+        $script:githubBackupConfirmed = $true
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Strategy | Should -Be 'Rebase'
+        $applyCalls = @($script:githubUpdateCalls | Where-Object { -not $_.CheckOnly })
+        $applyCalls[0].UpdateStrategy | Should -Be 'Rebase'
+        $applyCalls[0].CreateBackup | Should -BeTrue
+        $script:completion.SummaryValues['Backup branch'] | Should -Be 'alm4dataverse-setup-backup/main/20260101T000000000Z'
+    }
+
+    It 'returns after an exited wizard without showing completion' {
+        Mock Show-SetupWebStopScreen { }
+        Mock Invoke-SetupWizard { throw 'Setup exited without applying changes.' }
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -WebMode
+        $result | Should -BeNullOrEmpty
+        $script:completion | Should -BeNullOrEmpty
+        Should -Invoke Show-SetupWebStopScreen -Times 1 -Exactly
+    }
+}
+
+Describe 'Azure DevOps shared-repository-only guided setup' {
+    BeforeEach {
+        $script:azdoUpdateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoCompletion = $null
+        $script:azdoPreviewResult = $null
+        $script:azdoUpdateKind = 'FastForward'
+        $script:azdoBackupConfirmed = $true
+        $script:azdoStrategyIndex = 0
+
+        Mock Initialize-AzDoAuthentication { [pscustomobject]@{ AuthResult = [pscustomobject]@{ TenantId = 'tenant-1' }; AccessToken = [pscustomobject]@{ Token = 'fixture-azdo-token' }; SecureToken = 'secure' } }
+        Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
+        Mock Get-VSTeamProject { @([pscustomobject]@{ Name = 'ExampleProject'; Id = 'project-1' }) }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Id            = 'repo-1'
+                Name          = 'shared'
+                remoteUrl     = 'https://dev.azure.com/ExampleOrg/ExampleProject/_git/shared'
+                defaultBranch = 'refs/heads/main'
+            }
+        }
+        Mock Set-Alm4DataverseDocumentationSource { }
+        Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
+        Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
+        Mock Read-YesNo { $script:azdoBackupConfirmed }
+        Mock Select-FromMenu {
+            if ($Title -like 'Select the Azure DevOps project*') { 0 } else { $script:azdoStrategyIndex }
+        }
+        Mock Show-SetupCompletionScreen {
+            param($Heading, $AccessLabel, $AccessUrl, $SummaryValues, $NextStepGuidance, $NextStepLinks)
+            $script:azdoCompletion = @{
+                Heading          = $Heading
+                AccessLabel      = $AccessLabel
+                AccessUrl        = $AccessUrl
+                SummaryValues    = $SummaryValues
+                NextStepGuidance = @($NextStepGuidance)
+                NextStepLinks    = @($NextStepLinks)
+            }
+        }
+        Mock Get-AzDoSharedRepositoryUpdateState {
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $ContinueOnError)
+            $null = @($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $ContinueOnError)
+            [pscustomobject]@{
+                UpdateKind    = $script:azdoUpdateKind
+                UpdateStatus  = if ($script:azdoUpdateKind -eq 'Diverged') { "Diverged from '$Reference'; define an update strategy." } else { "Fast-forward from '$Reference' is available." }
+                PendingUpdate = $script:azdoUpdateKind -ne 'UpToDate'
+                CanFastForward = $script:azdoUpdateKind -eq 'FastForward'
+                IsAhead       = $false
+            }
+        }
+        Mock Invoke-AzDoSharedRepositorySync {
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
+            $null = @($RepositoryId, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $PromptForStrategy)
+            $script:azdoUpdateCalls.Add([pscustomobject]@{
+                    ProjectName = $ProjectName; RepositoryName = $RepositoryName; UpdateStrategy = [string]$UpdateStrategy; CreateBackup = [bool]$CreateBackup
+                })
+            [pscustomobject]@{
+                UpdateKind = $script:azdoUpdateKind
+                UpdateStatus = "Updated to '$Reference'."
+                PendingUpdate = $false
+                Changed = $true
+                BackupBranchCreated = [bool]$CreateBackup
+                BackupBranchName = if ($CreateBackup) { 'alm4dataverse-setup-backup/main/20260101T000000000Z' } else { '' }
+                BackupSourceBranch = if ($CreateBackup) { 'main' } else { '' }
+            }
+        }
+        Mock Invoke-SetupWizard {
+            param($Title, $Steps, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyAction, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $null = @($Title, $PreviewActionName, $RequirePreview, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            foreach ($step in @($Steps)) { & $step.Action }
+            $script:azdoPreviewResult = & $PreviewAction
+            return & $ApplyAction
+        }
+    }
+
+    It 'assesses, previews and applies a fast-forward update without an application repository' {
+        $result = Invoke-AzDoSharedRepositoryOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Changed | Should -BeTrue
+        $result.Strategy | Should -Be 'FastForward'
+        $result.ProjectName | Should -Be 'ExampleProject'
+        $result.SharedRepository | Should -Be 'shared'
+        $result.SharedBranch | Should -Be 'main'
+        $script:azdoPreviewResult | Should -BeTrue
+        $script:azdoUpdateCalls.Count | Should -Be 1
+        $script:azdoUpdateCalls[0].UpdateStrategy | Should -Be 'FastForward'
+        $script:azdoUpdateCalls[0].CreateBackup | Should -BeFalse
+        $script:azdoCompletion.SummaryValues['Azure DevOps project'] | Should -Be 'ExampleProject'
+        $script:azdoCompletion.SummaryValues['Shared repository'] | Should -Be 'shared'
+        ($script:azdoCompletion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
+        ($script:azdoCompletion.NextStepGuidance -join ' ') | Should -Match 'pinned'
+    }
+
+    It 'records the backup choice for a diverged reset and creates it during apply' {
+        $script:azdoUpdateKind = 'Diverged'
+        $script:azdoStrategyIndex = 1
+        $result = Invoke-AzDoSharedRepositoryOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Strategy | Should -Be 'Reset'
+        $script:azdoUpdateCalls[0].UpdateStrategy | Should -Be 'Reset'
+        $script:azdoUpdateCalls[0].CreateBackup | Should -BeTrue
+        $script:azdoCompletion.SummaryValues['Backup branch'] | Should -Be 'alm4dataverse-setup-backup/main/20260101T000000000Z'
+    }
+}
+
+Describe 'Azure DevOps shared repository deferred backup' {
+    BeforeEach {
+        $script:backupCalls = [System.Collections.Generic.List[object]]::new()
+        $script:gitCalls = [System.Collections.Generic.List[object]]::new()
+        function script:git {
+            $script:gitCalls.Add(@($args))
+            if ($args -contains '--show-current') { return 'main' }
+            $global:LASTEXITCODE = 0
+        }
+        Mock Test-AzDoGitRepositoryCommit { $true }
+        Mock Invoke-WithSpectreStatus { param($Status, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($Status, $CaptureOutputInPanel); & $ScriptBlock }
+        Mock Invoke-WithErrorHandling { param($OperationName, $StatusMessage, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($OperationName, $StatusMessage, $CaptureOutputInPanel); & $ScriptBlock }
+        Mock Get-AzDoSharedRepositorySyncState { [pscustomobject]@{ UpstreamRef = 'upstream/main'; LocalHash = 'local-sha'; UpstreamHash = 'upstream-sha'; CanFastForward = $false; IsAhead = $false } }
+        Mock New-SetupRepositoryBackupBranch {
+            param($RepositoryRoot, $TargetBranch, $AccessToken)
+            $script:backupCalls.Add([pscustomobject]@{ RepositoryRoot = $RepositoryRoot; TargetBranch = $TargetBranch; AccessToken = $AccessToken })
+            [pscustomobject]@{ TargetBranch = $TargetBranch; BackupBranch = 'alm4dataverse-setup-backup/main/test'; Commit = 'local-sha' }
+        }
+        Mock Write-Host { }
+        Mock Select-FromMenu { 0 }
+    }
+
+    AfterEach {
+        Remove-Item Function:\script:git -ErrorAction SilentlyContinue
+    }
+
+    It 'creates the requested backup branch before resetting shared repository history' {
+        $result = Invoke-AzDoSharedRepositorySync `
+            -ProjectName 'ExampleProject' `
+            -RepositoryId 'repo-1' `
+            -RepositoryName 'shared' `
+            -RepositoryRemoteUrl 'https://dev.azure.com/ExampleOrg/ExampleProject/_git/shared' `
+            -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' `
+            -Reference 'v1.2.3' `
+            -AccessToken 'fixture-azdo-token' `
+            -UpdateStrategy 'Reset' `
+            -CreateBackup $true
+        $result.Changed | Should -BeTrue
+        $result.BackupBranchCreated | Should -BeTrue
+        $result.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+        $script:backupCalls.Count | Should -Be 1
+        $script:backupCalls[0].TargetBranch | Should -Be 'main'
+        @($script:gitCalls | Where-Object { $_ -contains 'reset' -and $_ -contains '--hard' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Shared repository creation guidance' {
+    It 'explains how consuming repositories adopt a newly created shared repository' {
+        $lines = @(Get-SetupSharedRepositoryCreatedGuidance)
+        $lines.Count | Should -Be 3
+        ($lines -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($lines -join ' ') | Should -Match 'APPLY-CONFIG'
+        ($lines -join ' ') | Should -Match 'pinned'
+        ($lines -join ' ') | Should -Match 'move the ref forwards'
+    }
+}
+
+Describe 'GitHub shared-repository-only creation guided setup' {
+    BeforeEach {
+        $script:githubCreateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:githubCreateSyncCalls = [System.Collections.Generic.List[object]]::new()
+        $script:githubCreatePolicyCalls = [System.Collections.Generic.List[object]]::new()
+        $script:githubCreateCompletion = $null
+        $script:githubCreatePreviewResult = $false
+        $script:githubCreationModeIndex = 0
+        $script:githubDefaultBranch = 'main'
+
+        Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
+        Mock Publish-SetupWebIdentity { }
+        Mock Set-Alm4DataverseDocumentationSource { }
+        Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
+        Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue)
+            if ($Prompt -like 'Shared workflow repository owner*') { 'example-org' }
+            elseif ($Prompt -like 'Shared workflow repository name*') { 'shared' }
+            else { $DefaultValue }
+        }
+        Mock Select-FromMenu { $script:githubCreationModeIndex }
+        Mock New-GitHubSharedWorkflowRepository {
+            param($UpstreamFullName, $RepositoryFullName, $CreationMode, $CurrentUser, [switch]$FailIfExists)
+            $script:githubCreateCalls.Add([pscustomobject]@{ UpstreamFullName = $UpstreamFullName; RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; FailIfExists = [bool]$FailIfExists })
+            [pscustomobject]@{ RepositoryFullName = $RepositoryFullName; CreationMode = $CreationMode; Created = $true; AlreadyExisted = $false }
+        }
+        Mock Get-GitHubRepo {
+            param($Owner, $Repo)
+            [pscustomobject]@{ nameWithOwner = "$Owner/$Repo"; defaultBranchRef = [pscustomobject]@{ name = $script:githubDefaultBranch } }
+        }
+        Mock Invoke-GitHubSharedWorkflowRepositorySync {
+            param($RepositoryFullName, $DefaultBranch, $WorkRoot, $UpstreamFullName, $UpstreamGitSource, $Reference, $UpdateStrategy, $AlignNewRepository, $CheckOnly, $CreateBackup)
+            $script:githubCreateSyncCalls.Add([pscustomobject]@{ RepositoryFullName = $RepositoryFullName; DefaultBranch = $DefaultBranch; Reference = $Reference; UpdateStrategy = $UpdateStrategy; AlignNewRepository = [bool]$AlignNewRepository })
+            [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
+        }
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy {
+            param($Owner, $Repo)
+            $script:githubCreatePolicyCalls.Add([pscustomobject]@{ Owner = $Owner; Repo = $Repo })
+            [pscustomobject]@{ Verified = $true; Changed = $true; AccessLevel = 'organization' }
+        }
+        Mock Show-SetupCompletionScreen {
+            param($Heading, $AccessLabel, $AccessUrl, $SummaryValues, $NextStepGuidance, $NextStepLinks)
+            $script:githubCreateCompletion = @{
+                Heading          = $Heading
+                AccessLabel      = $AccessLabel
+                AccessUrl        = $AccessUrl
+                SummaryValues    = $SummaryValues
+                NextStepGuidance = @($NextStepGuidance)
+                NextStepLinks    = @($NextStepLinks)
+            }
+        }
+        Mock Show-SetupWebStopScreen { }
+        Mock Invoke-SetupWizard {
+            param($Title, $Steps, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyAction, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $null = @($Title, $PreviewActionName, $RequirePreview, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            foreach ($step in @($Steps)) { & $step.Action }
+            $script:githubCreatePreviewResult = & $PreviewAction
+            return & $ApplyAction
+        }
+    }
+
+    It 'previews then creates and aligns a public fork with completion guidance' {
+        $script:githubCreationModeIndex = 0
+        $result = Invoke-GitHubSharedRepositoryCreateOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -PreferredRepositoryFullName 'example-org/shared'
+        $result.Created | Should -BeTrue
+        $result.CreationMode | Should -Be 'Fork'
+        $result.Repository | Should -Be 'example-org/shared'
+        $script:githubCreatePreviewResult | Should -BeTrue
+        $script:githubCreateCalls.Count | Should -Be 1
+        $script:githubCreateCalls[0].CreationMode | Should -Be 'Fork'
+        $script:githubCreateCalls[0].FailIfExists | Should -BeTrue
+        $script:githubCreateSyncCalls.Count | Should -Be 1
+        $script:githubCreateSyncCalls[0].UpdateStrategy | Should -Be 'Reset'
+        $script:githubCreateSyncCalls[0].AlignNewRepository | Should -BeTrue
+        $script:githubCreateSyncCalls[0].DefaultBranch | Should -Be 'main'
+        $script:githubCreatePolicyCalls.Count | Should -Be 1
+        $script:githubCreateCompletion.Heading | Should -Be 'Shared repository created successfully!'
+        $script:githubCreateCompletion.AccessUrl | Should -Be 'https://github.com/example-org/shared'
+        $script:githubCreateCompletion.SummaryValues['Repository type'] | Should -Be 'Public fork'
+        $script:githubCreateCompletion.SummaryValues['Shared branch'] | Should -Be 'main'
+        $script:githubCreateCompletion.SummaryValues['Actions access policy'] | Should -Be "Updated to 'organization'"
+        ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($script:githubCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'APPLY-CONFIG'
+    }
+
+    It 'creates and seeds a private repository' {
+        $script:githubCreationModeIndex = 1
+        $script:githubDefaultBranch = 'trunk'
+        $result = Invoke-GitHubSharedRepositoryCreateOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -PreferredRepositoryFullName 'example-org/private-shared' -WebMode
+        $result.CreationMode | Should -Be 'Private'
+        $script:githubCreateCalls[0].CreationMode | Should -Be 'Private'
+        $script:githubCreateSyncCalls[0].UpdateStrategy | Should -Be 'Seed'
+        $script:githubCreateSyncCalls[0].AlignNewRepository | Should -BeFalse
+        $script:githubCreateSyncCalls[0].DefaultBranch | Should -Be 'trunk'
+        $script:githubCreateCompletion.SummaryValues['Repository type'] | Should -Be 'Private repository'
+        $script:githubCreateCompletion.SummaryValues['Shared branch'] | Should -Be 'trunk'
+    }
+
+    It 'returns after an exited wizard without showing completion' {
+        Mock Invoke-SetupWizard { throw 'Setup exited without applying changes.' }
+        $result = Invoke-GitHubSharedRepositoryCreateOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -WebMode
+        $result | Should -BeNullOrEmpty
+        $script:githubCreateCompletion | Should -BeNullOrEmpty
+        Should -Invoke Show-SetupWebStopScreen -Times 1 -Exactly
+    }
+}
+
+Describe 'Azure DevOps shared-repository-only creation guided setup' {
+    BeforeEach {
+        $script:azdoCreateProjectCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoCreateRepositoryCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoCreateSyncCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoCreateCompletion = $null
+        $script:azdoCreatePreviewResult = $false
+        $script:azdoCreateProjects = @([pscustomobject]@{ Name = 'ExampleProject'; Id = 'project-1' })
+        $script:azdoCreateRepositories = @()
+        $script:azdoCreateMenuIndex = 0
+        $script:azdoCreateRepositoryName = 'shared'
+
+        Mock Initialize-AzDoAuthentication { [pscustomobject]@{ AuthResult = [pscustomobject]@{ TenantId = 'tenant-1' }; AccessToken = [pscustomobject]@{ Token = 'fixture-azdo-token' }; SecureToken = 'secure' } }
+        Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
+        Mock Get-VSTeamProject { $script:azdoCreateProjects }
+        Mock Get-VSTeamGitRepository { $script:azdoCreateRepositories }
+        Mock New-AzDoProject {
+            param($Organization, $ProjectName, $Visibility)
+            $script:azdoCreateProjectCalls.Add([pscustomobject]@{ Organization = $Organization; ProjectName = $ProjectName; Visibility = $Visibility })
+            [pscustomobject]@{ name = $ProjectName; id = 'new-project-id' }
+        }
+        Mock Add-VSTeamGitRepository {
+            param($ProjectName, $Name)
+            $script:azdoCreateRepositoryCalls.Add([pscustomobject]@{ ProjectName = $ProjectName; Name = $Name })
+            [pscustomobject]@{ Id = 'repo-created'; Name = $Name; remoteUrl = "https://dev.azure.com/ExampleOrg/$ProjectName/_git/$Name"; defaultBranch = '' }
+        }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue)
+            if ($Prompt -like '*name for the new shared repository*') { $script:azdoCreateRepositoryName }
+            elseif ($Prompt -like '*new Azure DevOps project*') { 'CreatedProject' }
+            else { $DefaultValue }
+        }
+        Mock Select-FromMenu { $script:azdoCreateMenuIndex }
+        Mock Set-Alm4DataverseDocumentationSource { }
+        Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
+        Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
+        Mock Invoke-AzDoSharedRepositorySync {
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
+            $script:azdoCreateSyncCalls.Add([pscustomobject]@{ ProjectName = $ProjectName; RepositoryId = $RepositoryId; RepositoryName = $RepositoryName; RepositoryRemoteUrl = $RepositoryRemoteUrl; UpdateStrategy = $UpdateStrategy })
+            [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
+        }
+        Mock Show-SetupCompletionScreen {
+            param($Heading, $AccessLabel, $AccessUrl, $SummaryValues, $NextStepGuidance, $NextStepLinks)
+            $script:azdoCreateCompletion = @{
+                Heading          = $Heading
+                AccessLabel      = $AccessLabel
+                AccessUrl        = $AccessUrl
+                SummaryValues    = $SummaryValues
+                NextStepGuidance = @($NextStepGuidance)
+                NextStepLinks    = @($NextStepLinks)
+            }
+        }
+        Mock Show-SetupWebStopScreen { }
+        Mock Invoke-SetupWizard {
+            param($Title, $Steps, $PreviewAction, $PreviewActionName, $RequirePreview, $ApplyAction, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            $null = @($Title, $PreviewActionName, $RequirePreview, $ApplyActionName, $HelpDocRelativePath, $HelpRef, $RequireSequentialSteps)
+            foreach ($step in @($Steps)) { & $step.Action }
+            $script:azdoCreatePreviewResult = & $PreviewAction
+            return & $ApplyAction
+        }
+    }
+
+    It 'previews then creates and seeds a shared repository in an existing project' {
+        $result = Invoke-AzDoSharedRepositoryCreateOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -ProjectName 'ExampleProject'
+        $result.Created | Should -BeTrue
+        $result.ProjectName | Should -Be 'ExampleProject'
+        $result.SharedRepository | Should -Be 'shared'
+        $result.SharedBranch | Should -Be 'main'
+        $script:azdoCreatePreviewResult | Should -BeTrue
+        $script:azdoCreateRepositoryCalls.Count | Should -Be 1
+        $script:azdoCreateRepositoryCalls[0].ProjectName | Should -Be 'ExampleProject'
+        $script:azdoCreateRepositoryCalls[0].Name | Should -Be 'shared'
+        $script:azdoCreateSyncCalls.Count | Should -Be 1
+        $script:azdoCreateSyncCalls[0].RepositoryId | Should -Be 'repo-created'
+        $script:azdoCreateSyncCalls[0].UpdateStrategy | Should -Be 'Seed'
+        $script:azdoCreateCompletion.Heading | Should -Be 'Shared repository created successfully!'
+        $script:azdoCreateCompletion.AccessUrl | Should -Be 'https://dev.azure.com/ExampleOrg/ExampleProject/_git/shared'
+        $script:azdoCreateCompletion.SummaryValues['Azure DevOps project'] | Should -Be 'ExampleProject'
+        $script:azdoCreateCompletion.SummaryValues['Shared repository'] | Should -Be 'shared'
+        ($script:azdoCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'point alm-config.psd1 at this shared repository'
+        ($script:azdoCreateCompletion.NextStepGuidance -join ' ') | Should -Match 'pinned'
+    }
+
+    It 'creates a new project during selection when requested' {
+        $script:azdoCreateMenuIndex = 1
+        $result = Invoke-AzDoSharedRepositoryCreateOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.ProjectName | Should -Be 'CreatedProject'
+        $script:azdoCreateProjectCalls.Count | Should -Be 1
+        $script:azdoCreateProjectCalls[0].ProjectName | Should -Be 'CreatedProject'
+        $script:azdoCreateRepositoryCalls[0].ProjectName | Should -Be 'CreatedProject'
+        $script:azdoCreateCompletion.SummaryValues['Azure DevOps project'] | Should -Be 'CreatedProject'
+    }
+
+    It 'rejects a repository name that already exists in the project' {
+        $script:azdoCreateRepositories = @([pscustomobject]@{ Name = 'shared' })
+        { Invoke-AzDoSharedRepositoryCreateOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -ProjectName 'ExampleProject' } | Should -Throw '*already exists*'
+        $script:azdoCreateRepositoryCalls.Count | Should -Be 0
+    }
+}

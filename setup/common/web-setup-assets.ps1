@@ -7423,6 +7423,7 @@ $script:SetupWebUiJavaScript = @'
   function renderComplete(prompt) {
     var summary = asArray(prompt.summary);
     var nextSteps = asArray(prompt.nextSteps);
+    var nextStepGuidance = asArray(prompt.nextStepGuidance);
     var access = prompt.access || {};
     var html = '<section class="card"><div class="complete-hero"><div class="complete-tick" aria-hidden="true">' + icon('check') + '</div>' +
       '<p class="eyebrow">Setup finished</p><h1>' + escapeHtml(prompt.heading || 'Setup completed successfully') + '</h1>' +
@@ -7433,6 +7434,11 @@ $script:SetupWebUiJavaScript = @'
       }).join('') + '</dl>';
     }
     html += renderOutcomeGroups(prompt);
+    if (nextStepGuidance.length) {
+      html += '<section style="margin-top:28px"><p class="block-title">After this update</p><ul>' + nextStepGuidance.map(function (line) {
+        return '<li>' + escapeHtml(line) + '</li>';
+      }).join('') + '</ul></section>';
+    }
     if (access.url) {
       html += '<div class="prompt-actions" style="justify-content:center"><a class="btn btn-primary" href="' + escapeAttribute(safeUrl(access.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(access.label || 'Open') + '</a></div>';
     }

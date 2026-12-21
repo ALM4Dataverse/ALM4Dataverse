@@ -611,6 +611,7 @@ function Initialize-GitHubSetupAuthentication {
     param(
         [Parameter()][string]$TenantId,
         [Parameter()][switch]$ApplyConfig,
+        [Parameter()][switch]$GitHubOnly,
         [Parameter()][switch]$Headless
     )
 
@@ -621,7 +622,7 @@ function Initialize-GitHubSetupAuthentication {
     }
     $hasExistingGitHubLogin = -not [string]::IsNullOrWhiteSpace($existingGhUser)
 
-    if (-not $hasExistingGitHubLogin -and ($Headless -or $ApplyConfig)) {
+    if (-not $hasExistingGitHubLogin -and ($Headless -or $ApplyConfig -or $GitHubOnly)) {
         $ghStatusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
         $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
     }
@@ -713,7 +714,7 @@ function Initialize-GitHubSetupAuthentication {
     }
 
     $script:azureAuthResult = $null
-    if (-not $ApplyConfig) {
+    if (-not $ApplyConfig -and -not $GitHubOnly) {
         Write-Section -Message 'Authenticating with Azure'
 
         Write-Host 'To enable automated setup, we need to authenticate with Azure.' -ForegroundColor Green
