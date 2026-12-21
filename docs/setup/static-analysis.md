@@ -32,7 +32,9 @@ override or disable them. Applications can override scalar values or append to
 arrays in `alm-config.psd1`. Guided setup edits `staticAnalysis` from
 **Advanced > Static analysis** in browser and console setup, and reports it as
 setup-managed in the **Configuration ownership** view. Project ESLint and MSBuild
-files remain project-owned and are never modified by setup.
+files remain project-owned and are never modified by setup. For the ownership model,
+warning behaviour and limits, see the
+[recommended static analysis concept](../concepts/static-analysis.md).
 
 ## npm: JavaScript, TypeScript and React
 
