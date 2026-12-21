@@ -1873,9 +1873,17 @@ Describe 'Setup selector state transitions' {
             -BranchStates @($branch) `
             -DiscoverSolutionsScriptBlock $discoverSolutions
 
+        $warning | Should -Match '^\[ALM-033\]'
         $warning | Should -Match 'Could not assess runtime values'
         $warning | Should -Match 'SavedSolution'
         @($solutionData.RuntimeValueRequirements).Count | Should -Be 0
+        $suppressedWarning = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions `
+            -Suppressions @(@{ id = 'ALM-033'; scope = 'global'; reason = 'Accepted runtime assessment gap.' })
+        $suppressedWarning | Should -Be ''
+        $solutionData.RuntimeValueRequirementsWarning | Should -Be ''
     }
 
     It 'shows per-environment Dataverse values and keeps missing requirements in the warning' {
@@ -6890,15 +6898,23 @@ Describe 'Setup configuration and validation helpers' {
             $items | Should -Contain 'Managed identities: 1 (2 warning(s))'
         }
 
-        It 'renders the managed identity diagnostics table' {
+        It 'renders the managed identity diagnostics table with the preview rule ID' {
             $diagnostics = @(
                 [pscustomobject]@{
                     Severity     = 'Warning'
+                    RuleId       = 'ALM-005'
                     IdentityName = 'contoso-keyvault'
                     Message      = 'Set CONTOSO_KEYVAULT_APP_ID in TEST.'
                 }
             )
             { Show-SetupManagedIdentityDiagnostics -SolutionName Example -Diagnostics $diagnostics } | Should -Not -Throw
+
+            $script:managedIdentityReviewBlock = $null
+            Mock Get-SetupWebHost { return [pscustomobject]@{} }
+            Mock Add-SetupWebContentBlock { param($Block) $script:managedIdentityReviewBlock = $Block }
+            Show-SetupManagedIdentityDiagnostics -SolutionName Example -Diagnostics $diagnostics
+            $script:managedIdentityReviewBlock.columns | Should -Be @('Severity', 'Rule', 'Identity', 'Message')
+            $script:managedIdentityReviewBlock.rows[0][1] | Should -Be 'ALM-005'
         }
     }
 
@@ -9930,7 +9946,22 @@ Describe 'Setup runtime dependencies' {
         $warningText | Should -Match 'scriptDependencies.lock.json'
         $warningText | Should -Match 'cache'
         $warningText | Should -Match 'not provided by the shared defaults'
-        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults | Should -Be ''
+        @($warnings | Where-Object Code -eq 'ALM-003').Count | Should -Be $warnings.Count
+        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults |
+            Should -Match 'Review .*runtime dependency warning\(s\): PAC CLI is overridden'
+
+        $suppressedConfiguration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.15.0'
+            nodeVersion = '22'
+            scriptDependencies = @{ 'Custom.Module' = '1.0.0' }
+            nugetDependencies = @{ 'Custom.Package' = '1.0.0' }
+        }
+        @(Get-SetupRuntimeDependencyIssue -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
+                @{ id = 'ALM-003'; scope = 'global'; reason = 'Reviewed database override.' }
+            ) | Where-Object Severity -eq 'Warning').Count | Should -Be 0
+        Get-SetupRuntimeDependencyWarning -Configuration $suppressedConfiguration -Defaults $script:runtimeDefaults -Suppressions @(
+            @{ id = 'ALM-003'; scope = 'global'; reason = 'Reviewed database override.' }
+        ) | Should -Be ''
     }
 
     It 'rejects invalid NuGet identifiers and versions' {
@@ -10381,6 +10412,24 @@ Describe 'Setup runtime dependencies' {
         $updated.nodeVersion | Should -Be '22'
         $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
         $updated.nugetDependencies['A.Package'] | Should -Be '1.0.0'
+        $updated.provider | Should -Be 'GitHub'
+    }
+
+    It 'removes the static analysis block when all overrides are reset' {
+        $path = Join-Path $TestDrive 'static-analysis-reset.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    provider = 'GitHub'
+    staticAnalysis = @{
+        exclude = @('legacy/*')
+    }
+}
+'@
+
+        (Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ staticAnalysis = [ordered]@{} }) | Should -BeTrue
+
+        $updated = Get-AlmConfigForSetup -ConfigPath $path
+        $updated.Contains('staticAnalysis') | Should -BeFalse
         $updated.provider | Should -Be 'GitHub'
     }
 
@@ -10947,6 +10996,28 @@ Describe 'Configuration ownership reporting' {
 
         Get-SetupConfigurationOwnershipSummary -Ownership $ownership | Should -Match 'setup-managed'
         Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'unsupported setting'
+        Get-SetupConfigurationOwnershipWarning -Configuration $config -Suppressions @(
+            @{ id = 'ALM-002'; scope = 'global'; reason = 'Accepted for migration.' }
+        ) -UseExplicitSuppressions | Should -Be ''
+    }
+
+    It 'warns about a version-gated hook stage in configuration ownership' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            $config = @{ hooks = @{ postDeployVerification = @('scripts/verify.ps1') } }
+            $ownership = @(Get-SetupConfigurationOwnership -Configuration $config)
+            @($ownership | Where-Object Path -eq 'hooks.postDeployVerification').Status | Should -Be 'Unsupported'
+            Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'postDeployVerification'
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     It 'preserves unknown branch properties when serializing setup settings' {
@@ -12316,6 +12387,16 @@ Describe 'Playwright UI test setup values' {
         $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE'
         $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
         $writeSet.SecretVariables.Keys | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+    }
+
+    It 'ignores null or blank Playwright account slots' {
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration ([pscustomobject]@{ Url = 'https://dev.example.com'; DataverseRuntimeValues = @{} }) `
+            -PlaywrightAccounts @($null, '')
+
+        $writeSet.Variables.Keys | Should -Not -Contain 'DATAVERSE_URL'
+        @($writeSet.Variables.Keys).Count | Should -Be 0
+        @($writeSet.SecretVariables.Keys).Count | Should -Be 0
     }
 }
 

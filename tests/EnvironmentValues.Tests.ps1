@@ -1,5 +1,6 @@
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $script:repoRoot 'pipelines/scripts/configuration-diagnostics.ps1')
     . (Join-Path $script:repoRoot 'pipelines/scripts/environment-values.ps1')
     . (Join-Path $script:repoRoot 'setup/common/cloud-configuration.ps1')
     . (Join-Path $script:repoRoot 'setup/common/environment-value-sources.ps1')
@@ -762,7 +763,20 @@ Describe 'Setup environment value source helpers' {
         $warnings = @()
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -WarningVariable warnings -WarningAction SilentlyContinue)
         $written.Count | Should -Be 0
-        ($warnings -join ' ') | Should -Match 'configured on branch'
+        ($warnings -join ' ') | Should -Match '\[ALM-031\].*configured on branch'
+        $suppressedBranchWarnings = @()
+        $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -Suppressions @(@{ id = 'ALM-031'; scope = 'global'; reason = 'Accepted branch.' }) -WarningVariable suppressedBranchWarnings -WarningAction SilentlyContinue)
+        $written.Count | Should -Be 0
+        ($suppressedBranchWarnings -join ' ') | Should -Not -Match 'ALM-031'
+
+        $currentBranchSources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'TEST.json' } } }
+        $currentBranchWarnings = @()
+        $null = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $currentBranchSources -PublishBranch 'main' -WarningVariable currentBranchWarnings -WarningAction SilentlyContinue)
+        ($currentBranchWarnings -join ' ') | Should -Match '\[ALM-030\].*current branch'
+        $suppressedCurrentBranchWarnings = @()
+        $null = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $currentBranchSources -PublishBranch 'main' -Suppressions @(@{ id = 'ALM-030'; scope = 'global'; reason = 'Accepted branch.' }) -WarningVariable suppressedCurrentBranchWarnings -WarningAction SilentlyContinue)
+        ($suppressedCurrentBranchWarnings -join ' ') | Should -Not -Match 'ALM-030'
+        @(Get-SetupEnvironmentValueSourceIssue -Sources $currentBranchSources -Suppressions @(@{ id = 'ALM-030'; scope = 'global'; reason = 'Accepted branch.' }) | Where-Object Code -eq 'ALM-030').Count | Should -Be 0
     }
 
     It 'rejects an existing variables file with a non-object JSON root' {

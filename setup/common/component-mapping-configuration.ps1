@@ -443,6 +443,43 @@ function Get-SetupSolutionComponentCandidateFromEnvironment {
     }
 }
 
+function Get-SetupSolutionComponentCandidateForRepository {
+    <#
+    .SYNOPSIS
+        Combines live discovery with checked-in solution component facts.
+    .DESCRIPTION
+        Solution files provide candidates even when no environment connection is
+        available. A live connection can add components that have not been exported
+        yet; duplicate candidates are merged so the shared diagnostics rule emits
+        only one warning per component. Connection failures are reported and the
+        repository-only candidates are still returned.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyString()][string]$EnvironmentUrl = '',
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionRecords = @()
+    )
+
+    $fileCandidates = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionRecords)
+    $scriptCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionRecords)
+    $liveCandidates = @()
+    if (@($SolutionRecords).Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($EnvironmentUrl)) {
+        try {
+            $liveCandidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
+                    -EnvironmentUrl $EnvironmentUrl `
+                    -TenantId $TenantId `
+                    -SolutionRecords $SolutionRecords)
+        }
+        catch {
+            Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
+        }
+    }
+    return @(Merge-AlmSolutionComponentCandidate -Candidates (@($liveCandidates) + @($fileCandidates) + @($scriptCandidates)))
+}
+
 function Get-SetupComponentRelativePath {
     [CmdletBinding()]
     [OutputType([string])]
@@ -1153,6 +1190,7 @@ function Get-SetupComponentMappingMenuItems {
 }
 
 function Test-SetupComponentCandidateMapping {
+    # Delegates to the shared diagnostics matcher used by BUILD.
     [CmdletBinding()]
     [OutputType([object])]
     param(
@@ -1161,58 +1199,7 @@ function Test-SetupComponentCandidateMapping {
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
 
-    if ($Candidate.Kind -eq 'Code App') {
-        foreach ($configuredPath in @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeApps')) {
-            $path = [string]$configuredPath
-            if ([string]::IsNullOrWhiteSpace($path)) { continue }
-            $fullPath = Join-Path $RepositoryRoot $path
-            $powerConfigPath = Join-Path $fullPath 'power.config.json'
-            if (-not (Test-Path -LiteralPath $powerConfigPath -PathType Leaf)) { continue }
-            try {
-                $powerConfig = Get-Content -LiteralPath $powerConfigPath -Raw | ConvertFrom-Json
-            }
-            catch {
-                continue
-            }
-            if ([string]$powerConfig.appDisplayName -ieq [string]$Candidate.DisplayName) {
-                return [pscustomobject]@{ IsMapped = $true; Value = $path }
-            }
-        }
-        return [pscustomobject]@{ IsMapped = $false; Value = $null }
-    }
-
-    if ($Candidate.Kind -eq 'Code Site') {
-        # A project belongs to the site when its powerpages.config.json siteName is the site's name.
-        foreach ($configuredPath in @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeSites')) {
-            $path = [string]$configuredPath
-            if ([string]::IsNullOrWhiteSpace($path)) { continue }
-            $siteConfigPath = Join-Path (Join-Path $RepositoryRoot $path) 'powerpages.config.json'
-            if (-not (Test-Path -LiteralPath $siteConfigPath -PathType Leaf)) { continue }
-            try {
-                $siteConfig = Get-Content -LiteralPath $siteConfigPath -Raw | ConvertFrom-Json
-            }
-            catch {
-                continue
-            }
-            if ([string](Get-OptionalObjectPropertyValue -InputObject $siteConfig -PropertyName 'siteName') -ieq [string]$Candidate.DisplayName) {
-                return [pscustomobject]@{ IsMapped = $true; Value = $path }
-            }
-        }
-        return [pscustomobject]@{ IsMapped = $false; Value = $null }
-    }
-
-    $mappings = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'mappings')
-    foreach ($mapping in $mappings) {
-        $destination = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'destination')
-        $source = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'source')
-        foreach ($token in @($Candidate.MatchTokens)) {
-            if ((Test-SetupComponentMappingTokenMatch -PathText $destination -Token ([string]$token)) -or
-                (Test-SetupComponentMappingTokenMatch -PathText $source -Token ([string]$token))) {
-                return [pscustomobject]@{ IsMapped = $true; Value = $mapping }
-            }
-        }
-    }
-    return [pscustomobject]@{ IsMapped = $false; Value = $null }
+    return Test-AlmComponentMappingCandidate -Candidate $Candidate -Solution $Solution -RepositoryRoot $RepositoryRoot
 }
 
 function Test-SetupComponentMappingTokenMatch {
@@ -1220,11 +1207,8 @@ function Test-SetupComponentMappingTokenMatch {
     .SYNOPSIS
         Tests whether one discovery token identifies a configured mapping path.
     .DESCRIPTION
-        Tokens come from component names, so they must match whole path segments
-        rather than substrings. A bare token matches a segment exactly or as the file
-        stem, so 'Contoso' matches 'PluginAssemblies/Contoso.dll' but not
-        'PluginAssemblies/ContosoOther.dll'. A token containing separators is a web
-        resource prefix and must sit on segment boundaries.
+        Wrapper over the shared diagnostics matcher so SETUP and BUILD use the same
+        segment and prefix semantics. See Test-AlmComponentMappingTokenMatch.
     .PARAMETER PathText
         Configured mapping source or destination.
     .PARAMETER Token
@@ -1239,24 +1223,11 @@ function Test-SetupComponentMappingTokenMatch {
         [Parameter()][AllowEmptyString()][string]$Token
     )
 
-    $normalizedToken = $Token.Replace('\', '/').Trim('/').ToLowerInvariant()
-    if ([string]::IsNullOrWhiteSpace($normalizedToken)) { return $false }
-    $normalizedPath = $PathText.Replace('\', '/').ToLowerInvariant()
-    if ([string]::IsNullOrWhiteSpace($normalizedPath)) { return $false }
-
-    if ($normalizedToken.Contains('/')) {
-        return [regex]::IsMatch($normalizedPath, '(^|/)' + [regex]::Escape($normalizedToken) + '(/|$)')
-    }
-
-    foreach ($segment in $normalizedPath.Split('/', [System.StringSplitOptions]::RemoveEmptyEntries)) {
-        if ($segment -eq $normalizedToken -or $segment.StartsWith($normalizedToken + '.')) {
-            return $true
-        }
-    }
-    return $false
+    return Test-AlmComponentMappingTokenMatch -PathText $PathText -Token $Token
 }
 
 function Get-SetupComponentMappingStatus {
+    # Delegates to the shared diagnostics matcher used by BUILD.
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
@@ -1265,16 +1236,7 @@ function Get-SetupComponentMappingStatus {
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
 
-    $Candidates = @($Candidates | Where-Object { $null -ne $_ })
-    foreach ($candidate in @($Candidates)) {
-        $solution = @($SolutionEntries | Where-Object { (Get-SetupComponentSolutionName -Solution $_) -ieq [string]$candidate.SolutionName } | Select-Object -First 1)
-        $mapping = if ($solution.Count -gt 0) { Test-SetupComponentCandidateMapping -Candidate $candidate -Solution $solution[0] -RepositoryRoot $RepositoryRoot } else { [pscustomobject]@{ IsMapped = $false; Value = $null } }
-        [pscustomobject]@{
-            Candidate = $candidate
-            IsMapped  = [bool]$mapping.IsMapped
-            Mapping   = $mapping.Value
-        }
-    }
+    return @(Get-AlmComponentMappingStatus -Candidates $Candidates -SolutionEntries $SolutionEntries -RepositoryRoot $RepositoryRoot)
 }
 
 function Get-SetupComponentMappingInputSignature {
@@ -1325,20 +1287,28 @@ function Get-SetupComponentMappingSummary {
 }
 
 function Get-SetupComponentMappingWarning {
+    # Counts findings from the shared diagnostics catalog so BUILD and SETUP agree.
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowEmptyCollection()][object[]]$Candidates = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
 
     if ($null -eq $SolutionData) { return '' }
-    $statuses = @(Get-SetupComponentMappingStatus -Candidates $Candidates -SolutionEntries $SolutionEntries -RepositoryRoot $RepositoryRoot)
-    $unmapped = @($statuses | Where-Object { -not $_.IsMapped })
-    if ($unmapped.Count -eq 0) { return '' }
-    return "$($unmapped.Count) suitable solution component$(if ($unmapped.Count -eq 1) { '' } else { 's' }) is not mapped."
+    $facts = @{
+        ComponentCandidates        = @($Candidates)
+        ScriptWebResourceCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $SolutionEntries)
+        HookStages                 = @(Get-AlmConfigurationHookStageName)
+    }
+    $configuration = @{ solutions = @($SolutionEntries); warningSuppressions = @($Suppressions) }
+    $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $RepositoryRoot -Facts $facts)
+    if ($findings.Count -eq 0) { return '' }
+    $codes = @($findings | ForEach-Object { [string]$_.Code } | Select-Object -Unique | Sort-Object)
+    return "$($findings.Count) suitable solution component$(if ($findings.Count -eq 1) { '' } else { 's' }) is not mapped ($($codes -join ', '))."
 }
 
 function Show-SetupComponentMappingTable {
@@ -1356,8 +1326,8 @@ function Show-SetupComponentMappingTable {
                 [string]$candidate.Kind
                 $(if ($status.IsMapped) { 'Mapped' } else { 'Unmapped' })
                 # Code App entries are stored as a project path string; mappings are objects.
-                $(if ($status.Mapping -is [string]) { [string]$status.Mapping } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'source') } else { '<not mapped>' })
-                $(if ($status.Mapping -is [string]) { [string]$candidate.Destination } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'destination') } else { [string]$candidate.Destination })
+                $(if ([bool](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'ProvidedInSolution')) { 'Provided in solution' } elseif ($status.Mapping -is [string]) { [string]$status.Mapping } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'source') } else { '<not mapped>' })
+                $(if ([bool](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'ProvidedInSolution')) { [string]$candidate.Destination } elseif ($status.Mapping -is [string]) { [string]$candidate.Destination } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'destination') } else { [string]$candidate.Destination })
             )
         }
     )

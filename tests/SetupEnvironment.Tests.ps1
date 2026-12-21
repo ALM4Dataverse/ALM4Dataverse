@@ -1721,6 +1721,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             Test-IsValidUserPrincipalName -UserPrincipalName 'svc@contoso' | Should -BeFalse
             Test-IsValidUserPrincipalName -UserPrincipalName 'a b@contoso.com' | Should -BeFalse
             Get-ServiceAccountValidationIssue -UserPrincipalName 'bad' | Should -Match 'valid UPN'
+            @(Get-ServiceAccountValidationIssue -UserPrincipalName 'bad' -Suppressions @(@{ id = 'ALM-037'; scope = 'global'; reason = 'Accepted risk.' })).Count | Should -Be 0
             Should -Invoke Get-ServiceAccountAccessToken -Times 0 -Exactly
         }
 
@@ -1863,6 +1864,9 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             $warnings.Count | Should -Be 2
             ($warnings -join "`n") | Should -Match 'service principal app1 is shared by environments (TEST, PROD|PROD, TEST)'
             ($warnings -join "`n") | Should -Match 'service account'
+            @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envB, $script:envC) -Suppressions @(
+                    @{ id = 'ALM-035'; scope = 'global'; reason = 'Accepted sharing.' }
+                )).Count | Should -Be 0
         }
 
         It 'does not warn for distinct identities or the same environment listed twice' {
@@ -1899,6 +1903,8 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
                 Mock Select-FromMenu { 1 }
                 Confirm-EnvironmentIdentityReuse -EnvironmentState $state | Should -BeTrue
                 Confirm-EnvironmentIdentityReuse -EnvironmentState $script:envC | Should -BeTrue
+                Mock Select-FromMenu { throw 'A suppressed reuse warning should not prompt.' }
+                Confirm-EnvironmentIdentityReuse -EnvironmentState $state -Suppressions @(@{ id = 'ALM-035'; scope = 'global'; reason = 'Accepted sharing.' }) | Should -BeTrue
             }
             finally {
                 Set-SetupEnvironmentPeerProvider -Provider $null

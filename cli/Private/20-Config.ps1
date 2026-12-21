@@ -336,6 +336,35 @@ function Test-Alm4dConfigData {
             $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'fabric'; Message = $_.Exception.Message })
         }
     }
+    if ($Config.Contains('warningSuppressions') -and $null -ne $Config['warningSuppressions']) {
+        foreach ($warningSuppressionIssue in @(Get-AlmWarningSuppressionIssue -Configuration $Config)) {
+            $issues.Add([pscustomobject]@{
+                    Severity = [string]$warningSuppressionIssue.Severity
+                    Path     = [string]$warningSuppressionIssue.Path
+                    Message  = [string]$warningSuppressionIssue.Message
+                })
+        }
+    }
+    if ($Config.Contains('warningErrors') -and $null -ne $Config['warningErrors']) {
+        foreach ($warningErrorIssue in @(Get-AlmWarningErrorIssue -Configuration $Config)) {
+            $issues.Add([pscustomobject]@{
+                    Severity = [string]$warningErrorIssue.Severity
+                    Path     = [string]$warningErrorIssue.Path
+                    Message  = [string]$warningErrorIssue.Message
+                })
+        }
+    }
+    if ($Config.Contains('staticAnalysis') -and $null -ne $Config['staticAnalysis']) {
+        try {
+            # Validate the merged settings so a partial application override still inherits
+            # the shared ecosystem requirements from alm-config-defaults.psd1.
+            $effectiveConfig = Get-Alm4dEffectiveConfig -Config $Config
+            $null = Get-AlmStaticAnalysisSettings -Config $effectiveConfig
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'staticAnalysis'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
         try {
             $playwrightConfiguration = Get-AlmPlaywrightTestConfiguration -Config $Config

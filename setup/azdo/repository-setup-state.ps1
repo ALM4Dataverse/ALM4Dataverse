@@ -64,7 +64,8 @@ function Get-DataverseSolutionsSelection {
         [Parameter()][AllowNull()][object]$DiscoveredConnection,
         [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = '',
         [Parameter()][string]$InitialSolutionName,
-        [Parameter()][string]$RepositoryRoot
+        [Parameter()][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ([string]::IsNullOrWhiteSpace($ExistingEnvironmentUrl) -and $null -ne $ExistingEnvironmentConfiguration) {
@@ -208,6 +209,7 @@ function Get-DataverseSolutionsSelection {
                 -InitialSolutionName $InitialSolutionName `
                 -SolutionSettings $solutionSettings `
                 -RepositoryRoot $RepositoryRoot `
+                -Suppressions $Suppressions `
                 -HelpRef $ALM4DataverseRef)
 
         if ($selectedSolutions.Count -eq 0) {

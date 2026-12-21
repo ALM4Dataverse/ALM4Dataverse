@@ -1094,4 +1094,49 @@
         # Global only. Maximum solutions checked in parallel.
         # maxParallel = 2
     }
+
+    # Optional scoped suppressions for setup and BUILD configuration warnings.
+    # Each entry requires a warning ID (or '*'), a scope ('global' or
+    # 'solutions/<name>') and a non-empty justification. Setup's Advanced step and
+    # docs/config/configuration-warnings.md explain the available IDs.
+    # warningSuppressions = @(
+    #     @{
+    #         id = 'ALM-001'
+    #         scope = 'solutions/ContosoApp'
+    #         reason = 'Code App source is maintained in another repository.'
+    #     }
+    # )
+
+    # Optional warning IDs that must fail BUILD as full errors instead of advisory
+    # warnings. Use documented IDs from docs/config/configuration-warnings.md.
+    # warningErrors = @('ALM-007')
+
+    # Recommended static analysis checks. Guided setup edits these settings from the
+    # Advanced > Static analysis menu and does not edit project files. Install the
+    # @alm4dataverse/dataverse-analyzers npm package and import it from each npm
+    # project's eslint.config.mjs, and install the ALM4Dataverse.DataverseAnalyzers
+    # NuGet analyzer package in each .csproj. BUILD reports gaps as ALM-100 to ALM-114
+    # configuration warnings. Ecosystem defaults (packages, ESLint config file names,
+    # project files, MSBuild properties and accepted analysis modes) live in
+    # alm-config-defaults.psd1 under staticAnalysis.ecosystems so forks can override or
+    # disable them. Set staticAnalysis.ecosystems here to add application-specific
+    # values; arrays merge with the shared defaults.
+    # See docs/setup/static-analysis.md and docs/config/alm-config.md.
+    staticAnalysis = @{
+        # Repository-relative project directory wildcard patterns to leave out of the
+        # check, for example 'legacy/*' or 'tools/old-app'. * matches across folders.
+        # exclude = @(
+        #     'legacy/*'
+        # )
+
+        # Optional ecosystem overrides. Shared ecosystem rules live in
+        # alm-config-defaults.psd1; set enabled = $false here to skip one ecosystem.
+        # The dotnet defaults require ALM4Dataverse.DataverseAnalyzers in every
+        # project, in addition to the standard .NET analyzer settings. Override
+        # requiredAnalyzerPackages there to change them.
+        # ecosystems = @{
+        #     npm = @{ enabled = $false }
+        #     dotnet = @{ enabled = $false }
+        # }
+    }
 }

@@ -1,36 +1,14 @@
 function Get-SetupDeploymentHookStageName {
-    <#
-    .SYNOPSIS
-        Returns the hook stages that the runtime invokes from alm-config.psd1 hooks.
-    .DESCRIPTION
-        Matches the hook names documented in docs/config/alm-config.md. Stages outside
-        this list are preserved by setup but reported as unknown because the runtime
-        never invokes them. postDeployVerification requires the deployment-assurance
-        capability of the selected version profile.
-    #>
+    # Uses the shared runtime list so setup and BUILD agree on invoked hook stages.
+    # postDeployVerification still requires deployment-assurance in the active profile.
     [CmdletBinding()]
     [OutputType([string[]])]
     param()
 
-    $stages = [System.Collections.Generic.List[string]]::new()
-    foreach ($stage in @(
-            'preBuild'
-            'postBuild'
-            'preExport'
-            'preExportSolution'
-            'parallelExportSolution'
-            'postExportSolution'
-            'postExport'
-            'preDeploy'
-            'dataMigrations'
-            'postDeploy'
-        )) {
-        $stages.Add($stage)
-    }
-    if (Test-SetupVersionCapabilitySupported -Capability 'deployment-assurance') {
-        $stages.Add('postDeployVerification')
-    }
-    return [string[]]$stages.ToArray()
+    $supportsDeploymentAssurance = Test-SetupVersionCapabilitySupported -Capability 'deployment-assurance'
+    return [string[]]@(Get-AlmConfigurationHookStageName | Where-Object {
+            $_ -ne 'postDeployVerification' -or $supportsDeploymentAssurance
+        })
 }
 
 function ConvertTo-SetupDeploymentHookEntryDetail {

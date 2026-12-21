@@ -1,5 +1,6 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'pipelines/scripts/configuration-diagnostics.ps1')
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'pipelines/scripts/playwright-tests.ps1')
     . (Join-Path $repoRoot 'setup/common/playwright-test-configuration.ps1')

@@ -963,58 +963,45 @@ function Get-SetupCmrConfigurationWarning {
     <#
     .SYNOPSIS
         Returns non-fatal setup warnings for CMR source metadata that cannot be checked.
+    .DESCRIPTION
+        Uses the shared CMR metadata rules so setup and BUILD read the same checked-in
+        source files and report the same warning IDs. Suppressions are applied by the
+        shared catalogue; CMR apps do not belong to one solution so only global
+        suppressions match these findings.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Configuration,
-        [Parameter()][AllowNull()][AllowEmptyString()][string]$RepositoryRoot = ''
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$RepositoryRoot = '',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) { return '' }
-    $warnings = [System.Collections.Generic.List[string]]::new()
+    $apps = [System.Collections.Generic.List[object]]::new()
     foreach ($app in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')) {
-        $appKey = [string](Get-OptionalObjectPropertyValue -InputObject $app -PropertyName 'key')
-        if ([string]::IsNullOrWhiteSpace($appKey) -or $appKey -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { continue }
-        $appLabel = [string](Get-OptionalObjectPropertyValue -InputObject $app -PropertyName 'displayName')
-        if ([string]::IsNullOrWhiteSpace($appLabel)) { $appLabel = $appKey }
-        $sourceConfigPath = Join-Path (Join-Path (Join-Path $RepositoryRoot 'cmr-apps') $appKey) 'ms.config.json'
-        if (-not (Test-Path -LiteralPath $sourceConfigPath -PathType Leaf)) {
-            $warnings.Add("CMR app '$appLabel' has no exported source metadata at 'cmr-apps/$appKey/ms.config.json' yet, so setup cannot check its CMR connection reference prerequisites. Export the app first.")
-            continue
+        if ($null -eq $app) { continue }
+        if ($app -is [System.Collections.IDictionary]) {
+            $copy = [ordered]@{}
+            foreach ($key in $app.Keys) { $copy[[string]$key] = $app[$key] }
+            $apps.Add($copy)
         }
-        try {
-            $sourceConfig = Get-Content -LiteralPath $sourceConfigPath -Raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-            if ($sourceConfig -isnot [System.Collections.IDictionary]) {
-                throw 'Expected a JSON object.'
-            }
-        }
-        catch {
-            $warnings.Add("CMR app '$appLabel' exported source metadata at 'cmr-apps/$appKey/ms.config.json' could not be read, so setup cannot check its CMR connection reference prerequisites. Export the app again.")
-        }
-        $configurationFiles = @((Get-SetupCmrConfigurationFileEntryList -InputObject $app).Items)
-        if ($configurationFiles.Count -gt 0) {
-            $fileEntries = @($configurationFiles)
-            foreach ($fileEntry in $fileEntries) {
-                $sourcePath = if ($fileEntry -is [string]) {
-                    $fileEntry
-                }
-                elseif ($fileEntry -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$fileEntry['path'])) {
-                    [string]$fileEntry['path']
-                }
-                else { '' }
-                if ([string]::IsNullOrWhiteSpace($sourcePath)) { continue }
-                $normalizedSourcePath = $sourcePath.Trim().Replace('\', '/')
-                $configurationFilePath = Join-Path (Join-Path (Join-Path $RepositoryRoot 'cmr-apps') $appKey) $normalizedSourcePath
-                if (-not (Test-Path -LiteralPath $configurationFilePath -PathType Leaf)) {
-                    $warnings.Add("CMR app '$appLabel' configurationFiles source path '$normalizedSourcePath' does not exist at 'cmr-apps/$appKey/$normalizedSourcePath' yet, so setup cannot check its placeholder prerequisites. Export or add the file first.")
-                }
-            }
+        elseif ($app -is [string]) {
+            $apps.Add([ordered]@{ key = $app })
         }
     }
-    return ($warnings -join ' ')
+    $diagnosticConfiguration = [ordered]@{
+        cmrApps             = @($apps.ToArray())
+        warningSuppressions = @($Suppressions)
+    }
+    $facts = @{
+        CmrMetadata = @(Get-AlmDiagnosticCmrMetadataFact -ApplicationConfiguration $diagnosticConfiguration -RepositoryRoot $RepositoryRoot)
+    }
+    $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot $RepositoryRoot -Facts $facts |
+            Where-Object { $_.Code -in @('ALM-017', 'ALM-018', 'ALM-019') })
+    if ($findings.Count -eq 0) { return '' }
+    return (@($findings | ForEach-Object { "[$($_.Code)] $([string]$_.Message)" }) -join ' ')
 }
-
 function Show-SetupCmrConfigurationTable {
     [CmdletBinding()]
     param(

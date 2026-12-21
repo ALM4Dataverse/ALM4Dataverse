@@ -18,6 +18,22 @@ Describe 'Setup security assignments' {
         $configuration['maxParallel'] | Should -Be 1
     }
 
+    It 'shows rule IDs and applies suppressions in the review table' {
+        $configuration = @{
+            excludeEnvironments = @('*')
+            securityRoles       = @(@{ mode = 'Replace'; roles = @('Role A'); principal = @{ type = 'User'; name = 'user@example.com' } })
+        }
+        $script:securityReviewBlock = $null
+        Mock Get-SetupWebHost { return [pscustomobject]@{} }
+        Mock Add-SetupWebContentBlock { param($Block) $script:securityReviewBlock = $Block }
+        Show-SetupSecurityAssignmentReview `
+            -Configuration $configuration `
+            -Suppressions @(@{ id = 'ALM-027'; scope = 'global'; reason = 'Accepted exclusion.' })
+        $script:securityReviewBlock.columns | Should -Be @('Severity', 'Rule', 'Scope', 'Message')
+        @($script:securityReviewBlock.rows | Where-Object { $_[1] -eq 'ALM-027' }).Count | Should -Be 0
+        @($script:securityReviewBlock.rows | Where-Object { $_[1] -eq 'ALM-029' }).Count | Should -Be 1
+    }
+
     It 'rejects duplicate role names and de-duplicates manual entry' {
         $issues = @(Get-SetupSecurityAssignmentIssue -Configuration @{
                 securityRoles = @(

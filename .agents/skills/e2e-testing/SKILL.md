@@ -28,8 +28,14 @@ Use the real harness only under the shared-resource lock. The full reference is 
   Azure DevOps project, and Dataverse environments at a time.
 - Never start `Invoke-SetupE2e.ps1`, edit shared test resources, or run cleanup while
   another run holds the lock. Do not bypass the lock with direct API calls.
-- Never delete or force-release the lock tag yourself. Only a maintainer may
-  force-release an abandoned or dirty lock after verifying the test resources are clean.
+- You decide what to do with a lock you hold after a failed, interrupted or dirty run.
+  Verify the shared test repositories and environments, clean up anything your run
+  created, then release your lease with its lease ID if you are stopping, or keep it
+  while you continue testing and release it once you are done. The lock tool authorizes
+  `-Release` by the recorded lease ID, so treat the lease ID printed by your own run as
+  yours alone; never use a lease ID shown in `-Status` for another operator's run or
+  release another operator's active lock. Use `-ForceRelease` only for an abandoned,
+  corrupt or unreadable lease after verifying the shared resources are clean.
 - Do not publish raw E2E recordings; they can contain tenant, organization, repository
   and environment identifiers.
 
@@ -56,6 +62,8 @@ Use the real harness only under the shared-resource lock. The full reference is 
    ```
    A contended lock fails immediately by default and prints the active holder. Use
    `-LockWaitSeconds <seconds>` or `lock.waitSeconds` only when queueing is acceptable.
+   To continue under a lock you kept after a failed or interrupted run, pass
+   `-ReuseHeldLock` with the same `-LockOwner` to reuse that lease.
 4. **Inspect the run artifacts.** Read `TestResults/setup-e2e/<run>/events.jsonl`,
    `transcript.txt` and `state.json`. Report the scenario, PR/commit, result and run
    directory. Do not add raw artifacts to Git.
@@ -73,13 +81,21 @@ Use the real harness only under the shared-resource lock. The full reference is 
    ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
    ```
 7. **Failure handling.** If the scenario fails, is interrupted, or cleanup cannot be
-   verified, leave the lock held. Report the lease ID, holder details, scenario, run
-   directory and why cleanup is incomplete. Do not release or reuse the shared
-   environments until a maintainer verifies them and runs:
-   ```powershell
-   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -ForceRelease
-   ```
-   Lease expiry is advisory only; there is no automatic takeover.
+   verified, check what the run changed and decide whether you will continue:
+   - If you are stopping, clean up anything the run created, verify the shared test
+     repositories and environments are clean, and release the lease you hold using the
+     lease ID printed by the harness:
+     ```powershell
+     ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
+     ```
+     Use `-ForceRelease` only for your own abandoned, corrupt or unreadable lease after
+     verifying the shared resources are clean.
+   - If you are continuing to test, keep the lock while you investigate, fix and run
+     further checks, then release it when you are done. Pass `-ReuseHeldLock` with the
+     same `-LockOwner` when another harness invocation should run under that lease.
+     Never release or take over another operator's active lock.
+   Report the scenario, run directory, lease ID, what you verified and whether you kept
+   or released the lock. Lease expiry is advisory only; there is no automatic takeover.
 
 ## PR verification loop
 

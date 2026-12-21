@@ -68,7 +68,9 @@ The run protocol is:
    The harness acquires the lock before starting the setup terminal. By default a
    contended lock fails with the active holder's PR, owner, branch, commit, scenario and
    acquisition/expiry times. Set `lock.waitSeconds` or `-LockWaitSeconds` to wait and
-   poll instead; zero fails immediately.
+   poll instead; zero fails immediately. When you keep a lock after an earlier run, pass
+   `-ReuseHeldLock` with the same `-LockOwner` to run the next harness invocation under
+   that lease.
 3. Clean up and verify the test repositories and environments while the lock is held. The
    harness **keeps the lock after the run** by default so post-run cleanup cannot overlap
    another PR. Pass `-ReleaseLockOnSuccess` only when the scenario is self-contained and
@@ -77,10 +79,16 @@ The run protocol is:
    ```powershell
    ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
    ```
-5. A failed, aborted or dirty run keeps the lock. Do not remove it or start another run
-   with another PR. A maintainer must verify the shared test repositories and
-   environments are clean, then use the explicit recovery command:
+5. A failed, aborted or dirty run needs a decision before the next run. Verify what the
+   shared test repositories and environments contain and clean up anything the run
+   created. If you are stopping, release your lease with its lease ID; keep the lock if
+   you will continue testing under it, then release it when you are done. The lock tool
+   authorizes `-Release` by the recorded lease ID, so treat that ID from your own run as
+   belonging to your run; never use another operator's lease ID or release another
+   operator's active lock. Use `-ForceRelease` only for an abandoned, corrupt or
+   unreadable lease after verifying the shared resources are clean:
    ```powershell
+   ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Release -LeaseId 'lease-id'
    ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -ForceRelease
    ```
 
@@ -147,6 +155,15 @@ and applies it with a direct commit. Confirm the committed file contains the fou
 dependency values and retains any module entries the repository already had. Run
 `github-runtime-dependencies-reset` next to reset every item; confirm the four application
 keys are removed so the shared defaults apply again.
+
+`github-static-analysis` expects an existing configured repository and an unchanged
+shared repository. It adds an excluded project folder, edits npm and .NET form
+settings and list overrides through the Advanced static analysis editor, previews
+the `alm-config.psd1` change and applies it with a direct commit. Inspect the committed
+file to confirm the `staticAnalysis` exclusions and npm/.NET overrides were written
+without changing project ESLint or MSBuild files. Run `github-static-analysis-reset`
+next to reset every override and confirm the `staticAnalysis` block is removed so the
+shared defaults apply again.
 
 `github-build-export-tuning` expects an existing configured repository and an unchanged
 shared repository. It accepts the suggested shared workflow repository update strategy

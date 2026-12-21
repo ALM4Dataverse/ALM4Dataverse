@@ -7,10 +7,16 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 ## Orientation
 
 - Read the [source map](docs/maintainers.md#source-map) to find where a behavior lives.
-- **Guided setup UI and screenshots.** Use the shared setup menu layouts: tables with
-  row actions for collections, two-column forms with action sections for editors, and
-  tables for diagnostics. Add a capture scene and regenerate the affected screenshots
-  for every new or changed setup screen. See
+- **Guided setup UI and screenshots.** Build setup screens with the shared rich menu
+  vocabulary, never as ad-hoc plain option lists. Every collection and catalogue picker
+  uses `Select-FromMenu -MenuSections` with a `Table` section that has useful columns and
+  row actions (`Remove`, `MoveUp`, `MoveDown` as suitable); every editable object uses a
+  two-column `Form` section with one row per editable field and a separate action section
+  below it; diagnostics use tables. Confirm destructive actions, keep browser and console
+  labels and action indices aligned, and cover columns, row cells, row actions, editable
+  fields and action indices in Pester. Add capture scenes for the table, form, picker,
+  edit and removal flows, seed real rows, and regenerate the affected browser and console
+  screenshots for every new or changed setup screen. See
   [guided setup UI and screenshots](docs/maintainers.md#guided-setup-ui-and-screenshots).
 - A user-visible contract usually spans the runtime script under `pipelines/scripts`,
   the Azure DevOps template under `pipelines/templates`, the GitHub action under
@@ -81,6 +87,16 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   change. When a key stays manual on purpose, classify it as preserved in setup and
   explain why in the docs. See
   [configuration format changes](docs/maintainers.md#configuration-format-changes).
+- **Configuration warnings share one catalogue.** Setup and BUILD warnings must be
+  rules in `pipelines/scripts/configuration-diagnostics.ps1`, not separate UI- or
+  build-only checks. Every warning needs a unique `ALM-NNN` ID and its own
+  dedicated page under [docs/config/warnings](docs/config/warnings), linked from the
+  finding and from the [configuration warnings index](docs/config/configuration-warnings.md).
+  Evaluate every warning from repository facts or checked-in files when
+  that is possible; only mark a warning live-only when it genuinely needs a live
+  connection, and document the reason. Add or update the focused setup and BUILD tests
+  with the rule. See
+  [configuration warnings](docs/maintainers.md#configuration-warnings).
 
 ## Checks
 

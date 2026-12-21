@@ -1,75 +1,10 @@
 function Get-SetupConfigurationOwnershipDefinition {
-    <#
-    .SYNOPSIS
-        Returns the root and nested alm-config.psd1 keys that setup classifies.
-    .DESCRIPTION
-        Managed entries are written by a guided editor. Preserved entries are supported
-        by the runtime but edited outside setup, or are unknown members beside a managed
-        block. Unsupported entries are root keys that no guided editor or runtime
-        contract recognizes. The classification mirrors the editors in setup; update it
-        when an editor adds or removes a setting.
-    .OUTPUTS
-        System.Collections.Specialized.OrderedDictionary keyed by dotted path.
-    #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the ownership definitions as one collection.')]
+    # Uses the shared runtime list so setup and BUILD agree on supported root keys.
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
-    return [ordered]@{
-        'provider'                         = 'Managed'
-        'repository'                       = 'Managed'
-        'ref'                              = 'Managed'
-        'GitHubUseEnvironments'            = 'Managed'
-        'GitHubDeploymentPromotionMode'    = 'Managed'
-        'GitHubUseRepositoryVariablePrefix' = 'Managed'
-        'GitHubUseImmutableWifSubject'     = 'Managed'
-        'azDOUseAlm4DataverseExtension'    = 'Managed'
-        'playwright'                       = 'Managed'
-        'runner'                            = 'Managed'
-        'environmentValueSources'          = 'Managed'
-        'branches'                         = 'Managed'
-        'solutions'                        = 'Managed'
-        'modules'                          = 'Managed'
-        'd365Apps'                         = 'Managed'
-        'data'                             = 'Managed'
-        'dataJobs'                         = 'Managed'
-        'deploymentAssurance'              = 'Managed'
-        'securityAssignments'              = 'Managed'
-        'assets'                           = 'Managed'
-        'classicPowerPagesSites'           = 'Managed'
-        'hooks'                            = 'Managed'
-        'organizationSettings'             = 'Managed'
-        'postDeployOrganizationSettings'   = 'Managed'
-        'orgDbOrgSettings'                 = 'Managed'
-        'postDeployOrgDbOrgSettings'       = 'Managed'
-        'powerPlatformSettings'            = 'Managed'
-        'postDeployPowerPlatformSettings'  = 'Managed'
-        'scriptDependencies'               = 'Managed'
-        'nugetDependencies'                = 'Managed'
-        'pacCliVersion'                    = 'Managed'
-        'nodeVersion'                      = 'Managed'
-        'cloud'                         = 'Managed'
-        'requiresDataverse'               = 'Managed'
-        'dataverseDependentModules'       = 'Preserved'
-        'dataverseDependentPowerShellModules' = 'Preserved'
-        'cmrApps'                          = 'Managed'
-        'cmrCliVersion'                    = 'Managed'
-        'cmrNodeVersion'                   = 'Managed'
-        'azureCliVersion'                 = 'Managed'
-        'bicepCliVersion'                 = 'Managed'
-        'terraformCliVersion'             = 'Managed'
-        'buildVersion'                     = 'Managed'
-        'export'                           = 'Managed'
-        'build'                            = 'Managed'
-        'workarounds'                      = 'Managed'
-        'sharepointpnp'                    = 'Managed'
-        'fabric'                           = 'Managed'
-        'fabricCliVersion'                 = 'Managed'
-        'importTimeoutSeconds'             = 'Managed'
-        'buildValidation'                  = 'Managed'
-        'solutionCheck'                    = 'Managed'
-    }
+    return Get-AlmConfigurationOwnershipDefinition
 }
 
 function Get-SetupConfigurationOwnershipNestedDefinition {
@@ -195,7 +130,11 @@ function Get-SetupConfigurationOwnership {
         $status = if ($definitions.Contains($keyName)) { [string]$definitions[$keyName] } else { 'Unsupported' }
         $description = if ($keyName -eq 'd365Apps') {
             'Guided setup can select Dynamics 365 app packages and set minimum versions. EXPORT fills omitted minimum versions from the selected development environment.'
-        } else {
+        }
+        elseif ($keyName -eq 'staticAnalysis') {
+            'Guided setup edits static analysis checks, exclusions and ecosystem overrides; project ESLint and MSBuild files stay project-owned.'
+        }
+        else {
             switch ($status) {
             'Managed' { 'Setup may edit this setting.' }
             'Preserved' { 'Supported configuration; edit it manually because setup does not expose it.' }
@@ -552,19 +491,36 @@ function Get-SetupConfigurationOwnershipAttention {
 }
 
 function Get-SetupConfigurationOwnershipWarning {
-    <#
-    .SYNOPSIS
-        Returns a warning when the configuration contains unsupported keys.
-    .PARAMETER Configuration
-        Imported alm-config.psd1 data.
-    #>
+    # Uses the shared diagnostics rule so the setup summary and BUILD agree.
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration)
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
+        [switch]$UseExplicitSuppressions
+    )
 
-    $unsupported = @(Get-SetupConfigurationOwnership -Configuration $Configuration | Where-Object { $_.Status -eq 'Unsupported' })
-    if ($unsupported.Count -eq 0) { return '' }
-    return "$($unsupported.Count) unsupported setting(s) are preserved but not understood by setup: $(@($unsupported | ForEach-Object { $_.Path }) -join ', ')."
+    $effectiveConfiguration = $Configuration
+    if ($null -ne $Configuration -and $UseExplicitSuppressions) {
+        $effectiveConfiguration = [ordered]@{}
+        foreach ($key in @($Configuration.Keys)) { $effectiveConfiguration[[string]$key] = $Configuration[$key] }
+        foreach ($existingKey in @($effectiveConfiguration.Keys | Where-Object { [string]$_ -ieq 'warningSuppressions' })) {
+            $effectiveConfiguration.Remove($existingKey)
+        }
+        if (@($Suppressions).Count -gt 0) { $effectiveConfiguration['warningSuppressions'] = @($Suppressions) }
+    }
+    $findings = @(@(Get-AlmConfigurationDiagnostic `
+                -Configuration $effectiveConfiguration `
+                -RepositoryRoot '.' `
+                -Facts @{
+                    ComponentCandidates      = @()
+                    ApplicationConfiguration = (Get-AlmDiagnosticApplicationConfiguration -Configuration $effectiveConfiguration)
+                    SharedDefaults           = @{}
+                    HookStages               = @(Get-SetupDeploymentHookStageName)
+                }) |
+            Where-Object Code -eq 'ALM-002')
+    if ($findings.Count -eq 0) { return '' }
+    return "$($findings.Count) unsupported setting(s) are preserved but not understood by setup [$(@($findings | ForEach-Object { [string]$_.Code } | Select-Object -Unique | Sort-Object) -join ', ')]: $(@($findings | ForEach-Object ComponentName) -join ', ')."
 }
 
 function Show-SetupConfigurationOwnershipForPath {

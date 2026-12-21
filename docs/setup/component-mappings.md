@@ -144,6 +144,13 @@ Setup checks whether each candidate is already mapped:
 - Plug-ins and web resources are matched against the source or destination text in
   configured mappings.
 
+When solution files are already checked in, setup also reads component metadata from
+them, so mapping warnings remain available even if no environment connection can be made.
+Both the root `customizations.xml` layout and the component-file layout produced by
+EXPORT are read. BUILD uses the same diagnostic and matching rules with those
+repository-only facts. See
+[reproducing configuration warnings during BUILD](../usage/building-releases.md#repository-configuration-warnings).
+
 Existing mappings, Code App paths, Code Site paths and unrelated solution settings are
 retained when you change solution selection. Matching is only a guide: the runtime
 remains the final validator for package paths and build output. Configured source folders

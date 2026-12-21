@@ -39,6 +39,13 @@ before production depends on the automation.
 - **Reviewing changes before they reach a deployment branch.** The generated workflows and pipelines
   don't require pull requests or status checks. Configure branch policies or rulesets
   yourself; see [branching strategies](../usage/branching-strategies.md).
+- **Static analysis configuration.** You install the recommended analyzer packages and
+  keep project ESLint and MSBuild configuration aligned with them, including rule
+  severities and justified suppressions. ALM4Dataverse reports missing recommended
+  configuration as advisory warnings and can promote chosen warnings to errors, but it
+  does not run ESLint or replace the analyzers, Solution Checker or application tests.
+  See [recommended static analysis](static-analysis.md) and
+  [configuration warnings](../config/configuration-warnings.md).
 - **Making hooks safe to repeat.** Retries and redeployments run hooks again. See
   [writing hooks](../usage/writing-hooks.md).
 

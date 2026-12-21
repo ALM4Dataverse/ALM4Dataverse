@@ -153,6 +153,43 @@ Describe 'alm4d configuration workflow' {
         $script:Repo = New-CliTestRepository
     }
 
+    It 'validates static analysis configuration against shared defaults and reports managed ownership' {
+        $configPath = Join-Path $script:Repo 'alm-config.psd1'
+        $content = Get-Content -LiteralPath $configPath -Raw
+        $partial = $content -replace '\}\s*$', "    staticAnalysis = @{ exclude = @('legacy/*'); ecosystems = @{ npm = @{ enabled = `$false } } }`n}`n"
+        Set-Content -LiteralPath $configPath -Value $partial -NoNewline
+
+        $valid = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $valid.ExitCode | Should -Be 0
+        $valid.Data.valid | Should -BeTrue
+
+        $ownership = Invoke-CliTest -Arguments @('config', 'ownership', 'staticAnalysis') -TargetPath $script:Repo
+        $ownership.ExitCode | Should -Be 0
+        $record = @($ownership.Data.records | Where-Object { $_.Path -eq 'staticAnalysis' })
+        $record.Count | Should -Be 1
+        $record[0].Status | Should -Be 'Managed'
+        $record[0].Description | Should -Match 'Guided setup edits static analysis checks'
+
+        $explain = Invoke-CliTest -Arguments @('config', 'explain', 'staticAnalysis') -TargetPath $script:Repo
+        $explain.ExitCode | Should -Be 0
+        $explain.Data.ownership | Should -Be 'Managed'
+        $explain.Data.value.exclude | Should -Be @('legacy/*')
+
+        $invalid = $content -replace '\}\s*$', "    staticAnalysis = @{ exclude = @{ key = 'value' } }`n}`n"
+        Set-Content -LiteralPath $configPath -Value $invalid -NoNewline
+        $rejected = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $rejected.ExitCode | Should -Be 0
+        $rejected.Data.valid | Should -BeFalse
+        @($rejected.Data.issues | Where-Object { $_.Path -eq 'staticAnalysis' -and $_.Severity -eq 'error' }).Count | Should -Be 1
+
+        $oldRef = $content -replace "ref = 'main'", "ref = 'v1.37.1'"
+        Set-Content -LiteralPath $configPath -Value ($oldRef -replace '\}\s*$', "    staticAnalysis = @{ exclude = @('legacy/*') }`n}`n") -NoNewline
+        $olderProfile = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $olderProfile.ExitCode | Should -Be 0
+        $olderProfile.Data.valid | Should -BeFalse
+        @($olderProfile.Data.issues | Where-Object { $_.Path -eq 'staticAnalysis' }).Count | Should -Be 1
+    }
+
     It 'stages, plans and applies a combined branch and solution change set without touching comments' {
         $before = Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw
         $stage = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'main-setup') -TargetPath $script:Repo

@@ -351,7 +351,8 @@ function Invoke-GitHubSetupArtifactGeneration {
                 -RepositoryRoot $RepoRoot `
                 -BranchStates $BranchStates `
                 -Sources $SetupSettings['environmentValueSources'] `
-                -PublishBranch $ConfiguredBranch)
+                -PublishBranch $ConfiguredBranch `
+                -Suppressions @($SetupSettings['warningSuppressions']))
     }
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
@@ -912,6 +913,9 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
+    if ($ConfigurationSettings.Contains('staticAnalysis')) {
+        [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
+    }
     if ($null -ne $assetsAndHooks) {
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
         if ($assetAndHookErrors.Count -gt 0) {
@@ -977,6 +981,7 @@ function Invoke-GitHubBranchAwareSetupApply {
     return [pscustomobject]@{
         BranchStates                              = $branchStates
         EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
+        WarningSuppressions                       = @($ConfigurationSettings['warningSuppressions'])
         SolutionResult                            = $WizardState.SolutionResult
         RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
@@ -1616,6 +1621,7 @@ function Invoke-GitHubSetupPostApply {
 
     $branchStates = @($SetupResult.BranchStates)
     $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $warningSuppressions = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'WarningSuppressions')
     $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
     $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
     if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
@@ -1691,6 +1697,7 @@ function Invoke-GitHubSetupPostApply {
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false `
                         -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                         -PublishBranch $publishBranch `
                         -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
@@ -1740,6 +1747,7 @@ function Invoke-GitHubSetupPostApply {
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false `
                         -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                         -PublishBranch $publishBranch `
                         -PreserveProviderValues:$preserveProviderValues
                 } `
@@ -1794,6 +1802,7 @@ function Invoke-GitHubSetupPostApply {
                             -EnableApprovals:$EnableEnvironmentApprovals `
                             -RequiredReviewerIds $RequiredReviewerIds `
                             -EnvironmentValueSources $environmentValueSources `
+                        -Suppressions $warningSuppressions `
                             -PublishBranch $publishBranch `
                             -PreserveProviderValues:$preserveProviderValues
                     } `

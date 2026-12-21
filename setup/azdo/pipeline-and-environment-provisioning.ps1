@@ -791,7 +791,8 @@ function Initialize-AzDoServiceEndpoint {
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter()][string]$ClientSecret,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'Secret'
+        [Parameter()][string]$AuthType = 'Secret',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     Write-Host "Ensuring Service Endpoint '$ServiceEndpointName'..." -ForegroundColor DarkGray
@@ -902,7 +903,7 @@ function Initialize-AzDoServiceEndpoint {
         catch {
             if (Test-SetupPermissionDenied -ErrorRecord $_) {
                 if ($AuthType -eq 'WIF') {
-                    Write-Warning "Created service connection '$ServiceEndpointName', but could not read back its WIF details. Add the federated credential in Entra ID manually if setup cannot retrieve the issuer and subject."
+                    foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message "Created service connection '$ServiceEndpointName', but could not read back its WIF details. Add the federated credential in Entra ID manually if setup cannot retrieve the issuer and subject." -Suppressions $Suppressions)) { Write-Warning $warning }
                 }
                 else {
                     Write-Warning "Created service connection '$ServiceEndpointName', but could not read it back. Confirm it is available in Azure DevOps."

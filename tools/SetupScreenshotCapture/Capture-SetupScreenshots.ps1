@@ -2053,6 +2053,122 @@ function Get-CaptureScene {
             WebWaitText = 'Agent file attachment path workaround'
         },
         [pscustomobject]@{
+            Name = 'warning-suppressions-editor'
+            Provider = 'common'
+            ExpectedText = 'Add a warning suppression'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+            )
+            WebWaitText = 'Configuration warning suppressions'
+        },
+        [pscustomobject]@{
+            Name = 'static-analysis-editor'
+            Provider = 'common'
+            ExpectedText = 'Excluded project folders'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Static analysis' }
+            )
+            WebWaitText = 'Configure static analysis'
+        },
+        [pscustomobject]@{
+            Name = 'static-analysis-npm-editor'
+            Provider = 'common'
+            ExpectedText = 'Additional ESLint config files'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'JavaScript and TypeScript checks' }
+            )
+            WebWaitText = 'Configure JavaScript and TypeScript (npm) checks'
+        },
+        [pscustomobject]@{
+            Name = 'warning-suppression-actions'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Remove suppression'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-001' }
+            )
+            WebWaitText = 'Suppression ALM-001 (solutions/ContosoApp)'
+        },
+        [pscustomobject]@{
+            Name = 'warning-suppression-edit'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Justification for suppressing this warning'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove suppression'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-001' }
+                [ordered]@{ waitText = 'Suppression ALM-001 (solutions/ContosoApp)'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Justification' }
+            )
+            WebWaitText = 'Justification for suppressing this warning'
+        },
+        [pscustomobject]@{
+            Name = 'warning-suppression-add'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Warning to suppress'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Add a warning suppression' }
+            )
+            WebWaitText = 'Warning to suppress'
+        },
+        [pscustomobject]@{
+            Name = 'warning-error-actions'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Stop treating as an error'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'ALM-007' }
+            )
+            WebWaitText = 'Stop treating as an error'
+        },
+        [pscustomobject]@{
+            Name = 'warning-error-add'
+            Provider = 'common'
+            BodyName = 'warning-suppressions-editor'
+            ExpectedText = 'Warning to treat as an error'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a warning suppression'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Warning suppressions' }
+                [ordered]@{ waitText = 'Configuration warning suppressions'; timeoutMs = 30000 }
+                [ordered]@{ clickText = 'Add an error-level warning' }
+            )
+            WebWaitText = 'Warning to treat as an error'
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -3493,8 +3609,8 @@ switch ($scene) {
     'github-apply-warnings' {
         Confirm-SetupWizardApplyWarning `
             -Warning @(
-                "Deployment app 'Example deployment app' is used by environments TEST and PROD. Best practice is a different deployment app for each environment.",
-                "Service account 'service@example.com' is used by environments TEST and PROD. Best practice is a different service account for each environment."
+                "[ALM-035] The deployment service principal is shared by environments TEST and PROD. Best practice is a different deployment service principal and a different service account for each environment.",
+                "[ALM-036] The deployment service principal authenticates with a client secret for environments TEST and PROD. Workload identity federation (WIF) is strongly recommended."
             ) `
             -ApplyActionName 'Apply changes' | Out-Null
     }
@@ -4240,7 +4356,7 @@ switch ($scene) {
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
                 Summary = '1 unmapped: 1 code app'
-                Warning = '1 suitable solution component is not mapped.'
+                Warning = '1 suitable solution component is not mapped (ALM-001).'
                 IsOptional = $true
                 Action = {}
             }
@@ -4996,6 +5112,13 @@ IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
+                Name = 'Static analysis'
+                Summary = (Get-SetupStaticAnalysisSummary -Configuration @{ exclude = @('legacy/*') })
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
                 Name = 'Configure environment value sources'
                 Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
                 IsComplete = $true
@@ -5122,6 +5245,13 @@ IsOptional = $true
                         solutions = @()
                         data = @()
                     }))
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Static analysis'
+                Summary = (Get-SetupStaticAnalysisSummary -Configuration @{ exclude = @('legacy/*') })
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -5398,6 +5528,94 @@ IsOptional = $true
         }
         else {
             & $tuningPrompt
+        }
+    }
+    { $_ -in @('static-analysis-editor', 'static-analysis-npm-editor') } {
+        $staticAnalysisPrompt = if ($scene -eq 'static-analysis-npm-editor') {
+            {
+                Invoke-SetupStaticAnalysisEcosystemEditor `
+                    -Configuration ([ordered]@{
+                        ecosystems = [ordered]@{
+                            npm = [ordered]@{
+                                requiredPackages  = @('eslint-plugin-custom')
+                                eslintConfigFiles = @('eslint.config.custom.mjs')
+                            }
+                        }
+                    }) `
+                    -Scope Npm `
+                    -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+        else {
+            {
+                Invoke-SetupStaticAnalysisEditor `
+                    -InitialConfiguration ([ordered]@{
+                        exclude = @('legacy/*', 'tools/old-app')
+                    }) `
+                    -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+        if ($captureMode -eq 'Web') {
+            $stepName = if ($scene -eq 'static-analysis-npm-editor') { 'JavaScript and TypeScript checks' } else { 'Static analysis' }
+            $staticAnalysisSteps = @(
+                [pscustomobject]@{
+                    Name       = $stepName
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary    = if ($scene -eq 'static-analysis-npm-editor') { 'npm checks on; 3 override(s)' } else { 'npm checks on; .NET checks on; 2 excluded project folder(s)' }
+                    Action     = $staticAnalysisPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $staticAnalysisSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/setup/static-analysis.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $staticAnalysisPrompt
+        }
+    }
+    'warning-suppressions-editor' {
+        $suppressionPrompt = {
+            Invoke-SetupWarningSuppressionEditor `
+                -InitialSuppressions @(
+                    [ordered]@{
+                        id     = 'ALM-001'
+                        scope  = 'solutions/ContosoApp'
+                        reason = 'Code App source is maintained in another repository.'
+                    }
+                ) `
+                -InitialErrors @('ALM-007') `
+                -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $suppressionSteps = @(
+                [pscustomobject]@{
+                    Name       = 'Warning suppressions'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary    = '1 suppressed warning; 1 warning treated as error'
+                    Action     = $suppressionPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $suppressionSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $suppressionPrompt
         }
     }
     'github-oidc-identity' {

@@ -160,65 +160,55 @@ function Get-SetupPlaywrightTestWarning {
     .SYNOPSIS
         Returns setup warnings for incomplete or risky UI test settings.
     .DESCRIPTION
-        Warnings do not block preview. The runtime still fails clearly when an
-        enabled environment is missing accounts or provider values.
+        Warnings do not block preview. The shared Playwright rules evaluate the
+        configuration and checked-in test folder; the live environment account state
+        supplies the provider values setup can see. The runtime still fails clearly
+        when an enabled environment is missing accounts or provider values.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
         [Parameter()][string]$RepositoryRoot = '',
-        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @()
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
-    $warnings = [System.Collections.Generic.List[string]]::new()
     if (-not [bool]$Configuration.enabled) {
         return @()
     }
-    if (@($Configuration.accounts).Count -eq 0) {
-        $warnings.Add('No account slots are configured, so UI tests cannot start.')
+    $diagnosticConfiguration = [ordered]@{
+        playwright          = $Configuration
+        warningSuppressions = @($Suppressions)
     }
-    if ([string]$Configuration.environmentMode -eq 'OptIn' -and @($Configuration.environments).Count -eq 0) {
-        $warnings.Add('UI tests are enabled but no environments are selected. Choose at least one environment or switch to All.')
-    }
-    $configuredPath = [string]$Configuration.path
-    if ([System.IO.Path]::IsPathRooted($configuredPath) -or
-        @($configuredPath.Split('/') | Where-Object { $_ -in @('.', '..') }).Count -gt 0) {
-        $warnings.Add("The Playwright test path '$configuredPath' must be repository-relative without '.' or '..' segments.")
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
-        $testPath = Join-Path $RepositoryRoot $configuredPath
-        if (-not (Test-Path -LiteralPath $testPath -PathType Container)) {
-            $warnings.Add("The Playwright test folder '$($Configuration.path)' does not exist yet. Use Scaffold Playwright project to create a starter.")
-        }
-        elseif (-not (Test-Path -LiteralPath (Join-Path $testPath 'package.json') -PathType Leaf)) {
-            $warnings.Add("The Playwright test folder '$($Configuration.path)' has no package.json.")
-        }
-    }
-    if (@($Configuration.runOn).Count -eq 0) {
-        $warnings.Add('No UI test stages are selected, so tests will not run during EXPORT or DEPLOY.')
+    $facts = @{
+        ApplicationConfiguration    = $diagnosticConfiguration
+        PlaywrightRepositoryRoot    = $RepositoryRoot
     }
     if (@($BranchStates).Count -gt 0) {
-        $authentication = Get-SetupPlaywrightAuthentication -Configuration $Configuration
-        $requiredKinds = if ($authentication -eq 'Certificate') { @('username', 'certificate') } else { @('username', 'password') }
+        $environmentState = [ordered]@{}
         foreach ($target in @(Get-SetupPlaywrightTargetEnvironments -BranchStates @($BranchStates))) {
-            if (-not (Test-SetupPlaywrightEnvironmentSelected -Configuration $Configuration -EnvironmentName $target.Name)) {
-                continue
-            }
-            foreach ($account in @($Configuration.accounts)) {
-                foreach ($kind in $requiredKinds) {
-                    $runtimeName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $kind
-                    $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName $runtimeName
-                    if ($null -eq $state -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
-                        $warnings.Add("Environment '$($target.Name)' has no $kind for account slot '$account'.")
+            $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Name')
+            if ([string]::IsNullOrWhiteSpace($environmentName)) { continue }
+            $environmentConfiguration = Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Configuration'
+            $runtimeValues = Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'DataverseRuntimeValues'
+            $configuredNames = [System.Collections.Generic.List[string]]::new()
+            if ($runtimeValues -is [System.Collections.IDictionary]) {
+                foreach ($runtimeName in @($runtimeValues.Keys)) {
+                    $state = $runtimeValues[$runtimeName]
+                    if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+                        $configuredNames.Add([string]$runtimeName)
                     }
                 }
             }
+            $environmentState[$environmentName] = @($configuredNames.ToArray())
         }
+        $facts['PlaywrightEnvironmentAccountState'] = $environmentState
     }
-    return @($warnings)
+    $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot $(if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) { '.' } else { $RepositoryRoot }) -Facts $facts |
+            Where-Object { $_.Code -in @('ALM-020', 'ALM-021', 'ALM-022', 'ALM-023', 'ALM-024', 'ALM-025', 'ALM-026') })
+    return @($findings | ForEach-Object { "[$($_.Code)] $([string]$_.Message)" })
 }
-
 function Get-SetupPlaywrightAccountRuntimeName {
     <#
     .SYNOPSIS

@@ -1,4 +1,4 @@
-﻿function Invoke-ServiceAccountGraphGet {
+function Invoke-ServiceAccountGraphGet {
     # Thin GET wrapper (Graph or BAP) so the validation below can be tested without a network.
     [CmdletBinding()]
     param(
@@ -50,14 +50,27 @@ function Get-ServiceAccountValidationIssue {
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$UserPrincipalName,
         [Parameter()][string]$EnvironmentUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $issues = [System.Collections.Generic.List[string]]::new()
     $upn = $UserPrincipalName.Trim()
+    $emitFindings = {
+        param([string[]]$Messages, [object[]]$SuppressionEntries)
+        if (@($Messages).Count -eq 0) { return @() }
+        $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($SuppressionEntries) }
+        $facts = @{
+            ServiceAccountValidationIssues = @($Messages)
+            ServiceAccountUserPrincipalName = $upn
+        }
+        return @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts $facts |
+                Where-Object { $_.Code -eq 'ALM-037' } |
+                ForEach-Object { "[$($_.Code)] $([string]$_.Message)" })
+    }
 
     if (-not (Test-IsValidUserPrincipalName -UserPrincipalName $upn)) {
-        return @("'$upn' does not look like a valid UPN (expected user@domain.tld).")
+        return @(& $emitFindings @("'$upn' does not look like a valid UPN (expected user@domain.tld).") $Suppressions)
     }
 
     $cloud = Get-SetupCloudConfiguration
@@ -65,7 +78,7 @@ function Get-ServiceAccountValidationIssue {
         $graphToken = Get-ServiceAccountAccessToken -ResourceUrl $cloud.GraphApiUrl -TenantId $TenantId
     }
     catch {
-        return @("Could not verify the account against Microsoft Entra ID: $($_.Exception.Message)")
+        return @(& $emitFindings @("Could not verify the account against Microsoft Entra ID: $($_.Exception.Message)") $Suppressions)
     }
 
     $graph = $cloud.GraphApiBaseUrl
@@ -77,11 +90,11 @@ function Get-ServiceAccountValidationIssue {
         $user = @($userResponse.value) | Select-Object -First 1
     }
     catch {
-        return @("Could not verify the account against Microsoft Entra ID: $($_.Exception.Message)")
+        return @(& $emitFindings @("Could not verify the account against Microsoft Entra ID: $($_.Exception.Message)") $Suppressions)
     }
 
     if (-not $user) {
-        return @("No user with UPN '$upn' was found in the tenant. A service account must be a user account, not an application or group.")
+        return @(& $emitFindings @("No user with UPN '$upn' was found in the tenant. A service account must be a user account, not an application or group.") $Suppressions)
     }
 
     if ((Get-OptionalObjectPropertyValue -InputObject $user -PropertyName 'accountEnabled') -eq $false) {
@@ -171,7 +184,7 @@ function Get-ServiceAccountValidationIssue {
         }
     }
 
-    return $issues.ToArray()
+    return @(& $emitFindings @($issues.ToArray()) $Suppressions)
 }
 
 function Confirm-ServiceAccountUPN {
@@ -187,11 +200,12 @@ function Confirm-ServiceAccountUPN {
     param(
         [Parameter(Mandatory)][string]$UserPrincipalName,
         [Parameter()][string]$EnvironmentUrl,
-        [Parameter()][string]$TenantId
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     Write-Host "Checking service account '$UserPrincipalName'..." -ForegroundColor DarkGray
-    $issues = @(Get-ServiceAccountValidationIssue -UserPrincipalName $UserPrincipalName -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId)
+    $issues = @(Get-ServiceAccountValidationIssue -UserPrincipalName $UserPrincipalName -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId -Suppressions $Suppressions)
     if ($issues.Count -eq 0) {
         return $true
     }
@@ -216,70 +230,23 @@ function Get-EnvironmentIdentityReuseWarning {
     .SYNOPSIS
         Finds deployment identity practices that go against best practice.
     .DESCRIPTION
-        Best practice is a separate deployment service principal and a separate service
-        account for every environment, so a compromise or licence change in one cannot
-        affect another, and workload identity federation (WIF) rather than a client secret.
-        Environments are distinct by normalised URL (short name when no
-        URL is set yet). Service principals match on application ID plus tenant ID and
-        service accounts match on UPN, case-insensitively. Returns one advisory string
-        per shared identity and per client-secret service principal; setup never blocks
-        on these.
+        Delegates to the shared live environment identity rules so setup and BUILD
+        use the same warning IDs and suppressions. The live environment records carry
+        the platform credentials the rules need; BUILD marks these rules NotAssessed.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
-        [Parameter()][AllowNull()][object[]]$EnvironmentConfigurations
+        [Parameter()][AllowNull()][object[]]$EnvironmentConfigurations,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
-    $identities = @{}
-    $secretPrincipals = @{}
-    foreach ($environment in @($EnvironmentConfigurations)) {
-        if ($null -eq $environment) { continue }
-        $url = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
-        $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PowerPlatformEnvironmentId')
-        $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
-        $key = if (-not [string]::IsNullOrWhiteSpace($url)) { $url.Trim().TrimEnd('/').ToLowerInvariant() } elseif (-not [string]::IsNullOrWhiteSpace($environmentId)) { $environmentId.Trim().ToLowerInvariant() } else { $shortName.ToLowerInvariant() }
-        if ([string]::IsNullOrWhiteSpace($key)) { continue }
-        $label = if (-not [string]::IsNullOrWhiteSpace($shortName)) { $shortName } else { $url }
-
-        $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
-        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
-        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
-        $upn = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')).Trim()
-
-        $candidates = @()
-        if (-not [string]::IsNullOrWhiteSpace($applicationId)) {
-            $candidates += [pscustomobject]@{ Id = "sp|$($applicationId.ToLowerInvariant())|$($tenantId.ToLowerInvariant())"; Text = "deployment service principal $applicationId" }
-            if ([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'AuthType') -eq 'Secret') {
-                $secretKey = "$($applicationId.ToLowerInvariant())|$($tenantId.ToLowerInvariant())"
-                if (-not $secretPrincipals.ContainsKey($secretKey)) {
-                    $secretPrincipals[$secretKey] = [pscustomobject]@{ ApplicationId = $applicationId; Environments = [ordered]@{} }
-                }
-                $secretPrincipals[$secretKey].Environments[$key] = $label
-            }
-        }
-        if (-not [string]::IsNullOrWhiteSpace($upn)) {
-            $candidates += [pscustomobject]@{ Id = "sa|$($upn.ToLowerInvariant())"; Text = "service account $upn" }
-        }
-        foreach ($candidate in $candidates) {
-            if (-not $identities.ContainsKey($candidate.Id)) {
-                $identities[$candidate.Id] = [pscustomobject]@{ Text = $candidate.Text; Environments = [ordered]@{} }
-            }
-            $identities[$candidate.Id].Environments[$key] = $label
-        }
-    }
-
-    $warnings = @(foreach ($identity in ($identities.Values | Sort-Object Text)) {
-            if ($identity.Environments.Count -gt 1) {
-                "The $($identity.Text) is shared by environments $(@($identity.Environments.Values) -join ', '). Best practice is a different deployment service principal and a different service account for each environment."
-            }
-        })
-    $warnings += foreach ($principal in ($secretPrincipals.Values | Sort-Object ApplicationId)) {
-        "The deployment service principal $($principal.ApplicationId) authenticates with a client secret for environments $(@($principal.Environments.Values) -join ', '). Workload identity federation (WIF) is strongly recommended because it avoids storing a secret that can leak or expire."
-    }
-    return @($warnings)
+    $configuration = @{ warningSuppressions = @($Suppressions) }
+    $facts = @{ EnvironmentDeploymentConfigurations = @($EnvironmentConfigurations | Where-Object { $null -ne $_ }) }
+    return @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot '.' -Facts $facts |
+            Where-Object { $_.Code -in @('ALM-035', 'ALM-036') } |
+            ForEach-Object { "[$($_.Code)] $([string]$_.Message)" })
 }
-
 function Get-SetupBranchStateEnvironmentConfiguration {
     # Flattens DEV, BUILD validation and deployment environments of every branch state.
     [CmdletBinding()]
@@ -328,7 +295,8 @@ function Confirm-EnvironmentIdentityReuse {
     [CmdletBinding()]
     [OutputType([bool])]
     param(
-        [Parameter(Mandatory)][object]$EnvironmentState
+        [Parameter(Mandatory)][object]$EnvironmentState,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $provider = Get-Variable -Name SetupEnvironmentPeerProvider -Scope Script -ValueOnly -ErrorAction SilentlyContinue
@@ -351,7 +319,7 @@ function Confirm-EnvironmentIdentityReuse {
         })
 
     # Only findings that involve this environment are relevant here.
-    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (@($EnvironmentState) + $peers) |
+    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (@($EnvironmentState) + $peers) -Suppressions $Suppressions |
             Where-Object { $_ -match [regex]::Escape([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentState -PropertyName 'ShortName')) })
     if ($warnings.Count -eq 0) { return $true }
 

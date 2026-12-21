@@ -746,7 +746,8 @@ function Show-EnvironmentConfigurationTable {
     # Credential summaries omit secrets; an empty business unit displays as root.
     [CmdletBinding()]
     param(
-        [Parameter()][array]$EnvironmentConfigurations
+        [Parameter()][array]$EnvironmentConfigurations,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     Initialize-SpectreConsole
@@ -786,7 +787,7 @@ function Show-EnvironmentConfigurationTable {
     [Spectre.Console.AnsiConsole]::Write($table)
 
     # Keep the best-practice warning visible in the final plan, not only while editing.
-    foreach ($warning in @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)) {
+    foreach ($warning in @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items -Suppressions $Suppressions)) {
         [Spectre.Console.AnsiConsole]::MarkupLine("[yellow]Warning: $([Spectre.Console.Markup]::Escape($warning))[/]")
     }
 }

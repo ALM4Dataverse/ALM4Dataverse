@@ -22,7 +22,8 @@ form and table. Default GitHub or Azure DevOps storage is marked as recommended.
 
 Switch the source, edit the file path, and choose a branch for the values file. Setup
 defaults to the repository default branch and recommends a separate values branch;
-choosing the current branch shows a warning. See
+choosing the current branch shows the warning `ALM-030` described in
+[configuration warnings](../config/configuration-warnings.md). See
 [Variables Sources](../usage/environment-value-sources.md#variables-sources).
 
 ![Default variables source editor with repository file path and branch fields](./screenshots/environment-value-sources-variables-editor.png)

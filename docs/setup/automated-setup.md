@@ -443,7 +443,14 @@ the repository or project, Entra tenant, affected environments, file changes and
 operations. If warnings remain, such as an application identity or service account
 shared by several environments, setup lists them first so you can go back or continue.
 
+![Warnings to review before applying with their ALM warning IDs](./screenshots/github-apply-warnings.png)
+
 ![GitHub Apply confirmation with the reviewed files, tenant, environments and operations](./screenshots/github-apply-confirmation.png)
+
+Warnings shown before applying or on setup steps include their stable `ALM-NNN` ID so
+you can find the matching rule and choose whether to fix it or add it to
+**Advanced > Warning suppressions**. See
+[configuration warnings](../config/configuration-warnings.md).
 
 GitHub asks about a backup branch for a shared-repository Rebase or Reset before Preview
 and creates it during Apply; Azure DevOps asks during repository selection and creates it

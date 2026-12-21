@@ -260,6 +260,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
                 return $edited
             }
+            'Invoke-SetupStaticAnalysisEditor' = {
+                [CmdletBinding()]
+                param($InitialConfiguration, $HelpDocRelativePath, $HelpRef)
+                $null = @($HelpDocRelativePath, $HelpRef)
+                return [pscustomobject]@{
+                    Configuration = $InitialConfiguration
+                    Changed       = $false
+                    Issues        = @()
+                }
+            }
         }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
         Mock Invoke-SetupDataConfigurationEditor {
@@ -1803,7 +1813,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a mapping'
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
-        $script:optionalSolutionWarning | Should -Match '^Recommended'
+        $script:optionalSolutionWarning | Should -Match '^\[ALM-004\] Recommended'
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps') |

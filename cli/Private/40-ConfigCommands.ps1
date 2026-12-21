@@ -139,6 +139,91 @@ function Add-Alm4dConfigIntentAction {
     $null = Add-Alm4dPlanAction -Actions $Actions -Type $Type -Title $Title -Summary $Summary -Payload $Payload -Risk $Risk
 }
 
+function Resolve-Alm4dWarningSuppressionId {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning ID used by warning suppression commands.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Id)
+
+    $trimmed = $Id.Trim()
+    if ($trimmed -eq '*') { return '*' }
+    $knownIds = @(Get-AlmConfigurationDiagnosticRuleDefinition | ForEach-Object { [string]$_.Code })
+    $normalized = $trimmed.ToUpperInvariant()
+    if ($normalized -notin $knownIds) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Unknown configuration warning ID '$Id'." -Hint "Use one of: $((@($knownIds) + @('*')) -join ', ')."
+    }
+    return $normalized
+}
+
+function Resolve-Alm4dWarningSuppressionScope {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning suppression scope as global or solutions/<name>.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Scope = '')
+
+    $trimmed = if ($null -eq $Scope) { '' } else { $Scope.Trim() }
+    if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed -ieq '*' -or $trimmed -ieq 'global') { return 'global' }
+    if ($trimmed -match '^(?i:solutions/)([^/\\]+)$') {
+        $solutionName = [string]$Matches[1]
+        if ($solutionName -eq $solutionName.Trim() -and -not [string]::IsNullOrWhiteSpace($solutionName)) {
+            return "solutions/$solutionName"
+        }
+    }
+    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Warning suppression scope '$Scope' is invalid." -Hint 'Use global or solutions/<name>.'
+}
+
+function Resolve-Alm4dWarningErrorId {
+    <#
+    .SYNOPSIS
+        Validates and canonicalizes a warning ID promoted to an error.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Id)
+
+    $trimmed = $Id.Trim()
+    $knownIds = @(Get-AlmConfigurationDiagnosticRuleDefinition | ForEach-Object { [string]$_.Code })
+    $normalized = $trimmed.ToUpperInvariant()
+    if ($normalized -notin $knownIds) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Unknown configuration warning ID '$Id'." -Hint "Use one of: $($knownIds -join ', ')."
+    }
+    return $normalized
+}
+
+function Get-Alm4dWarningErrorList {
+    <#
+    .SYNOPSIS
+        Returns configured configuration warning IDs promoted to errors.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    return [string[]]@(Get-AlmWarningError -Configuration $Config)
+}
+
+function Get-Alm4dWarningSuppressionList {
+    <#
+    .SYNOPSIS
+        Returns valid configured warning suppressions in CLI row order.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @(Get-AlmWarningSuppression -Configuration $Config)) {
+        $entries.Add([ordered]@{ id = [string]$entry.Id; scope = [string]$entry.Scope; reason = [string]$entry.Reason })
+    }
+    return @($entries.ToArray())
+}
+
 function Invoke-Alm4dConfigIntent {
     <#
     .SYNOPSIS
@@ -858,6 +943,44 @@ function Invoke-Alm4dConfigIntent {
             $map = Initialize-Alm4dConfigMap -Config $Config -Key 'workarounds'
             $map['agentFileAttachmentPaths'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'agent-file-attachment-paths')
         }
+        '^static-analysis set$' {
+            $hasOption = @('npm', 'dotnet', 'exclude', 'clear-exclude', 'reset') | Where-Object { Test-Alm4dIntentOption -Options $o -Name $_ }
+            if (@($hasOption).Count -eq 0) {
+                Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'static-analysis set requires --npm, --dotnet, --exclude, --clear-exclude or --reset.'
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'reset') {
+                Remove-Alm4dMapValue -Map $Config -Key 'staticAnalysis'
+            }
+            else {
+                $root = if ((Get-Alm4dMapValue -Map $Config -Key 'staticAnalysis') -is [System.Collections.IDictionary]) {
+                    Get-Alm4dMapValue -Map $Config -Key 'staticAnalysis'
+                }
+                else {
+                    [ordered]@{}
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'npm') {
+                    Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'ecosystems.npm.enabled' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'npm'))
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'dotnet') {
+                    Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'ecosystems.dotnet.enabled' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'dotnet'))
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'clear-exclude') {
+                    Remove-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude'
+                }
+                if (Test-Alm4dIntentOption -Options $o -Name 'exclude') {
+                    $patterns = @(Get-Alm4dIntentArray -Options $o -Name 'exclude' | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+                    if ($patterns.Count -eq 0) { Remove-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude' }
+                    else { Set-SetupStaticAnalysisPathValue -Configuration $root -Path 'exclude' -Value @($patterns) }
+                }
+                try {
+                    [void](Test-SetupStaticAnalysisConfiguration -Configuration $root)
+                }
+                catch {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message
+                }
+                Set-Alm4dMapValue -Map $Config -Key 'staticAnalysis' -Value $root
+            }
+        }
         '^runtime set$|^runtime remove$' {
             $kind = [string](Get-Alm4dIntentOption -Options $o -Name 'kind')
             $name = [string](Get-Alm4dIntentOption -Options $o -Name 'name')
@@ -914,11 +1037,7 @@ function Invoke-Alm4dConfigIntent {
                     $file = if ($variables.Contains('file') -and $variables['file'] -is [System.Collections.IDictionary]) { $variables['file'] } else { [ordered]@{} }
                     if (Test-Alm4dIntentOption -Options $o -Name 'variables-path') { $file['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-path') }
                     if (Test-Alm4dIntentOption -Options $o -Name 'variables-branch') {
-                        $branch = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-branch')
-                        if ([string]::IsNullOrWhiteSpace($branch)) {
-                            $warnings.Add("Using the current branch for deployment values is not recommended. Store per-environment values on a separate branch so changing a value does not invalidate artifact versions or labels.")
-                        }
-                        $file['branch'] = $branch.Trim()
+                        $file['branch'] = ([string](Get-Alm4dIntentOption -Options $o -Name 'variables-branch')).Trim()
                     }
                     $variables['file'] = $file
                     if (-not $variables.Contains('mode')) { $variables['mode'] = 'repository' }
@@ -988,6 +1107,69 @@ function Invoke-Alm4dConfigIntent {
             }
             else {
                 foreach ($key in @($Config.Keys | Where-Object { [string]$_ -ieq 'environmentValueSources' })) { $Config.Remove($key) }
+            }
+        }
+        '^warning add$|^warning set$|^warning remove$' {
+            $id = Resolve-Alm4dWarningSuppressionId -Id ([string]$p[0])
+            $scope = Resolve-Alm4dWarningSuppressionScope -Scope ([string](Get-Alm4dIntentOption -Options $o -Name 'scope' -Default ''))
+            $entries = @(Get-Alm4dWarningSuppressionList -Config $Config)
+            $existingIndex = -1
+            for ($entryIndex = 0; $entryIndex -lt $entries.Count; $entryIndex++) {
+                if ([string]$entries[$entryIndex]['id'] -ieq $id -and [string]$entries[$entryIndex]['scope'] -ieq $scope) { $existingIndex = $entryIndex; break }
+            }
+            $reason = ''
+            if ($type -ne 'warning remove') {
+                if (-not (Test-Alm4dIntentOption -Options $o -Name 'reason')) {
+                    Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message "$type requires --reason with a non-empty justification."
+                }
+                $reason = ([string](Get-Alm4dIntentOption -Options $o -Name 'reason')).Trim()
+                if ([string]::IsNullOrWhiteSpace($reason)) {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message '--reason must not be blank.'
+                }
+            }
+            if ($type -eq 'warning add') {
+                if ($existingIndex -ge 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_exists' -Message "Warning suppression '$id' for scope '$scope' is already configured." -Hint 'Use warning set to update its justification.'
+                }
+                $entries = @($entries) + @([ordered]@{ id = $id; scope = $scope; reason = $reason })
+                Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value $entries
+            }
+            elseif ($type -eq 'warning set') {
+                if ($existingIndex -lt 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$id' with scope '$scope'."
+                }
+                $entries[$existingIndex] = [ordered]@{ id = $id; scope = $scope; reason = $reason }
+                Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value $entries
+            }
+            else {
+                if ($existingIndex -lt 0) {
+                    Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$id' with scope '$scope'."
+                }
+                $remaining = [System.Collections.Generic.List[object]]::new()
+                for ($entryIndex = 0; $entryIndex -lt $entries.Count; $entryIndex++) {
+                    if ($entryIndex -ne $existingIndex) { $remaining.Add($entries[$entryIndex]) }
+                }
+                if ($remaining.Count -eq 0) { Remove-Alm4dMapValue -Map $Config -Key 'warningSuppressions' }
+                else { Set-Alm4dConfigArray -Config $Config -Key 'warningSuppressions' -Value @($remaining.ToArray()) }
+            }
+        }
+        '^warning error add$|^warning error remove$' {
+            $id = Resolve-Alm4dWarningErrorId -Id ([string]$p[0])
+            $ids = @(Get-Alm4dWarningErrorList -Config $Config)
+            $exists = @($ids | Where-Object { $_ -ieq $id }).Count -gt 0
+            if ($type -eq 'warning error add' -and $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'warning_error_exists' -Message "Warning '$id' is already configured as an error."
+            }
+            if ($type -eq 'warning error remove' -and -not $exists) {
+                Stop-Alm4d -ExitCode 4 -Code 'warning_error_not_found' -Message "Warning '$id' is not configured as an error."
+            }
+            if ($type -eq 'warning error add') {
+                Set-Alm4dConfigArray -Config $Config -Key 'warningErrors' -Value @($ids + $id)
+            }
+            else {
+                $remaining = @($ids | Where-Object { $_ -ine $id })
+                if ($remaining.Count -eq 0) { Remove-Alm4dMapValue -Map $Config -Key 'warningErrors' }
+                else { Set-Alm4dConfigArray -Config $Config -Key 'warningErrors' -Value $remaining }
             }
         }
         '^playwright set$' {
@@ -1217,6 +1399,52 @@ function Invoke-Alm4dConfigRead {
         $data = [ordered]@{ cloud = [string](Get-Alm4dMapValue -Map $target.Config -Key 'cloud' -Default 'public') }
         return New-Alm4dResult -Data $data -Human @("Cloud: $($data.cloud)")
     }
+    if ($command -eq 'static-analysis show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        try {
+            $configuration = Get-SetupStaticAnalysisConfiguration -Config $target.Config
+            $issues = @(Get-SetupStaticAnalysisIssue -Configuration $configuration | Where-Object { $_.Severity -eq 'Error' })
+            if ($issues.Count -gt 0) {
+                throw $issues[0].Message
+            }
+            $effective = Get-SetupStaticAnalysisEffectiveConfiguration -Configuration $configuration
+            $summary = Get-SetupStaticAnalysisSummary -Configuration $configuration
+        }
+        catch {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message $_.Exception.Message
+        }
+        $npm = $effective['ecosystems']['npm']
+        $dotnet = $effective['ecosystems']['dotnet']
+        $data = [ordered]@{
+            summary    = $summary
+            exclude    = @($effective['exclude'])
+            ecosystems = [ordered]@{
+                npm    = [ordered]@{
+                    enabled           = [bool]$npm['enabled']
+                    requiredPackages  = @($npm['requiredPackages'])
+                    presetImport      = [string]$npm['presetImport']
+                    eslintConfigFiles = @($npm['eslintConfigFiles'])
+                    lintScriptName    = [string]$npm['lintScriptName']
+                    lintScriptPattern = [string]$npm['lintScriptPattern']
+                }
+                dotnet = [ordered]@{
+                    enabled                     = [bool]$dotnet['enabled']
+                    projectFilePattern          = [string]$dotnet['projectFilePattern']
+                    buildPropsFile              = [string]$dotnet['buildPropsFile']
+                    enableAnalyzersProperty     = [string]$dotnet['enableAnalyzersProperty']
+                    analysisModeProperty        = [string]$dotnet['analysisModeProperty']
+                    analysisLevelProperty       = [string]$dotnet['analysisLevelProperty']
+                    legacyAnalysisLevelProperty = [string]$dotnet['legacyAnalysisLevelProperty']
+                    acceptedAnalysisModes       = @($dotnet['acceptedAnalysisModes'])
+                    legacyAnalyzerPackage       = [string]$dotnet['legacyAnalyzerPackage']
+                    legacyPackageConfigFile     = [string]$dotnet['legacyPackageConfigFile']
+                    requiredAnalyzerPackages    = @($dotnet['requiredAnalyzerPackages'])
+                }
+            }
+        }
+        $human = @($summary) + @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
+        return New-Alm4dResult -Data $data -Human $human
+    }
     if ($command -eq 'config show') {
         $target = Get-Alm4dTargetForContext -Context $Context
         if (Test-Alm4dOption -Context $Context -Name 'effective') {
@@ -1268,6 +1496,35 @@ function Invoke-Alm4dConfigRead {
         $records = @(Get-SetupConfigurationOwnership -Configuration $target.Config)
         if ($Context.Positionals.Count -gt 0) { $records = @($records | Where-Object { $_.Path -like "*$($Context.Positionals[0])*" }) }
         return New-Alm4dResult -Data @{ records = @($records) } -Human @(Format-Alm4dTable -Rows $records -Properties 'Path', 'Status', 'Description' -EmptyText 'No ownership records.')
+    }
+    if ($command -eq 'warning error list') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $ids = @(Get-Alm4dWarningErrorList -Config $target.Config)
+        $rows = @($ids | ForEach-Object { [ordered]@{ id = $_; severity = 'error' } })
+        return New-Alm4dResult -Data ([ordered]@{ errors = @($ids) }) -Human @(Format-Alm4dTable -Rows $rows -Properties 'id', 'severity' -EmptyText 'No configuration warnings are promoted to errors.')
+    }
+    if ($group -eq 'warning') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $entries = @(Get-Alm4dWarningSuppressionList -Config $target.Config)
+        $showId = ''
+        if ($verb -eq 'show') {
+            $showId = Resolve-Alm4dWarningSuppressionId -Id ([string]$Context.Positionals[0])
+            $entries = @($entries | Where-Object { [string]$_['id'] -ieq $showId })
+        }
+        elseif (Test-Alm4dOption -Context $Context -Name 'id') {
+            $idFilter = ([string](Get-Alm4dOption -Context $Context -Name 'id')).Trim()
+            $entries = @($entries | Where-Object { [string]$_['id'] -ieq $idFilter })
+        }
+        if (Test-Alm4dOption -Context $Context -Name 'scope') {
+            $scopeFilter = Resolve-Alm4dWarningSuppressionScope -Scope ([string](Get-Alm4dOption -Context $Context -Name 'scope'))
+            $entries = @($entries | Where-Object { [string]$_['scope'] -ieq $scopeFilter })
+        }
+        if ($verb -eq 'show' -and $entries.Count -eq 0) {
+            Stop-Alm4d -ExitCode 4 -Code 'warning_suppression_not_found' -Message "No warning suppression is configured for '$showId'."
+        }
+        $human = @(Format-Alm4dTable -Rows $entries -Properties 'id', 'scope', 'reason' -EmptyText 'No warning suppressions configured.')
+        $data = if ($verb -eq 'show') { [ordered]@{ id = $showId; suppressions = @($entries) } } else { [ordered]@{ suppressions = @($entries) } }
+        return New-Alm4dResult -Data $data -Human $human
     }
     if ($group -eq 'solution' -and $words.Count -gt 2 -and $words[1] -eq 'mapping') {
         $target = Get-Alm4dTargetForContext -Context $Context

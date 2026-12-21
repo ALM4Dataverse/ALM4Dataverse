@@ -13,7 +13,9 @@
     automatically; a folder that has not been exported yet is skipped.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the build process
-    to allow for custom pre- and post-build actions.
+    to allow for custom pre- and post-build actions. BUILD also checks that detected
+    package projects use the recommended static analysis configuration and reports
+    mismatches as configuration warnings.
 
     Inline mapping buildCommand entries run after preBuild and before packing,
     allowing commands to produce mapped source files before their existence is
@@ -59,12 +61,51 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'configuration-diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
+. (Join-Path $PSScriptRoot 'static-analysis.ps1')
 
 Write-AlmCiSection "Building Artifacts"
+
+function Write-AlmRepositoryConfigurationDiagnostic {
+    # Repository diagnostics are advisory and isolated so malformed solution files
+    # cannot fail a build that would otherwise succeed. Suppressed findings stay
+    # visible as an informational line with their scope and justification.
+    param(
+        [Parameter(Mandatory)][hashtable]$Configuration,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    $findings = @()
+    try {
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $Configuration -RepositoryRoot $BaseDirectory
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $Configuration -RepositoryRoot $BaseDirectory -Facts $facts -IncludeSuppressed)
+    }
+    catch {
+        Write-AlmCiDebug "Repository configuration diagnostics could not run: $($_.Exception.Message)"
+        return
+    }
+    $errorCodes = [System.Collections.Generic.List[string]]::new()
+    foreach ($finding in $findings) {
+        if ([bool]$finding.Suppressed) {
+            Write-AlmCiInfo "Suppressed configuration warning [$($finding.Code)] $($finding.Message) Scope: $($finding.SuppressionScope). Reason: $($finding.SuppressionReason)"
+            continue
+        }
+        $details = if (-not [string]::IsNullOrWhiteSpace([string]$finding.DocumentationUrl)) { " Details: $($finding.DocumentationUrl)" } else { '' }
+        if ([string]$finding.Severity -eq 'Error') {
+            Write-AlmCiError "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
+            if (-not $errorCodes.Contains([string]$finding.Code)) { $errorCodes.Add([string]$finding.Code) }
+            continue
+        }
+        Write-AlmCiWarning "[$($finding.Code)] $($finding.Message) $($finding.Fix)$details"
+    }
+    if ($errorCodes.Count -gt 0) {
+        throw "Repository configuration produced $($errorCodes.Count) error-level warning rule(s) configured by warningErrors: $($errorCodes -join ', ')."
+    }
+}
 
 function Get-PacCliInstalledPackageVersion {
     # dotnet's package listing, not pac's display banner, supplies the lock-file version.
@@ -1426,6 +1467,7 @@ $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
 # Dataverse solutions, PAC, or Dataverse-dependent configuration.
 if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
+    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
     $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
     New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
@@ -1561,6 +1603,8 @@ $mappedSolutions = @($mappingPlans | Where-Object { $_.Entries.Count -gt 0 })
 if ($mappedSolutions.Count -gt 0 -and -not $packSupportsMappingFile) {
     throw "Solution mappings require a version of Rnwood.Dataverse.Data.PowerShell that supports -MappingFile. Update scriptDependencies in alm-config.psd1 to the compatible module version."
 }
+
+Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
 
 $codeBuildPlans = @(Get-AlmCodeProjectBuildPlan -Config $config -SourceDirectory $SourceDirectory)
 $codeBuildBatches = [System.Collections.Generic.List[object]]::new()

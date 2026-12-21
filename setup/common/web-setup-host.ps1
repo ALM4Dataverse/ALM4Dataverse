@@ -3440,7 +3440,8 @@ function Show-SetupWebEnvironmentConfigurationTable {
     # Captures the environment plan as a browser table without credential secrets.
     [CmdletBinding()]
     param(
-        [Parameter()][array]$EnvironmentConfigurations
+        [Parameter()][array]$EnvironmentConfigurations,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $items = @($EnvironmentConfigurations)
@@ -3482,7 +3483,7 @@ function Show-SetupWebEnvironmentConfigurationTable {
         columns = @('Short name', 'Friendly name', 'Environment', 'Credential', 'Service account', 'Service account BU')
         rows    = $rows
     }
-    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)
+    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items -Suppressions $Suppressions)
     if ($warnings.Count -gt 0) {
         $block['note'] = (($warnings | ForEach-Object { "Warning: $_" }) -join ' ')
     }

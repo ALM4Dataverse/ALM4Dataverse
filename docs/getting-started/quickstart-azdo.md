@@ -141,6 +141,8 @@ When test deployments are working:
   [responsibilities and limits](../concepts/responsibilities.md).
 - Learn what each file in your repository is for:
   [application repository layout](../concepts/application-repository.md).
+- Keep project analyzers aligned with the recommended baseline:
+  [recommended static analysis](../concepts/static-analysis.md).
 - Supply connection references, environment-variable values and secrets per target:
   [Azure DevOps variable groups](../config/azdo-environment-variable-group.md).
 - Choose how branches map to environments:

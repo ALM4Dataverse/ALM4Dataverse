@@ -266,6 +266,7 @@ function Select-ConfiguredDeploymentEnvironment {
         [Parameter()][string]$Heading = 'Target Deployment Environments',
         [Parameter()][string]$Title = 'Manage deployment environments',
         [Parameter()][string[]]$GuidanceLines,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$DocRelativePath,
         [Parameter()][string]$Ref
     )
@@ -313,7 +314,7 @@ function Select-ConfiguredDeploymentEnvironment {
             -GuidanceRef $Ref
 
         if (-not [string]::IsNullOrWhiteSpace($InitialEditEnvironmentName)) {
-            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $selectedEnvironments
+            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $selectedEnvironments -Suppressions $Suppressions
             if (-not $EditEnvironmentScriptBlock) {
                 throw 'An initial environment edit was requested but no edit callback is available.'
             }
@@ -938,6 +939,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         and declining cancels this detail wizard without configuring the branch.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectCredentialsAction', Justification = 'Captured by the nested credential step.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Suppressions', Justification = 'Captured by the nested identity confirmation callbacks.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -959,6 +961,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         [Parameter()][AllowEmptyString()][string]$InitialBaselineRelease = '',
         [Parameter()][switch]$BaselineConfigured,
         [Parameter()][switch]$OptionalConfiguration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
@@ -1155,7 +1158,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
                 }
                 $environmentState.Credentials = $selectedCredentials
                 # Warn at once when another environment already uses this service principal.
-                if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
+                if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState -Suppressions $Suppressions) { break }
             }
         }.GetNewClosure()
     })
@@ -1177,7 +1180,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
                     }
                     $environmentState.ServiceAccountUPN = $selectedServiceAccount.Trim()
                     # Warn at once when another environment already uses this service account.
-                    if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
+                    if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState -Suppressions $Suppressions) { break }
                 }
             }.GetNewClosure()
         })
@@ -1252,7 +1255,8 @@ function Update-SetupDataverseRuntimeValueRequirementState {
     param(
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][object[]]$BranchStates,
-        [Parameter(Mandatory)][scriptblock]$DiscoverSolutionsScriptBlock
+        [Parameter(Mandatory)][scriptblock]$DiscoverSolutionsScriptBlock,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if ($null -eq $SolutionData) {
@@ -1297,6 +1301,14 @@ function Update-SetupDataverseRuntimeValueRequirementState {
             }
         }
     )
+    $suppressionSignature = @($Suppressions | ForEach-Object {
+            if ($null -eq $_) { return }
+            [ordered]@{
+                id     = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'id')
+                scope  = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'scope')
+                reason = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'reason')
+            }
+        })
     $inputSignature = [ordered]@{
         Solutions = @($solutionNames.ToArray())
         DevelopmentEnvironments = @($developmentEnvironments | ForEach-Object {
@@ -1305,6 +1317,7 @@ function Update-SetupDataverseRuntimeValueRequirementState {
                     Url = $_.Url
                 }
             })
+        WarningSuppressions = @($suppressionSignature)
     } | ConvertTo-Json -Depth 6 -Compress
 
     $cachedSignature = [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirementsInputSignature')
@@ -1352,7 +1365,11 @@ function Update-SetupDataverseRuntimeValueRequirementState {
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentFriendlyName' -Value '' -Force
 
     if ($developmentEnvironments.Count -eq 0) {
-        $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
+        $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
+        $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+        $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
+                Where-Object { $_.Code -eq 'ALM-033' })
+        $warning = if ($diagnosticFindings.Count -gt 0) { "[$($diagnosticFindings[0].Code)] $([string]$diagnosticFindings[0].Message)" } else { '' }
         $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
         $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
         return $warning
@@ -1415,7 +1432,11 @@ function Update-SetupDataverseRuntimeValueRequirementState {
         }
     }
 
-    $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
+    $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
+    $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+    $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
+            Where-Object { $_.Code -eq 'ALM-033' })
+    $warning = if ($diagnosticFindings.Count -gt 0) { "[$($diagnosticFindings[0].Code)] $([string]$diagnosticFindings[0].Message)" } else { '' }
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
     return $warning
@@ -1756,37 +1777,45 @@ function Get-SetupDataverseRuntimeValueWarning {
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][object[]]$BranchStates,
-        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @()
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     if (@($Requirements).Count -eq 0) {
         return ''
     }
 
-    $missingByEnvironment = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $environments = [System.Collections.Generic.List[object]]::new()
     foreach ($environment in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates $BranchStates)) {
         $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
-        if ([string]::IsNullOrWhiteSpace($shortName)) {
-            continue
+        if ([string]::IsNullOrWhiteSpace($shortName)) { continue }
+        $configuredNames = [System.Collections.Generic.List[string]]::new()
+        $values = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'DataverseRuntimeValues'
+        if ($values -is [System.Collections.IDictionary]) {
+            foreach ($runtimeName in @($values.Keys)) {
+                $state = $values[$runtimeName]
+                if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+                    $configuredNames.Add([string]$runtimeName)
+                }
+            }
         }
-        $missingNames = @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environment -Requirements $Requirements)
-        if ($missingNames.Count -gt 0 -and -not $missingByEnvironment.ContainsKey($shortName)) {
-            $missingByEnvironment.Add($shortName, $missingNames)
+        $environments.Add([pscustomobject]@{
+                Name                   = $shortName
+                ConfiguredRuntimeNames = @($configuredNames.ToArray())
+            })
+    }
+    $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+    $facts = @{
+        RuntimeValueRequirementState = @{
+            Requirements = @($Requirements)
+            Environments = @($environments.ToArray())
         }
     }
-
-    if ($missingByEnvironment.Count -eq 0) {
-        return ''
-    }
-
-    $summaries = @(
-        foreach ($entry in $missingByEnvironment.GetEnumerator() | Sort-Object Key) {
-            "$($entry.Key): $($entry.Value -join ', ')"
-        }
-    )
-    return "Required environment variable and connection reference values are missing from provider storage ($($summaries -join '; ')). Select each environment's values item to edit them."
+    $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts $facts |
+            Where-Object { $_.Code -eq 'ALM-032' })
+    if ($findings.Count -eq 0) { return '' }
+    return (@($findings | ForEach-Object { "[$($_.Code)] $([string]$_.Message)" }) -join ' ')
 }
-
 function Get-SetupDataverseRuntimeValueWriteSet {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1806,6 +1835,7 @@ function Get-SetupDataverseRuntimeValueWriteSet {
     $inactivePlaywrightRuntimeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $inactiveKinds = if ($PlaywrightAuthentication -eq 'Certificate') { @('password', 'totpSecret') } else { @('certificate', 'certificatePassword') }
     foreach ($account in @($PlaywrightAccounts)) {
+        if ([string]::IsNullOrWhiteSpace([string]$account)) { continue }
         foreach ($kind in @('username', 'password', 'totpSecret', 'certificate', 'certificatePassword')) {
             [void]$playwrightRuntimeNames.Add((Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $kind))
         }

@@ -296,17 +296,17 @@ function Get-SetupRuntimeDependencyIssue {
         Validates runtime dependency selections and reports compatibility risks.
     .DESCRIPTION
         Errors stop setup because the pipeline installer rejects the same shape or
-        selector. Warnings describe consequences that remain valid choices: overriding
-        a shared default changes every consuming job, BUILD pins the resolved version in
-        scriptDependencies.lock.json, and a first use of a new version may download
-        uncached modules, PAC or NuGet libraries. Lowering a shared module below its
-        bundled minimum is an error because dependency installation fails that job.
+        selector. Lowering a shared module below its bundled minimum is an error
+        because dependency installation fails that job. Compatibility advisories
+        come from the shared ALM-003 rule in the configuration diagnostics
+        catalogue so setup and BUILD apply the same rules and suppressions.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Configuration,
-        [Parameter()][AllowNull()][pscustomobject]$Defaults
+        [Parameter()][AllowNull()][pscustomobject]$Defaults,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
     $issues = [System.Collections.Generic.List[object]]::new()
@@ -324,12 +324,6 @@ function Get-SetupRuntimeDependencyIssue {
         if ($versionError) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'pacCliVersion'; Message = $versionError })
         }
-        elseif ($defaultsAvailable -and $Configuration.PacCliVersion.Trim() -ne ([string]$Defaults.PacCliVersion).Trim()) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'pacCliVersion'; Message = "PAC CLI is overridden to '$($Configuration.PacCliVersion)'. BUILD records the installed version in scriptDependencies.lock.json, and every job that runs installdependencies.ps1 may download it when the tools cache misses." })
-        }
-    }
-    elseif ($defaultsAvailable -and [string]::IsNullOrWhiteSpace([string]$Defaults.PacCliVersion)) {
-        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'pacCliVersion'; Message = 'Neither the application configuration nor the shared defaults pin PAC CLI, so each job resolves the latest stable release.' })
     }
 
     if ($null -ne $Configuration.NodeVersion) {
@@ -337,12 +331,6 @@ function Get-SetupRuntimeDependencyIssue {
         if ($versionError) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nodeVersion'; Message = $versionError })
         }
-        elseif ($defaultsAvailable -and $Configuration.NodeVersion.Trim() -ne ([string]$Defaults.NodeVersion).Trim()) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nodeVersion'; Message = "Node.js is overridden to '$($Configuration.NodeVersion)'. Only BUILD and IMPORT install it, and only when a solution configures codeApps; the first job may download the release when the tools cache misses." })
-        }
-    }
-    elseif ($defaultsAvailable -and [string]::IsNullOrWhiteSpace([string]$Defaults.NodeVersion)) {
-        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nodeVersion'; Message = 'Neither the application configuration nor the shared defaults set nodeVersion, so BUILD and IMPORT fail when a solution configures codeApps.' })
     }
 
     foreach ($tool in @(
@@ -355,8 +343,6 @@ function Get-SetupRuntimeDependencyIssue {
             $versionError = Get-SetupRuntimeDependencyVersionError -Kind $tool.Property -Value $value
             if ($versionError) {
                 $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = $tool.Key; Message = $versionError })
-            } elseif ($defaultsAvailable -and $value.Trim() -ne ([string]$Defaults.($tool.Property)).Trim()) {
-                $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = $tool.Key; Message = "$($tool.Key) is overridden to '$value'; BUILD records the resolved version in scriptDependencies.lock.json." })
             }
         }
     }
@@ -381,21 +367,12 @@ function Get-SetupRuntimeDependencyIssue {
         if (-not $defaultsAvailable) { continue }
 
         $sharedVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.ScriptDependencies -Name $moduleName
-        if ($null -eq $sharedVersion) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' is not provided by the shared defaults. Every job that runs installdependencies.ps1 installs it, and BUILD records the resolved version in scriptDependencies.lock.json." })
-            continue
-        }
+        if ($null -eq $sharedVersion) { continue }
 
         $sharedNumericVersion = ConvertTo-SetupRuntimeDependencyNumericVersion -Value $sharedVersion
         $configuredNumericVersion = ConvertTo-SetupRuntimeDependencyNumericVersion -Value $version
         if ($null -ne $sharedNumericVersion -and $null -ne $configuredNumericVersion -and $configuredNumericVersion -lt $sharedNumericVersion) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = "Module '$moduleName' is pinned to '$version', which is lower than the shared minimum '$sharedVersion'. Dependency installation fails when the installed version is below the shared default." })
-        }
-        elseif ($null -eq $configuredNumericVersion) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' uses the floating selector '$version'. The selected release must still be at least the shared minimum '$sharedVersion', and BUILD records the exact outcome in scriptDependencies.lock.json." })
-        }
-        elseif ([string]$version -ne [string]$sharedVersion) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' overrides the shared default '$sharedVersion' with '$version'. Every job that runs installdependencies.ps1 uses it; rebuild before deploying so the lock file records the change." })
         }
     }
 
@@ -418,21 +395,65 @@ function Get-SetupRuntimeDependencyIssue {
         $versionError = Get-SetupRuntimeDependencyVersionError -Kind NuGetDependency -Value $version
         if ($versionError) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId': $versionError" })
-            continue
-        }
-        if (-not $defaultsAvailable) { continue }
-
-        $sharedVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.NuGetDependencies -Name $packageId
-        if ($null -eq $sharedVersion) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId' is not provided by the shared defaults. Every job downloads it unless the tools cache has that exact version, and the package must contain an assembly named '$packageId'." })
-        }
-        elseif ([string]$version -ne [string]$sharedVersion) {
-            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId' overrides the shared default '$sharedVersion' with '$version'. The tools cache is keyed by version, so the first job with the new version downloads it." })
         }
     }
 
     if (-not $defaultsAvailable) {
-        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'sharedDefaults'; Message = 'The shared alm-config-defaults.psd1 could not be read. Omitted values will not inherit a shared default, and reset actions remove the application override.' })
+        $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ SharedDefaultsAvailable = $false } |
+                Where-Object { $_.Code -eq 'ALM-039' })
+        foreach ($finding in $findings) {
+            $issues.Add([pscustomobject]@{
+                    Severity = 'Warning'
+                    Code     = [string]$finding.Code
+                    Key      = 'sharedDefaults'
+                    Message  = [string]$finding.Message
+                })
+        }
+    }
+    else {
+        $application = [ordered]@{}
+        if ($null -ne $Configuration.PacCliVersion) { $application['pacCliVersion'] = [string]$Configuration.PacCliVersion }
+        if ($null -ne $Configuration.NodeVersion) { $application['nodeVersion'] = [string]$Configuration.NodeVersion }
+        foreach ($tool in @(
+                @{ Property = 'AzureCliVersion'; Key = 'azureCliVersion' }
+                @{ Property = 'BicepCliVersion'; Key = 'bicepCliVersion' }
+                @{ Property = 'TerraformCliVersion'; Key = 'terraformCliVersion' }
+            )) {
+            if ($null -ne $Configuration.($tool.Property)) { $application[$tool.Key] = [string]$Configuration.($tool.Property) }
+        }
+        if (@($Configuration.ScriptDependencies.Keys).Count -gt 0) { $application['scriptDependencies'] = $Configuration.ScriptDependencies }
+        if (@($Configuration.NuGetDependencies.Keys).Count -gt 0) { $application['nugetDependencies'] = $Configuration.NuGetDependencies }
+
+        $defaultsConfig = [ordered]@{
+            pacCliVersion       = if ($null -ne $Defaults.PacCliVersion) { [string]$Defaults.PacCliVersion } else { '' }
+            nodeVersion         = if ($null -ne $Defaults.NodeVersion) { [string]$Defaults.NodeVersion } else { '' }
+            azureCliVersion     = [string]$Defaults.AzureCliVersion
+            bicepCliVersion     = [string]$Defaults.BicepCliVersion
+            terraformCliVersion = [string]$Defaults.TerraformCliVersion
+            scriptDependencies  = $Defaults.ScriptDependencies
+            nugetDependencies   = $Defaults.NuGetDependencies
+        }
+        $diagnosticConfiguration = [ordered]@{ solutions = @() }
+        foreach ($key in $application.Keys) { $diagnosticConfiguration[[string]$key] = $application[$key] }
+        if (@($Suppressions).Count -gt 0) { $diagnosticConfiguration['warningSuppressions'] = @($Suppressions) }
+        $findings = @(Get-AlmConfigurationDiagnostic `
+                -Configuration $diagnosticConfiguration `
+                -RepositoryRoot '.' `
+                -Facts @{
+                    ComponentCandidates      = @()
+                    ApplicationConfiguration = $application
+                    SharedDefaults           = $defaultsConfig
+                    HookStages               = @(Get-AlmConfigurationHookStageName)
+                } | Where-Object { $_.Code -eq 'ALM-003' })
+        foreach ($finding in $findings) {
+            $issues.Add([pscustomobject]@{
+                    Severity = 'Warning'
+                    Code     = [string]$finding.Code
+                    Key      = [string]$finding.ComponentName
+                    Message  = [string]$finding.Message
+                })
+        }
     }
 
     return $issues.ToArray()
@@ -441,20 +462,26 @@ function Get-SetupRuntimeDependencyIssue {
 function Get-SetupRuntimeDependencyWarning {
     <#
     .SYNOPSIS
-        Returns the setup-map warning for runtime dependency errors, or an empty string.
+        Returns the setup-map warning for runtime dependency errors or shared advisories.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Configuration,
-        [Parameter()][AllowNull()][pscustomobject]$Defaults
+        [Parameter()][AllowNull()][pscustomobject]$Defaults,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
-    $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $Configuration -Defaults $Defaults | Where-Object { $_.Severity -eq 'Error' })
-    if ($errors.Count -eq 0) {
+    $issues = @(Get-SetupRuntimeDependencyIssue -Configuration $Configuration -Defaults $Defaults -Suppressions $Suppressions)
+    $errors = @($issues | Where-Object { $_.Severity -eq 'Error' })
+    if ($errors.Count -gt 0) {
+        return "Fix $($errors.Count) runtime dependency issue(s) before applying: $($errors[0].Message)"
+    }
+    $warnings = @($issues | Where-Object { $_.Severity -eq 'Warning' })
+    if ($warnings.Count -eq 0) {
         return ''
     }
-    return "Fix $($errors.Count) runtime dependency issue(s) before applying: $($errors[0].Message)"
+    return "Review $($warnings.Count) runtime dependency warning(s): $($warnings[0].Message) [$($warnings[0].Code)]"
 }
 
 function Assert-SetupRuntimeDependencyConfiguration {
