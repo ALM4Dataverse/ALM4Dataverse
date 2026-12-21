@@ -227,25 +227,11 @@
             npm = @{
                 enabled = $true
                 requiredPackages = @(
-                    '@eslint/js'
-                    '@microsoft/eslint-plugin-power-apps'
+                    '@alm4dataverse/dataverse-analyzers'
                     'eslint'
-                    'eslint-plugin-react-hooks'
-                    'globals'
                     'typescript'
-                    'typescript-eslint'
                 )
-                presetFiles = @(
-                    @{
-                        repositoryPath = 'static-analysis/eslint/recommended.mjs'
-                        defaultPath = 'copy-to-your-repo/static-analysis/eslint/recommended.mjs'
-                    }
-                    @{
-                        repositoryPath = 'static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
-                        defaultPath = 'copy-to-your-repo/static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
-                    }
-                )
-                presetImport = 'static-analysis/eslint/recommended.mjs'
+                presetImport = '@alm4dataverse/dataverse-analyzers'
                 eslintConfigFiles = @(
                     'eslint.config.mjs'
                     'eslint.config.js'
@@ -273,8 +259,7 @@
                 legacyAnalyzerPackage = 'Microsoft.CodeAnalysis.NetAnalyzers'
                 legacyPackageConfigFile = 'packages.config'
                 requiredAnalyzerPackages = @(
-                    'DynamicsCrm.DevKit.Analyzers'
-                    'DataverseAnalyzer'
+                    'ALM4Dataverse.DataverseAnalyzers'
                 )
             }
         }

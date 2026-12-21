@@ -115,15 +115,15 @@ Describe 'alm4d warning commands' {
     }
 
     It 'accepts static analysis warning IDs for suppression' {
-        $added = Invoke-Alm4dCli -Arguments @('warning', 'add', 'alm-103', '--reason', 'Lint script is added by the application team.', '--local', $script:Repo, '--output', 'json', '--yes') -StateDir $script:State
+        $added = Invoke-Alm4dCli -Arguments @('warning', 'add', 'alm-101', '--reason', 'Lint script is added by the application team.', '--local', $script:Repo, '--output', 'json', '--yes') -StateDir $script:State
         $added.ExitCode | Should -Be 0
         $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
-        $config.warningSuppressions[0].id | Should -Be 'ALM-103'
+        $config.warningSuppressions[0].id | Should -Be 'ALM-101'
         $config.warningSuppressions[0].scope | Should -Be 'global'
 
-        $shown = Invoke-Alm4dCli -Arguments @('warning', 'show', 'ALM-103', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $shown = Invoke-Alm4dCli -Arguments @('warning', 'show', 'ALM-101', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
         $shown.ExitCode | Should -Be 0
-        $shown.Envelope.data.id | Should -Be 'ALM-103'
+        $shown.Envelope.data.id | Should -Be 'ALM-101'
         $shown.Envelope.data.suppressions.Count | Should -Be 1
     }
 

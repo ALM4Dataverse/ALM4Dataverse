@@ -189,7 +189,7 @@ modules = @(
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
 | `warningSuppressions` | Array of hashtables | Optional scoped or global suppressions with a required justification; see [configuration warnings](configuration-warnings.md#suppressing-warnings). |
 | `warningErrors` | Array of warning IDs | Optional documented warning IDs that fail BUILD as full errors instead of advisory warnings; see [configuration warnings](configuration-warnings.md#escalating-warnings-to-errors). |
-| `staticAnalysis` | Hashtable | Editable in **Advanced > Static analysis** in guided setup; controls recommended static analysis checks and reports `ALM-100` to `ALM-116` configuration warnings when detected npm or dotnet projects do not use the defaults. |
+| `staticAnalysis` | Hashtable | Editable in **Advanced > Static analysis** in guided setup; controls recommended static analysis checks and reports `ALM-100` to `ALM-114` configuration warnings when detected npm or dotnet projects do not use the defaults. |
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
@@ -2886,20 +2886,20 @@ Azure DevOps and GitHub build templates upload a dedicated `solution-check-repor
 static analysis for its ecosystem. Settings are grouped under
 `staticAnalysis.ecosystems` so the contract makes clear which ecosystem each rule
 belongs to. The check **does not inject, generate or modify analyzer
-configuration**. Projects own their ESLint or MSBuild configuration and consume the
-npm defaults shipped under
-[`copy-to-your-repo/static-analysis/eslint`](../../copy-to-your-repo/static-analysis/eslint);
-.NET projects use the SDK and NuGet analyzer configuration built into their project
-files. Guided setup edits static analysis checks from **Advanced > Static analysis**:
-it can enable or disable the npm and .NET checks, maintain excluded project folders,
-edit scalar overrides and manage additional packages, preset files, config files and
-accepted analysis modes in tables with row actions. Setup never edits project ESLint
-or MSBuild files. See the [static analysis setup guide](../setup/static-analysis.md)
-for project examples.
+configuration**. Projects own their ESLint or MSBuild configuration: npm projects
+install the published [`@alm4dataverse/dataverse-analyzers`](https://www.npmjs.com/package/@alm4dataverse/dataverse-analyzers)
+ESLint preset, and .NET projects reference the published
+[`ALM4Dataverse.DataverseAnalyzers`](https://www.nuget.org/packages/ALM4Dataverse.DataverseAnalyzers)
+Roslyn analyzer package alongside the standard .NET analyzer settings. Guided setup
+edits static analysis checks from **Advanced > Static analysis**: it can enable or
+disable the npm and .NET checks, maintain excluded project folders, edit scalar
+overrides and manage additional packages, config files and accepted analysis modes in
+tables with row actions. Setup never edits project ESLint or MSBuild files. See the
+[static analysis setup guide](../setup/static-analysis.md) for project examples.
 
 BUILD reports static analysis gaps as advisory
 [configuration warnings](configuration-warnings.md) with IDs `ALM-100` to
-`ALM-116`; those warnings can be suppressed with
+`ALM-114`; those warnings can be suppressed with
 [`warningSuppressions`](configuration-warnings.md#suppressing-warnings) or
 escalated with
 [`warningErrors`](configuration-warnings.md#escalating-warnings-to-errors).
@@ -2924,9 +2924,8 @@ staticAnalysis = @{
 | --- | --- | --- | --- |
 | `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip. `*` matches across folder separators, for example `'legacy/*'`. |
 | `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
-| `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | `@eslint/js`, `@microsoft/eslint-plugin-power-apps`, `eslint`, `eslint-plugin-react-hooks`, `globals`, `typescript`, `typescript-eslint` | npm package names each project, or a workspace ancestor, must declare. |
-| `staticAnalysis.ecosystems.npm.presetFiles` | Array of hashtables | `static-analysis/eslint/recommended.mjs` and `static-analysis/eslint/eslint-plugin-alm4dataverse.mjs`, each with a matching `copy-to-your-repo` default | Each entry has `repositoryPath` (file checked in the application repository) and `defaultPath` (file in the ALM4Dataverse repository used as the expected copy). |
-| `staticAnalysis.ecosystems.npm.presetImport` | String | `'static-analysis/eslint/recommended.mjs'` | Repository-relative preset path the project's ESLint config must reference. |
+| `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | `@alm4dataverse/dataverse-analyzers`, `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
+| `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
 | `staticAnalysis.ecosystems.npm.eslintConfigFiles` | String or array of strings | `eslint.config.mjs`, `.js`, `.cjs`, `.mts`, `.cts`, `.ts` | Flat ESLint config file names accepted at the project root. |
 | `staticAnalysis.ecosystems.npm.lintScriptName` | String | `'lint'` | `package.json` script name checked for the lint command. |
 | `staticAnalysis.ecosystems.npm.lintScriptPattern` | String (regular expression) | `'eslint'` | Pattern the configured lint script command must match, for example `eslint` in `eslint .`. |
@@ -2940,11 +2939,11 @@ staticAnalysis = @{
 | `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes` | String or array of strings | `Recommended`, `All`, `AllEnabledByDefault` | Accepted `AnalysisMode` values and compound `AnalysisLevel` suffixes. |
 | `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage` | String | `'Microsoft.CodeAnalysis.NetAnalyzers'` | Analyzer NuGet package required for legacy project files through `PackageReference`, an `Analyzer` item or `packages.config`. |
 | `staticAnalysis.ecosystems.dotnet.legacyPackageConfigFile` | String | `'packages.config'` | Legacy NuGet package file read from the project directory for analyzer package evidence. |
-| `staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages` | String or array of strings | `DynamicsCrm.DevKit.Analyzers`, `DataverseAnalyzer` | Dataverse analyzer packages every dotnet project must reference. Application entries append to the shared defaults; change the shared list in `alm-config-defaults.psd1` to alter the required packages. |
+| `staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages` | String or array of strings | `ALM4Dataverse.DataverseAnalyzers` | Dataverse analyzer packages every dotnet project must reference. Application entries append to the shared defaults; change the shared list in `alm-config-defaults.psd1` to alter the required packages. |
 
 The shipped ecosystem defaults live in `alm-config-defaults.psd1` so forks can
-change required packages, presets, project patterns, MSBuild property names,
-accepted analysis modes and package names for all applications, or disable one
+change required packages, project patterns, MSBuild property names,
+accepted analysis modes and analyzer package names for all applications, or disable one
 ecosystem. Applications inherit those shared values; adding keys under
 `staticAnalysis.ecosystems` in `alm-config.psd1` overrides scalar values and
 appends array values. `staticAnalysis` is edited from **Advanced > Static analysis**
@@ -2967,9 +2966,8 @@ For every detected npm project, all of these conditions must hold:
 - `package.json` defines the `ecosystems.npm.lintScriptName` script whose command
   matches `ecosystems.npm.lintScriptPattern`.
 - The project has one of the `ecosystems.npm.eslintConfigFiles` files.
-- The ESLint config references `ecosystems.npm.presetImport`.
-- Each `ecosystems.npm.presetFiles` repository file exists and matches its
-  configured ALM4Dataverse `defaultPath` copy.
+- The ESLint config imports `ecosystems.npm.presetImport`, which defaults to
+  `@alm4dataverse/dataverse-analyzers`.
 
 For every detected .NET project, BUILD combines MSBuild properties and package
 references from ancestor `buildPropsFile` files (repository root down to the
@@ -2977,7 +2975,7 @@ project directory) and then the project file itself:
 
 - Every required package in `ecosystems.dotnet.requiredAnalyzerPackages` must be
   referenced through `PackageReference`, an `Analyzer` item or `packages.config`.
-  The shipped defaults are `DynamicsCrm.DevKit.Analyzers` and `DataverseAnalyzer`.
+  The shipped default is `ALM4Dataverse.DataverseAnalyzers`.
 - **SDK-style projects** (a `Project` `Sdk` attribute, an `Sdk` element, or an
   `Import` with `Sdk`):
   - `EnableNETAnalyzers` must not be `false`. It must be `true` unless every
@@ -2991,16 +2989,16 @@ project directory) and then the project file itself:
   - `Microsoft.CodeAnalysis.NetAnalyzers` must be referenced through
     `PackageReference`, an `Analyzer` item, or `legacyPackageConfigFile`.
 
-Copy both npm preset files from
-[`copy-to-your-repo/static-analysis/eslint`](../../copy-to-your-repo/static-analysis/eslint)
-into the repository's `static-analysis/eslint/` folder. Replace those two files
-when updating ALM4Dataverse so the recommended baseline and FetchXML/OData
-injection rules stay current. Project-specific overrides belong in the project's
-own `eslint.config.mjs` after spreading the recommended preset.
+Install the npm preset in each npm project with
+`npm install --save-dev eslint typescript @alm4dataverse/dataverse-analyzers` and
+import it in the project's own `eslint.config.mjs` before any project-specific
+overrides. Add `ALM4Dataverse.DataverseAnalyzers` to each .NET project or shared
+`Directory.Build.props` as a private analyzer package reference.
 
-When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-116`
+When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-114`
 [configuration warning](configuration-warnings.md). Warnings link to their
-documentation page and can be suppressed globally with `warningSuppressions`.
+documentation page and can be suppressed or escalated with the shared warning
+controls.
 
 ## Advanced - Fork Configuration
 

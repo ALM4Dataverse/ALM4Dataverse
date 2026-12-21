@@ -1,18 +1,18 @@
-# ALM-108: Invalid static analysis .NET project file
+# ALM-108: Static analysis .NET analyzers disabled
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A .NET project file could not be read as MSBuild XML.
+A .NET project explicitly disables .NET analyzers.
 
 ## Why it appears
 
-BUILD could not parse the project as XML or the document does not have a `Project` root element. Analyzer configuration cannot be inspected.
+The SDK-style project or an ancestor props file sets `EnableNETAnalyzers` to `false`, which turns off the Microsoft .NET analyzers that the recommended baseline expects.
 
 This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
 
 ## How to fix it
 
-Fix the malformed MSBuild XML in the project file, or remove the file if it is not a real project.
+Remove the `EnableNETAnalyzers=false` setting or change it to `true` in the project or the relevant `Directory.Build.props` file.
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-108` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 

@@ -1,4 +1,4 @@
-# ALM-105: Static analysis ESLint preset not imported
+# ALM-103: Static analysis ESLint preset not imported
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -12,9 +12,9 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 ## How to fix it
 
-Import `static-analysis/eslint/recommended.mjs` with the correct relative path (for example `../static-analysis/eslint/recommended.mjs` or deeper nesting) and spread it into the exported config before project overrides.
+Import `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`) in `eslint.config.mjs` and spread it into the exported config before project overrides.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-105` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-103` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

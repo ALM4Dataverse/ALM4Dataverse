@@ -6,7 +6,6 @@ BeforeAll {
     $script:defaultConfig = Import-PowerShellDataFile -LiteralPath (Join-Path $repoRoot 'alm-config-defaults.psd1')
     $script:defaultNpmRules = $script:defaultConfig.staticAnalysis.ecosystems.npm
     $script:defaultDotnetRules = $script:defaultConfig.staticAnalysis.ecosystems.dotnet
-    $script:defaultFiles = @($script:defaultNpmRules.presetFiles | ForEach-Object { $_.repositoryPath })
     $script:requiredPackages = @($script:defaultNpmRules.requiredPackages)
     $script:requiredDotnetAnalyzerPackages = @($script:defaultDotnetRules.requiredAnalyzerPackages)
 
@@ -20,19 +19,11 @@ BeforeAll {
 
     function Initialize-StaticAnalysisFixture {
         param(
-            [Parameter()][string]$Name = ([guid]::NewGuid().ToString('N')),
-            [Parameter()][switch]$SkipDefaults
+            [Parameter()][string]$Name = ([guid]::NewGuid().ToString('N'))
         )
 
         $root = Join-Path $TestDrive $Name
         New-Item -ItemType Directory -Path $root -Force | Out-Null
-        if (-not $SkipDefaults) {
-            foreach ($presetFile in @($script:defaultNpmRules.presetFiles)) {
-                $destinationPath = Join-Path $root $presetFile.repositoryPath
-                New-Item -ItemType Directory -Path (Split-Path -Parent $destinationPath) -Force | Out-Null
-                Copy-Item -LiteralPath (Join-Path $repoRoot $presetFile.defaultPath) -Destination $destinationPath -Force
-            }
-        }
         return $root
     }
 
@@ -69,13 +60,11 @@ BeforeAll {
             $package | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $projectDirectory 'package.json') -Encoding utf8
         }
         if (-not $SkipConfig) {
-            $depth = @($RelativePath -split '[\\/]' | Where-Object { $_ -and $_ -ne '.' }).Count
-            $importPrefix = if ($depth -eq 0) { './' } else { ('../' * $depth) }
             $config = if ($PSBoundParameters.ContainsKey('ConfigText')) {
                 $ConfigText
             }
             else {
-                "import recommended from '${importPrefix}static-analysis/eslint/recommended.mjs'`nexport default [...recommended]`n"
+                "import recommended from '@alm4dataverse/dataverse-analyzers'`nexport default [...recommended]`n"
             }
             Set-Content -LiteralPath (Join-Path $projectDirectory 'eslint.config.mjs') -Value $config -Encoding utf8
         }
@@ -151,7 +140,7 @@ Describe 'Static analysis settings validation' {
 
 Describe 'Static analysis project discovery' {
     It 'discovers root and nested npm projects while skipping dependency and output folders' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'apps/portal' | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'node_modules/ignored' | Out-Null
@@ -168,7 +157,7 @@ Describe 'Static analysis project discovery' {
     }
 
     It 'applies repository-relative exclude patterns to project directories' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'legacy/web' | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'apps/current' | Out-Null
@@ -187,8 +176,8 @@ Describe 'Static analysis compliance checks' {
         $rootProject = Add-StaticAnalysisNpmProject -SourceDirectory $root
         # The nested project inherits required packages from the root package.json.
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'apps/nested' -SkipDependencies | Out-Null
-        Set-Content -LiteralPath (Join-Path $rootProject 'eslint.config.mjs') -Encoding utf8 -Value "import recommended from './static-analysis/eslint/recommended.mjs'`nexport default [...recommended]`n"
-        Set-Content -LiteralPath (Join-Path $root 'apps/nested/eslint.config.mjs') -Encoding utf8 -Value "import recommended from '../../static-analysis/eslint/recommended.mjs'`nexport default [...recommended]`n"
+        Set-Content -LiteralPath (Join-Path $rootProject 'eslint.config.mjs') -Encoding utf8 -Value "import recommended from '@alm4dataverse/dataverse-analyzers'`nexport default [...recommended]`n"
+        Set-Content -LiteralPath (Join-Path $root 'apps/nested/eslint.config.mjs') -Encoding utf8 -Value "import recommended from '@alm4dataverse/dataverse-analyzers'`nexport default [...recommended]`n"
 
         $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
 
@@ -199,7 +188,7 @@ Describe 'Static analysis compliance checks' {
 
     It 'reports every missing project requirement with actionable issue codes' {
         $root = Initialize-StaticAnalysisFixture
-        Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'ALM-102' -Dependencies @('eslint') | Out-Null
+        Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'missing-deps' -Dependencies @('eslint') | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'missing-lint' -SkipLintScript | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'missing-config' -SkipConfig | Out-Null
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'missing-import' -ConfigText "export default []`n" | Out-Null
@@ -209,18 +198,18 @@ Describe 'Static analysis compliance checks' {
 
         $result.IsCompliant | Should -BeFalse
         $codes = @($result.Issues | ForEach-Object Code)
+        $codes | Should -Contain 'ALM-100'
+        $codes | Should -Contain 'ALM-101'
         $codes | Should -Contain 'ALM-102'
         $codes | Should -Contain 'ALM-103'
         $codes | Should -Contain 'ALM-104'
-        $codes | Should -Contain 'ALM-105'
-        $codes | Should -Contain 'ALM-106'
         @($result.Projects | Where-Object Compliant).Count | Should -Be 0
     }
 
     It 'accepts supported flat config file names and rejects non-object package json' {
         $root = Initialize-StaticAnalysisFixture
         $directory = Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'typed' -SkipConfig
-        Set-Content -LiteralPath (Join-Path $directory 'eslint.config.ts') -Encoding utf8 -Value "import recommended from '../static-analysis/eslint/recommended.mjs'`nexport default recommended`n"
+        Set-Content -LiteralPath (Join-Path $directory 'eslint.config.ts') -Encoding utf8 -Value "import recommended from '@alm4dataverse/dataverse-analyzers'`nexport default recommended`n"
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'not-object' -PackageText '[]' | Out-Null
 
         $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
@@ -230,44 +219,19 @@ Describe 'Static analysis compliance checks' {
         ($result.Projects | Where-Object Name -eq 'not-object').Compliant | Should -BeFalse
     }
 
-    It 'requires matching repository copies of the shipped default files' {
+    It 'does not require repository copies of the recommended ESLint preset' {
         $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
-
-        Set-Content -LiteralPath (Join-Path $root 'static-analysis/eslint/recommended.mjs') -Value "# modified`n" -Encoding utf8
-        $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
-        $result.IsCompliant | Should -BeFalse
-        @($result.Issues | Where-Object Code -eq 'ALM-101').Count | Should -Be 1
-
-        $missingRoot = Initialize-StaticAnalysisFixture -SkipDefaults
-        Add-StaticAnalysisNpmProject -SourceDirectory $missingRoot | Out-Null
-        $missing = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $missingRoot
-        $missing.IsCompliant | Should -BeFalse
-        @($missing.Issues | Where-Object Code -eq 'ALM-100').Count | Should -Be 2
-    }
-
-    It 'ignores trailing newline differences when comparing preset file copies' {
-        $root = Initialize-StaticAnalysisFixture
-        Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
-        $presetPath = Join-Path $root 'static-analysis/eslint/recommended.mjs'
-        $text = [System.IO.File]::ReadAllText($presetPath)
-        [System.IO.File]::WriteAllText($presetPath, $text.TrimEnd("`r", "`n"))
 
         $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
 
         $result.IsCompliant | Should -BeTrue
-        @($result.Issues | Where-Object Code -eq 'ALM-101').Count | Should -Be 0
+        @($result.Issues).Count | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $root 'static-analysis/eslint/recommended.mjs') | Should -BeFalse
     }
 
-    It 'throws when the shipped ALM4Dataverse defaults are unavailable' {
+    It 'passes when no projects exist' {
         $root = Initialize-StaticAnalysisFixture
-        Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
-        { Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root -AlmRepositoryRoot (Join-Path $TestDrive 'ALM-100s') } |
-            Should -Throw '*static analysis default*was not found*'
-    }
-
-    It 'passes without requiring defaults when no npm projects exist' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
         $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
         $result.IsCompliant | Should -BeTrue
         @($result.Projects).Count | Should -Be 0
@@ -276,7 +240,7 @@ Describe 'Static analysis compliance checks' {
 
 Describe 'Static analysis dotnet compliance' {
     It 'discovers SDK-style and legacy project files and honors ecosystem toggles' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisNpmProject -SourceDirectory $root | Out-Null
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'Root.csproj' | Out-Null
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'src/Legacy/Legacy.csproj' -ProjectXml '<Project ToolsVersion="15.0"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>' | Out-Null
@@ -297,21 +261,20 @@ Describe 'Static analysis dotnet compliance' {
         $bothDisabled.Count | Should -Be 0
     }
 
-    It 'requires configured Dataverse analyzer packages for every dotnet project' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+    It 'requires the ALM4Dataverse Dataverse analyzer package for every dotnet project' {
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'NoAnalyzers/NoAnalyzers.csproj' -SkipAnalyzerPackages | Out-Null
 
         $result = Get-AlmStaticAnalysisCompliance -Config (Get-StaticAnalysisTestConfig) -SourceDirectory $root
 
         $result.IsCompliant | Should -BeFalse
-        $missing = @($result.Issues | Where-Object Code -eq 'ALM-107')
-        $missing.Count | Should -Be 2
-        @($missing | Where-Object { $_.Message -match 'DynamicsCrm\.DevKit\.Analyzers' }).Count | Should -Be 1
-        @($missing | Where-Object { $_.Message -match 'DataverseAnalyzer' }).Count | Should -Be 1
+        $missing = @($result.Issues | Where-Object Code -eq 'ALM-105')
+        $missing.Count | Should -Be 1
+        $missing[0].Message | Should -Match 'ALM4Dataverse\.DataverseAnalyzers'
     }
 
     It 'passes recommended SDK-style analyzer configurations' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'Modern/Modern.csproj' | Out-Null
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'NetStandard/NetStandard.csproj' -ProjectXml @'
 <Project Sdk="Microsoft.NET.Sdk">
@@ -340,7 +303,7 @@ Describe 'Static analysis dotnet compliance' {
     }
 
     It 'reports missing and insufficient SDK-style analyzer settings' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'MissingEnable/MissingEnable.csproj' -ProjectXml @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -387,17 +350,17 @@ Describe 'Static analysis dotnet compliance' {
 
         $result.IsCompliant | Should -BeFalse
         $codes = @($result.Issues | ForEach-Object Code)
-        $codes | Should -Contain 'ALM-111'
+        $codes | Should -Contain 'ALM-109'
+        $codes | Should -Contain 'ALM-108'
         $codes | Should -Contain 'ALM-110'
         $codes | Should -Contain 'ALM-112'
-        $codes | Should -Contain 'ALM-114'
-        $codes | Should -Contain 'ALM-113'
-        $codes | Should -Contain 'ALM-108'
+        $codes | Should -Contain 'ALM-111'
+        $codes | Should -Contain 'ALM-106'
         ($result.Projects | Where-Object Name -like '*MissingEnable.csproj').Compliant | Should -BeFalse
     }
 
     It 'supports legacy .NET Framework PackageReference, packages.config and Analyzer items' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'PackageReference/PackageReference.csproj' -ProjectXml @'
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
@@ -441,7 +404,7 @@ Describe 'Static analysis dotnet compliance' {
     }
 
     It 'reports missing legacy .NET Framework analyzer requirements' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisDotnetProject -SourceDirectory $root -RelativePath 'MissingPackage/MissingPackage.csproj' -ProjectXml @'
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
@@ -494,15 +457,15 @@ Describe 'Static analysis dotnet compliance' {
 
         $result.IsCompliant | Should -BeFalse
         $codes = @($result.Issues | ForEach-Object Code)
-        $codes | Should -Contain 'ALM-116'
-        $codes | Should -Contain 'ALM-115'
+        $codes | Should -Contain 'ALM-114'
         $codes | Should -Contain 'ALM-113'
-        $codes | Should -Contain 'ALM-112'
-        $codes | Should -Contain 'ALM-109'
+        $codes | Should -Contain 'ALM-111'
+        $codes | Should -Contain 'ALM-110'
+        $codes | Should -Contain 'ALM-107'
     }
 
     It 'inherits Directory.Build.props and lets project properties override it' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Set-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Value @'
 <Project>
   <PropertyGroup>
@@ -532,11 +495,11 @@ Describe 'Static analysis dotnet compliance' {
         $result.IsCompliant | Should -BeFalse
         ($result.Projects | Where-Object Name -eq 'Inherited/Inherited.csproj').Compliant | Should -BeTrue
         ($result.Projects | Where-Object Name -eq 'Overridden/Overridden.csproj').Compliant | Should -BeFalse
-        @($result.Issues | Where-Object { $_.Project -eq 'Overridden/Overridden.csproj' -and $_.Code -eq 'ALM-112' }).Count | Should -BeGreaterThan 0
+        @($result.Issues | Where-Object { $_.Project -eq 'Overridden/Overridden.csproj' -and $_.Code -eq 'ALM-110' }).Count | Should -BeGreaterThan 0
     }
 
     It 'honors dotnet rule overrides' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
+        $root = Initialize-StaticAnalysisFixture
         Set-Content -LiteralPath (Join-Path $root 'Repo.props') -Value @'
 <Project>
   <PropertyGroup>
@@ -582,50 +545,42 @@ Describe 'Static analysis ownership and defaults' {
         ($ownership | Where-Object Path -eq 'staticAnalysis').Description | Should -Match 'Guided setup edits static analysis checks'
     }
 
-    It 'ships recommended preset syntax and custom rule references' {
-        $preset = Get-Content -LiteralPath (Join-Path $repoRoot 'copy-to-your-repo/static-analysis/eslint/recommended.mjs') -Raw
-        $preset | Should -Match '@microsoft/eslint-plugin-power-apps'
-        $preset | Should -Match 'no-unsafe-fetchxml'
-        $preset | Should -Match 'no-unsafe-odata-query'
-        $preset | Should -Match 'eslint-plugin-react-hooks'
+    It 'ships ALM4Dataverse package defaults and template configuration' {
         $configTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'copy-to-your-repo/alm-config.psd1') -Raw
         $configTemplate | Should -Match 'staticAnalysis = @\{'
+        $configTemplate | Should -Match '@alm4dataverse/dataverse-analyzers'
+        $configTemplate | Should -Match 'ALM4Dataverse\.DataverseAnalyzers'
         $defaults = Import-PowerShellDataFile -LiteralPath (Join-Path $repoRoot 'alm-config-defaults.psd1')
         $defaults.staticAnalysis.ContainsKey('enforce') | Should -BeFalse
         $defaults.staticAnalysis.exclude.Count | Should -Be 0
         $defaults.staticAnalysis.ecosystems.npm.enabled | Should -BeTrue
-        $defaults.staticAnalysis.ecosystems.npm.requiredPackages | Should -Contain 'eslint'
-        $defaults.staticAnalysis.ecosystems.npm.requiredPackages | Should -Contain '@microsoft/eslint-plugin-power-apps'
-        @($defaults.staticAnalysis.ecosystems.npm.presetFiles).Count | Should -Be 2
-        $defaults.staticAnalysis.ecosystems.npm.presetImport | Should -Be 'static-analysis/eslint/recommended.mjs'
+        $defaults.staticAnalysis.ecosystems.npm.ContainsKey('presetFiles') | Should -BeFalse
+        $defaults.staticAnalysis.ecosystems.npm.requiredPackages | Should -Be @('@alm4dataverse/dataverse-analyzers', 'eslint', 'typescript')
+        $defaults.staticAnalysis.ecosystems.npm.presetImport | Should -Be '@alm4dataverse/dataverse-analyzers'
         $defaults.staticAnalysis.ecosystems.npm.lintScriptName | Should -Be 'lint'
         $defaults.staticAnalysis.ecosystems.dotnet.enabled | Should -BeTrue
         $defaults.staticAnalysis.ecosystems.dotnet.projectFilePattern | Should -Be '*.csproj'
         $defaults.staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes | Should -Contain 'Recommended'
         $defaults.staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage | Should -Be 'Microsoft.CodeAnalysis.NetAnalyzers'
-        $defaults.staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages | Should -Contain 'DynamicsCrm.DevKit.Analyzers'
-        $defaults.staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages | Should -Contain 'DataverseAnalyzer'
+        $defaults.staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages | Should -Be @('ALM4Dataverse.DataverseAnalyzers')
+        Test-Path -LiteralPath (Join-Path $repoRoot 'copy-to-your-repo/static-analysis/eslint') | Should -BeFalse
     }
 
     It 'allows rule defaults to be overridden for forks and applications' {
-        $root = Initialize-StaticAnalysisFixture -SkipDefaults
-        $customDefault = Join-Path $root 'custom/preset.mjs'
-        New-Item -ItemType Directory -Path (Split-Path -Parent $customDefault) -Force | Out-Null
-        Set-Content -LiteralPath $customDefault -Value "export default []`n" -Encoding utf8
+        $root = Initialize-StaticAnalysisFixture
         Add-StaticAnalysisNpmProject -SourceDirectory $root -RelativePath 'app' -Dependencies @('custom-lint') -SkipLintScript -SkipConfig | Out-Null
         $packagePath = Join-Path $root 'app/package.json'
         $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable
         $package['scripts'] = @{ check = 'custom-lint .' }
         $package | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $packagePath -Encoding utf8
-        Set-Content -LiteralPath (Join-Path $root 'app/eslint.config.mjs') -Value "import preset from '../custom/preset.mjs'`nexport default [...preset]`n" -Encoding utf8
+        Set-Content -LiteralPath (Join-Path $root 'app/eslint.config.mjs') -Value "import preset from 'custom-preset'`nexport default [...preset]`n" -Encoding utf8
         $config = @{
             staticAnalysis = @{
                 ecosystems = @{
                     npm = @{
                         enabled = $true
                         requiredPackages = @('custom-lint')
-                        presetFiles = @(@{ repositoryPath = 'custom/preset.mjs'; defaultPath = 'custom/preset.mjs' })
-                        presetImport = 'custom/preset.mjs'
+                        presetImport = 'custom-preset'
                         eslintConfigFiles = @('eslint.config.mjs')
                         lintScriptName = 'check'
                         lintScriptPattern = 'custom-lint'
@@ -634,7 +589,7 @@ Describe 'Static analysis ownership and defaults' {
             }
         }
 
-        $result = Get-AlmStaticAnalysisCompliance -Config $config -SourceDirectory $root -AlmRepositoryRoot $root
+        $result = Get-AlmStaticAnalysisCompliance -Config $config -SourceDirectory $root
 
         $result.IsCompliant | Should -BeTrue
         @($result.Projects).Count | Should -Be 1
@@ -644,14 +599,14 @@ Describe 'Static analysis ownership and defaults' {
     It 'validates overridden rule settings' {
         $validNpm = $script:defaultNpmRules
         $valid = Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ npm = $validNpm } } }
-        $valid.ecosystems.npm.requiredPackages[0] | Should -Be '@eslint/js'
+        $valid.ecosystems.npm.requiredPackages[0] | Should -Be '@alm4dataverse/dataverse-analyzers'
 
         $missingPackages = $validNpm.Clone()
         $missingPackages.Remove('requiredPackages')
         { Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ npm = $missingPackages } } } } | Should -Throw '*requiredPackages*'
-        $badPresetFiles = $validNpm.Clone()
-        $badPresetFiles['presetFiles'] = @(@{ repositoryPath = 'preset.mjs' })
-        { Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ npm = $badPresetFiles } } } } | Should -Throw '*defaultPath*'
+        $missingPresetImport = $validNpm.Clone()
+        $missingPresetImport.Remove('presetImport')
+        { Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ npm = $missingPresetImport } } } } | Should -Throw '*presetImport*'
         $badPattern = $validNpm.Clone()
         $badPattern['lintScriptPattern'] = '['
         { Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ npm = $badPattern } } } } | Should -Throw '*valid regular expression*'
@@ -680,20 +635,5 @@ Describe 'Static analysis ownership and defaults' {
         $emptyDotnetRequired['requiredAnalyzerPackages'] = @()
         $emptySettings = Get-AlmStaticAnalysisSettings -Config @{ staticAnalysis = @{ ecosystems = @{ dotnet = $emptyDotnetRequired } } }
         $emptySettings.ecosystems.dotnet.requiredAnalyzerPackages.Count | Should -Be 0
-    }
-
-    It 'runs the custom rule tests and syntax-checks the shipped preset files' {
-        $node = Get-Command node -ErrorAction SilentlyContinue
-        if (-not $node) {
-            Set-ItResult -Skipped -Because 'Node.js is required to run the JavaScript static analysis rule tests.'
-            return
-        }
-        foreach ($presetFile in @($script:defaultNpmRules.presetFiles)) {
-            & $node.Source --check (Join-Path $repoRoot $presetFile.defaultPath)
-            $LASTEXITCODE | Should -Be 0
-        }
-        $testFile = Join-Path $PSScriptRoot 'static-analysis/eslint-plugin.test.mjs'
-        $output = @(& $node.Source --test $testFile 2>&1)
-        $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")
     }
 }

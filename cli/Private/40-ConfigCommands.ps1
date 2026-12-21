@@ -1415,7 +1415,6 @@ function Invoke-Alm4dConfigRead {
                 npm    = [ordered]@{
                     enabled           = [bool]$npm['enabled']
                     requiredPackages  = @($npm['requiredPackages'])
-                    presetFiles       = @($npm['presetFiles'])
                     presetImport      = [string]$npm['presetImport']
                     eslintConfigFiles = @($npm['eslintConfigFiles'])
                     lintScriptName    = [string]$npm['lintScriptName']

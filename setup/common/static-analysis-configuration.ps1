@@ -42,25 +42,11 @@ function Get-SetupStaticAnalysisDefaultSettings {
             npm    = [ordered]@{
                 enabled            = $true
                 requiredPackages   = @(
-                    '@eslint/js'
-                    '@microsoft/eslint-plugin-power-apps'
+                    '@alm4dataverse/dataverse-analyzers'
                     'eslint'
-                    'eslint-plugin-react-hooks'
-                    'globals'
                     'typescript'
-                    'typescript-eslint'
                 )
-                presetFiles        = @(
-                    [ordered]@{
-                        repositoryPath = 'static-analysis/eslint/recommended.mjs'
-                        defaultPath    = 'copy-to-your-repo/static-analysis/eslint/recommended.mjs'
-                    }
-                    [ordered]@{
-                        repositoryPath = 'static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
-                        defaultPath    = 'copy-to-your-repo/static-analysis/eslint/eslint-plugin-alm4dataverse.mjs'
-                    }
-                )
-                presetImport       = 'static-analysis/eslint/recommended.mjs'
+                presetImport       = '@alm4dataverse/dataverse-analyzers'
                 eslintConfigFiles  = @(
                     'eslint.config.mjs'
                     'eslint.config.js'
@@ -88,8 +74,7 @@ function Get-SetupStaticAnalysisDefaultSettings {
                 legacyAnalyzerPackage      = 'Microsoft.CodeAnalysis.NetAnalyzers'
                 legacyPackageConfigFile    = 'packages.config'
                 requiredAnalyzerPackages   = @(
-                    'DynamicsCrm.DevKit.Analyzers'
-                    'DataverseAnalyzer'
+                    'ALM4Dataverse.DataverseAnalyzers'
                 )
             }
         }
@@ -133,9 +118,9 @@ function Get-SetupStaticAnalysisDefinition {
         [pscustomobject]@{
             Scope       = 'Npm'
             Path        = 'ecosystems.npm.presetImport'
-            Label       = 'Preset import path'
+            Label       = 'Preset import'
             Kind        = 'String'
-            Description = 'Repository-relative path that each project ESLint config must reference.'
+            Description = 'Package or path that each project ESLint config must import.'
         }
         [pscustomobject]@{
             Scope       = 'Npm'
@@ -160,16 +145,6 @@ function Get-SetupStaticAnalysisDefinition {
             Kind        = 'StringList'
             AllowEmpty  = $false
             Description = 'Extra npm packages appended to the shared required package list.'
-        }
-        [pscustomobject]@{
-            Scope       = 'Npm'
-            Path        = 'ecosystems.npm.presetFiles'
-            Label       = 'Preset file'
-            TableTitle  = 'Additional preset files'
-            AddLabel    = 'Add preset file'
-            Kind        = 'PresetFiles'
-            AllowEmpty  = $false
-            Description = 'Extra checked-in preset files appended to the shared expected copies.'
         }
         [pscustomobject]@{
             Scope       = 'Npm'
@@ -510,31 +485,6 @@ function Get-SetupStaticAnalysisSettingError {
             }
             return $null
         }
-        'PresetFiles' {
-            if ($Value -is [string] -or $Value -is [System.Collections.IDictionary] -or $Value -isnot [System.Collections.IEnumerable]) {
-                return "Setting '$fullPath' must be an array of repositoryPath/defaultPath hashtables."
-            }
-            $entries = @($Value)
-            if ($entries.Count -eq 0) {
-                return "Setting '$fullPath' must contain at least one entry."
-            }
-            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-            foreach ($entry in $entries) {
-                if ($entry -isnot [System.Collections.IDictionary]) {
-                    return "Each entry in '$fullPath' must be a hashtable with repositoryPath and defaultPath."
-                }
-                foreach ($propertyName in @('repositoryPath', 'defaultPath')) {
-                    if (-not $entry.Contains($propertyName) -or $entry[$propertyName] -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$entry[$propertyName])) {
-                        return "Each entry in '$fullPath' needs a non-empty $propertyName."
-                    }
-                }
-                $repositoryPath = ([string]$entry['repositoryPath']).Trim() -replace '\\', '/'
-                if (-not $seen.Add($repositoryPath)) {
-                    return "Setting '$fullPath' contains duplicate repositoryPath '$repositoryPath'."
-                }
-            }
-            return $null
-        }
         default {
             return "Setting '$fullPath' has an unsupported value kind '$($Definition.Kind)'."
         }
@@ -622,11 +572,6 @@ function Format-SetupStaticAnalysisSettingValue {
             if ($items.Count -eq 0) { return '(none)' }
             return ($items -join ', ')
         }
-        'PresetFiles' {
-            $items = @($Value)
-            if ($items.Count -eq 0) { return '(none)' }
-            return (@($items | ForEach-Object { [string]$_['repositoryPath'] }) -join ', ')
-        }
         default {
             if ([string]::IsNullOrWhiteSpace([string]$Value)) { return '(empty)' }
             return [string]$Value
@@ -701,8 +646,8 @@ function Invoke-SetupStaticAnalysisEcosystemEditor {
     $current = Copy-SetupStaticAnalysisValue -Value $Configuration
     $changed = $false
     $definitions = @(Get-SetupStaticAnalysisDefinition | Where-Object Scope -eq $Scope)
-    $scalarDefinitions = @($definitions | Where-Object { $_.Kind -notin @('StringList', 'PresetFiles') })
-    $listDefinitions = @($definitions | Where-Object { $_.Kind -in @('StringList', 'PresetFiles') })
+    $scalarDefinitions = @($definitions | Where-Object { $_.Kind -ne 'StringList' })
+    $listDefinitions = @($definitions | Where-Object { $_.Kind -eq 'StringList' })
     $scopeTitle = if ($Scope -eq 'Npm') { 'JavaScript and TypeScript (npm) checks' } else { '.NET analyzer checks' }
 
     while ($true) {
@@ -751,31 +696,18 @@ function Invoke-SetupStaticAnalysisEcosystemEditor {
             $rows = [System.Collections.Generic.List[object]]::new()
             for ($index = 0; $index -lt $values.Count; $index++) {
                 $entry = $values[$index]
-                if ($definition.Kind -eq 'PresetFiles') {
-                    $repositoryPath = if ($entry -is [System.Collections.IDictionary]) { [string]$entry['repositoryPath'] } else { '' }
-                    $defaultPath = if ($entry -is [System.Collections.IDictionary]) { [string]$entry['defaultPath'] } else { '' }
-                    $items.Add("Preset file: $repositoryPath")
-                    $actions.Add([pscustomobject]@{ Kind = 'ListEntry'; Definition = $definition; Index = $index })
-                    $rows.Add([pscustomobject]@{
-                            Cells   = @([string]($index + 1), $repositoryPath, $defaultPath)
-                            Actions = @([pscustomobject]@{ Name = 'Remove' })
-                        })
-                }
-                else {
-                    $items.Add("$($definition.Label): $([string]$entry)")
-                    $actions.Add([pscustomobject]@{ Kind = 'ListEntry'; Definition = $definition; Index = $index })
-                    $rows.Add([pscustomobject]@{
-                            Cells   = @([string]($index + 1), [string]$entry)
-                            Actions = @([pscustomobject]@{ Name = 'Remove' })
-                        })
-                }
+                $items.Add("$($definition.Label): $([string]$entry)")
+                $actions.Add([pscustomobject]@{ Kind = 'ListEntry'; Definition = $definition; Index = $index })
+                $rows.Add([pscustomobject]@{
+                        Cells   = @([string]($index + 1), [string]$entry)
+                        Actions = @([pscustomobject]@{ Name = 'Remove' })
+                    })
             }
-            $columns = if ($definition.Kind -eq 'PresetFiles') { @('#', 'Repository path', 'Default path') } else { @('#', 'Value') }
             $sections.Add([pscustomobject]@{
                     Title      = $definition.TableTitle
                     StartIndex = $startIndex
                     ItemCount  = $rows.Count
-                    Columns    = $columns
+                    Columns    = @('#', 'Value')
                     Rows       = @($rows.ToArray())
                 })
         }
@@ -822,8 +754,7 @@ function Invoke-SetupStaticAnalysisEcosystemEditor {
             $rawEntry = Get-SetupStaticAnalysisPathEntry -Configuration $current -Path $definition.Path
             $values = [System.Collections.Generic.List[object]]::new()
             foreach ($entry in @($rawEntry.Value)) { $values.Add((Copy-SetupStaticAnalysisValue -Value $entry)) }
-            $target = $values[$action.Index]
-            $label = if ($definition.Kind -eq 'PresetFiles') { [string]$target['repositoryPath'] } else { [string]$target }
+            $label = [string]$values[$action.Index]
             if (Read-YesNo -Prompt "Remove static analysis override '$label'?" -DefaultNo) {
                 $values.RemoveAt([int]$action.Index)
                 if ($values.Count -eq 0) { Remove-SetupStaticAnalysisPathValue -Configuration $current -Path $definition.Path }
@@ -890,34 +821,14 @@ function Invoke-SetupStaticAnalysisEcosystemEditor {
                 $rawEntry = Get-SetupStaticAnalysisPathEntry -Configuration $current -Path $definition.Path
                 $values = [System.Collections.Generic.List[object]]::new()
                 foreach ($entry in @($rawEntry.Value)) { if ($null -ne $entry) { $values.Add((Copy-SetupStaticAnalysisValue -Value $entry)) } }
-                if ($definition.Kind -eq 'PresetFiles') {
-                    $repositoryPath = Read-TextWithDefault `
-                        -Prompt 'Preset file repository path (relative to the repository root)' `
-                        -DefaultValue '' `
-                        -PromptGuidanceLines @('For example static-analysis/eslint/custom.mjs.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $repositoryPath -or [string]::IsNullOrWhiteSpace($repositoryPath)) { continue }
-                    $repositoryPath = $repositoryPath.Trim() -replace '\\', '/'
-                    $defaultPath = Read-TextWithDefault `
-                        -Prompt 'Expected copy path in the ALM4Dataverse repository' `
-                        -DefaultValue '' `
-                        -PromptGuidanceLines @('For example copy-to-your-repo/static-analysis/eslint/custom.mjs.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $defaultPath -or [string]::IsNullOrWhiteSpace($defaultPath)) { continue }
-                    $values.Add([ordered]@{ repositoryPath = $repositoryPath; defaultPath = ($defaultPath.Trim() -replace '\\', '/') })
-                }
-                else {
-                    $value = Read-TextWithDefault `
-                        -Prompt $definition.Label `
-                        -DefaultValue '' `
-                        -PromptGuidanceLines @($definition.Description) `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $value -or [string]::IsNullOrWhiteSpace($value)) { continue }
-                    $values.Add($value.Trim())
-                }
+                $value = Read-TextWithDefault `
+                    -Prompt $definition.Label `
+                    -DefaultValue '' `
+                    -PromptGuidanceLines @($definition.Description) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $value -or [string]::IsNullOrWhiteSpace($value)) { continue }
+                $values.Add($value.Trim())
                 $candidateList = @($values.ToArray())
                 $errorMessage = Get-SetupStaticAnalysisSettingError -Definition $definition -Value $candidateList
                 if ($errorMessage) {
@@ -933,41 +844,18 @@ function Invoke-SetupStaticAnalysisEcosystemEditor {
                 $values = [System.Collections.Generic.List[object]]::new()
                 foreach ($entry in @($rawEntry.Value)) { $values.Add((Copy-SetupStaticAnalysisValue -Value $entry)) }
                 $index = [int]$selectedAction.Index
-                if ($definition.Kind -eq 'PresetFiles') {
-                    $existing = $values[$index]
-                    $repositoryPath = Read-TextWithDefault `
-                        -Prompt 'Preset file repository path (relative to the repository root)' `
-                        -DefaultValue ([string]$existing['repositoryPath']) `
-                        -PromptGuidanceLines @('For example static-analysis/eslint/custom.mjs.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $repositoryPath -or [string]::IsNullOrWhiteSpace($repositoryPath)) { continue }
-                    $defaultPath = Read-TextWithDefault `
-                        -Prompt 'Expected copy path in the ALM4Dataverse repository' `
-                        -DefaultValue ([string]$existing['defaultPath']) `
-                        -PromptGuidanceLines @('For example copy-to-your-repo/static-analysis/eslint/custom.mjs.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $defaultPath -or [string]::IsNullOrWhiteSpace($defaultPath)) { continue }
-                    $values[$index] = [ordered]@{
-                        repositoryPath = ($repositoryPath.Trim() -replace '\\', '/')
-                        defaultPath    = ($defaultPath.Trim() -replace '\\', '/')
-                    }
+                $value = Read-TextWithDefault `
+                    -Prompt "$($definition.Label) (current: $([string]$values[$index]))" `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @('Enter a non-empty replacement value, or leave empty to remove this entry.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $value) { continue }
+                if ([string]::IsNullOrWhiteSpace($value)) {
+                    $values.RemoveAt($index)
                 }
                 else {
-                    $value = Read-TextWithDefault `
-                        -Prompt "$($definition.Label) (current: $([string]$values[$index]))" `
-                        -AllowEmpty `
-                        -PromptGuidanceLines @('Enter a non-empty replacement value, or leave empty to remove this entry.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -eq $value) { continue }
-                    if ([string]::IsNullOrWhiteSpace($value)) {
-                        $values.RemoveAt($index)
-                    }
-                    else {
-                        $values[$index] = ([string]$value).Trim()
-                    }
+                    $values[$index] = ([string]$value).Trim()
                 }
                 if ($values.Count -eq 0) {
                     Remove-SetupStaticAnalysisPathValue -Configuration $current -Path $definition.Path
@@ -1115,7 +1003,7 @@ function Invoke-SetupStaticAnalysisEditor {
             -Items $items.ToArray() `
             -MenuSections $sections.ToArray() `
             -PromptGuidanceLines @(
-                'BUILD reports recommended ESLint and .NET analyzer gaps as ALM-100 to ALM-116 configuration warnings.'
+                'BUILD reports recommended ESLint and .NET analyzer gaps as ALM-100 to ALM-114 configuration warnings.'
                 'Guided setup edits alm-config.psd1 checks only; it never edits project ESLint or MSBuild files.'
                 'Excluded patterns are repository-relative project directory wildcards such as legacy/*.'
             ) `

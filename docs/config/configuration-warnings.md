@@ -59,25 +59,23 @@ page explains what offline evidence is missing.
 | ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
 | ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
 | ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
-| ALM-100 | A configured recommended static analysis preset file is missing from the application repository. | BUILD | [Static analysis preset file missing](warnings/alm-100-static-analysis-preset-file-missing.md) |
-| ALM-101 | A checked-in recommended static analysis preset file differs from the ALM4Dataverse default. | BUILD | [Static analysis preset file outdated](warnings/alm-101-static-analysis-preset-file-outdated.md) |
-| ALM-102 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-102-static-analysis-npm-dependency-missing.md) |
-| ALM-103 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-103-static-analysis-npm-lint-script-missing.md) |
-| ALM-104 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-104-static-analysis-eslint-config-missing.md) |
-| ALM-105 | An npm project ESLint config does not reference the recommended preset. | BUILD | [Static analysis ESLint preset not imported](warnings/alm-105-static-analysis-eslint-preset-not-imported.md) |
-| ALM-106 | A detected npm project has invalid package.json content. | BUILD | [Invalid static analysis package.json](warnings/alm-106-static-analysis-invalid-package-json.md) |
-| ALM-107 | A .NET project does not reference a required analyzer package. | BUILD | [Static analysis .NET analyzer package missing](warnings/alm-107-static-analysis-dotnet-analyzer-package-missing.md) |
-| ALM-108 | A .NET project file could not be read as MSBuild XML. | BUILD | [Invalid static analysis .NET project file](warnings/alm-108-static-analysis-invalid-project-file.md) |
-| ALM-109 | A legacy NuGet packages.config file is not valid XML. | BUILD | [Invalid static analysis packages.config](warnings/alm-109-static-analysis-invalid-packages-config.md) |
-| ALM-110 | A .NET project explicitly disables .NET analyzers. | BUILD | [Static analysis .NET analyzers disabled](warnings/alm-110-static-analysis-dotnet-analyzers-disabled.md) |
-| ALM-111 | A .NET project targets an older framework without enabling analyzers. | BUILD | [Static analysis .NET EnableNETAnalyzers missing](warnings/alm-111-static-analysis-dotnet-enable-analyzers-missing.md) |
-| ALM-112 | A .NET project uses an analysis mode outside the accepted baseline. | BUILD | [Static analysis .NET analysis mode insufficient](warnings/alm-112-static-analysis-dotnet-analysis-mode-insufficient.md) |
-| ALM-113 | A .NET project does not set an analysis mode or accepted analysis level. | BUILD | [Static analysis .NET analysis mode missing](warnings/alm-113-static-analysis-dotnet-analysis-mode-missing.md) |
-| ALM-114 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-114-static-analysis-dotnet-analysis-level-insufficient.md) |
-| ALM-115 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-115-static-analysis-legacy-analysis-level-missing.md) |
-| ALM-116 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-116-static-analysis-legacy-analyzer-package-missing.md) |
+| ALM-100 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
+| ALM-101 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
+| ALM-102 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-102-static-analysis-eslint-config-missing.md) |
+| ALM-103 | An npm project ESLint config does not reference the recommended preset. | BUILD | [Static analysis ESLint preset not imported](warnings/alm-103-static-analysis-eslint-preset-not-imported.md) |
+| ALM-104 | A detected npm project has invalid package.json content. | BUILD | [Invalid static analysis package.json](warnings/alm-104-static-analysis-invalid-package-json.md) |
+| ALM-105 | A .NET project does not reference a required analyzer package. | BUILD | [Static analysis .NET analyzer package missing](warnings/alm-105-static-analysis-dotnet-analyzer-package-missing.md) |
+| ALM-106 | A .NET project file could not be read as MSBuild XML. | BUILD | [Invalid static analysis .NET project file](warnings/alm-106-static-analysis-invalid-project-file.md) |
+| ALM-107 | A legacy NuGet packages.config file is not valid XML. | BUILD | [Invalid static analysis packages.config](warnings/alm-107-static-analysis-invalid-packages-config.md) |
+| ALM-108 | A .NET project explicitly disables .NET analyzers. | BUILD | [Static analysis .NET analyzers disabled](warnings/alm-108-static-analysis-dotnet-analyzers-disabled.md) |
+| ALM-109 | A .NET project targets an older framework without enabling analyzers. | BUILD | [Static analysis .NET EnableNETAnalyzers missing](warnings/alm-109-static-analysis-dotnet-enable-analyzers-missing.md) |
+| ALM-110 | A .NET project uses an analysis mode outside the accepted baseline. | BUILD | [Static analysis .NET analysis mode insufficient](warnings/alm-110-static-analysis-dotnet-analysis-mode-insufficient.md) |
+| ALM-111 | A .NET project does not set an analysis mode or accepted analysis level. | BUILD | [Static analysis .NET analysis mode missing](warnings/alm-111-static-analysis-dotnet-analysis-mode-missing.md) |
+| ALM-112 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
+| ALM-113 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
+| ALM-114 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |
 
-Static analysis warnings (`ALM-100` to `ALM-116`) report recommended project analysis configuration for detected npm and .NET projects. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
+Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
 
 ## Suppressing warnings
 

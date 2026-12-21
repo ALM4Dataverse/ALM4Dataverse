@@ -30,8 +30,11 @@ Describe 'alm4d static analysis commands' {
         $show = Invoke-Alm4dCli -Arguments @('static-analysis', 'show', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
         $show.ExitCode | Should -Be 0
         $show.Envelope.data.summary | Should -Match 'npm checks on; .NET checks on; 0 excluded'
-        $show.Envelope.data.ecosystems.npm.requiredPackages | Should -Contain '@eslint/js'
+        $show.Envelope.data.ecosystems.npm.requiredPackages | Should -Be @('@alm4dataverse/dataverse-analyzers', 'eslint', 'typescript')
+        $show.Envelope.data.ecosystems.npm.presetImport | Should -Be '@alm4dataverse/dataverse-analyzers'
+        $show.Envelope.data.ecosystems.npm.Contains('presetFiles') | Should -BeFalse
         $show.Envelope.data.ecosystems.dotnet.projectFilePattern | Should -Be '*.csproj'
+        $show.Envelope.data.ecosystems.dotnet.requiredAnalyzerPackages | Should -Be @('ALM4Dataverse.DataverseAnalyzers')
 
         $planned = Invoke-Alm4dCli -Arguments @('static-analysis', 'set', '--npm', 'off', '--exclude', 'legacy/*', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
         $planned.ExitCode | Should -Be 6

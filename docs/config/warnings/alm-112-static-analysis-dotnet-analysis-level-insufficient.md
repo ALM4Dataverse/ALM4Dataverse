@@ -1,4 +1,4 @@
-# ALM-114: Static analysis .NET analysis level insufficient
+# ALM-112: Static analysis .NET analysis level insufficient
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -14,7 +14,7 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 Change `AnalysisLevel` to a compound value ending in `-Recommended`, `-All`, or `-AllEnabledByDefault`, or set `AnalysisMode` directly.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-114` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-112` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

@@ -23,8 +23,6 @@ data/
 .github/workflows/              # GitHub Actions workflows: BUILD, EXPORT, IMPORT,
                                 #   DEPLOY-<branch>, CLEANUP-RELEASES
 pipelines/                      # Azure DevOps pipelines: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
-static-analysis/eslint/         # Optional recommended ESLint preset copied from
-                                #   ALM4Dataverse copy-to-your-repo
 ```
 
 Only one platform's files run: `.github/workflows/` on GitHub, `pipelines/` on Azure
@@ -47,8 +45,7 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `alm4d.ps1` | **Setup** | Run this launcher from an application clone to start the CLI. Run `./alm4d.ps1` for help or `./alm4d.ps1 setup` to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
-| Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |
-| `static-analysis/eslint/` | You | Optional copies of the recommended ESLint preset and plugin from ALM4Dataverse defaults; BUILD checks them and reports `ALM-100` to `ALM-116` configuration warnings. See [recommended static analysis](../setup/static-analysis.md). |
+| Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. Install `@alm4dataverse/dataverse-analyzers` in npm projects and `ALM4Dataverse.DataverseAnalyzers` in .NET projects; BUILD checks the recommended configuration and reports `ALM-100` to `ALM-114` warnings. See [recommended static analysis](../setup/static-analysis.md). |
 | Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup or APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 

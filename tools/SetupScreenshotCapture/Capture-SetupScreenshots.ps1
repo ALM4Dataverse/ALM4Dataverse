@@ -2060,7 +2060,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'static-analysis-npm-editor'
             Provider = 'common'
-            ExpectedText = 'Additional preset files'
+            ExpectedText = 'Additional ESLint config files'
             Rows = 40
             Interactions = @()
             WebActions = @(
@@ -5518,12 +5518,6 @@ IsOptional = $true
                         ecosystems = [ordered]@{
                             npm = [ordered]@{
                                 requiredPackages  = @('eslint-plugin-custom')
-                                presetFiles       = @(
-                                    [ordered]@{
-                                        repositoryPath = 'static-analysis/eslint/custom.mjs'
-                                        defaultPath    = 'copy-to-your-repo/static-analysis/eslint/custom.mjs'
-                                    }
-                                )
                                 eslintConfigFiles = @('eslint.config.custom.mjs')
                             }
                         }

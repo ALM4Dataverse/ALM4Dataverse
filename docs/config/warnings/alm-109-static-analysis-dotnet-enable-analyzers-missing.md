@@ -1,18 +1,18 @@
-# ALM-109: Invalid static analysis packages.config
+# ALM-109: Static analysis .NET EnableNETAnalyzers missing
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A legacy NuGet packages.config file is not valid XML.
+A .NET project targets an older framework without enabling analyzers.
 
 ## Why it appears
 
-BUILD could not parse the project `packages.config` file, so legacy analyzer package evidence is unavailable for the project.
+The project targets .NET Framework, .NET Standard, older .NET Core, or multiple frameworks and does not set `EnableNETAnalyzers` to `true`. Analyzers are not enabled by default in those target configurations.
 
 This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
 
 ## How to fix it
 
-Fix the XML syntax in `packages.config`, or remove the malformed file if the project no longer uses legacy NuGet packages.
+Set `<EnableNETAnalyzers>true</EnableNETAnalyzers>` in the project or its shared `Directory.Build.props` file.
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-109` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 

@@ -395,25 +395,25 @@ Describe 'Shared configuration diagnostic rules' {
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $application -RepositoryRoot $root -Facts $facts)
 
         @($facts.StaticAnalysisIssues).Count | Should -BeGreaterThan 0
-        $dependencyFinding = @($findings | Where-Object Code -eq 'ALM-102')
+        $dependencyFinding = @($findings | Where-Object Code -eq 'ALM-100')
         $dependencyFinding.Count | Should -BeGreaterThan 0
         $dependencyFinding[0].ComponentKind | Should -Be 'Static analysis'
         $dependencyFinding[0].ComponentName | Should -Be '.'
-        $dependencyFinding[0].DocumentationUrl | Should -Match 'warnings/alm-102-static-analysis-npm-dependency-missing\.md$'
-        @($findings | Where-Object Code -eq 'ALM-103').Count | Should -BeGreaterThan 0
+        $dependencyFinding[0].DocumentationUrl | Should -Match 'warnings/alm-100-static-analysis-npm-dependency-missing\.md$'
+        @($findings | Where-Object Code -eq 'ALM-101').Count | Should -BeGreaterThan 0
 
         $suppressedApplication = @{
             solutions           = @()
             staticAnalysis      = @{ ecosystems = $defaults.staticAnalysis.ecosystems }
-            warningSuppressions = @(@{ id = 'ALM-103'; reason = 'Lint runs in a separate repository.' })
+            warningSuppressions = @(@{ id = 'ALM-101'; reason = 'Lint runs in a separate repository.' })
         }
         $suppressedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $suppressedApplication -RepositoryRoot $root
         $active = @(Get-AlmConfigurationDiagnostic -Configuration $suppressedApplication -RepositoryRoot $root -Facts $suppressedFacts)
         $all = @(Get-AlmConfigurationDiagnostic -Configuration $suppressedApplication -RepositoryRoot $root -Facts $suppressedFacts -IncludeSuppressed)
 
-        @($active | Where-Object Code -eq 'ALM-103').Count | Should -Be 0
-        @($all | Where-Object { $_.Code -eq 'ALM-103' -and $_.Suppressed }).Count | Should -BeGreaterThan 0
-        @($active | Where-Object Code -eq 'ALM-102').Count | Should -BeGreaterThan 0
+        @($active | Where-Object Code -eq 'ALM-101').Count | Should -Be 0
+        @($all | Where-Object { $_.Code -eq 'ALM-101' -and $_.Suppressed }).Count | Should -BeGreaterThan 0
+        @($active | Where-Object Code -eq 'ALM-100').Count | Should -BeGreaterThan 0
     }
 
     It 'assigns every rule a unique ID and its own documentation page' {

@@ -45,7 +45,7 @@ function Get-AlmStaticAnalysisNpmSetting {
     .SYNOPSIS
         Validates the npm ecosystem block from staticAnalysis.ecosystems.
     .DESCRIPTION
-        Reads enabled, requiredPackages, presetFiles, presetImport, eslintConfigFiles,
+        Reads enabled, requiredPackages, presetImport, eslintConfigFiles,
         lintScriptName and lintScriptPattern. Missing optional keys throw because the
         shared defaults must supply a complete ecosystem contract.
     .PARAMETER Value
@@ -80,31 +80,6 @@ function Get-AlmStaticAnalysisNpmSetting {
     catch {
         throw "staticAnalysis.ecosystems.npm.lintScriptPattern must be a valid regular expression: $($_.Exception.Message)"
     }
-    if (-not $Value.Contains('presetFiles') -or $null -eq $Value['presetFiles']) {
-        throw 'staticAnalysis.ecosystems.npm.presetFiles must be configured as an array of repositoryPath/defaultPath entries.'
-    }
-    if ($Value['presetFiles'] -is [System.Collections.IDictionary] -or $Value['presetFiles'] -is [string]) {
-        throw 'staticAnalysis.ecosystems.npm.presetFiles must be an array of repositoryPath/defaultPath entries.'
-    }
-    $presetFiles = [System.Collections.Generic.List[object]]::new()
-    foreach ($entry in @($Value['presetFiles'])) {
-        if ($entry -isnot [System.Collections.IDictionary]) {
-            throw 'Each staticAnalysis.ecosystems.npm.presetFiles entry must be a hashtable with repositoryPath and defaultPath.'
-        }
-        foreach ($propertyName in @('repositoryPath', 'defaultPath')) {
-            if (-not $entry.Contains($propertyName) -or $entry[$propertyName] -isnot [string] -or [string]::IsNullOrWhiteSpace($entry[$propertyName])) {
-                throw "Each staticAnalysis.ecosystems.npm.presetFiles entry must declare a non-blank $propertyName."
-            }
-        }
-        $presetFiles.Add([pscustomobject]@{
-            RepositoryPath = ($entry.repositoryPath.Trim() -replace '\\', '/')
-            DefaultPath    = ($entry.defaultPath.Trim() -replace '\\', '/')
-        })
-    }
-    if ($presetFiles.Count -eq 0) {
-        throw 'staticAnalysis.ecosystems.npm.presetFiles must contain at least one entry.'
-    }
-    $settings['presetFiles'] = @($presetFiles.ToArray())
     return $settings
 }
 
@@ -313,26 +288,6 @@ function Get-AlmStaticAnalysisProject {
     return @($projects.ToArray() | Sort-Object RelativePath, Type)
 }
 
-function Get-AlmStaticAnalysisFileDigest {
-    <#
-    .SYNOPSIS
-        Returns a normalized SHA-256 digest for a text file.
-    .DESCRIPTION
-        Line endings are normalized to LF so checkouts on Windows and Linux compare
-        equal. A leading byte-order mark and trailing newlines are ignored.
-    .PARAMETER Path
-        File to hash.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Path)
-
-    $text = [System.IO.File]::ReadAllText($Path)
-    $text = ($text.TrimStart([char]0xfeff) -replace "`r`n", "`n") -replace "`n+$", ''
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
-    return [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-}
-
 function Get-AlmStaticAnalysisMsBuildModel {
     <#
     .SYNOPSIS
@@ -496,7 +451,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
     catch {
         $issues.Add([pscustomobject]@{
             Project = $Project.Name
-            Code    = 'ALM-108'
+            Code    = 'ALM-106'
             Message = "Dotnet project '$($Project.Name)' could not be read as MSBuild XML: $($_.Exception.Message)"
         })
         return @($issues.ToArray())
@@ -526,7 +481,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
         catch {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-109'
+                Code    = 'ALM-107'
                 Message = "Dotnet project '$($Project.Name)' $($Rules.legacyPackageConfigFile) is not valid XML: $($_.Exception.Message)"
             })
         }
@@ -535,7 +490,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
         if (-not (Test-AlmStaticAnalysisDotnetAnalyzerReference -Model $model -PackageName $requiredPackage -PackageConfigIds @($packageConfigIds.ToArray()))) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-107'
+                Code    = 'ALM-105'
                 Message = "Dotnet project '$($Project.Name)' must reference required analyzer package '$requiredPackage' through PackageReference, an Analyzer item or $($Rules.legacyPackageConfigFile)."
             })
         }
@@ -546,7 +501,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
         if ($enableValue -ieq 'false') {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-110'
+                Code    = 'ALM-108'
                 Message = "Dotnet project '$($Project.Name)' sets $enableProperty to false. Remove the setting or set it to true."
             })
         }
@@ -571,7 +526,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             if (-not $allModern) {
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
-                    Code    = 'ALM-111'
+                    Code    = 'ALM-109'
                     Message = "Dotnet project '$($Project.Name)' must set $enableProperty to true for .NET Framework, .NET Standard or multi-target projects so .NET analyzers run."
                 })
             }
@@ -581,7 +536,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             if ($acceptedModes -notcontains $modeValue) {
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
-                    Code    = 'ALM-112'
+                    Code    = 'ALM-110'
                     Message = "Dotnet project '$($Project.Name)' sets $modeProperty to '$modeValue'. Use one of: $($acceptedModes -join ', ')."
                 })
             }
@@ -595,7 +550,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
                 }
             }
             if (-not $acceptedLevel) {
-                $code = if ([string]::IsNullOrWhiteSpace($levelValue)) { 'ALM-113' } else { 'ALM-114' }
+                $code = if ([string]::IsNullOrWhiteSpace($levelValue)) { 'ALM-111' } else { 'ALM-112' }
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
                     Code    = $code
@@ -609,28 +564,28 @@ function Get-AlmStaticAnalysisDotnetCompliance {
         if ([string]::IsNullOrWhiteSpace($legacyLevelValue)) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-115'
+                Code    = 'ALM-113'
                 Message = "Legacy .NET Framework project '$($Project.Name)' must set $legacyLevelProperty, for example 9."
             })
         }
         if (-not (Test-AlmStaticAnalysisDotnetAnalyzerReference -Model $model -PackageName $legacyPackage -PackageConfigIds @($packageConfigIds.ToArray()))) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-116'
+                Code    = 'ALM-114'
                 Message = "Legacy .NET Framework project '$($Project.Name)' must reference the $legacyPackage NuGet package through PackageReference, an Analyzer item or $($Rules.legacyPackageConfigFile)."
             })
         }
         if (-not $props.ContainsKey($modeProperty) -or [string]::IsNullOrWhiteSpace([string]$props[$modeProperty])) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-113'
+                Code    = 'ALM-111'
                 Message = "Legacy .NET Framework project '$($Project.Name)' must set $modeProperty to one of: $($acceptedModes -join ', ')."
             })
         }
         elseif ($acceptedModes -notcontains ([string]$props[$modeProperty]).Trim()) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
-                Code    = 'ALM-112'
+                Code    = 'ALM-110'
                 Message = "Legacy .NET Framework project '$($Project.Name)' sets $modeProperty to '$(([string]$props[$modeProperty]).Trim())'. Use one of: $($acceptedModes -join ', ')."
             })
         }
@@ -644,26 +599,22 @@ function Get-AlmStaticAnalysisCompliance {
     .SYNOPSIS
         Checks recommended static analysis configuration for detected npm and dotnet projects.
     .DESCRIPTION
-        Validates repository preset files for the npm ecosystem, npm project package,
-        lint-script and ESLint configuration requirements, and dotnet project analyzer
-        configuration for SDK-style and legacy .NET Framework project files. Returns
-        all issues so BUILD can report them together.
+        Validates npm project package, lint-script and ESLint configuration
+        requirements, and dotnet project analyzer configuration for SDK-style and
+        legacy .NET Framework project files. Returns all issues so BUILD can report
+        them together.
     .PARAMETER Config
         Merged alm-config.psd1 configuration hashtable.
     .PARAMETER SourceDirectory
         Repository root to inspect.
-    .PARAMETER AlmRepositoryRoot
-        ALM4Dataverse repository root used to resolve npm presetFiles.defaultPath.
-        Defaults to the repository containing this script.
     .OUTPUTS
-        Object with Settings, AlmRepositoryRoot, Projects, Issues and IsCompliant.
+        Object with Settings, Projects, Issues and IsCompliant.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][hashtable]$Config,
-        [Parameter(Mandatory)][string]$SourceDirectory,
-        [Parameter()][string]$AlmRepositoryRoot
+        [Parameter(Mandatory)][string]$SourceDirectory
     )
 
     $settings = Get-AlmStaticAnalysisSettings -Config $Config
@@ -671,46 +622,11 @@ function Get-AlmStaticAnalysisCompliance {
         throw 'staticAnalysis.ecosystems is not configured. Load alm-config.psd1 through Get-AlmConfig with the shared defaults or define the ecosystem settings.'
     }
     $root = [System.IO.Path]::GetFullPath($SourceDirectory)
-    if ([string]::IsNullOrWhiteSpace($AlmRepositoryRoot)) {
-        $AlmRepositoryRoot = Join-Path $PSScriptRoot '../..'
-    }
-    $almRoot = [System.IO.Path]::GetFullPath($AlmRepositoryRoot)
     $projects = @(Get-AlmStaticAnalysisProject -Config $Config -SourceDirectory $root)
     $allIssues = [System.Collections.Generic.List[object]]::new()
     $projectResults = [System.Collections.Generic.List[object]]::new()
-    $npmProjects = @($projects | Where-Object Type -eq 'npm')
     $npmRules = if ($settings.ecosystems.ContainsKey('npm')) { $settings.ecosystems.npm } else { $null }
     $dotnetRules = if ($settings.ecosystems.ContainsKey('dotnet')) { $settings.ecosystems.dotnet } else { $null }
-
-    if ($npmProjects.Count -gt 0 -and $npmRules.enabled) {
-        foreach ($presetFile in @($npmRules.presetFiles)) {
-            $defaultPath = if ([System.IO.Path]::IsPathRooted([string]$presetFile.DefaultPath)) {
-                [string]$presetFile.DefaultPath
-            }
-            else {
-                Join-Path $almRoot ([string]$presetFile.DefaultPath)
-            }
-            if (-not (Test-Path -LiteralPath $defaultPath -PathType Leaf)) {
-                throw "ALM4Dataverse static analysis default '$($presetFile.DefaultPath)' was not found at '$defaultPath'. Update the ALM4Dataverse checkout or rebuild the BUILD artifact."
-            }
-            $repositoryPath = Join-Path $root ([string]$presetFile.RepositoryPath)
-            if (-not (Test-Path -LiteralPath $repositoryPath -PathType Leaf)) {
-                $allIssues.Add([pscustomobject]@{
-                    Project = '<repository>'
-                    Code    = 'ALM-100'
-                    Message = "Repository is missing recommended static analysis file '$($presetFile.RepositoryPath)'. Copy it from ALM4Dataverse '$($presetFile.DefaultPath)'."
-                })
-                continue
-            }
-            if ((Get-AlmStaticAnalysisFileDigest -Path $repositoryPath) -ne (Get-AlmStaticAnalysisFileDigest -Path $defaultPath)) {
-                $allIssues.Add([pscustomobject]@{
-                    Project = '<repository>'
-                    Code    = 'ALM-101'
-                    Message = "Repository file '$($presetFile.RepositoryPath)' does not match the ALM4Dataverse recommended default. Replace it with the current copy from '$($presetFile.DefaultPath)'."
-                })
-            }
-        }
-    }
 
     $configFileNames = if ($null -ne $npmRules) { @($npmRules.eslintConfigFiles) } else { @() }
     $lintScriptName = if ($null -ne $npmRules) { [string]$npmRules.lintScriptName } else { '' }
@@ -749,7 +665,7 @@ function Get-AlmStaticAnalysisCompliance {
             else {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
-                    Code    = 'ALM-106'
+                    Code    = 'ALM-104'
                     Message = "Project '$($project.Name)' package.json must contain a JSON object."
                 })
             }
@@ -757,7 +673,7 @@ function Get-AlmStaticAnalysisCompliance {
         catch {
             $projectIssues.Add([pscustomobject]@{
                 Project = $project.Name
-                Code    = 'ALM-106'
+                Code    = 'ALM-104'
                 Message = "Project '$($project.Name)' package.json is invalid JSON: $($_.Exception.Message)"
             })
         }
@@ -797,7 +713,7 @@ function Get-AlmStaticAnalysisCompliance {
                 if (-not $dependencyNames.Contains($dependencyName)) {
                     $projectIssues.Add([pscustomobject]@{
                         Project = $project.Name
-                        Code    = 'ALM-102'
+                        Code    = 'ALM-100'
                         Message = "Project '$($project.Name)' must declare required static analysis dependency '$dependencyName' in package.json or a workspace ancestor."
                     })
                 }
@@ -810,7 +726,7 @@ function Get-AlmStaticAnalysisCompliance {
             if ([string]::IsNullOrWhiteSpace($lintScript) -or $lintScript -notmatch $lintScriptPattern) {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
-                    Code    = 'ALM-103'
+                    Code    = 'ALM-101'
                     Message = "Project '$($project.Name)' must define package.json scripts.$lintScriptName matching '$lintScriptPattern'."
                 })
             }
@@ -827,7 +743,7 @@ function Get-AlmStaticAnalysisCompliance {
         if ($null -eq $configPath) {
             $projectIssues.Add([pscustomobject]@{
                 Project = $project.Name
-                Code    = 'ALM-104'
+                Code    = 'ALM-102'
                 Message = "Project '$($project.Name)' needs one of these flat ESLint config files: $($configFileNames -join ', ')."
             })
         }
@@ -836,8 +752,8 @@ function Get-AlmStaticAnalysisCompliance {
             if ($configText -notmatch $presetImportPattern) {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
-                    Code    = 'ALM-105'
-                    Message = "Project '$($project.Name)' ESLint config '$([System.IO.Path]::GetFileName($configPath))' must import the recommended preset path '$($npmRules.presetImport)'."
+                    Code    = 'ALM-103'
+                    Message = "Project '$($project.Name)' ESLint config '$([System.IO.Path]::GetFileName($configPath))' must import the recommended preset '$($npmRules.presetImport)'."
                 })
             }
         }
@@ -855,10 +771,9 @@ function Get-AlmStaticAnalysisCompliance {
     }
 
     return [pscustomobject]@{
-        Settings          = $settings
-        AlmRepositoryRoot = $almRoot
-        Projects          = @($projectResults.ToArray())
-        Issues            = @($allIssues.ToArray())
-        IsCompliant       = ($allIssues.Count -eq 0)
+        Settings    = $settings
+        Projects    = @($projectResults.ToArray())
+        Issues      = @($allIssues.ToArray())
+        IsCompliant = ($allIssues.Count -eq 0)
     }
 }

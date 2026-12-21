@@ -1090,15 +1090,6 @@
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = 'Additional required npm packages'; TimeoutSeconds = 30 }
 
-            @{ Action = 'Select'; Text = 'Add preset file' }
-            @{ Action = 'Wait'; Text = 'Preset file repository path (relative to the repository root)'; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = 'static-analysis/eslint/custom.mjs' }
-            @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Expected copy path in the ALM4Dataverse repository'; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = 'copy-to-your-repo/static-analysis/eslint/custom.mjs' }
-            @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Additional preset files'; TimeoutSeconds = 30 }
-
             @{ Action = 'Select'; Text = 'Add ESLint config file' }
             @{ Action = 'Sleep'; Milliseconds = 500 }
             @{ Action = 'Wait'; Text = 'ESLint config file'; TimeoutSeconds = 30 }

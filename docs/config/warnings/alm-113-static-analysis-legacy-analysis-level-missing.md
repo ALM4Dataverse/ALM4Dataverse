@@ -1,4 +1,4 @@
-# ALM-115: Static analysis legacy .NET analysis level missing
+# ALM-113: Static analysis legacy .NET analysis level missing
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -14,7 +14,7 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 Add `<EffectiveAnalysisLevel>9</EffectiveAnalysisLevel>` to the project or its shared props file.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-115` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-113` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

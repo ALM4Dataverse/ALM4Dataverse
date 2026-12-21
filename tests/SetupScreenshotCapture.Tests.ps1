@@ -790,7 +790,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $mainScene.WebWaitText | Should -Be 'Configure static analysis'
 
         $npmScene = Get-CaptureScene | Where-Object Name -eq 'static-analysis-npm-editor'
-        $npmScene.ExpectedText | Should -Be 'Additional preset files'
+        $npmScene.ExpectedText | Should -Be 'Additional ESLint config files'
         $npmScene.WebActions[0].clickText | Should -Be 'JavaScript and TypeScript checks'
         $npmScene.WebWaitText | Should -Be 'Configure JavaScript and TypeScript (npm) checks'
     }

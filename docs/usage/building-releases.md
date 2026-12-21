@@ -143,8 +143,9 @@ configurations, `.csproj`, `Directory.Build.props` and `packages.config`. They n
 connect to Dataverse, Entra or another external service. For example, when a
 solution contains a Code App whose `power.config.json` display name does not match any
 configured `codeApps` project, BUILD writes one warning naming the solution and app.
-Static analysis checks report `ALM-100` to `ALM-116` when projects are missing
-recommended ESLint files, packages or scripts, or recommended .NET analyzer settings.
+Static analysis checks report `ALM-100` to `ALM-114` when projects are missing the
+recommended ESLint package, configuration or lint script, or recommended .NET analyzer
+packages and settings.
 
 The same diagnostic rules are used by guided setup, which can additionally supply live
 environment facts; setup validates the `staticAnalysis` configuration itself while

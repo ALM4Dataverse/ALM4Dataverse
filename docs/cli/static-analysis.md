@@ -19,12 +19,12 @@ exclusions in `alm-config.psd1`.
 
 `static-analysis show` returns effective settings merged with shared defaults and the
 same summary used by guided setup. It does not run ESLint or inspect project files; run
-BUILD to report `ALM-100` to `ALM-116` configuration warnings for project gaps.
+BUILD to report `ALM-100` to `ALM-114` configuration warnings for project gaps.
 
 `static-analysis set` updates the common application toggles and exclusions. Scalar
-overrides, additional packages, preset files, config file names and accepted analysis
-modes can be edited from **Advanced > Static analysis** in guided setup or directly in
-the `staticAnalysis` block of `alm-config.psd1`; see the
+overrides, additional packages, config file names and accepted analysis modes can be
+edited from **Advanced > Static analysis** in guided setup or directly in the
+`staticAnalysis` block of `alm-config.psd1`; see the
 [configuration reference](../config/alm-config.md#recommended-static-analysis) and the
 [recommended static analysis setup guide](../setup/static-analysis.md).
 

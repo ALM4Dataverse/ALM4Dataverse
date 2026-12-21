@@ -1,4 +1,4 @@
-# ALM-104: Static analysis ESLint config missing
+# ALM-102: Static analysis ESLint config missing
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -12,9 +12,9 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 ## How to fix it
 
-Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from the repository `static-analysis/eslint/recommended.mjs` path.
+Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`).
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-104` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-102` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

@@ -1,4 +1,4 @@
-# ALM-113: Static analysis .NET analysis mode missing
+# ALM-111: Static analysis .NET analysis mode missing
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -14,7 +14,7 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 Set `AnalysisMode` to `Recommended`, `All`, or `AllEnabledByDefault`, or set `AnalysisLevel` to a compound value ending in one of those modes, for example `latest-Recommended`.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-113` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-111` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

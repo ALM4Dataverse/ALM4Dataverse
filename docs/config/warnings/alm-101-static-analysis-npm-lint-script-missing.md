@@ -1,4 +1,4 @@
-# ALM-103: Static analysis npm lint script missing
+# ALM-101: Static analysis npm lint script missing
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
@@ -14,7 +14,7 @@ This advisory configuration warning is reported by BUILD when a detected project
 
 Add a script such as `"lint": "eslint ."` to `package.json`, or adjust the configured script name and pattern if the project uses a different lint command.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-103` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-101` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
 ## Related pages
 

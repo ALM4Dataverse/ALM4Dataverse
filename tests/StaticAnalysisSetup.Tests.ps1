@@ -12,9 +12,8 @@ Describe 'Static analysis configuration helpers' {
         $defaults['exclude'].Count | Should -Be $shared.exclude.Count
         $defaults['ecosystems']['npm']['enabled'] | Should -Be $shared.ecosystems.npm.enabled
         $defaults['ecosystems']['npm']['requiredPackages'] | Should -Be @($shared.ecosystems.npm.requiredPackages)
-        $defaults['ecosystems']['npm']['presetFiles'].Count | Should -Be @($shared.ecosystems.npm.presetFiles).Count
-        $defaults['ecosystems']['npm']['presetFiles'][0]['repositoryPath'] | Should -Be $shared.ecosystems.npm.presetFiles[0].repositoryPath
-        $defaults['ecosystems']['npm']['presetFiles'][1]['defaultPath'] | Should -Be $shared.ecosystems.npm.presetFiles[1].defaultPath
+        $defaults['ecosystems']['npm'].Contains('presetFiles') | Should -BeFalse
+        $shared.ecosystems.npm.ContainsKey('presetFiles') | Should -BeFalse
         $defaults['ecosystems']['npm']['presetImport'] | Should -Be $shared.ecosystems.npm.presetImport
         $defaults['ecosystems']['npm']['eslintConfigFiles'] | Should -Be @($shared.ecosystems.npm.eslintConfigFiles)
         $defaults['ecosystems']['npm']['lintScriptName'] | Should -Be $shared.ecosystems.npm.lintScriptName
@@ -68,7 +67,7 @@ Describe 'Static analysis configuration helpers' {
         $effective['ecosystems']['npm']['enabled'] | Should -BeFalse
         $effective['ecosystems']['dotnet']['enabled'] | Should -BeTrue
         @($effective['ecosystems']['npm']['requiredPackages'])[-1] | Should -Be 'custom-eslint-plugin'
-        @($effective['ecosystems']['npm']['requiredPackages']).Count | Should -Be 8
+        @($effective['ecosystems']['npm']['requiredPackages']).Count | Should -Be 4
         (Get-SetupStaticAnalysisEffectiveConfiguration -Configuration $null)['ecosystems']['dotnet']['projectFilePattern'] | Should -Be '*.csproj'
     }
 
@@ -108,8 +107,8 @@ Describe 'Static analysis configuration helpers' {
         (Get-SetupStaticAnalysisIssue -Configuration $badList)[0].Message | Should -Match 'duplicate entry'
         $emptyList = [ordered]@{ ecosystems = [ordered]@{ npm = [ordered]@{ requiredPackages = @() } } }
         (Get-SetupStaticAnalysisIssue -Configuration $emptyList)[0].Message | Should -Match 'at least one entry'
-        $badPresets = [ordered]@{ ecosystems = [ordered]@{ npm = [ordered]@{ presetFiles = @(@{ repositoryPath = 'a.mjs' }) } } }
-        (Get-SetupStaticAnalysisIssue -Configuration $badPresets)[0].Message | Should -Match 'defaultPath'
+        $badPresetImport = [ordered]@{ ecosystems = [ordered]@{ npm = [ordered]@{ presetImport = '' } } }
+        (Get-SetupStaticAnalysisIssue -Configuration $badPresetImport)[0].Message | Should -Match 'presetImport.*non-empty text'
         $unknownEcosystem = [ordered]@{ ecosystems = [ordered]@{ ruby = @{} } }
         (Get-SetupStaticAnalysisIssue -Configuration $unknownEcosystem)[0].Message | Should -Match 'Unknown staticAnalysis\.ecosystems entry'
         @(Get-SetupStaticAnalysisIssue -Configuration ([ordered]@{ exclude = 'legacy/*' })).Count | Should -Be 0
@@ -308,13 +307,11 @@ Describe 'Static analysis setup editor' {
         $result.Configuration.Count | Should -Be 0
     }
 
-    It 'edits npm scalar settings, list additions and preset files with table actions' {
+    It 'edits npm scalar settings and list additions with table actions' {
         $script:mainDone = $false
         $script:nestedStep = 0
         $script:nestedCalls = @()
         $script:textAnswers.Enqueue('custom-pkg')
-        $script:textAnswers.Enqueue('custom-preset.mjs')
-        $script:textAnswers.Enqueue('copy-to-your-repo/custom-preset.mjs')
         $script:menuAnswers = [System.Collections.Generic.Queue[object]]::new()
         Mock Select-FromMenu {
             param($Title, $Items, $MenuSections)
@@ -330,8 +327,7 @@ Describe 'Static analysis setup editor' {
                 switch ($script:nestedStep++) {
                     0 { return [Array]::IndexOf($items, ($items | Where-Object { $_ -like 'JavaScript and TypeScript checks:*' } | Select-Object -First 1)) }
                     1 { return [Array]::IndexOf($items, 'Add required npm package') }
-                    2 { return [Array]::IndexOf($items, 'Add preset file') }
-                    3 { return [Array]::IndexOf($items, 'Back to static analysis') }
+                    2 { return [Array]::IndexOf($items, 'Back to static analysis') }
                     default { return [Array]::IndexOf($items, 'Back to static analysis') }
                 }
             }
@@ -351,11 +347,9 @@ Describe 'Static analysis setup editor' {
         $edited.Configuration['custom'] | Should -Be 'keep'
         $edited.Configuration['ecosystems']['npm']['enabled'] | Should -BeTrue
         $edited.Configuration['ecosystems']['npm']['requiredPackages'] | Should -Be @('existing-pkg', 'custom-pkg')
-        $preset = $edited.Configuration['ecosystems']['npm']['presetFiles'][0]
-        $preset['repositoryPath'] | Should -Be 'custom-preset.mjs'
-        $preset['defaultPath'] | Should -Be 'copy-to-your-repo/custom-preset.mjs'
         $script:nestedCalls[0].Items | Should -Contain 'Back to static analysis'
         $script:nestedCalls[0].Items | Should -Not -Contain 'Back'
+        $script:nestedCalls[0].Items | Should -Not -Contain 'Add preset file'
         $script:nestedCalls[0].Sections | Should -Not -BeNullOrEmpty
     }
 
@@ -404,12 +398,11 @@ Describe 'Static analysis setup editor' {
         $result.Configuration.Contains('ecosystems') | Should -BeFalse
     }
 
-    It 'edits a preset file row and removes list entries through table row actions' {
+    It 'edits an eslint config file row and removes list entries through table row actions' {
         $script:mainDone = $false
         $script:npmStep = 0
         $script:yesNo = $true
-        $script:textAnswers.Enqueue('static-analysis/eslint/updated.mjs')
-        $script:textAnswers.Enqueue('copy-to-your-repo/static-analysis/eslint/updated.mjs')
+        $script:textAnswers.Enqueue('eslint.config.updated.mjs')
         Mock Select-FromMenu {
             param($Title, $Items, $MenuSections)
             $null = @($MenuSections)
@@ -421,8 +414,8 @@ Describe 'Static analysis setup editor' {
             }
             if ($Title -like 'Configure JavaScript and TypeScript (npm) checks*') {
                 switch ($script:npmStep++) {
-                    0 { return [Array]::IndexOf($items, ($items | Where-Object { $_ -eq 'Preset file: static-analysis/eslint/custom.mjs' } | Select-Object -First 1)) }
-                    1 { return [pscustomobject]@{ Kind = 'RowAction'; Index = [Array]::IndexOf($items, 'Preset file: static-analysis/eslint/updated.mjs'); Action = 'Remove' } }
+                    0 { return [Array]::IndexOf($items, ($items | Where-Object { $_ -eq 'ESLint config file: eslint.config.custom.mjs' } | Select-Object -First 1)) }
+                    1 { return [pscustomobject]@{ Kind = 'RowAction'; Index = [Array]::IndexOf($items, 'ESLint config file: eslint.config.updated.mjs'); Action = 'Remove' } }
                     default { return [Array]::IndexOf($items, 'Back to static analysis') }
                 }
             }
@@ -431,9 +424,7 @@ Describe 'Static analysis setup editor' {
         $initial = [ordered]@{
             ecosystems = [ordered]@{
                 npm = [ordered]@{
-                    presetFiles = @(
-                        [ordered]@{ repositoryPath = 'static-analysis/eslint/custom.mjs'; defaultPath = 'copy-to-your-repo/static-analysis/eslint/custom.mjs' }
-                    )
+                    eslintConfigFiles = @('eslint.config.custom.mjs')
                 }
             }
         }
