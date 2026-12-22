@@ -410,6 +410,7 @@ function Initialize-Alm4dCommandRegistry {
 
     $readCommands = @(
         @('repo show', 'Show application repository details.', 0, 0), @('shared show', 'Show the configured shared workflow source.', 0, 0),
+        @('shared upstream releases', 'List published upstream GitHub releases for the shared repository.', 0, 0),
         @('publication show', 'Show publication and promotion settings.', 0, 0), @('cloud show', 'Show the configured Microsoft cloud.', 0, 0),
         @('static-analysis show', 'Show effective static analysis check settings.', 0, 0),
         @('config show', 'Show alm-config.psd1 values.', 0, 0), @('config validate', 'Validate the configuration.', 0, 0),
@@ -442,7 +443,9 @@ function Initialize-Alm4dCommandRegistry {
         if ($entry[0] -eq 'warning list') { $options['id'] = 'String'; $options['scope'] = 'String' }
         if ($entry[0] -eq 'warning show') { $options['scope'] = 'String' }
         if ($entry[0] -eq 'branch show' -or $entry[0] -eq 'environment show') { $options['branch'] = 'String' }
-        Register-Alm4dCommand -Command $entry[0] -Summary $entry[1] -Handler { param($c) Invoke-Alm4dConfigRead -Context $c } -Kind 'Read' -Options $options -MinPositionals ([int]$entry[2]) -MaxPositionals ([int]$entry[3])
+        if ($entry[0] -eq 'shared upstream releases') { $options['upstream-github'] = 'String' }
+        $handler = if ($entry[0] -eq 'shared upstream releases') { { param($c) Invoke-Alm4dSharedUpstreamRead -Context $c } } else { { param($c) Invoke-Alm4dConfigRead -Context $c } }
+        Register-Alm4dCommand -Command $entry[0] -Summary $entry[1] -Handler $handler -Kind 'Read' -Options $options -MinPositionals ([int]$entry[2]) -MaxPositionals ([int]$entry[3])
     }
     Register-Alm4dCommand -Command 'value list' -Summary 'List provider values for an environment.' -Handler { param($c) Invoke-Alm4dConfigRead -Context $c } -Kind 'Read' -Options @{ environment = 'String' } -RequiresAuth $true
 

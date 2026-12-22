@@ -755,7 +755,7 @@ function Clear-Alm4dGitAuthentication {
     if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) {
         $content = [System.IO.File]::ReadAllText($gitConfigPath)
         # Remove the empty host sections left after dropping our temporary headers.
-        $content = [regex]::Replace($content, '(?ms)^\[http "https://(?:github\.com|dev\.azure\.com)/"\]\r?\n(?=^\[|\z)', '')
+        $content = [regex]::Replace($content, '(?ms)^\[http "https://(?:github\.com|dev\.azure\.com)/[^"]*"\]\r?\n(?=^\[|\z)', '')
         [System.IO.File]::WriteAllText($gitConfigPath, $content.TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
     }
     while ($script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $null = $script:Alm4dGitAuthPaths.Remove($RepositoryPath) }

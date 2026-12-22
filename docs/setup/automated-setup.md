@@ -514,14 +514,22 @@ script and choose **Create a shared repository only** at the first prompt, or pa
 Setup shows a Preview and creates and seeds the repository only after you confirm
 **Apply**. On GitHub, choose the repository owner and name and whether to create a
 public fork or a private repository. Setup creates the repository during Apply, seeds
-or aligns the shared branch from the ALM4Dataverse version in use, and configures its
-Actions access policy. On Azure DevOps, sign in, choose an existing project or create a
-new one, and name the shared repository; Apply creates the repository and seeds its
-`main` branch from the template source. Creating a new Azure DevOps project is a
-separate, confirmed write during that selection step; the shared repository is created
-only after you confirm **Apply**. This flow does not open, clone or change an
-application repository, does not edit `alm-config.psd1`, and does not regenerate
-generated workflow or pipeline files.
+or aligns the shared branch from the selected upstream repository release, and configures
+its Actions access policy. On Azure DevOps, sign in, choose an existing project or create
+a new one, and name the shared repository; Apply creates the repository and seeds its
+`main` branch from the selected upstream release. Creating a new Azure DevOps project is
+a separate, confirmed write during that selection step; the shared repository is created
+only after you confirm **Apply**.
+
+In the shared repository step, confirm or change the detected upstream GitHub repository
+and choose a published release to seed from; every release, including prereleases, is
+listed with the latest stable release first and selected by default. Pass
+`-UpstreamRepository` and `-UpstreamRef` to skip those prompts. For a private upstream,
+use the offered GitHub sign-in: choose an existing stored GitHub login or sign in with
+a different account. That login is used only for upstream access and does not change the
+GitHub login used for the rest of setup. This flow does not open, clone or change an
+application repository, does not edit
+`alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
 
 ![Creating a shared repository in guided setup](./screenshots/shared-repository-only-create-menu.png)
 
@@ -559,11 +567,17 @@ repository only** at the first prompt, or pass `-SharedRepositoryOnly` to skip t
 
 Setup signs in to GitHub or Azure DevOps, selects an existing shared repository copy
 (or the public ALM4Dataverse repository directly on GitHub), assesses it against the
-running ALM4Dataverse version, and offers the same update strategies as full setup. This
-flow does not create a shared repository; use **Create a shared repository only** when
-none exists yet. It shows a Preview and applies the update only after you confirm
-**Apply**. This flow does not open, clone or change an application repository, does not
-edit `alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
+selected upstream GitHub release, and offers the same update strategies as full setup.
+The shared repository step confirms the detected upstream repository and lets you choose
+a release newer than the copy's current upstream release; prereleases are included and
+the latest stable release is first and selected by default. Pass `-UpstreamRepository`
+and `-UpstreamRef` to skip those prompts. For a private upstream, reuse an existing stored
+GitHub login or sign in with a different GitHub account; that login is used only for the
+upstream and does not change the main setup login. This flow does not create a shared repository; use
+**Create a shared repository only** when none exists yet. It shows a Preview and applies
+the update only after you confirm **Apply**. This flow does not open, clone or change an
+application repository, does not edit `alm-config.psd1`, and does not regenerate
+generated workflow or pipeline files.
 
 ![Updating a shared repository in guided setup](./screenshots/shared-repository-only-menu.png)
 
