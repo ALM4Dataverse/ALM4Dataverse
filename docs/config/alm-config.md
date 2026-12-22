@@ -46,6 +46,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
 | [Runners](../setup/advanced-settings.md#job-runners) and [dependencies](../setup/runtime-dependencies.md) | [`runner`](#job-runners), [tool versions](#runtime-and-dependency-versions) | [runner](../cli/runner.md), [runtime](../cli/runtime.md) | Check resolved versions, time limits and ALM-003 or ALM-039. |
 | [Build and export tuning](../setup/build-export-tuning.md) | [`build`, `export`, `buildVersion`](#settings-at-a-glance) | [tuning](../cli/tuning.md) | Check parallelism and version rules before changing them. |
+| [Build workarounds](../setup/build-export-tuning.md#build-concurrency-workarounds-and-version-collision-guard) | [`workarounds`](#workarounds) | [workaround](../cli/workaround.md) | Confirm the PAC CLI issue and compare the workaround's effect before changing it. |
 | [Cloud selection](../setup/platform-limitations.md) | [`cloud`](#cloud-selection) | [cloud](../cli/cloud.md) | Check endpoint selection and tested support separately. |
 
 For a finding, use the [warning catalog](configuration-warnings.md#warning-catalogue). To change generated files after editing the configuration directly, [apply the committed change](../setup/apply-committed-config.md).

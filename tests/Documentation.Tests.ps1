@@ -29,6 +29,11 @@ Describe 'Documentation validation' {
         $reference | Should -Match ('(?m)^\| `GitHubDeploymentPromotionMode` \| String \| `' + $mode + '`')
     }
 
+    It 'indexes build workarounds by their editor, configuration key and CLI command' {
+        $reference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
+        $reference | Should -Match '(?m)^\| \[Build workarounds\]\(.*build-export-tuning\.md#build-concurrency-workarounds-and-version-collision-guard\) \| \[`workarounds`\]\(#workarounds\) \| \[workaround\]\(.*cli/workaround\.md\)'
+    }
+
     It 'accepts local anchors, escaped paths and valid fenced examples without fetching external links' {
         $target = Join-Path $script:documentRoot 'target file.md'
         Set-Content -LiteralPath $target -Value '# Target heading'

@@ -187,10 +187,15 @@ if (-not $SkipCoverage) {
     }
     if ($cliCommands.Count -gt 0) {
         $cliDocsDirectory = Join-Path $repoRoot 'docs/cli'
+        $cliOverviewPath = Join-Path $cliDocsDirectory 'overview.md'
+        $cliOverview = Get-Content -LiteralPath $cliOverviewPath -Raw
         $commandGroups = @($cliCommands | Group-Object { ($_.command -split ' ')[0] } | Sort-Object Name)
         $groupPageNames = @($commandGroups | ForEach-Object { "$($_.Name).md" })
         $requiredGroupHeadings = @('## Commands', '## Arguments And Options', '## Shared Options And Behavior', '## Related Pages')
         foreach ($group in $commandGroups) {
+            if ($cliOverview -notmatch ('\]\(' + [regex]::Escape("$($group.Name).md") + '\)')) {
+                $failures.Add("CLI overview is missing a link to command group 'docs/cli/$($group.Name).md'.")
+            }
             $pagePath = Join-Path $cliDocsDirectory "$($group.Name).md"
             if (-not (Test-Path -LiteralPath $pagePath -PathType Leaf)) {
                 $failures.Add("CLI documentation is missing command group page 'docs/cli/$($group.Name).md'.")
