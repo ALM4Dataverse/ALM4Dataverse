@@ -14,11 +14,13 @@ BeforeAll {
                 Where-Object { $_.Extension -in '.yml', '.yaml' }
         }
     )
+    $script:buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+    $script:buildJobTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/jobs/build.yml') -Raw
 }
 
 Describe 'Workflow and pipeline YAML validation' {
     It 'publishes only a completed pre-validation BUILD snapshot on both providers' {
-        $azdo = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+        $azdo = $script:buildJobTemplate
         $github = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw
         $azdo.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $azdo.IndexOf('resolvebuildvalidationbaseline.ps1')
         $azdo.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $azdo.IndexOf('Deploy baseline and candidate to BUILD validation environment')
@@ -40,7 +42,7 @@ Describe 'Workflow and pipeline YAML validation' {
             $action | Should -Match 'Write-AlmCiOperationSummary'
             $action | Should -Match '\. "\$env:GITHUB_ACTION_PATH/\.\./\.\./\.\./pipelines/scripts/ci-output\.ps1"'
         }
-        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+        foreach ($templateName in @('jobs/build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
             $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw
             $template | Should -Match 'Write-AlmCiOperationSummary'
         }
@@ -63,7 +65,7 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'guards Playwright artifact uploads on both providers when no reports exist' {
-        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'test.yml')) {
+        foreach ($templateName in @('jobs/build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'test.yml')) {
             $template = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$templateName") -Raw
             $template | Should -Match "displayName: 'Detect Playwright artifacts'"
             $template | Should -Match "condition: and\(always\(\), eq\(variables\['HasPlaywrightReport'\], 'true'\)\)"
@@ -152,7 +154,7 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'delimits BUILD tag refspecs and verifies Azure deployment tag commits before moving pointers' {
-        $buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+        $buildTemplate = $script:buildJobTemplate
         $deploymentTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/deploy-environment.yml') -Raw
 
         $buildTemplate | Should -Match 'refs/tags/\$\{tagName\}:refs/tags/\$\{tagName\}'
@@ -216,34 +218,159 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'keeps the branch validation map authoritative over the fallback variable group' {
-        $buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+        $buildTemplate = $script:buildTemplate
+        $jobTemplate = $script:buildJobTemplate
 
         # The template must never hand an object map to the length() expression
         # function; the documented contract accepts strings and arrays only.
         $buildTemplate | Should -Not -Match 'length\(parameters\.buildValidationEnvironments\)'
 
-        # The fallback variable and group exist only under the empty-map guard, so a
-        # matching branch entry cannot duplicate them; the branch group comes later
-        # and is the only group an entry can emit.
-        $emptyMapGuard = $buildTemplate.IndexOf("eq(convertToJson(parameters.buildValidationEnvironments), '{}')")
-        $emptyMapGuard | Should -BeGreaterThan -1
-        $fallbackVariable = $buildTemplate.IndexOf('value: ${{ parameters.buildEnvironmentName }}')
-        $fallbackGroup = $buildTemplate.IndexOf("group: 'Environment-`${{ parameters.buildEnvironmentName }}'")
-        $branchGroup = $buildTemplate.IndexOf("group: 'Environment-`${{ branch.value }}'")
-        $emptyMapGuard | Should -BeLessThan $fallbackVariable
-        $fallbackVariable | Should -BeLessThan $fallbackGroup
-        $fallbackGroup | Should -BeLessThan $branchGroup
-        ([regex]::Matches($buildTemplate, 'group: ''Environment-\$\{\{ parameters\.buildEnvironmentName \}\}''')).Count |
+        # The empty-map branch calls the shared job template with the fallback
+        # environment. The non-empty branch generates a selector job and one job
+        # template call per map entry; the fallback environment is not referenced
+        # by the mapped jobs.
+        $emptyMapMarker = "- `${{ if eq(convertToJson(parameters.buildValidationEnvironments), '{}') }}:"
+        $nonEmptyMapMarker = "- `${{ if ne(convertToJson(parameters.buildValidationEnvironments), '{}') }}:"
+        $emptyMapIndex = $buildTemplate.IndexOf($emptyMapMarker)
+        $nonEmptyMapIndex = $buildTemplate.IndexOf($nonEmptyMapMarker)
+        $emptyMapIndex | Should -BeGreaterThan -1
+        $nonEmptyMapIndex | Should -BeGreaterThan $emptyMapIndex
+        $emptyMapScript = $buildTemplate.Substring($emptyMapIndex, $nonEmptyMapIndex - $emptyMapIndex)
+        $nonEmptyMapScript = $buildTemplate.Substring($nonEmptyMapIndex)
+        $emptyMapScript | Should -Match 'name: BuildJob'
+        $emptyMapScript | Should -Match 'buildEnvironmentName: \$\{\{ convertToJson\(parameters\.buildEnvironmentName\) \}\}'
+        $emptyMapScript | Should -Not -Match 'each branch in parameters\.buildValidationEnvironments'
+        $emptyMapScript | Should -Not -Match 'BuildValidationSelector'
+        $nonEmptyMapScript | Should -Match 'job: BuildValidationSelector'
+        $nonEmptyMapScript | Should -Match 'each branch in parameters\.buildValidationEnvironments'
+        $nonEmptyMapScript | Should -Not -Match 'parameters\.buildEnvironmentName'
+        $branchCall = [regex]::Match($nonEmptyMapScript, '(?ms)- template: jobs/build\.yml\s+parameters:\s+(?<parameters>.*?)\n        - template: jobs/build\.yml').Groups['parameters'].Value
+        $branchCall | Should -Match 'buildEnvironmentName: \$\{\{ convertToJson\(branch\.value\) \}\}'
+        $branchCall | Should -Match 'branchName: \$\{\{ convertToJson\(branch\.key\) \}\}'
+        $branchCall | Should -Match 'name: BuildJob_\$\{\{ replace\('
+        $nonEmptyMapScript | Should -Match "(?ms)name: BuildJob_PackOnly\s+buildEnvironmentName: ''\s+selector: BuildValidationSelector"
+
+        # The selected environment is the only source for the variable group and
+        # both service-connection task variants, and every scalar is serialized
+        # as YAML-safe JSON instead of interpolated into a runtime variable.
+        ([regex]::Matches($jobTemplate, 'group: \$\{\{ convertToJson\(format\(''Environment-\{0\}'', parameters\.buildEnvironmentName\)\) \}\}')).Count |
             Should -Be 1
-        $buildTemplate | Should -Not -Match 'PowerPlatformSPN:\s*\$\(BuildValidationEnvironmentName\)'
-        ([regex]::Matches($buildTemplate, 'PowerPlatformSPN:\s*\$\{\{ parameters\.buildEnvironmentName \}\}')).Count |
+        $jobTemplate | Should -Not -Match 'PowerPlatformSPN:\s*\$\(BuildValidationEnvironmentName\)'
+        ([regex]::Matches($jobTemplate, 'PowerPlatformSPN: \$\{\{ convertToJson\(parameters\.buildEnvironmentName\) \}\}')).Count |
             Should -Be 2
-        ([regex]::Matches($buildTemplate, 'PowerPlatformSPN:\s*\$\{\{ branch\.value \}\}')).Count |
-            Should -Be 2
+        ([regex]::Matches($jobTemplate, 'alm4dataverse-set-connection-variables\.ALM4DataverseSetConnectionVariables@1')).Count |
+            Should -Be 1
+        ([regex]::Matches($jobTemplate, 'PowerPlatform-BuildTools\.set-connection-variables\.PowerPlatformSetConnectionVariables@2')).Count |
+            Should -Be 1
         [regex]::IsMatch(
-            $buildTemplate,
-            "(?ms)^        - pwsh: \|(?:(?!^        - ).)*?^          displayName: 'Install Dependencies, Connect and Build artifacts'"
+            $jobTemplate,
+            "(?ms)^      - pwsh: \|(?:(?!^      - ).)*?^        displayName: 'Install Dependencies, Connect and Build artifacts'"
         ) | Should -BeTrue
+    }
+
+    It 'selects mapped branch validation jobs at runtime without compile-time Build.SourceBranch selectors' {
+        $buildTemplate = $script:buildTemplate
+        $jobTemplate = $script:buildJobTemplate
+        $combined = $buildTemplate + [Environment]::NewLine + $jobTemplate
+
+        # Compile-time template expressions cannot see runtime Build.SourceBranch.
+        $combined | Should -Not -Match '\$\{\{[^}]*Build\.SourceBranch'
+        $combined | Should -Not -Match "\$\{\{\s*if\s+(?:eq|ne)\(variables\['Build\.SourceBranch'\]"
+
+        # Each mapped job has a runtime branch condition comparing the full ref.
+        $jobTemplate | Should -Match "(?m)^    \$\{\{ if ne\(parameters\.branchName, ''\) \}\}:\r?$"
+        $quote = "'"
+        $expectedBranchCondition = "condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/`${{ replace(parameters.branchName, $($quote * 4), $($quote * 6)) }}'))"
+        $jobTemplate | Should -Match ([regex]::Escape($expectedBranchCondition))
+        $parsedJobTemplate = $jobTemplate | ConvertFrom-Yaml
+        $job = @($parsedJobTemplate.jobs)[0]
+        $job["`${{ if ne(parameters.branchName, '') }}"]['condition'] | Should -Be ($expectedBranchCondition.Substring('condition: '.Length))
+
+        # Branch names containing a single quote stay valid YAML and double the
+        # quote in the Azure Pipelines runtime expression literal.
+        $specialBranch = "release/it's#1"
+        $escapedBranch = $specialBranch.Replace("'", "''")
+        $conditionLine = "condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/$escapedBranch'))"
+        $parsedCondition = $conditionLine | ConvertFrom-Yaml
+        $parsedCondition.condition | Should -Be "and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/release/it''s#1'))"
+
+        # Service connection and variable group names are serialized as JSON
+        # double-quoted YAML scalars, so quotes, hashes, colons and backslashes
+        # remain valid YAML and keep compiling as literal inputs.
+        $specialEnvironment = 'Build "it''s" #1: main\release'
+        $jsonEnvironment = ConvertTo-Json -InputObject $specialEnvironment -Compress
+        $jsonGroup = ConvertTo-Json -InputObject "Environment-$specialEnvironment" -Compress
+        $specialYaml = @(
+            'variables:'
+            '  - name: BuildValidationEnvironmentName'
+            "    value: $jsonEnvironment"
+            "  - group: $jsonGroup"
+            'inputs:'
+            "  authenticationType: 'PowerPlatformSPN'"
+            "  PowerPlatformSPN: $jsonEnvironment"
+        ) -join "`n"
+        $parsedSpecial = $specialYaml | ConvertFrom-Yaml
+        $parsedSpecial.variables[0].value | Should -Be $specialEnvironment
+        $parsedSpecial.variables[1].group | Should -Be "Environment-$specialEnvironment"
+        $parsedSpecial.inputs.PowerPlatformSPN | Should -Be $specialEnvironment
+
+        # The selector job checks the runtime source branch against the map and
+        # gates the pack-only job, so branches without an entry only pack.
+        $parsedBuild = $buildTemplate | ConvertFrom-Yaml
+        $jobs = @($parsedBuild.stages[0].jobs)
+        $nonEmptyMapKey = '${{ if ne(convertToJson(parameters.buildValidationEnvironments), ''{}'') }}'
+        $selectorList = @($jobs | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains($nonEmptyMapKey) } | ForEach-Object { $_[$nonEmptyMapKey] })
+        $selectorJob = @($selectorList | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('job') -and $_['job'] -eq 'BuildValidationSelector' })[0]
+        $selectorJob | Should -Not -BeNullOrEmpty
+        $selectorStep = @($selectorJob.steps | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['name'] -eq 'select' })[0]
+        $selectorStep | Should -Not -BeNullOrEmpty
+        $selectorStep.env['ALM_BUILD_VALIDATION_ENVIRONMENTS'] | Should -Be '${{ convertToJson(parameters.buildValidationEnvironments) }}'
+
+        $savedMap = $env:ALM_BUILD_VALIDATION_ENVIRONMENTS
+        $savedBranch = $env:ALM_BUILD_SOURCE_BRANCH
+        try {
+            $env:ALM_BUILD_VALIDATION_ENVIRONMENTS = '{"main":"Build-main","release/1.0":"Build-release","feature/it''s":"Build-feature"}'
+            foreach ($case in @(
+                    @{ Branch = 'refs/heads/main'; PackOnly = 'false' }
+                    @{ Branch = 'refs/heads/release/1.0'; PackOnly = 'false' }
+                    @{ Branch = "refs/heads/feature/it's"; PackOnly = 'false' }
+                    @{ Branch = 'refs/heads/feature/other'; PackOnly = 'true' }
+                    @{ Branch = 'refs/tags/v1.0.0'; PackOnly = 'true' }
+                )) {
+                $env:ALM_BUILD_SOURCE_BRANCH = $case.Branch
+                $selectorOutput = & ([scriptblock]::Create($selectorStep.pwsh)) 6>&1 | Out-String
+                $selectorOutput | Should -Match "task\.setvariable variable=packOnly;isOutput=true\]$($case.PackOnly)"
+            }
+        }
+        finally {
+            $env:ALM_BUILD_VALIDATION_ENVIRONMENTS = $savedMap
+            $env:ALM_BUILD_SOURCE_BRANCH = $savedBranch
+        }
+
+        # The pack-only job waits for the selector's packOnly output, and the
+        # branch job waits for no other job so only one BUILD job executes.
+        $jobTemplate | Should -Match "dependsOn: \$\{\{ parameters\.selector \}\}"
+        $jobTemplate | Should -Match "condition: and\(succeeded\(\), eq\(dependencies\.\$\{\{ parameters\.selector \}\}\.outputs\['select\.packOnly'\], 'true'\)\)"
+
+        # Both mapped and pack-only jobs include the shared template version
+        # guard as their first step and the job template call passes the version.
+        $jobTemplate | Should -Match '(?m)^    steps:\r?\n    # Reject stale caller files[^\r\n]*\r?\n    - template: \.\./steps/validate-shared-template-version\.yml\s+parameters:\s+sharedTemplateVersion: \$\{\{ parameters\.sharedTemplateVersion \}\}'
+        $selectorJob.steps[0] | Should -BeOfType [System.Collections.IDictionary]
+        $selectorJob.steps[0].template | Should -Be 'steps/validate-shared-template-version.yml'
+        $selectorJob.steps[0].parameters.sharedTemplateVersion | Should -Be '${{ parameters.sharedTemplateVersion }}'
+        ([regex]::Matches($buildTemplate, 'sharedTemplateVersion: \$\{\{ parameters\.sharedTemplateVersion \}\}')).Count | Should -Be 4
+
+        # The generated job identifiers are valid Azure Pipelines identifiers even
+        # for branch names with YAML or Azure expression punctuation.
+        $nameExpression = [regex]::Match($buildTemplate, 'name: BuildJob_\$\{\{ (?<expression>replace\(.+?\)) \}\}').Groups['expression'].Value
+        $nameExpression | Should -Not -BeNullOrEmpty
+        $nameExpression | Should -Not -Match 'branch\.key(?!\)|,)'
+        $nameExpression | Should -Match "replace\(branch\.key, '_', '__'\)"
+        $sampleJobNames = @('BuildJob', 'BuildJob_PackOnly', 'BuildJob_main', 'BuildJob_release_1_0', 'BuildJob_feature__it_s_1')
+        foreach ($jobName in $sampleJobNames) {
+            $jobName | Should -Match '^[A-Za-z_][A-Za-z0-9_]*$'
+        }
+        $sampleJobNames | Select-Object -Unique | Should -HaveCount $sampleJobNames.Count
     }
 
     It 'signs in to Az PowerShell from the selected Azure DevOps service connection before DEPLOY' {
@@ -303,7 +430,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $analyzeTemplate | Should -Match 'if \(-not \$requiresAzureSession\)'
         $analyzeTemplate | Should -Match 'if \(\$requiresAzureSession\)'
 
-        $buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+        $buildTemplate = $script:buildJobTemplate
         ([regex]::Matches($buildTemplate, '& \$validateDeploymentScript')).Count | Should -Be 2
         $buildTemplate.IndexOf('& $validateDeploymentScript') |
             Should -BeLessThan $buildTemplate.IndexOf('& "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1"')
@@ -336,11 +463,11 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'maps caller-listed secret variables into every connected <Template> script step' -ForEach @(
-        @{ Template = 'build.yml'; ConnectedSteps = 2 }
-        @{ Template = 'export.yml'; ConnectedSteps = 1 }
-        @{ Template = 'import.yml'; ConnectedSteps = 1 }
-        @{ Template = 'stages/deploy-environment.yml'; ConnectedSteps = 1 }
-        @{ Template = 'stages/analyze-environment.yml'; ConnectedSteps = 1 }
+        @{ Template = 'build.yml'; StepTemplate = 'jobs/build.yml'; ConnectedSteps = 2 }
+        @{ Template = 'export.yml'; StepTemplate = 'export.yml'; ConnectedSteps = 1 }
+        @{ Template = 'import.yml'; StepTemplate = 'import.yml'; ConnectedSteps = 1 }
+        @{ Template = 'stages/deploy-environment.yml'; StepTemplate = 'stages/deploy-environment.yml'; ConnectedSteps = 1 }
+        @{ Template = 'stages/analyze-environment.yml'; StepTemplate = 'stages/analyze-environment.yml'; ConnectedSteps = 1 }
     ) {
         $path = Join-Path $repoRoot "pipelines/templates/$Template"
         $pipeline = Get-Content -LiteralPath $path -Raw | ConvertFrom-Yaml
@@ -349,7 +476,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $parameter[0].type | Should -Be 'object'
         @($parameter[0].default).Count | Should -Be 0
 
-        $text = Get-Content -LiteralPath $path -Raw
+        $text = Get-Content -LiteralPath (Join-Path $repoRoot "pipelines/templates/$StepTemplate") -Raw
         $mappings = [regex]::Matches($text, '\$\{\{ each secretVariable in parameters\.secretVariables \}\}:\s+\$\{\{ if or\(ne\(parameters\.requiresDataverse, true\), ne\(secretVariable, ''AZURE_CLIENT_SECRET''\)\) \}\}:\s+\$\{\{ secretVariable \}\}: \$\(\$\{\{ secretVariable \}\}\)')
         $mappings.Count | Should -Be $ConnectedSteps
         [regex]::Matches($text, 'connect\.ps1').Count | Should -Be $ConnectedSteps

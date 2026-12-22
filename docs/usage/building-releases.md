@@ -193,10 +193,14 @@ not detect secrets in arbitrary files. On self-hosted runners, protect and clean
 and temporary directories according to your retention policy, because validation can
 leave Terraform state there.
 
-Setup can configure one shared validation environment for generated
+Setup can configure a shared validation environment for generated
 BUILD pipelines/workflows, so builds from different branches deploy to that
-same environment. It is separate from each branch's `Dev-<branchname>`
-environment and from the environments in `DEPLOY-<branchname>`.
+same environment, or map each branch to its own. On Azure DevOps, each branch
+mapping selects a separate job at runtime with its branch's own service
+connection and variable group as compile-time settings; commits on a branch
+without a mapping still build and publish artifacts but skip validation
+deployment. The validation environment is separate from each branch's
+`Dev-<branchname>` environment and from the environments in `DEPLOY-<branchname>`.
 
 > [!CAUTION]
 > Choose a non-production target that is safe to update repeatedly. BUILD does not reset

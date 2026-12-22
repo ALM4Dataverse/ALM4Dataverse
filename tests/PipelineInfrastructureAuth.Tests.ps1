@@ -1,7 +1,7 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $script:importTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/import.yml') -Raw
-    $script:buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
+    $script:buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/jobs/build.yml') -Raw
 
     function Get-PipelineScript {
         param([Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$DisplayName)
