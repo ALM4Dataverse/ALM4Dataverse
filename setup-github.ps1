@@ -1216,6 +1216,16 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
+# Guided setup writes generated workflow files that embed this tool's shared template
+# version. A pinned release that uses a different template version would reject those
+# files on their first run, so stop before generation instead of writing broken callers.
+if (-not $ApplyConfig -and -not $Dashboard) {
+    $templateVersionMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $script:setupVersionState
+    if ($templateVersionMismatch) {
+        throw $templateVersionMismatch
+    }
+}
+
 $sharedDocumentationReference = if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowReference)) { $sharedWorkflowReference } else { $ALM4DataverseRef }
 if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowRepository)) {
     Set-Alm4DataverseDocumentationSource -Repository $sharedWorkflowRepository -Ref $sharedDocumentationReference

@@ -3565,6 +3565,53 @@ function Copy-ClassicPowerPagesSiteContent {
     }
 }
 
+function Get-AlmSharedRuntimeExclusion {
+    <#
+    .SYNOPSIS
+        Lists the paths Copy-AlmSharedRuntime leaves out of a BUILD artifact.
+    .DESCRIPTION
+        TopLevelEntries are repository-root files and folders that maintainers use but
+        deployments, validation, environment analysis and shared `[alm]` hooks do not.
+        RelativePaths exclude nested maintainer-only folders whose parent must stay in
+        the artifact, such as the upstream release tracking pipeline under `pipelines`.
+        A relative path excludes the folder itself and everything below it.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all top-level and nested exclusions used by the shared runtime copy.')]
+    param()
+
+    return @{
+        TopLevelEntries = @(
+            '.agents'
+            '.devcontainer'
+            '.github'
+            '.gitleaks.toml'
+            '.gitignore'
+            'AGENTS.md'
+            'cli'
+            'CONTRIBUTING.md'
+            'README.md'
+            'SECURITY.md'
+            'copy-to-your-repo'
+            'docs'
+            'icon.png'
+            'logo.png'
+            'logo.svg'
+            'prepare-release.ps1'
+            'scripts'
+            'setup'
+            'setup-azdo.ps1'
+            'setup-github.ps1'
+            'tests'
+            'tools'
+        )
+        RelativePaths   = @(
+            'pipelines/maintenance'
+        )
+    }
+}
+
 function Copy-AlmSharedRuntime {
     <#
     .SYNOPSIS
@@ -3578,8 +3625,9 @@ function Copy-AlmSharedRuntime {
         recursively except entries named `.git`; that checkout already contains only
         files from the action ref, because ignore rules cannot be evaluated without Git.
         Top-level documentation, setup, test, tooling and repository-maintenance paths
-        are omitted from both modes. Shared `[alm]` hooks and their supporting files must
-        live outside those maintainer-only paths, for example under `custom-hooks/`.
+        and the nested upstream-release pipeline are omitted from both modes. Shared
+        `[alm]` hooks and their supporting files must live outside those maintainer-only
+        paths, for example under `custom-hooks/`.
         Linked or reparse paths fail instead of being followed out of the checkout.
         DestinationPath must be new and separate from SourcePath. Missing Git, a failed
         Git query or a non-root Git checkout directory throws instead of falling back
@@ -3615,28 +3663,23 @@ function Copy-AlmSharedRuntime {
         throw "Shared runtime destination already exists: '$destination'."
     }
 
-    $excludedTopLevelEntries = @(
-        '.devcontainer'
-        '.github'
-        '.gitignore'
-        'AGENTS.md'
-        'cli'
-        'CONTRIBUTING.md'
-        'README.md'
-        'SECURITY.md'
-        'copy-to-your-repo'
-        'docs'
-        'icon.png'
-        'logo.png'
-        'logo.svg'
-        'prepare-release.ps1'
-        'scripts'
-        'setup'
-        'setup-azdo.ps1'
-        'setup-github.ps1'
-        'tests'
-        'tools'
-    )
+    $exclusions = Get-AlmSharedRuntimeExclusion
+    $excludedTopLevelEntries = @($exclusions.TopLevelEntries)
+    $excludedRelativePaths = @($exclusions.RelativePaths)
+    function Test-ExcludedSharedRuntimeRelativePath {
+        param([string]$RelativePath)
+
+        $normalizedRelativePath = $RelativePath -replace '\\', '/'
+        $segments = $normalizedRelativePath -split '/'
+        if ($excludedTopLevelEntries -contains $segments[0]) { return $true }
+        foreach ($excludedRelativePath in $excludedRelativePaths) {
+            if ($normalizedRelativePath.Equals($excludedRelativePath, [StringComparison]::OrdinalIgnoreCase) -or
+                $normalizedRelativePath.StartsWith($excludedRelativePath + '/', [StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+        return $false
+    }
 
     $sourceRootItem = Get-Item -LiteralPath $source -Force
     if (($sourceRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -3700,7 +3743,7 @@ function Copy-AlmSharedRuntime {
         foreach ($relativePath in $relativePaths) {
             $segments = $relativePath -split '[/\\]'
             if (@($segments | Where-Object { $_ -ieq '.git' }).Count -gt 0 -or
-                $excludedTopLevelEntries -contains $segments[0]) {
+                (Test-ExcludedSharedRuntimeRelativePath -RelativePath $relativePath)) {
                 continue
             }
             $relativeSourcePath = $relativePath -replace '/', $separator
@@ -3740,12 +3783,13 @@ function Copy-AlmSharedRuntime {
     # ignored and untracked files, but still need .git-named entries filtered out.
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     $pendingDirectories = [System.Collections.Generic.Stack[object]]::new()
-    $pendingDirectories.Push([pscustomobject]@{ Source = $source; Destination = $destination; IsRoot = $true })
+    $pendingDirectories.Push([pscustomobject]@{ Source = $source; Destination = $destination })
     while ($pendingDirectories.Count -gt 0) {
         $current = $pendingDirectories.Pop()
         foreach ($child in @(Get-ChildItem -LiteralPath $current.Source -Force)) {
+            $relativePath = [System.IO.Path]::GetRelativePath($source, $child.FullName)
             if ($child.Name -ieq '.git' -or
-                ($current.IsRoot -and $excludedTopLevelEntries -contains $child.Name)) {
+                (Test-ExcludedSharedRuntimeRelativePath -RelativePath $relativePath)) {
                 continue
             }
             if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -3754,7 +3798,7 @@ function Copy-AlmSharedRuntime {
             $target = Join-Path $current.Destination $child.Name
             if ($child.PSIsContainer) {
                 New-Item -ItemType Directory -Path $target -Force | Out-Null
-                $pendingDirectories.Push([pscustomobject]@{ Source = $child.FullName; Destination = $target; IsRoot = $false })
+                $pendingDirectories.Push([pscustomobject]@{ Source = $child.FullName; Destination = $target })
             }
             else {
                 Copy-Item -LiteralPath $child.FullName -Destination $target -Force

@@ -225,7 +225,7 @@ Describe 'alm4d configuration helpers' {
             $oldChoices[-1].Action | Should -Be 'Keep'
             $floatingChoices = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'main'))
             $floatingChoices[0].Action | Should -Be 'KeepFloating'
-            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' }).Count | Should -BeGreaterThan 0
+            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' }).Count | Should -Be 0
             @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'mystery')) | Where-Object { $_.Action -eq 'Keep' } | Should -BeNullOrEmpty
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Match 'not supported by ALM4Dataverse v1.26.1.*v1.37.1'
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Be ''

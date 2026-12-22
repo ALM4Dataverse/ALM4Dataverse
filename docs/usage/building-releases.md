@@ -118,12 +118,14 @@ it contains public certificate hash material used to report federated identity c
 
 BUILD snapshots the shared repository into the artifact's `alm/` directory, excluding
 `.git`, files ignored by Git in a Git checkout, and top-level maintainer-only entries:
-`.devcontainer`, `.github`, `.gitignore`, `AGENTS.md`, `cli`, `CONTRIBUTING.md`,
-`README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`, `icon.png`, `logo.png`,
-`logo.svg`, `prepare-release.ps1`, `scripts`, `setup`, `setup-azdo.ps1`,
-`setup-github.ps1`, `tests` and `tools`. Linked or reparse paths fail instead of being
-followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared folders
-remain packaged.
+`.agents`, `.devcontainer`, `.github`, `.gitleaks.toml`, `.gitignore`, `AGENTS.md`,
+`cli`, `CONTRIBUTING.md`, `README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`,
+`icon.png`, `logo.png`, `logo.svg`, `prepare-release.ps1`, `scripts`, `setup`,
+`setup-azdo.ps1`, `setup-github.ps1`, `tests` and `tools`. It also omits the nested
+maintainer-only `pipelines/maintenance` folder, which holds upstream release tracking
+automation rather than deployment content. Linked or reparse paths fail instead of
+being followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared
+folders remain packaged.
 
 Put shared `[alm]` hook scripts and their supporting files outside the excluded
 paths, in a packaged folder such as `custom-hooks/`, or DEPLOY fails with "hook script

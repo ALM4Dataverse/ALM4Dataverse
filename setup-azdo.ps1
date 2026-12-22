@@ -1227,6 +1227,16 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
+# Guided setup writes generated pipeline files that embed this tool's shared template
+# version. A pinned release that uses a different template version would reject those
+# files on their first run, so stop before generation instead of writing broken callers.
+if (-not $ApplyConfig -and -not $Dashboard) {
+    $templateVersionMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $script:setupVersionState
+    if ($templateVersionMismatch) {
+        throw $templateVersionMismatch
+    }
+}
+
 Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
     Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
