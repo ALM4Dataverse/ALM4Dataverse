@@ -2,7 +2,8 @@
 
 // Offline CLI: --schema <file> followed by YAML files/directories. CI supplies
 // AZURE_PIPELINES_LANGUAGE_SERVICE; warnings and errors fail validation except
-// the narrow Marketplace-task schema gaps below. Inputs are never executed.
+// the narrow Marketplace-task and template-expression identifier schema gaps
+// below. Inputs are never executed.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -102,6 +103,18 @@ function findTaskForLine(lines, lineNumber) {
   return null;
 }
 
+function isKnownTemplateExpressionDiagnostic(diagnostic, lines) {
+  // The static schema checks job names as literal identifiers and cannot expand
+  // template expressions such as `job: ${{ parameters.name }}`. Allow only
+  // expression-based job names here; their expanded values are covered by the
+  // template and Pester tests.
+  const line = lines[diagnostic.range.start.line] || '';
+  return (
+    /^String does not match the pattern of "\^\[-_A-Za-z0-9\]\*\$"/.test(diagnostic.message) &&
+    /^\s*-\s*job:\s*(?:[-_A-Za-z0-9]*\$\{\{[^{}]+\}\}[-_A-Za-z0-9]*|\$\{\{[^{}]+\}\})\s*$/.test(line)
+  );
+}
+
 function isKnownExtensionDiagnostic(diagnostic, lines) {
   // Suppress only the known schema gap for the owning Marketplace task, leaving
   // unrelated diagnostics (including errors on other tasks) visible.
@@ -113,6 +126,10 @@ function isKnownExtensionDiagnostic(diagnostic, lines) {
     customTasks.has(taskMatch[1]) &&
     /^(String does not match the pattern|Value is not accepted)\b/.test(diagnostic.message)
   ) {
+    return true;
+  }
+
+  if (isKnownTemplateExpressionDiagnostic(diagnostic, lines)) {
     return true;
   }
 
