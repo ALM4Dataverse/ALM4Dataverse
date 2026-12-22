@@ -573,7 +573,7 @@ Describe 'Setup screenshot capture infrastructure' {
     }
 
     It 'lays out the matching ConPTY host files on Windows' {
-        $ptyPackageDirectory = Join-Path $TestDrive 'packages/Terminal.Pty/0.4.5'
+        $ptyPackageDirectory = Join-Path $TestDrive 'packages/Terminal.Pty/0.4.7'
         $nativePackageDirectory = Join-Path $TestDrive 'packages/Demo.Native/1.0.0'
         New-Item -Path (Join-Path $ptyPackageDirectory 'lib/net10.0') -ItemType Directory -Force | Out-Null
         New-Item -Path (Join-Path $ptyPackageDirectory 'buildTransitive/conpty/x64') -ItemType Directory -Force | Out-Null
@@ -588,7 +588,7 @@ Describe 'Setup screenshot capture infrastructure' {
         }
         Mock Get-CapturePackageSpecification {
             @(
-                [pscustomobject]@{ Id = 'Terminal.Pty'; Version = '0.4.5'; Kind = 'Managed' },
+                [pscustomobject]@{ Id = 'Terminal.Pty'; Version = '0.4.7'; Kind = 'Managed' },
                 [pscustomobject]@{ Id = 'Demo.Native'; Version = '1.0.0'; Kind = 'Native' }
             )
         }

@@ -131,7 +131,32 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
-        Mock Invoke-SetupWizard {
+        # Pester 6.3 resolves the mocked command to the real command inside a mock
+        # body, so this recursive test double is a local function rather than a Mock.
+        function Invoke-SetupWizard {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Test double mirrors the wizard delegates and returns their pipeline output.')]
+            [CmdletBinding()]
+            param(
+                [string]$Title,
+                [array]$Steps,
+                [scriptblock]$PreviewAction,
+                [string]$PreviewActionName = 'Preview changes',
+                [scriptblock]$ApplyAction,
+                [string]$ApplyActionName = 'Apply changes',
+                [string]$CancelActionName,
+                [switch]$RequirePreview,
+                [scriptblock]$ConfirmApplyAction,
+                [scriptblock]$PreApplyAction,
+                [switch]$IsNewRepository,
+                [switch]$RequireSequentialSteps,
+                [switch]$ReturnToCaller,
+                [string]$HelpDocRelativePath,
+                [string]$HelpRef
+            )
+            $null = @($Title, $PreviewActionName, $ApplyActionName, $CancelActionName, $RequirePreview,
+                $ConfirmApplyAction, $PreApplyAction, $IsNewRepository, $RequireSequentialSteps,
+                $HelpDocRelativePath, $HelpRef)
+            $script:setupWizardCallCount++
             if ($ReturnToCaller) {
                 $script:nestedWizardSteps = @($Steps)
             }
@@ -374,6 +399,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $workingRoot 'scripts') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $workingRoot 'scripts/post.ps1') -Value 'param($Context)'
+        $script:setupWizardCallCount = 0
         $script:setupWizardSteps = @()
         $script:setupWizardStepByName = @{}
         $script:setupWizardStepSubItems = @{}
@@ -1418,7 +1444,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:reviewResourceChangeNote | Should -Match 'only modifies repository files'
         Should -Invoke Show-SetupChangeReview -Times 1 -Exactly -ParameterFilter { $PreviewOnly }
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
-        Should -Invoke Invoke-SetupWizard -Times 0 -Exactly
+        $script:setupWizardCallCount | Should -Be 0
         if ($Provider -eq 'GitHub') {
             Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
         }

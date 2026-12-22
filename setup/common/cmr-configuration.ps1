@@ -324,7 +324,7 @@ function Test-SetupCmrConfiguration {
         $value = [string]$cmrNodeVersionValue
         $normalized = $value.Trim() -replace '^[vV]', ''
         if ($normalized -notmatch '^\d+$' -and $normalized -notmatch '^\d+\.\d+\.\d+$') {
-            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "cmrNodeVersion '$value' is invalid. Use a major version such as '24' or an exact version such as '24.11.1'." })
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "cmrNodeVersion '$value' is invalid. Use a major version such as '24' or an exact version such as '24.24.0'." })
         }
     }
 

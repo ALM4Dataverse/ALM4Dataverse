@@ -38,7 +38,7 @@ for the commands, see [`alm4d cmr`](../cli/cmr.md).
   `--reset--` to remove the application override and inherit the shared default. CMR
   CLI 1.2.0 requires Node.js 24.11 or newer.
 - **CMR Node.js version** sets `cmrNodeVersion`. Enter a major version such as `24` or
-  an exact release such as `24.11.1`. Enter `--reset--` to inherit the shared default.
+  an exact release such as `24.24.0`. Enter `--reset--` to inherit the shared default.
   CMR uses this Node.js runtime separately from `nodeVersion` for existing Code Apps.
 
 ## CMR app entries
