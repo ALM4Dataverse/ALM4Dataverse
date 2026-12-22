@@ -213,6 +213,28 @@ function Get-SetupDeploymentOrderDataName {
     return ''
 }
 
+function Get-SetupDeploymentOrderDataNameError {
+    <#
+    .SYNOPSIS
+        Returns the runtime name error for a configured data entry, or an empty string.
+    .DESCRIPTION
+        Get-AlmDataEntry falls back to tableName only when name is missing or null.
+        An explicitly blank or non-string name fails there, so setup must report the
+        same configuration instead of previewing the tableName fallback as valid.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$Entry)
+
+    if ($Entry -isnot [System.Collections.IDictionary] -or -not $Entry.Contains('name') -or $null -eq $Entry['name']) {
+        return ''
+    }
+    if ($Entry['name'] -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$Entry['name'])) {
+        return "Configuration data entry property 'name' must be a non-empty string."
+    }
+    return ''
+}
+
 function Get-SetupDeploymentOrderTarget {
     <#
     .SYNOPSIS
@@ -235,6 +257,7 @@ function Get-SetupDeploymentOrderTarget {
     foreach ($entry in @($DataEntries)) {
         $name = Get-SetupDeploymentOrderDataName -Entry $entry
         $deps = Get-SetupDeploymentOrderDependencyList -Entry $entry -Label "data:$name"
+        $nameError = Get-SetupDeploymentOrderDataNameError -Entry $entry
         if (-not [string]::IsNullOrWhiteSpace($name)) {
             $configuredDependencies = if ($deps.Provided) { @($deps.References) } else { @() }
             # Match Get-AlmDataEntry: entries without dependsOn keep the implicit
@@ -243,7 +266,7 @@ function Get-SetupDeploymentOrderTarget {
             $targets.Add([pscustomobject]@{
                     Id = "data:$name"; Kind = 'data'; Label = "Configuration data: $name"; DefaultStage = 'beforeData'
                     DependsOn = @($configuredDependencies); EffectiveDependsOn = @($effectiveDependencies)
-                    HasExplicitDependencies = [bool]$deps.Provided; DependencyError = [string]$deps.Error
+                    HasExplicitDependencies = [bool]$deps.Provided; DependencyError = [string]$deps.Error; EntryError = $nameError
                     Section = 'Data'; Index = $dataIndex; SolutionIndex = -1; CodeSiteIndex = -1; RawEntry = $entry; OrderIndex = $order
                 })
             $previousDataNames.Add($name)
@@ -703,6 +726,11 @@ function Get-SetupDeploymentOrderResolvedPlan {
                 return @([pscustomobject]@{ Kind = 'node'; Id = $node.Id; Slot = $node.Slot; SlotRank = $node.SlotRank; Node = $node })
             }
             if ($hookById.ContainsKey("hook:$normalized")) {
+                if ($source.Kind -eq 'data') {
+                    # Get-AlmDataEntry treats a bare data-job dependency as another
+                    # data job only; hooks need the qualified form there.
+                    throw "Dependency '$reference' names a hook. Use 'hook:$normalized' for a hook step."
+                }
                 $hook = $hookById["hook:$normalized"]
                 return @([pscustomobject]@{ Kind = 'node'; Id = $hook.Id; Slot = $hook.HookSlot; SlotRank = $hook.HookSlotRank; Node = $hook })
             }
@@ -945,6 +973,9 @@ function Get-SetupDeploymentOrderIssue {
     foreach ($target in $targets) {
         if (-not [string]::IsNullOrWhiteSpace([string]$target.DependencyError)) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Path = "dependsOn.$($target.Id)"; Message = [string]$target.DependencyError })
+        }
+        if ($target.PSObject.Properties['EntryError'] -and -not [string]::IsNullOrWhiteSpace([string]$target.EntryError)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Path = [string]$target.Id; Message = [string]$target.EntryError })
         }
     }
     $effectiveHooks = if ($null -ne $AssetsAndHooks) { $AssetsAndHooks } else { Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'AssetsAndHooks' }

@@ -1477,6 +1477,78 @@ Describe 'Setup selector state transitions' {
         $settings['one'].codeApps | Should -Be @('code-apps/existing')
     }
 
+    It 'preserves code site entry objects and dependsOn across path edits' {
+        foreach ($siteName in @('sites/portal', 'sites/other', 'sites/renamed', 'sites/new')) {
+            $sitePath = Join-Path $TestDrive $siteName
+            New-Item -ItemType Directory -Path $sitePath -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $sitePath 'package.json') -Value '{}'
+            Set-Content -LiteralPath (Join-Path $sitePath 'package-lock.json') -Value '{}'
+            Set-Content -LiteralPath (Join-Path $sitePath 'powerpages.config.json') -Value '{}'
+        }
+        $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+        $codeSitesItem = { param($items) @($items | Where-Object { $_ -like 'Code site paths:*' })[0] }
+        $editCodeSitesItem = { param($items) @($items | Where-Object { $_ -like 'Add or edit code site paths:*' })[0] }
+        $editCodeSites = {
+            param($paths)
+            foreach ($answer in @($codeSitesItem, $editCodeSitesItem, 'Done')) { $script:menuAnswers.Enqueue($answer) }
+            $script:textAnswers.Enqueue($paths)
+        }
+        $settings = @{ one = @{
+                name      = 'one'
+                codeSites = @(
+                    @{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished') }
+                    'sites/other'
+                )
+            }
+        }
+
+        & $editCodeSites 'sites/portal, sites/other'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $settings['one'].codeSites[1] | Should -Be 'sites/other'
+
+        & $editCodeSites 'sites\portal\, sites/other'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+
+        $renameSettings = @{ one = @{
+                name      = 'one'
+                codeSites = @(@{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished') })
+            }
+        }
+        & $editCodeSites 'sites/renamed'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $renameSettings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $renameSettings['one'].codeSites.Count | Should -Be 1
+        $renameSettings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $renameSettings['one'].codeSites[0]['path'] | Should -Be 'sites/renamed'
+        $renameSettings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+
+        & $editCodeSites 'sites/renamed, sites/new'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $renameSettings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $renameSettings['one'].codeSites.Count | Should -Be 2
+        $renameSettings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $renameSettings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $renameSettings['one'].codeSites[1] | Should -Be 'sites/new'
+
+        & $editCodeSites 'sites/portal'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites.Count | Should -Be 1
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+    }
+
     It 'clears an existing solution selection' {
         foreach ($answer in @('Clear list', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
@@ -8378,6 +8450,15 @@ Describe 'Setup data configuration' {
             ) } | Should -Not -Throw
     }
 
+    It 'rejects an explicit blank or non-string data job name' {
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = '' }) } |
+            Should -Throw "*'name' must be a non-empty string*"
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 5 }) } |
+            Should -Throw "*'name' must be a non-empty string*"
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = $null }) } |
+            Should -Not -Throw
+    }
+
     It 'serializes scriptblocks and round-trips them through the text editor' {
         $entries = @(
             @{
@@ -8538,6 +8619,98 @@ Describe 'Setup data configuration' {
         $result.idProperties | Should -Be @('emailaddress1')
         $result.onDelete | Should -Be 'deactivate'
         $result.dependsOn.Count | Should -Be 0
+    }
+
+    It 'accepts bare and qualified data job dependencies in the entry editor' {
+        $script:dependencyAnswers = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($answer in @('account', 'data:account')) { $script:dependencyAnswers.Enqueue($answer) }
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Depends on*') { return $script:dependencyAnswers.Dequeue() }
+            throw "Unexpected text prompt: $Prompt"
+        }
+
+        $bare = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+        $qualified = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $bare.Names | Should -Be @('account')
+        $qualified.Names | Should -Be @('data:account')
+    }
+
+    It 'rejects a bare dependency that is not another data job in the entry editor' {
+        $script:dependencyAnswers = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($answer in @('missing', '')) { $script:dependencyAnswers.Enqueue($answer) }
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Depends on*') { return $script:dependencyAnswers.Dequeue() }
+            throw "Unexpected text prompt: $Prompt"
+        }
+        Mock Write-Host {}
+
+        $result = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Provided | Should -BeFalse
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like 'Unknown or self dependency: missing*'
+        }
+    }
+
+    It 'keeps a sibling dependency when the entry editor returns the entry' {
+        $script:dataMenuSelections.Enqueue(10) # Done
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('account') } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.dependsOn | Should -Be @('account')
+    }
+
+    It 'keeps a sibling dependency saved through the advanced text editor' {
+        $script:dataMenuSelections.Enqueue(9) # Advanced editing
+        $script:dataMenuSelections.Enqueue(10) # Done
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Advanced editing*') {
+                return "@{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('account') }"
+            }
+            return $DefaultValue
+        }
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people' } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.dependsOn | Should -Be @('account')
+    }
+
+    It 'rejects an unknown dependency when the entry editor validates with siblings' {
+        $script:dataMenuSelections.Enqueue(10) # Done
+        $script:dataMenuSelections.Enqueue($null) # Cancel after the validation error
+        Mock Write-Host {}
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('data:missing') } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result | Should -BeNullOrEmpty
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like 'Fix the data entry before continuing: *unknown job*'
+        }
     }
 
     It 'moves a data entry to the top and bottom' {
@@ -9299,6 +9472,28 @@ Describe 'Setup deployment assets and hooks' {
         New-Item -ItemType Directory -Path (Join-Path $script:assetRepoRoot 'custom') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:assetRepoRoot 'scripts/post.ps1') -Value 'param($Context)'
         Set-Content -LiteralPath (Join-Path $script:assetRepoRoot 'scripts/pre.ps1') -Value 'param($Context)'
+    }
+
+    It 'returns named hook dependencies from the entry detail without changing display fields' {
+        $arrayDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry @{
+            name      = 'seed'
+            script    = 'scripts/post.ps1'
+            dependsOn = @(' first ', 'first', 'hook:second')
+        }
+        $arrayDetail.Name | Should -Be 'seed'
+        $arrayDetail.Script | Should -Be 'scripts/post.ps1'
+        $arrayDetail.DependsOn | Should -Be @('first', 'hook:second')
+        $arrayDetail.Error | Should -BeNullOrEmpty
+
+        $stringDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry @{
+            name      = 'seed'
+            script    = 'scripts/post.ps1'
+            dependsOn = 'first'
+        }
+        $stringDetail.DependsOn | Should -Be @('first')
+
+        @((ConvertTo-SetupDeploymentHookEntryDetail -Entry 'scripts/post.ps1').DependsOn).Count | Should -Be 0
+        @((ConvertTo-SetupDeploymentHookEntryDetail -Entry @{ path = 'scripts/post.ps1' }).DependsOn).Count | Should -Be 0
     }
 
     It 'loads assets and every configured hook stage, including unknown stages' {
@@ -11006,6 +11201,10 @@ Describe 'Configuration ownership reporting' {
                     name          = 'Core'
                     deployUnmanaged = $false
                     legacySetting = 'keep'
+                    codeSites     = @(
+                        @{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished'); mystery = 'keep' }
+                        'sites/second'
+                    )
                     mappings      = @(
                         @{ type = 'Folder'; source = 'web'; destination = 'WebResources'; customMapping = 'keep' }
                     )
@@ -11059,6 +11258,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].mystery').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].dependsOn').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].path').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].customIdentity').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.customComponent').Status | Should -Be 'Preserved'
         @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].name').Count | Should -Be 0
