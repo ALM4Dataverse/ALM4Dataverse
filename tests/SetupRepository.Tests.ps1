@@ -3163,6 +3163,13 @@ Describe 'Azure DevOps shared repository full setup Apply timing' {
         $strategyStep.Extent.Text | Should -Match 'Confirm-AzDoSharedRepositoryBackup'
         $strategyStep.Extent.Text | Should -Match 'Apply changes'
         $strategyStep.Extent.Text | Should -Match 'CreateBackupBeforeUpdate'
+        $strategyText = $strategyStep.Extent.Text
+        $strategyText.IndexOf("`$script:sharedRepositoryState.UpdateStrategy = ''") |
+            Should -BeGreaterThan -1
+        $strategyText.IndexOf("`$script:sharedRepositoryState.UpdateStrategy = ''") |
+            Should -BeLessThan $strategyText.IndexOf('& $refreshSharedRepositoryUpdateState')
+        $strategyText.IndexOf('Confirm-AzDoSharedRepositoryBackup') |
+            Should -BeLessThan $strategyText.IndexOf('$script:sharedRepositoryState.BackupChoiceConfirmed = $backupChoiceConfirmed')
         $preApplyCall = $entrypointAst.Find({
             param($node)
             $node -is [System.Management.Automation.Language.CommandAst] -and
@@ -3176,6 +3183,77 @@ Describe 'Azure DevOps shared repository full setup Apply timing' {
         }, $true)
         $wizardCall | Should -Not -BeNullOrEmpty
         $wizardCall.Extent.Text | Should -Match '-PreApplyAction\s+\$preApplyAction'
+    }
+
+    It 'restores pending state when template source refresh fails after a successful sync' {
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.UsesLocalCopyRoot = $true
+        Mock Set-AzDoSharedRepositoryState { throw 'clone failed' }
+
+        {
+            Invoke-AzDoSharedRepositorySetupPreApply `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -SharedTemplateGitSource 'https://example.invalid/upstream' `
+                -SharedTemplateRef stable `
+                -UpstreamGitSource 'https://example.invalid/upstream'
+        } | Should -Throw '*clone failed*'
+
+        $state.PendingUpdate | Should -BeTrue
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.UpdateStrategy | Should -Be 'FastForward'
+        $state.CopyRoot | Should -Be $localCopyRoot
+    }
+
+    It 'clears GitHub strategy state before prompting and guards unconfirmed backup choices' {
+        $tokens = $null
+        $parseErrors = $null
+        $githubAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-github.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $strategyStep = $githubAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.HashtableAst] -and
+            $node.Extent.Text.Contains("Name = 'Define shared repository update strategy'")
+        }, $true)
+        $strategyStep | Should -Not -BeNullOrEmpty
+        $strategyText = $strategyStep.Extent.Text
+        $strategyText.IndexOf("`$script:sharedWorkflowRepositoryState.UpdateStrategy = ''") |
+            Should -BeGreaterThan -1
+        $strategyText.IndexOf("`$script:sharedWorkflowRepositoryState.UpdateStrategy = ''") |
+            Should -BeLessThan $strategyText.IndexOf('& $refreshSharedWorkflowRepositoryUpdateState')
+        $strategyText.IndexOf('Confirm-GitHubSharedWorkflowBackup') |
+            Should -BeLessThan $strategyText.IndexOf('$script:sharedWorkflowRepositoryState.UpdateStrategy = $selectedStrategy')
+        $preApplyAction = $githubAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Extent.Text.StartsWith('$preApplyAction = {')
+        }, $true)
+        $preApplyAction | Should -Not -BeNullOrEmpty
+        $preApplyAction.Extent.Text | Should -Match 'BackupChoiceConfirmed'
+    }
+
+    It 'guards shared-repository-only backup decisions on both providers' {
+        $azdoSource = Get-Content -LiteralPath (Join-Path $repoRoot 'setup/azdo/repository-selection-and-import.ps1') -Raw
+        $githubSource = Get-Content -LiteralPath (Join-Path $repoRoot 'setup/github/shared-workflow-repository.ps1') -Raw
+
+        foreach ($source in @($azdoSource, $githubSource)) {
+            $source | Should -Match 'BackupChoiceConfirmed = \$false'
+            $source | Should -Match 'if \(\$shouldUpdate -and \$strategy -in @\(''Rebase'', ''Reset''\) -and -not \[bool\]\$state\.BackupChoiceConfirmed\)'
+            $source | Should -Match 'A backup decision must be confirmed before rewriting shared repository'
+        }
+        $azdoConfirmIndex = $azdoSource.LastIndexOf('$createBackup = Confirm-AzDoSharedRepositoryBackup')
+        $azdoAssignIndex = $azdoSource.LastIndexOf('$state.UpdateStrategy = $selectedStrategy')
+        $azdoConfirmIndex | Should -BeGreaterThan -1
+        $azdoAssignIndex | Should -BeGreaterThan $azdoConfirmIndex
+        $githubConfirmIndex = $githubSource.LastIndexOf('$createBackup = Confirm-GitHubSharedWorkflowBackup')
+        $githubAssignIndex = $githubSource.LastIndexOf('$state.UpdateStrategy = $selectedStrategy')
+        $githubConfirmIndex | Should -BeGreaterThan -1
+        $githubAssignIndex | Should -BeGreaterThan $githubConfirmIndex
     }
 }
 

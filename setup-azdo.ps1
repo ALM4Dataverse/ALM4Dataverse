@@ -1352,11 +1352,15 @@ $initialSetupSteps += [pscustomobject]@{
             throw 'The shared repository version cannot be updated while applying committed configuration.'
         }
 
+        # Clear any previous plan before prompting. A Back or Escape during the
+        # strategy or backup prompt must leave the step incomplete rather than
+        # retaining a stale strategy that was never confirmed.
+        $script:sharedRepositoryState.UpdateStrategy = ''
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
         # Preview uses the template source prepared during selection. The chosen strategy
         # and backup branch are recorded here and applied only after Apply is confirmed.
         & $refreshSharedRepositoryUpdateState
-        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
-        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
         $updateKind = [string]$script:sharedRepositoryState.UpdateKind
         if ($updateKind -in @('Error', 'Unavailable')) {
             Write-Host $script:sharedRepositoryState.UpdateStatus -ForegroundColor Red
@@ -1418,22 +1422,34 @@ $initialSetupSteps += [pscustomobject]@{
 
             $updateStrategy = [string]$strategies[$selection]
         }
-        $script:sharedRepositoryState.UpdateStrategy = $updateStrategy
+        $createBackup = $false
+        $backupChoiceConfirmed = $false
         if ($updateStrategy -in @('Rebase', 'Reset')) {
-            $backupSourceBranch = if (-not [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.Ref)) {
+            $repository = $script:sharedRepositoryState.Repository
+            $defaultBranchRef = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'defaultBranch')
+            $backupSourceBranch = if (-not [string]::IsNullOrWhiteSpace($defaultBranchRef)) {
+                ConvertFrom-GitRefToBranchName -Ref $defaultBranchRef
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.Ref)) {
                 [string]$script:sharedRepositoryState.Ref
             }
             else {
                 'main'
             }
-            $script:sharedRepositoryState.CreateBackupBeforeUpdate = Confirm-AzDoSharedRepositoryBackup `
+            if ([string]::IsNullOrWhiteSpace($backupSourceBranch)) {
+                $backupSourceBranch = 'main'
+            }
+            $createBackup = Confirm-AzDoSharedRepositoryBackup `
                 -RepositoryName $repositoryName `
                 -DefaultBranch $backupSourceBranch `
                 -UpdateStrategy $updateStrategy `
                 -DocumentationRelativePath 'docs/setup/automated-setup.md' `
                 -DocumentationRef $ALM4DataverseRef
-            $script:sharedRepositoryState.BackupChoiceConfirmed = $true
+            $backupChoiceConfirmed = $true
         }
+        $script:sharedRepositoryState.UpdateStrategy = $updateStrategy
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $createBackup
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $backupChoiceConfirmed
 
         Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
         if ($webMode) {
@@ -1479,8 +1495,13 @@ try {
     } -StatusMessage 'Preparing the main repository working tree...' -CaptureOutputInPanel | Out-Null
 }
 catch {
-    if ($sharedRepoClone -and (Test-Path -LiteralPath $sharedRepoClone)) {
-        try { Remove-Item -LiteralPath $sharedRepoClone -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared repository clone; continuing cleanup.' }
+    $clonePaths = @($sharedRepoClone, [string](Get-OptionalObjectPropertyValue -InputObject $script:sharedRepositoryState -PropertyName 'ClonePath')) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+        Select-Object -Unique
+    foreach ($clonePath in $clonePaths) {
+        if (Test-Path -LiteralPath $clonePath) {
+            try { Remove-Item -LiteralPath $clonePath -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared repository clone; continuing cleanup.' }
+        }
     }
     if ($webMode) {
         Show-SetupWebFailure -Title 'Azure DevOps setup failed' -ErrorRecord $_
@@ -1655,8 +1676,13 @@ catch {
     throw
 }
 finally {
-    if ($sharedRepoClone -and (Test-Path -LiteralPath $sharedRepoClone)) {
-        try { Remove-Item -LiteralPath $sharedRepoClone -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared repository clone; continuing cleanup.' }
+    $clonePaths = @($sharedRepoClone, [string](Get-OptionalObjectPropertyValue -InputObject $script:sharedRepositoryState -PropertyName 'ClonePath')) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+        Select-Object -Unique
+    foreach ($clonePath in $clonePaths) {
+        if (Test-Path -LiteralPath $clonePath) {
+            try { Remove-Item -LiteralPath $clonePath -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared repository clone; continuing cleanup.' }
+        }
     }
 }
 

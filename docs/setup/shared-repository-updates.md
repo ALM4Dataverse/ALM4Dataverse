@@ -61,6 +61,13 @@ The same timing applies in [shared-repository-only mode](automated-setup.md#upda
 setup records the update and backup choice before Preview, then applies them during
 **Apply**.
 
+When setup runs from a packaged installer without local `copy-to-your-repo` templates and
+the selected shared repository has a pending history update, Preview generates file diffs
+from the shared repository's templates at selection time while listing the planned history
+update. Apply updates the shared repository and regenerates files from the updated
+templates, so the published file changes can include template updates beyond those shown
+in the Preview diff. Review the planned history update together with the file changes.
+
 A backup preserves only the shared repository's Git history. It does not back up
 secrets, application identities, variable groups, service connections, Dataverse
 environments, or other platform resources.

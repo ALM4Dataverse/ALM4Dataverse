@@ -1116,7 +1116,7 @@ function Get-GitHubSetupResourceChange {
                     Action   = 'Already applied'
                     Resource = 'Shared workflow repository backup branch'
                     Target   = "$sharedRepository/$backupBranch"
-                    Details  = "Created before Preview from shared repository branch '$backupSourceBranch'."
+                    Details  = "Created during Apply from shared repository branch '$backupSourceBranch' before the history rewrite."
                 })
         }
         if (

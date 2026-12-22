@@ -1126,6 +1126,16 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
         }
     }
 
+    $stateKeysToRestore = @(
+        'UpdateKind', 'UpdateStatus', 'PendingUpdate', 'CanFastForward', 'IsAhead',
+        'UpdateStrategy', 'Changed', 'VersionUpdatedDuringSetup',
+        'BackupBranchCreatedDuringSetup', 'BackupBranchName', 'BackupSourceBranch'
+    )
+    $previousStateValues = @{}
+    foreach ($stateKey in $stateKeysToRestore) {
+        $previousStateValues[$stateKey] = Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName $stateKey
+    }
+
     $updateResult = Invoke-AzDoSharedRepositorySetupUpdate `
         -RepositoryState $RepositoryState `
         -ProjectName $ProjectName `
@@ -1144,14 +1154,25 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
             SharedRepositoryRef           = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Ref')
             SharedRepositorySelectionError = ''
         }
-        [void](Set-AzDoSharedRepositoryState `
-                -RepositoryState $RepositoryState `
-                -Initialization $initialization `
-                -AccessToken $AccessToken `
-                -UpstreamGitSource $UpstreamGitSource `
-                -SharedSourceProvider $SharedSourceProvider `
-                -SharedSourceRepository $SharedSourceRepository `
-                -SharedSourceRef $SharedSourceRef)
+        try {
+            [void](Set-AzDoSharedRepositoryState `
+                    -RepositoryState $RepositoryState `
+                    -Initialization $initialization `
+                    -AccessToken $AccessToken `
+                    -UpstreamGitSource $UpstreamGitSource `
+                    -SharedSourceProvider $SharedSourceProvider `
+                    -SharedSourceRepository $SharedSourceRepository `
+                    -SharedSourceRef $SharedSourceRef)
+        }
+        catch {
+            # The remote update may already have run. Keep the pre-update plan state
+            # so a retry re-assesses and refreshes the template source instead of
+            # publishing from the stale clone.
+            foreach ($stateKey in $stateKeysToRestore) {
+                $RepositoryState[$stateKey] = $previousStateValues[$stateKey]
+            }
+            throw
+        }
         $templateSourceRefreshed = $true
     }
     $updateResult | Add-Member -NotePropertyName TemplateSourceRefreshed -NotePropertyValue $templateSourceRefreshed -Force
@@ -1244,8 +1265,9 @@ function Initialize-AzDoProjectAndRepository {
     fails if that repository is no longer accessible.
     .NOTES
     Depends on authenticated script context. Sets branch and DEV-name script state.
-    Normal setup may install extensions and push shared-repository history. Rebase/reset
-    of existing shared repositories require an explicit menu choice. A shared repository
+    Normal setup may install extensions and seed a newly created shared repository.
+    Existing shared-repository history updates are deferred to Apply, and Rebase/reset
+    require an explicit menu choice and backup decision. A shared repository
     created during setup is seeded automatically; main-clone cleanup belongs to the outer
     setup flow.
     ExistingSetupMode restricts project and application-repository selection to existing
@@ -1795,6 +1817,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             IsAhead             = $false
             UpdateStrategy      = ''
             CreateBackup        = $false
+            BackupChoiceConfirmed = $false
             Changed             = $false
             BackupBranchCreated = $false
             BackupBranchName    = ''
@@ -1929,6 +1952,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 $state.PendingUpdate = $false
                 $state.UpdateStrategy = ''
                 $state.CreateBackup = $false
+                $state.BackupChoiceConfirmed = $false
                 $state.Changed = $false
                 $state.BackupBranchCreated = $false
                 $state.BackupBranchName = ''
@@ -1980,9 +2004,11 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             }
             Action = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
-                & $setup.RefreshAssessment
                 $state = $setup.State
+                $state.UpdateStrategy = ''
                 $state.CreateBackup = $false
+                $state.BackupChoiceConfirmed = $false
+                & $setup.RefreshAssessment
                 $updateKind = [string]$state.UpdateKind
                 if ($updateKind -eq 'Error') {
                     Write-Host $state.UpdateStatus -ForegroundColor Red
@@ -2031,15 +2057,31 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                     -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
                     -PromptGuidanceRef $setup.Reference
                 if ($null -eq $selection) { Request-SetupWizardBack }
-                $state.UpdateStrategy = [string]$strategies[$selection]
-                if ($state.UpdateStrategy -in @('Rebase', 'Reset') -and $updateKind -notin @('UpToDate', 'Ahead')) {
-                    $state.CreateBackup = Confirm-AzDoSharedRepositoryBackup `
+                $selectedStrategy = [string]$strategies[$selection]
+                $createBackup = $false
+                $backupChoiceConfirmed = $false
+                if ($selectedStrategy -in @('Rebase', 'Reset') -and $updateKind -notin @('UpToDate', 'Ahead')) {
+                    $defaultBranchRef = [string](Get-OptionalObjectPropertyValue -InputObject $state.Repository -PropertyName 'defaultBranch')
+                    $backupSourceBranch = if (-not [string]::IsNullOrWhiteSpace($defaultBranchRef)) {
+                        ConvertFrom-GitRefToBranchName -Ref $defaultBranchRef
+                    }
+                    else {
+                        [string]$state.Ref
+                    }
+                    if ([string]::IsNullOrWhiteSpace($backupSourceBranch)) {
+                        $backupSourceBranch = 'main'
+                    }
+                    $createBackup = Confirm-AzDoSharedRepositoryBackup `
                         -RepositoryName $repositoryName `
-                        -DefaultBranch ([string]$state.Ref) `
-                        -UpdateStrategy ([string]$state.UpdateStrategy) `
+                        -DefaultBranch $backupSourceBranch `
+                        -UpdateStrategy $selectedStrategy `
                         -DocumentationRelativePath 'docs/setup/shared-repository-updates.md' `
                         -DocumentationRef $setup.Reference
+                    $backupChoiceConfirmed = $true
                 }
+                $state.UpdateStrategy = $selectedStrategy
+                $state.CreateBackup = $createBackup
+                $state.BackupChoiceConfirmed = $backupChoiceConfirmed
                 Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
             }
             IsComplete = {
@@ -2090,6 +2132,9 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         $state = $setup.State
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
         $shouldUpdate = [bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')
+        if ($shouldUpdate -and $strategy -in @('Rebase', 'Reset') -and -not [bool]$state.BackupChoiceConfirmed) {
+            throw "A backup decision must be confirmed before rewriting shared repository '$($state.Name)' with strategy '$strategy'. Reopen setup and choose the update strategy again."
+        }
         if ($shouldUpdate) {
             Write-Section -Message "Updating shared repository '$($state.Name)'"
             $token = if ($script:adoAccessToken -and $script:adoAccessToken.Token) { [string]$script:adoAccessToken.Token } else { '' }
