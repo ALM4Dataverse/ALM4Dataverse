@@ -48,17 +48,20 @@ You can skip the prompts with `-UpstreamRepository` and `-UpstreamRef`; for exam
 `-UpstreamRef` can name any branch, tag or commit. The completion and preview screens
 show the selected upstream repository, current release and target version.
 
-If the upstream is private, setup first tries the existing GitHub sign-in or
-`UPSTREAM_READ_TOKEN`. If it still cannot read the releases, it prompts for a GitHub token
-that can read the upstream's releases and contents. The token is used only for that
-setup run; set `UPSTREAM_READ_TOKEN` before running setup to avoid the prompt. The token
-is never written to a remote URL or repository file.
+If the upstream is private, setup first tries the current GitHub login or
+`UPSTREAM_READ_TOKEN`. If it still cannot read the releases, it follows the same GitHub
+sign-in pattern used elsewhere in setup: choose an existing stored GitHub login or sign
+in with a different GitHub account. That login is used only for the upstream repository,
+so signing in with a different account does not change the GitHub login used for the
+rest of setup. The isolated sign-in session is removed immediately after setup reads its
+token, and the token is never written to a remote URL or repository file. For unattended
+runs, set `UPSTREAM_READ_TOKEN` before running setup.
 
 ![Choosing the upstream repository](./screenshots/shared-upstream-repository-prompt.png)
 
 ![Choosing an upstream release newer than the current release](./screenshots/shared-upstream-release-picker.png)
 
-![Prompting for a private upstream read token](./screenshots/shared-upstream-token-prompt.png)
+![Choosing how to authenticate to a private upstream](./screenshots/shared-upstream-authentication.png)
 
 ## Choose An Update Strategy
 

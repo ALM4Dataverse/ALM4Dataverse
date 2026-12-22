@@ -186,7 +186,7 @@ Describe 'Shared repository upstream authentication and prompting' {
         Should -Invoke Get-SharedRepositoryUpstreamRelease -Times 1 -Exactly -ParameterFilter { -not $Token }
     }
 
-    It 'prompts for a read token and retries when a private upstream rejects anonymous access' {
+    It 'reuses a stored GitHub login that can read the private upstream' {
         $script:releaseAttempts = 0
         Mock Get-SharedRepositoryUpstreamRelease {
             param($UpstreamRepository, $Token)
@@ -195,19 +195,89 @@ Describe 'Shared repository upstream authentication and prompting' {
             @(New-SharedRepositoryReleaseRecord -UpstreamRepository $UpstreamRepository -Tag 'v1.3.0')
         }
         Mock Get-SharedRepositoryUpstreamReadToken { '' }
-        Mock Read-SecretText { 'private-read-token' }
+        Mock Get-SharedRepositoryUpstreamGitHubAccountList { @('alice', 'bob') }
+        Mock Select-FromMenu { 1 }
+        Mock Get-SharedRepositoryUpstreamGitHubTokenForAccount {
+            param($Account)
+            "$Account-token"
+        }
         $originalToken = $env:UPSTREAM_READ_TOKEN
         try {
             $env:UPSTREAM_READ_TOKEN = ''
             $result = Resolve-SharedRepositoryUpstreamRelease -UpstreamRepository 'contoso/private-upstream'
-            $result.Token | Should -Be 'private-read-token'
+            $result.Token | Should -Be 'bob-token'
+            $result.Account | Should -Be 'bob'
             $result.PromptedToken | Should -BeTrue
             $result.Releases[0].Tag | Should -Be 'v1.3.0'
             $script:releaseAttempts | Should -Be 2
+            Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+                $Title -eq "GitHub authentication for upstream repository 'contoso/private-upstream'" -and
+                $Items -contains 'Use existing GitHub login: alice' -and
+                $Items -contains 'Use existing GitHub login: bob' -and
+                $Items -contains 'Sign in with a different GitHub account' -and
+                ($PromptGuidanceLines -join ' ') -match 'rest of setup is not changed'
+            }
         }
         finally {
             $env:UPSTREAM_READ_TOKEN = $originalToken
         }
+    }
+
+    It 'signs in with a different GitHub account for upstream access only' {
+        Mock Get-SharedRepositoryUpstreamRelease {
+            param($UpstreamRepository, $Token)
+            if (-not $Token) { throw 'HTTP 404 Not Found' }
+            @(New-SharedRepositoryReleaseRecord -UpstreamRepository $UpstreamRepository -Tag 'v1.4.0')
+        }
+        Mock Get-SharedRepositoryUpstreamReadToken { '' }
+        Mock Get-SharedRepositoryUpstreamGitHubAccountList { @('alice') }
+        Mock Select-FromMenu { 1 }
+        Mock Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn {
+            [pscustomobject]@{ Account = 'carol'; Token = 'carol-token' }
+        }
+        $originalToken = $env:UPSTREAM_READ_TOKEN
+        try {
+            $env:UPSTREAM_READ_TOKEN = ''
+            $result = Resolve-SharedRepositoryUpstreamRelease -UpstreamRepository 'contoso/private-upstream'
+            $result.Token | Should -Be 'carol-token'
+            $result.Account | Should -Be 'carol'
+            $result.PromptedToken | Should -BeTrue
+            $result.Releases[0].Tag | Should -Be 'v1.4.0'
+            Should -Invoke Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn -Times 1 -Exactly
+        }
+        finally {
+            $env:UPSTREAM_READ_TOKEN = $originalToken
+        }
+    }
+
+    It 'signs in with a different GitHub account in an isolated configuration directory' {
+        $script:loginEnvironment = $null
+        $script:loginArguments = $null
+        Mock Invoke-SharedRepositoryUpstreamGitHubLoginProcess {
+            param($Arguments, $EnvironmentOverrides, $Status)
+            $script:loginArguments = @($Arguments)
+            $script:loginEnvironment = $EnvironmentOverrides
+            $null = $Status
+            0
+        }
+        Mock Invoke-SharedRepositoryGitHubCliCapture {
+            param($Arguments, $EnvironmentOverrides)
+            $null = $EnvironmentOverrides
+            if ($Arguments -contains 'user') {
+                return [pscustomobject]@{ Output = @('alice'); ExitCode = 0 }
+            }
+            return [pscustomobject]@{ Output = @('isolated-token'); ExitCode = 0 }
+        }
+        $signedIn = Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn
+        $signedIn.Account | Should -Be 'alice'
+        $signedIn.Token | Should -Be 'isolated-token'
+        $script:loginArguments | Should -Contain '--insecure-storage'
+        $script:loginArguments | Should -Contain '--web'
+        $script:loginArguments | Should -Contain '--hostname'
+        $script:loginEnvironment['GH_CONFIG_DIR'] | Should -Match 'ALM4Dataverse-UpstreamGitHub-'
+        $script:loginEnvironment['GH_TOKEN'] | Should -BeNullOrEmpty
+        $script:loginEnvironment['GITHUB_TOKEN'] | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $script:loginEnvironment['GH_CONFIG_DIR'] | Should -BeFalse
     }
 
     It 'resolves upstream repository, latest stable release and private token through the target helper' {

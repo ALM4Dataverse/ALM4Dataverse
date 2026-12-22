@@ -243,16 +243,276 @@ function Get-SharedRepositoryUpstreamReadToken {
     return ''
 }
 
+function Invoke-SharedRepositoryGitHubCliCapture {
+    <#
+    .SYNOPSIS
+        Captures gh output and exit code with optional temporary environment overrides.
+    .DESCRIPTION
+        Applies EnvironmentOverrides only for the native call and restores every
+        variable afterwards. A null override removes the variable, which lets
+        isolated GitHub CLI sign-in ignore GH_TOKEN or GITHUB_TOKEN from the main
+        setup process.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter()][hashtable]$EnvironmentOverrides = @{}
+    )
+
+    $savedEnvironment = @{}
+    foreach ($name in @($EnvironmentOverrides.Keys)) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $EnvironmentOverrides[$name], 'Process')
+    }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& gh @Arguments 2>&1)
+        $exitCode = [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        foreach ($name in $savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+        }
+    }
+
+    return [pscustomobject]@{
+        Output   = $output
+        ExitCode = $exitCode
+    }
+}
+
+function Get-SharedRepositoryUpstreamGitHubAccountList {
+    <#
+    .SYNOPSIS
+        Lists stored GitHub CLI logins without changing the active account.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the list of stored GitHub logins.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    if (-not (Get-Command -Name gh -CommandType Application -ErrorAction SilentlyContinue)) {
+        return [string[]]@()
+    }
+    $cleanEnvironment = @{ GH_TOKEN = $null; GITHUB_TOKEN = $null; GH_ENTERPRISE_TOKEN = $null }
+    $result = Invoke-SharedRepositoryGitHubCliCapture `
+        -Arguments @('auth', 'status', '--hostname', 'github.com', '--json', 'hosts', '--jq', '.hosts["github.com"] | map(.login) | .[]') `
+        -EnvironmentOverrides $cleanEnvironment
+    if ($result.ExitCode -ne 0) {
+        return [string[]]@()
+    }
+    return [string[]]@(
+        $result.Output |
+            ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ -match '^[A-Za-z0-9](?:[A-Za-z0-9_]|-(?=[A-Za-z0-9])){0,38}$' } |
+            Select-Object -Unique
+    )
+}
+
+function Get-SharedRepositoryUpstreamGitHubTokenForAccount {
+    <#
+    .SYNOPSIS
+        Returns a stored GitHub CLI token for one account without switching the active login.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Account)
+
+    if (-not (Get-Command -Name gh -CommandType Application -ErrorAction SilentlyContinue)) {
+        return ''
+    }
+    $cleanEnvironment = @{ GH_TOKEN = $null; GITHUB_TOKEN = $null; GH_ENTERPRISE_TOKEN = $null }
+    $result = Invoke-SharedRepositoryGitHubCliCapture `
+        -Arguments @('auth', 'token', '--hostname', 'github.com', '--user', $Account) `
+        -EnvironmentOverrides $cleanEnvironment
+    if ($result.ExitCode -ne 0) {
+        return ''
+    }
+    return (@($result.Output) -join [Environment]::NewLine).Trim()
+}
+
+function Invoke-SharedRepositoryUpstreamGitHubLoginProcess {
+    <#
+    .SYNOPSIS
+        Runs a GitHub CLI sign-in command with isolated environment and browser device messages.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter()][hashtable]$EnvironmentOverrides = @{},
+        [Parameter(Mandatory)][string]$Status
+    )
+
+    $savedEnvironment = @{}
+    foreach ($name in @($EnvironmentOverrides.Keys)) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $EnvironmentOverrides[$name], 'Process')
+    }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $webHost = $null
+        if (Get-Command -Name Get-SetupWebHost -ErrorAction SilentlyContinue) {
+            $webHost = Get-SetupWebHost
+        }
+        if ($null -eq $webHost) {
+            & gh @Arguments 2>&1 | ForEach-Object { Microsoft.PowerShell.Utility\Write-Host ([string]$_) }
+            return [int]$LASTEXITCODE
+        }
+
+        Publish-SetupWebBusy -Message $Status
+        $deviceLines = [System.Collections.Generic.List[string]]::new()
+        Publish-SetupWebDeviceCode -Message ''
+        try {
+            & gh @Arguments 2>&1 | ForEach-Object {
+                $line = [string]$_
+                Write-Host $line
+                $cleanLine = ([regex]::Replace($line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '')).Trim()
+                if ([string]::IsNullOrWhiteSpace($cleanLine)) {
+                    return
+                }
+                if ($cleanLine -match 'one-time code|verification code|open this url|continue in your web browser|github\.com/login/device') {
+                    $deviceLines.Add($cleanLine)
+                    if ($deviceLines.Count -gt 6) {
+                        $deviceLines.RemoveAt(0)
+                    }
+                    Publish-SetupWebDeviceCode -Message ($deviceLines -join [Environment]::NewLine)
+                }
+            }
+            return [int]$LASTEXITCODE
+        }
+        finally {
+            Publish-SetupWebDeviceCode -Message ''
+            Publish-SetupWebBusy -Message 'Completing GitHub sign-in...'
+        }
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        foreach ($name in $savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+        }
+    }
+}
+
+function Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn {
+    <#
+    .SYNOPSIS
+        Signs in to GitHub in an isolated configuration directory for upstream access.
+    .DESCRIPTION
+        Runs the same browser-based GitHub CLI sign-in used for setup, but stores the
+        token only in a temporary GH_CONFIG_DIR with insecure storage enabled. The
+        main setup GitHub login and credential store are left unchanged. The temporary
+        directory is removed after the token has been read.
+    .OUTPUTS
+        PSCustomObject with Account and Token.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    if (-not (Get-Command -Name gh -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'GitHub CLI (gh) is required to sign in to a private upstream repository. Install GitHub CLI from https://cli.github.com/ and rerun setup.'
+    }
+    $configDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-UpstreamGitHub-" + [guid]::NewGuid().ToString('n'))
+    New-DirectoryIfMissing -Path $configDirectory
+    $isolatedEnvironment = @{
+        GH_CONFIG_DIR         = $configDirectory
+        GH_TOKEN              = $null
+        GITHUB_TOKEN          = $null
+        GH_ENTERPRISE_TOKEN   = $null
+    }
+    try {
+        Write-Host 'Opening GitHub sign-in for upstream access...' -ForegroundColor Yellow
+        $loginExitCode = Invoke-SharedRepositoryUpstreamGitHubLoginProcess `
+            -Arguments @('auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https', '--scopes', 'workflow', '--insecure-storage') `
+            -EnvironmentOverrides $isolatedEnvironment `
+            -Status 'Waiting for GitHub sign-in for upstream access in your browser...'
+        if ($loginExitCode -ne 0) {
+            throw 'GitHub authentication failed.'
+        }
+        $accountResult = Invoke-SharedRepositoryGitHubCliCapture -Arguments @('api', 'user', '--jq', '.login') -EnvironmentOverrides $isolatedEnvironment
+        $account = ''
+        if ($accountResult.ExitCode -eq 0) {
+            $account = (@($accountResult.Output) -join [Environment]::NewLine).Trim()
+        }
+        $tokenResult = Invoke-SharedRepositoryGitHubCliCapture -Arguments @('auth', 'token', '--hostname', 'github.com') -EnvironmentOverrides $isolatedEnvironment
+        $token = if ($tokenResult.ExitCode -eq 0) { (@($tokenResult.Output) -join [Environment]::NewLine).Trim() } else { '' }
+        if ([string]::IsNullOrWhiteSpace($token)) {
+            throw 'GitHub authentication failed: the signed-in token could not be read.'
+        }
+        return [pscustomobject]@{ Account = $account; Token = $token }
+    }
+    finally {
+        if (Test-Path -LiteralPath $configDirectory) {
+            try { Remove-Item -LiteralPath $configDirectory -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the temporary GitHub sign-in configuration; continuing cleanup.' }
+        }
+    }
+}
+
+function Read-SharedRepositoryUpstreamGitHubAuthentication {
+    <#
+    .SYNOPSIS
+        Prompts to reuse an existing GitHub login or sign in for upstream access.
+    .DESCRIPTION
+        Lists stored GitHub CLI logins and offers to reuse one or sign in with a
+        different account. The selected login is used only for upstream access.
+    .OUTPUTS
+        PSCustomObject with Kind Account or SignIn and optional Account.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$UpstreamRepository,
+        [Parameter()][string]$ErrorMessage = '',
+        [Parameter()][string]$Notice = '',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceRef = ''
+    )
+
+    $accounts = @(Get-SharedRepositoryUpstreamGitHubAccountList)
+    $guidanceLines = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($Notice)) { $guidanceLines.Add($Notice) }
+    if (-not [string]::IsNullOrWhiteSpace($ErrorMessage)) { $guidanceLines.Add($ErrorMessage) }
+    $guidanceLines.Add("Choose an existing GitHub login that can read '$UpstreamRepository', or sign in with a different account.")
+    $guidanceLines.Add('This login is used only for the upstream repository; the GitHub login used for the rest of setup is not changed.')
+
+    if ($accounts.Count -eq 0) {
+        Write-Host 'Not logged in to GitHub for upstream access. Opening browser for authentication...' -ForegroundColor Yellow
+        return [pscustomobject]@{ Kind = 'SignIn'; Account = '' }
+    }
+
+    $menuItems = @($accounts | ForEach-Object { "Use existing GitHub login: $_" })
+    $menuItems += 'Sign in with a different GitHub account'
+    $selection = Select-FromMenu `
+        -Title "GitHub authentication for upstream repository '$UpstreamRepository'" `
+        -Items $menuItems `
+        -PromptGuidanceLines $guidanceLines.ToArray() `
+        -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+        -PromptGuidanceRef $PromptGuidanceRef
+    if ($null -eq $selection) {
+        Request-SetupWizardBack
+    }
+    if ([int]$selection -lt $accounts.Count) {
+        return [pscustomobject]@{ Kind = 'Account'; Account = [string]$accounts[[int]$selection] }
+    }
+    return [pscustomobject]@{ Kind = 'SignIn'; Account = '' }
+}
+
 function Resolve-SharedRepositoryUpstreamRelease {
     <#
     .SYNOPSIS
-        Lists upstream releases, prompting for a read token when the upstream is private.
+        Lists upstream releases, using an existing or isolated GitHub login for private upstreams.
     .DESCRIPTION
         An explicit UPSTREAM_READ_TOKEN is tried first. Otherwise setup tries the
-        public GitHub API anonymously, then a GitHub login token when allowed, and
-        finally prompts for an upstream read token. The returned Token is empty when
-        anonymous access worked, so callers can reuse it for Git fetches only when
-        the upstream required authentication.
+        public GitHub API anonymously, then the current GitHub login when allowed,
+        and finally offers to reuse another stored GitHub login or sign in with a
+        different GitHub account without changing the main setup login. The returned
+        Token is empty when anonymous access worked, so callers can reuse it for Git
+        fetches only when the upstream required authentication.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -266,18 +526,18 @@ function Resolve-SharedRepositoryUpstreamRelease {
 
     if (-not [string]::IsNullOrWhiteSpace($ExistingToken)) {
         $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository -Token $ExistingToken
-        return [pscustomobject]@{ Releases = @($releases); Token = $ExistingToken.Trim(); PromptedToken = $false }
+        return [pscustomobject]@{ Releases = @($releases); Token = $ExistingToken.Trim(); PromptedToken = $false; Account = '' }
     }
 
     $environmentToken = [Environment]::GetEnvironmentVariable('UPSTREAM_READ_TOKEN')
     if (-not [string]::IsNullOrWhiteSpace($environmentToken)) {
         $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository -Token $environmentToken.Trim()
-        return [pscustomobject]@{ Releases = @($releases); Token = $environmentToken.Trim(); PromptedToken = $false }
+        return [pscustomobject]@{ Releases = @($releases); Token = $environmentToken.Trim(); PromptedToken = $false; Account = '' }
     }
 
     try {
         $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository
-        return [pscustomobject]@{ Releases = @($releases); Token = ''; PromptedToken = $false }
+        return [pscustomobject]@{ Releases = @($releases); Token = ''; PromptedToken = $false; Account = '' }
     }
     catch {
         $anonymousError = $_.Exception.Message
@@ -287,30 +547,45 @@ function Resolve-SharedRepositoryUpstreamRelease {
     if (-not [string]::IsNullOrWhiteSpace($loginToken)) {
         try {
             $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository -Token $loginToken
-            return [pscustomobject]@{ Releases = @($releases); Token = $loginToken; PromptedToken = $false }
+            return [pscustomobject]@{ Releases = @($releases); Token = $loginToken; PromptedToken = $false; Account = '' }
         }
         catch {
             Write-Verbose "The GitHub login could not read upstream repository '$UpstreamRepository': $($_.Exception.Message)"
         }
     }
 
-    $token = Read-SecretText `
-        -Prompt "GitHub token with read access to upstream repository '$UpstreamRepository'" `
-        -PromptGuidanceLines @(
-            $anonymousError,
-            'For a private upstream, enter a GitHub token that can read its releases and contents. The token is used only for this setup run.',
-            'You can also set the UPSTREAM_READ_TOKEN environment variable before running setup.'
-        ) `
-        -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
-        -PromptGuidanceRef $PromptGuidanceRef
-    $token = $token.Trim()
-    try {
-        $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository -Token $token
+    $notice = ''
+    while ($true) {
+        $selection = Read-SharedRepositoryUpstreamGitHubAuthentication `
+            -UpstreamRepository $UpstreamRepository `
+            -ErrorMessage $anonymousError `
+            -Notice $notice `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+        $account = ''
+        $token = ''
+        if ($selection.Kind -eq 'Account') {
+            $account = [string]$selection.Account
+            $token = Get-SharedRepositoryUpstreamGitHubTokenForAccount -Account $account
+            if ([string]::IsNullOrWhiteSpace($token)) {
+                $notice = "GitHub login '$account' has no reusable token. Choose another login or sign in again."
+                continue
+            }
+        }
+        else {
+            $signedIn = Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn
+            $account = [string]$signedIn.Account
+            $token = [string]$signedIn.Token
+        }
+        try {
+            $releases = Get-SharedRepositoryUpstreamRelease -UpstreamRepository $UpstreamRepository -Token $token
+            return [pscustomobject]@{ Releases = @($releases); Token = $token; PromptedToken = $true; Account = $account }
+        }
+        catch {
+            $accountLabel = if ([string]::IsNullOrWhiteSpace($account)) { 'The signed-in GitHub account' } else { "GitHub login '$account'" }
+            $notice = "$accountLabel could not read upstream repository '$UpstreamRepository'. $($_.Exception.Message)"
+        }
     }
-    catch {
-        throw "Could not read upstream repository '$UpstreamRepository' with the supplied token. $($_.Exception.Message)"
-    }
-    return [pscustomobject]@{ Releases = @($releases); Token = $token; PromptedToken = $true }
 }
 
 function ConvertFrom-SharedRepositoryTrackingMetadataJson {
@@ -685,7 +960,7 @@ function Resolve-SharedRepositoryUpstreamTarget {
         Resolves the upstream repository, release list and selected target version for setup.
     .DESCRIPTION
         Prompts for the upstream repository with the detected value as the default,
-        lists its releases (trying a private repository token prompt when needed), finds
+        lists its releases (offering GitHub sign-in for a private upstream when needed), finds
         the shared copy's current upstream release from metadata, history or the running
         setup tag, and lets the user choose the target release. Prereleases are included;
         the latest stable release is the default first option.

@@ -215,12 +215,12 @@ function Get-CaptureScene {
             WebWaitText = 'v1.37.0'
         },
         [pscustomobject]@{
-            Name = 'shared-upstream-token-prompt'
+            Name = 'shared-upstream-authentication'
             Provider = 'common'
-            ExpectedText = "GitHub token with read access to upstream repository 'contoso/private-upstream'"
+            ExpectedText = 'Use existing GitHub login: example-user'
             Rows = 32
             Interactions = @()
-            WebWaitText = 'GitHub token with read access to upstream repository'
+            WebWaitText = 'Use existing GitHub login: example-user'
         },
         [pscustomobject]@{
             Name = 'cloud-selection'
@@ -2640,7 +2640,7 @@ function Get-CaptureScene {
         'shared-repository-only-create-completion'
         'shared-upstream-repository-prompt'
         'shared-upstream-release-picker'
-        'shared-upstream-token-prompt'
+        'shared-upstream-authentication'
         'branch-strategy'
         'branch-name'
         'branch-mapping'
@@ -3627,31 +3627,20 @@ switch ($scene) {
             -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
-    'shared-upstream-token-prompt' {
-        $originalReleaseLookup = Get-Item Function:\Get-SharedRepositoryUpstreamRelease -ErrorAction SilentlyContinue
-        $originalTokenLookup = Get-Item Function:\Get-SharedRepositoryUpstreamReadToken -ErrorAction SilentlyContinue
-        $originalUpstreamReadToken = $env:UPSTREAM_READ_TOKEN
+    'shared-upstream-authentication' {
+        $originalAccountList = Get-Item Function:\Get-SharedRepositoryUpstreamGitHubAccountList -ErrorAction SilentlyContinue
         try {
-            $env:UPSTREAM_READ_TOKEN = ''
-            Set-Item Function:\Get-SharedRepositoryUpstreamRelease -Value {
-                param($UpstreamRepository, $Token)
-                $null = @($UpstreamRepository, $Token)
-                throw "Could not list the releases of upstream repository '$UpstreamRepository'. Response status code does not indicate success: 404 (Not Found)."
+            Set-Item Function:\Get-SharedRepositoryUpstreamGitHubAccountList -Value {
+                [string[]]@('example-user')
             }
-            Set-Item Function:\Get-SharedRepositoryUpstreamReadToken -Value {
-                param([switch]$AllowGhCli)
-                $null = $AllowGhCli
-                ''
-            }
-            Resolve-SharedRepositoryUpstreamRelease `
+            Read-SharedRepositoryUpstreamGitHubAuthentication `
                 -UpstreamRepository 'contoso/private-upstream' `
+                -ErrorMessage "Could not list the releases of upstream repository 'contoso/private-upstream'. Response status code does not indicate success: 404 (Not Found)." `
                 -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
                 -PromptGuidanceRef $script:ALM4DataverseRef
         }
         finally {
-            if ($originalReleaseLookup) { Set-Item Function:\Get-SharedRepositoryUpstreamRelease -Value $originalReleaseLookup.ScriptBlock }
-            if ($originalTokenLookup) { Set-Item Function:\Get-SharedRepositoryUpstreamReadToken -Value $originalTokenLookup.ScriptBlock }
-            $env:UPSTREAM_READ_TOKEN = $originalUpstreamReadToken
+            if ($originalAccountList) { Set-Item Function:\Get-SharedRepositoryUpstreamGitHubAccountList -Value $originalAccountList.ScriptBlock }
         }
     }
     'shared-repository-only-completion' {

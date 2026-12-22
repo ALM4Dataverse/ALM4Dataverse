@@ -213,8 +213,9 @@ select that application repository:
    `-SharedRepositoryOnly` to update the shared repository copy without opening an
    application repository. That flow also works from an older fork: confirm the detected
    upstream repository and choose a release newer than the copy's current upstream
-   release, with the latest stable release first and selected by default. Set
-   `UPSTREAM_READ_TOKEN` when the upstream is private. Setup assesses the copy against the
+   release, with the latest stable release first and selected by default. For a private
+   upstream, reuse an existing GitHub login or sign in with a different account when
+   prompted; that login affects upstream access only. Setup assesses the copy against the
    selected release, shows a preview, and applies the update after you confirm.
 2. Setup compares the shared copy with the selected upstream version. When the shared copy
    is behind and can fast-forward, setup offers **Fast-forward** to that version. Choose

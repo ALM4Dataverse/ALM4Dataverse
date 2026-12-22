@@ -515,9 +515,11 @@ only after you confirm **Apply**.
 In the shared repository step, confirm or change the detected upstream GitHub repository
 and choose a published release to seed from; every release, including prereleases, is
 listed with the latest stable release first and selected by default. Pass
-`-UpstreamRepository` and `-UpstreamRef` to skip those prompts, and set
-`UPSTREAM_READ_TOKEN` or respond to the token prompt for a private upstream. This flow
-does not open, clone or change an application repository, does not edit
+`-UpstreamRepository` and `-UpstreamRef` to skip those prompts. For a private upstream,
+use the offered GitHub sign-in: choose an existing stored GitHub login or sign in with
+a different account. That login is used only for upstream access and does not change the
+GitHub login used for the rest of setup. This flow does not open, clone or change an
+application repository, does not edit
 `alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
 
 ![Creating a shared repository in guided setup](./screenshots/shared-repository-only-create-menu.png)
@@ -560,8 +562,9 @@ selected upstream GitHub release, and offers the same update strategies as full 
 The shared repository step confirms the detected upstream repository and lets you choose
 a release newer than the copy's current upstream release; prereleases are included and
 the latest stable release is first and selected by default. Pass `-UpstreamRepository`
-and `-UpstreamRef` to skip those prompts, and set `UPSTREAM_READ_TOKEN` or respond to the
-token prompt for a private upstream. This flow does not create a shared repository; use
+and `-UpstreamRef` to skip those prompts. For a private upstream, reuse an existing stored
+GitHub login or sign in with a different GitHub account; that login is used only for the
+upstream and does not change the main setup login. This flow does not create a shared repository; use
 **Create a shared repository only** when none exists yet. It shows a Preview and applies
 the update only after you confirm **Apply**. This flow does not open, clone or change an
 application repository, does not edit `alm-config.psd1`, and does not regenerate

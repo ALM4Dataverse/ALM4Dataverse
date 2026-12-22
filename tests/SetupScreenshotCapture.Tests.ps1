@@ -115,7 +115,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'shared-repository-only-completion'
         $scenes.Name | Should -Contain 'shared-upstream-repository-prompt'
         $scenes.Name | Should -Contain 'shared-upstream-release-picker'
-        $scenes.Name | Should -Contain 'shared-upstream-token-prompt'
+        $scenes.Name | Should -Contain 'shared-upstream-authentication'
         $scenes.Name | Should -Contain 'azdo-shared-upstream-release-picker'
         $scenes.Name | Should -Contain 'cloud-selection'
         $scenes.Name | Should -Contain 'github-dashboard'
