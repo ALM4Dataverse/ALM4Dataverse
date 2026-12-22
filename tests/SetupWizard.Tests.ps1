@@ -3054,6 +3054,137 @@ Describe 'Provider setup artifact preview scopes' {
         $seededSharedRepositoryChange.Action | Should -Be 'Already applied'
         $seededSharedRepositoryChange.Details | Should -Match "strategy 'Seed' \(Seeded from 'stable'\.\)"
 
+        foreach ($plannedUpdate in @(
+                @{ UpdateKind = 'Seed'; Strategy = 'Seed'; ExpectedAction = 'Seed'; ExpectedDetails = "During Apply, seed the empty shared repository from 'stable'." }
+                @{ UpdateKind = 'FastForward'; Strategy = 'FastForward'; ExpectedAction = 'Fast-forward'; ExpectedDetails = "During Apply, fast-forward the shared repository to 'stable'." }
+                @{ UpdateKind = 'Diverged'; Strategy = 'Rebase'; ExpectedAction = 'Rebase'; ExpectedDetails = "During Apply, rebase the shared repository onto 'stable'." }
+                @{ UpdateKind = 'Diverged'; Strategy = 'Reset'; ExpectedAction = 'Reset'; ExpectedDetails = "During Apply, reset the shared repository to 'stable' (force push)." }
+            )) {
+            $plannedChanges = @(Get-AzDoSetupResourceChange `
+                    -BranchStates $branchStates `
+                    -OrganizationName example-organization `
+                    -SelectedProject $selectedProject `
+                    -MainRepo $mainRepository `
+                    -SharedRepositoryName ALM4Dataverse `
+                    -SharedRepositoryState ([ordered]@{
+                            Name = 'ALM4Dataverse'
+                            Id = '20'
+                            Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                            Ref = 'main'
+                            Reference = 'stable'
+                            UpdateKind = $plannedUpdate.UpdateKind
+                            PendingUpdate = $true
+                            UpdateStatus = "Update required against 'stable'."
+                            UpdateStrategy = $plannedUpdate.Strategy
+                            VersionUpdatedDuringSetup = $false
+                            CreateBackupBeforeUpdate = $false
+                        }))
+            $plannedHistory = @($plannedChanges | Where-Object { $_.Resource -eq 'Shared repository history' })
+            $plannedHistory | Should -HaveCount 1
+            $plannedHistory[0].Action | Should -Be $plannedUpdate.ExpectedAction
+            $plannedHistory[0].Target | Should -Be 'ALM4Dataverse@stable'
+            $plannedHistory[0].Details | Should -Be $plannedUpdate.ExpectedDetails
+            @($plannedChanges | Where-Object { $_.Resource -eq 'Shared repository backup branch' }) | Should -BeNullOrEmpty
+        }
+
+        $plannedBackupChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                    Ref = 'main'
+                    Reference = 'stable'
+                    UpdateKind = 'Diverged'
+                    PendingUpdate = $true
+                    UpdateStatus = "Diverged from 'stable'; define an update strategy."
+                    UpdateStrategy = 'Reset'
+                    VersionUpdatedDuringSetup = $false
+                    CreateBackupBeforeUpdate = $true
+                }))
+        $plannedBackup = @($plannedBackupChanges | Where-Object { $_.Resource -eq 'Shared repository backup branch' })
+        $plannedBackup | Should -HaveCount 1
+        $plannedBackup[0].Action | Should -Be 'Create'
+        $plannedBackup[0].Target | Should -Be 'ALM4Dataverse'
+        $plannedBackup[0].Details | Should -Match 'During Apply, create a backup branch from the current default branch immediately before the Reset rewrite\.'
+        ($plannedBackupChanges | Where-Object { $_.Resource -eq 'Shared repository history' }).Action | Should -Be 'Reset'
+
+        $plannedNoChange = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                    Ref = 'main'
+                    Reference = 'stable'
+                    UpdateKind = 'Diverged'
+                    PendingUpdate = $true
+                    UpdateStatus = "Diverged from 'stable'; define an update strategy."
+                    UpdateStrategy = 'LeaveUnchanged'
+                    VersionUpdatedDuringSetup = $false
+                    CreateBackupBeforeUpdate = $false
+                }))
+        @($plannedNoChange | Where-Object { $_.Resource -in @('Shared repository history', 'Shared repository backup branch') }) | Should -BeNullOrEmpty
+
+        $plannedReview = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                    Ref = 'main'
+                    Reference = 'stable'
+                    UpdateKind = 'FastForward'
+                    PendingUpdate = $true
+                    UpdateStatus = "Fast-forward from 'stable' is available."
+                    UpdateStrategy = ''
+                    VersionUpdatedDuringSetup = $false
+                }))
+        $plannedReviewChange = @($plannedReview | Where-Object { $_.Resource -eq 'Shared repository history' })
+        $plannedReviewChange | Should -HaveCount 1
+        $plannedReviewChange[0].Action | Should -Be 'Review'
+        $plannedReviewChange[0].Details | Should -Match 'Choose the update strategy in the guided menu\.'
+
+        $appliedBackupChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
+                    Ref = 'main'
+                    Reference = 'stable'
+                    UpdateKind = 'Diverged'
+                    PendingUpdate = $false
+                    UpdateStatus = "Updated to 'stable'."
+                    UpdateStrategy = 'Reset'
+                    VersionUpdatedDuringSetup = $true
+                    BackupBranchCreatedDuringSetup = $true
+                    BackupBranchName = 'alm4dataverse-setup-backup/main/test'
+                    BackupSourceBranch = 'main'
+                }))
+        $appliedBackup = @($appliedBackupChanges | Where-Object { $_.Resource -eq 'Shared repository backup branch' })
+        $appliedBackup | Should -HaveCount 1
+        $appliedBackup[0].Action | Should -Be 'Already applied'
+        $appliedBackup[0].Target | Should -Be 'ALM4Dataverse/alm4dataverse-setup-backup/main/test'
+        $appliedBackup[0].Details | Should -Match 'Created during Apply from shared repository branch ''main'' before the history rewrite\.'
+        ($appliedBackupChanges | Where-Object { $_.Resource -eq 'Shared repository history' }).Action | Should -Be 'Already applied'
+
         $unchangedEnvironment = [pscustomobject]@{
             ShortName = 'Dev-main'
             Url = 'https://example.invalid'

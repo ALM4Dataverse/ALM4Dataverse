@@ -684,6 +684,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             UpdateStrategy                  = ''
             DefaultBranch                   = ''
             CreateBackupBeforeUpdate        = $false
+            BackupChoiceConfirmed           = $false
             CanFastForward                  = $false
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
@@ -805,6 +806,8 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 $state.PendingUpdate = $false
                 $state.UpdateStatus = ''
                 $state.UpdateStrategy = ''
+                $state.CreateBackupBeforeUpdate = $false
+                $state.BackupChoiceConfirmed = $false
                 $state.Changed = $false
 
                 $localRepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { '' }
@@ -904,9 +907,11 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             }
             Action = {
                 $setup = $script:SharedRepositoryOnlySetup
-                & $setup.RefreshAssessment
                 $state = $setup.State
+                $state.UpdateStrategy = ''
                 $state.CreateBackupBeforeUpdate = $false
+                $state.BackupChoiceConfirmed = $false
+                & $setup.RefreshAssessment
                 $updateKind = [string]$state.UpdateKind
                 $targetReference = [string]$setup.TargetReference
                 if ($updateKind -eq 'Error') {
@@ -965,13 +970,19 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
                     -PromptGuidanceRef $targetReference
                 if ($null -eq $selection) { Request-SetupWizardBack }
-                $state.UpdateStrategy = [string]$strategies[$selection]
-                if ($state.UpdateStrategy -in @('Rebase', 'Reset')) {
-                    $state.CreateBackupBeforeUpdate = Confirm-GitHubSharedWorkflowBackup `
+                $selectedStrategy = [string]$strategies[$selection]
+                $createBackup = $false
+                $backupChoiceConfirmed = $false
+                if ($selectedStrategy -in @('Rebase', 'Reset')) {
+                    $createBackup = Confirm-GitHubSharedWorkflowBackup `
                         -RepositoryFullName $selectedRepository `
                         -DefaultBranch ([string]$state.DefaultBranch) `
-                        -UpdateStrategy ([string]$state.UpdateStrategy)
+                        -UpdateStrategy $selectedStrategy
+                    $backupChoiceConfirmed = $true
                 }
+                $state.UpdateStrategy = $selectedStrategy
+                $state.CreateBackupBeforeUpdate = $createBackup
+                $state.BackupChoiceConfirmed = $backupChoiceConfirmed
                 Write-Host "Shared repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference)." -ForegroundColor Green
             }
             IsComplete = {
@@ -1025,6 +1036,9 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         $targetReference = [string]$setup.TargetReference
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
         $shouldUpdate = [bool]$state.PendingUpdate -and -not [bool]$state.IsUpstreamRepository -and $strategy -notin @('None', 'LeaveUnchanged')
+        if ($shouldUpdate -and $strategy -in @('Rebase', 'Reset') -and -not [bool]$state.BackupChoiceConfirmed) {
+            throw "A backup decision must be confirmed before rewriting shared repository '$($state.Repository)' with strategy '$strategy'. Reopen setup and choose the update strategy again."
+        }
         if ($shouldUpdate) {
             Write-Section -Message "Updating shared repository '$($state.Repository)'"
             [void](Update-GitHubSharedWorkflowRepositoryState `

@@ -240,11 +240,12 @@ and revisit them later. The terminal and browser show the activity log.
      shared repository is initialized from the selected version. Private GitHub
      repositories start empty and are seeded automatically.
    - For an existing shared repository, choose an offered update strategy or read
-     [shared repository updates](shared-repository-updates.md). On GitHub, choosing
-     Rebase or Reset also asks whether to create a backup branch before Preview; if
-     chosen, the branch is created during Apply, immediately before the history change.
-     An existing empty GitHub repository is seeded when you apply; Preview shows that
-     update before it runs.
+     [shared repository updates](shared-repository-updates.md). On GitHub and Azure
+     DevOps, choosing Rebase or Reset also asks whether to create a backup branch before
+     Preview; if chosen, the branch is created during Apply, immediately before the
+     history change. Existing shared-repository history updates and seeding of an
+     existing empty shared repository are deferred until Apply, and Preview lists them
+     before they run.
 
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)
 
@@ -255,16 +256,18 @@ and revisit them later. The terminal and browser show the activity log.
 > creation, client-secret generation, and installation of missing Azure DevOps extensions
 > happen immediately during selection, before preview. These writes require explicit
 > default-No confirmations; a new Entra app, its service principal, and its initial
-> secret may be covered by one combined prompt. Azure DevOps shared-repository seeding or
-> history updates for existing repositories also happen during selection and require
-> confirmation. A newly created Azure DevOps shared repository is seeded automatically
-> after the repository-creation confirmation. Existing GitHub shared-workflow history
-> updates are deferred until Apply; newly created repositories are initialized during
-> selection. Preview marks completed early operations as **Already applied**; it does not
-> undo them. The separate [Create a shared repository only](#create-a-shared-repository-only)
-> and [Update a shared repository only](#update-a-shared-repository-only) flows do not
-> open an application repository; Create defers repository creation and seeding until
-> Apply, and Update defers history changes until Apply.
+> secret may be covered by one combined prompt. Creating a new shared repository and
+> its initial seed also happen during selection on GitHub and Azure DevOps, with the
+> creation confirmation; the seeded history remains if setup is later stopped. Preview
+> marks these completed early operations, including the created shared repository and
+> its seed, as **Already applied**; it does not undo them. Existing shared-repository
+> history updates and seeding of an existing empty shared repository are deferred until
+> Apply on both GitHub and Azure DevOps, so Preview can list the planned update and
+> optional backup branch before anything changes. The separate
+> [Create a shared repository only](#create-a-shared-repository-only) and
+> [Update a shared repository only](#update-a-shared-repository-only) flows do not open
+> an application repository; Create defers repository creation and seeding until Apply,
+> and Update defers history changes until Apply.
 
 ### 2. Configure branches and environments
 
@@ -405,18 +408,24 @@ protected.
 
 Some operations happen immediately during selection, before Preview, each with a
 default-No confirmation. They are not undone if you cancel later. These include creating
-a repository, project or shared repository, initializing or updating a shared
-repository, creating an Entra app registration, service principal or client secret,
-installing an Azure DevOps extension, and enabling GitHub Actions to create and approve
-pull requests. Secret values are never shown and cannot be recovered. Preview marks
-completed early actions as **Already applied** and leaves them out of the remaining plan.
+a repository, project or new shared repository (including its initial seed), creating an
+Entra app registration, service principal or client secret, installing an Azure DevOps
+extension, and enabling GitHub Actions to create and approve pull requests. Secret
+values are never shown and cannot be recovered. Preview marks completed early actions as
+**Already applied** and leaves them out of the remaining plan.
+
+Existing shared-repository history updates, and the optional backup branch chosen before
+Preview for a Rebase or Reset, run during Apply after the final confirmation. Cancelling
+before Apply leaves an existing shared repository unchanged on both GitHub and Azure
+DevOps.
 
 Choose **Preview changes** to review generated files, configuration diffs, and platform
-or Dataverse changes that remain. Changes are grouped by platform repository or project
-and target, and selecting a file action opens its exact diff. Unchanged lines in long
-diffs start collapsed. Preview itself does not change the repository or environments. A
-successful preview is required before **Apply changes** is enabled; any edit after
-previewing requires a new Preview.
+or Dataverse changes that remain. The plan lists any planned shared-repository history
+update and optional backup branch that Apply will perform. Changes are grouped by
+platform repository or project and target, and selecting a file action opens its exact
+diff. Unchanged lines in long diffs start collapsed. Preview itself does not change the
+repository or environments. A successful preview is required before **Apply changes**
+is enabled; any edit after previewing requires a new Preview.
 
 Preview checks Dataverse users and role assignments in every configured environment on
 each run. If it cannot inspect an environment because of missing access or any other
@@ -462,11 +471,11 @@ you can find the matching rule and choose whether to fix it or add it to
 **Advanced > Warning suppressions**. See
 [configuration warnings](../config/configuration-warnings.md).
 
-GitHub asks about a backup branch for a shared-repository Rebase or Reset before Preview
-and creates it during Apply; Azure DevOps asks during repository selection and creates it
-immediately before the history rewrite. Neither platform backs up application-repository
-commits or pull requests. A backup preserves only the shared repository's history, not
-secrets, Entra changes, Dataverse users or role assignments.
+On both GitHub and Azure DevOps, setup asks about a backup branch for a shared-repository
+Rebase or Reset before Preview and creates it during Apply, immediately before the history
+rewrite. Neither platform backs up application-repository commits or pull requests. A
+backup preserves only the shared repository's history, not secrets, Entra changes,
+Dataverse users or role assignments.
 
 After Apply, the results view shows each action as completed, **Not run** if setup stopped
 before starting it, or **Outcome not confirmed** if setup failed and could not determine

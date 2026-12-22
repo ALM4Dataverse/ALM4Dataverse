@@ -320,7 +320,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'github-apply-confirmation').ExpectedText |
             Should -Be 'Apply these 21 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'azdo-apply-confirmation').ExpectedText |
-            Should -Be 'Apply these 22 reviewed actions now?'
+            Should -Be 'Apply these 24 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'github-repository-creation-confirmation').ExpectedText |
             Should -Be "Create GitHub repository 'example-org/sample-app' now?"
         ($scenes | Where-Object Name -eq 'github-shared-history-confirmation').ExpectedText |

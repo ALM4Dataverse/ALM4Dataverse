@@ -246,6 +246,8 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         $script:azdoUpdateKind = 'FastForward'
         $script:azdoBackupConfirmed = $true
         $script:azdoStrategyIndex = 0
+        $script:azdoBackupPromptCalls = [System.Collections.Generic.List[object]]::new()
+        $script:azdoUpdateCallsAtBackupPrompt = -1
 
         Mock Initialize-AzDoAuthentication { [pscustomobject]@{ AuthResult = [pscustomobject]@{ TenantId = 'tenant-1' }; AccessToken = [pscustomobject]@{ Token = 'fixture-azdo-token' }; SecureToken = 'secure' } }
         Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
@@ -291,7 +293,14 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         Mock Set-Alm4DataverseDocumentationSource { }
         Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
         Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
-        Mock Read-YesNo { $script:azdoBackupConfirmed }
+        Mock Read-YesNo {
+            $script:azdoBackupPromptCalls.Add([pscustomobject]@{
+                    Prompt    = [string]$Prompt
+                    DefaultNo = [bool]$DefaultNo
+                })
+            $script:azdoUpdateCallsAtBackupPrompt = $script:azdoUpdateCalls.Count
+            $script:azdoBackupConfirmed
+        }
         Mock Select-FromMenu {
             if ($Title -like 'Select the Azure DevOps project*') { 0 } else { $script:azdoStrategyIndex }
         }
@@ -378,6 +387,26 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         $script:azdoUpdateCalls[0].UpdateStrategy | Should -Be 'Reset'
         $script:azdoUpdateCalls[0].CreateBackup | Should -BeTrue
         $script:azdoCompletion.SummaryValues['Backup branch'] | Should -Be 'alm4dataverse-setup-backup/main/20260101T000000000Z'
+    }
+
+    It 'asks the backup question with default No before preview and defers <Strategy> to apply' -ForEach @(
+        @{ Strategy = 'Rebase'; StrategyIndex = 0 }
+        @{ Strategy = 'Reset'; StrategyIndex = 1 }
+    ) {
+        $script:azdoUpdateKind = 'Diverged'
+        $script:azdoStrategyIndex = $StrategyIndex
+        $script:azdoBackupConfirmed = $false
+
+        $result = Invoke-AzDoSharedRepositoryOnlySetup -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+
+        $result.Strategy | Should -Be $Strategy
+        $script:azdoBackupPromptCalls.Count | Should -Be 1
+        $script:azdoBackupPromptCalls[0].Prompt | Should -Be "Create a backup branch before rewriting shared repository 'shared'?"
+        $script:azdoBackupPromptCalls[0].DefaultNo | Should -BeTrue
+        $script:azdoUpdateCallsAtBackupPrompt | Should -Be 0
+        $script:azdoUpdateCalls.Count | Should -Be 1
+        $script:azdoUpdateCalls[0].UpdateStrategy | Should -Be $Strategy
+        $script:azdoUpdateCalls[0].CreateBackup | Should -BeFalse
     }
 }
 

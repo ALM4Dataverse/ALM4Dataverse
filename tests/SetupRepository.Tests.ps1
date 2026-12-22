@@ -758,6 +758,61 @@ Describe 'Azure DevOps repository selection and working trees' {
         $result.CreatedDuringSetup | Should -BeFalse
     }
 
+    It 'resets shared repository update strategy and backup choices when selecting a different repository' {
+        $copyRoot = Join-Path $TestDrive 'copy-to-your-repo'
+        New-Item -ItemType Directory -Path $copyRoot -Force | Out-Null
+        $state = [ordered]@{
+            Repository = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared'; remoteUrl = 'https://example.invalid/shared' }
+            Name = 'shared'
+            Id = 'shared-id'
+            Ref = 'main'
+            Reference = 'stable'
+            CopyRoot = $copyRoot
+            ClonePath = $null
+            UsesLocalCopyRoot = $true
+            UpdateKind = 'Diverged'
+            PendingUpdate = $true
+            UpdateStatus = "Diverged from 'stable'; define an update strategy."
+            UpdateStrategy = 'Reset'
+            CreateBackupBeforeUpdate = $true
+            BackupChoiceConfirmed = $true
+            BackupBranchCreatedDuringSetup = $true
+            BackupBranchName = 'alm4dataverse-setup-backup/main/test'
+            BackupSourceBranch = 'main'
+        }
+        $initialization = [pscustomobject]@{
+            SharedRepo = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared'; remoteUrl = 'https://example.invalid/shared' }
+            SharedRepoName = 'shared'
+            SharedRepositoryRef = 'main'
+            SharedRepositorySelectionError = ''
+        }
+
+        $result = Set-AzDoSharedRepositoryState `
+            -RepositoryState $state `
+            -Initialization $initialization `
+            -AccessToken fake-token `
+            -UpstreamGitSource https://example.invalid/upstream
+        $result.UpdateStrategy | Should -Be 'Reset'
+        $result.CreateBackupBeforeUpdate | Should -BeTrue
+        $result.BackupChoiceConfirmed | Should -BeTrue
+
+        $initialization.SharedRepo = [pscustomobject]@{ Id = 'replacement-id'; Name = 'replacement'; remoteUrl = 'https://example.invalid/replacement' }
+        $initialization.SharedRepoName = 'replacement'
+        $result = Set-AzDoSharedRepositoryState `
+            -RepositoryState $state `
+            -Initialization $initialization `
+            -AccessToken fake-token `
+            -UpstreamGitSource https://example.invalid/upstream
+        $result.UpdateKind | Should -Be 'Unknown'
+        $result.PendingUpdate | Should -BeFalse
+        $result.UpdateStrategy | Should -Be ''
+        $result.CreateBackupBeforeUpdate | Should -BeFalse
+        $result.BackupChoiceConfirmed | Should -BeFalse
+        $result.BackupBranchCreatedDuringSetup | Should -BeFalse
+        $result.BackupBranchName | Should -Be ''
+        $result.BackupSourceBranch | Should -Be ''
+    }
+
     It 'uses upstream templates while shared repository selection is deferred' -ForEach @(
         @{ SharedRepositoryName = 'missing'; SelectionError = "Configured shared repository 'missing' was not found or accessible in project 'project'." }
         @{ SharedRepositoryName = ''; SelectionError = 'No shared repository is configured in alm-config.psd1.' }
@@ -2366,6 +2421,27 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Should -Match 'Update strategy required'
     }
 
+    It 'formats Azure DevOps selected strategies as running on apply' -Skip:($Provider -ne 'Azure DevOps') {
+        foreach ($case in @(
+                @{ Strategy = 'FastForward'; Expected = "Fast-forward to 'stable' on apply" }
+                @{ Strategy = 'Rebase'; Expected = "Rebase onto 'stable' on apply" }
+                @{ Strategy = 'Reset'; Expected = "Reset to 'stable' on apply" }
+                @{ Strategy = 'Seed'; Expected = "Seed from 'stable' on apply" }
+                @{ Strategy = 'LeaveUnchanged'; Expected = 'Leave unchanged (no repository update on apply)' }
+            )) {
+            $state = [ordered]@{
+                UpdateKind = 'Diverged'
+                UpdateStatus = "Diverged from 'stable'; define an update strategy."
+                PendingUpdate = $true
+                UpdateStrategy = $case.Strategy
+                VersionUpdatedDuringSetup = $false
+            }
+
+            Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference stable |
+                Should -Be $case.Expected
+        }
+    }
+
     It 'initializes an empty shared repository from the requested upstream ref' {
         $script:sync.UpstreamHash = 'two'
         if ($Provider -eq 'GitHub') {
@@ -2679,6 +2755,505 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
 
             $result.PullRequestUrl | Should -Be 'https://example.invalid/_apis/pullRequests/7'
         }
+    }
+}
+
+Describe 'Azure DevOps shared repository full setup Apply timing' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    BeforeEach {
+        $script:setupUpdateState = [ordered]@{
+            Repository = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared'; remoteUrl = 'https://example.invalid/shared' }
+            Name = 'shared'
+            Id = 'shared-id'
+            Ref = 'main'
+            Reference = 'stable'
+            CopyRoot = $null
+            ClonePath = $null
+            UsesLocalCopyRoot = $false
+            UpdateKind = 'FastForward'
+            PendingUpdate = $true
+            UpdateStatus = "Fast-forward from 'stable' is available."
+            UpdateStrategy = 'FastForward'
+            CanFastForward = $true
+            IsAhead = $false
+            CreatedDuringSetup = $false
+            VersionUpdatedDuringSetup = $false
+            CreateBackupBeforeUpdate = $false
+            BackupChoiceConfirmed = $false
+            BackupBranchCreatedDuringSetup = $false
+            BackupBranchName = ''
+            BackupSourceBranch = ''
+        }
+        $script:setupUpdateAssessment = [pscustomobject]@{
+            UpdateKind = 'FastForward'
+            UpdateStatus = "Fast-forward from 'stable' is available."
+            PendingUpdate = $true
+            CanFastForward = $true
+            IsAhead = $false
+            MatchesCanonicalUpstreamDefault = $false
+            Changed = $false
+        }
+        Mock Write-Section {}
+        Mock Invoke-WithSpectreStatus { param($Status, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($Status, $CaptureOutputInPanel); & $ScriptBlock }
+        Mock Invoke-WithErrorHandling { param($OperationName, $StatusMessage, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($OperationName, $StatusMessage, $CaptureOutputInPanel); & $ScriptBlock }
+        Mock Get-AzDoSharedRepositoryUpdateState { $script:setupUpdateAssessment }
+        Mock Invoke-AzDoSharedRepositorySync {
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
+            $null = @($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $PromptForStrategy, $UpdateStrategy)
+            $backup = [bool]$CreateBackup
+            [pscustomobject]@{
+                UpdateKind = $script:setupUpdateAssessment.UpdateKind
+                UpdateStatus = "Updated to '$Reference'."
+                PendingUpdate = $false
+                CanFastForward = $false
+                IsAhead = $false
+                Changed = $true
+                BackupBranchCreated = $backup
+                BackupBranchName = if ($backup) { 'alm4dataverse-setup-backup/main/test' } else { '' }
+                BackupSourceBranch = if ($backup) { 'main' } else { '' }
+            }
+        }
+    }
+
+    It 'asks for the shared repository backup decision with Apply-time wording and defaults to No' {
+        $script:capturedBackupPrompt = ''
+        $script:capturedBackupGuidance = @()
+        $script:capturedBackupDefaultNo = $false
+        Mock Read-YesNo {
+            $script:capturedBackupPrompt = [string]$Prompt
+            $script:capturedBackupGuidance = @($PromptGuidanceLines)
+            $script:capturedBackupDefaultNo = [bool]$DefaultNo
+            $false
+        }
+
+        $result = Confirm-AzDoSharedRepositoryBackup `
+            -RepositoryName shared `
+            -DefaultBranch main `
+            -UpdateStrategy Reset `
+            -DocumentationRef stable
+
+        $result | Should -BeFalse
+        $script:capturedBackupPrompt | Should -Be "Create a backup branch before rewriting shared repository 'shared'?"
+        $script:capturedBackupGuidance | Should -Contain "The backup will be created on 'shared' from branch 'main' when you apply changes."
+        $script:capturedBackupGuidance | Should -Contain "It preserves only the shared repository's current history before the 'Reset' operation."
+        $script:capturedBackupDefaultNo | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+    }
+
+    It 'applies the selected update once during pre-apply and refreshes the local template source' {
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        $previousClone = Join-Path $TestDrive 'previous-shared-clone'
+        New-Item -ItemType Directory -Path $localCopyRoot, $previousClone -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.ClonePath = $previousClone
+        $state.UsesLocalCopyRoot = $true
+
+        $result = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $state `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -SharedTemplateGitSource 'https://example.invalid/upstream' `
+            -SharedTemplateRef stable `
+            -UpstreamGitSource 'https://example.invalid/upstream'
+
+        $result.Changed | Should -BeTrue
+        $result.TemplateSourceRefreshed | Should -BeTrue
+        Should -Invoke Get-AzDoSharedRepositoryUpdateState -Times 1 -Exactly
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly -ParameterFilter {
+            $ProjectName -eq 'project' -and
+            $RepositoryName -eq 'shared' -and
+            $Reference -eq 'stable' -and
+            $UpdateStrategy -eq 'FastForward' -and
+            -not [bool]$CreateBackup
+        }
+        $state.PendingUpdate | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
+        $state.UpdateStrategy | Should -Be 'FastForward'
+        $state.CopyRoot | Should -Be $localCopyRoot
+        (Test-Path -LiteralPath $previousClone) | Should -BeFalse
+    }
+
+    It 'creates the confirmed backup branch during pre-apply before a rebase rewrite' {
+        $script:setupUpdateAssessment.UpdateKind = 'Diverged'
+        $script:setupUpdateAssessment.UpdateStatus = "Diverged from 'stable'; define an update strategy."
+        $script:setupUpdateAssessment.CanFastForward = $false
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.UsesLocalCopyRoot = $true
+        $state.UpdateKind = 'Diverged'
+        $state.UpdateStatus = $script:setupUpdateAssessment.UpdateStatus
+        $state.UpdateStrategy = 'Rebase'
+        $state.CreateBackupBeforeUpdate = $true
+        $state.BackupChoiceConfirmed = $true
+
+        $result = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $state `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -SharedTemplateGitSource 'https://example.invalid/upstream' `
+            -SharedTemplateRef stable `
+            -UpstreamGitSource 'https://example.invalid/upstream'
+
+        $result.Changed | Should -BeTrue
+        $result.BackupBranchCreated | Should -BeTrue
+        $result.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+        $result.TemplateSourceRefreshed | Should -BeTrue
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly -ParameterFilter {
+            $UpdateStrategy -eq 'Rebase' -and [bool]$CreateBackup
+        }
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
+        $state.BackupBranchCreatedDuringSetup | Should -BeTrue
+        $state.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+        $state.BackupSourceBranch | Should -Be 'main'
+    }
+
+    It 'runs a confirmed Rebase without a backup when the user chose No' {
+        $script:setupUpdateAssessment.UpdateKind = 'Diverged'
+        $script:setupUpdateAssessment.UpdateStatus = "Diverged from 'stable'; define an update strategy."
+        $script:setupUpdateAssessment.CanFastForward = $false
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.UsesLocalCopyRoot = $true
+        $state.UpdateKind = 'Diverged'
+        $state.UpdateStrategy = 'Rebase'
+        $state.CreateBackupBeforeUpdate = $false
+        $state.BackupChoiceConfirmed = $true
+
+        $result = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $state `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -SharedTemplateGitSource 'https://example.invalid/upstream' `
+            -SharedTemplateRef stable `
+            -UpstreamGitSource 'https://example.invalid/upstream'
+
+        $result.Changed | Should -BeTrue
+        $result.BackupBranchCreated | Should -BeFalse
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly -ParameterFilter {
+            $UpdateStrategy -eq 'Rebase' -and -not [bool]$CreateBackup
+        }
+    }
+
+    It 'refuses to run <Strategy> without a confirmed backup decision' -ForEach @(
+        @{ Strategy = 'Rebase' }
+        @{ Strategy = 'Reset' }
+    ) {
+        $script:setupUpdateAssessment.UpdateKind = 'Diverged'
+        $script:setupUpdateAssessment.UpdateStatus = "Diverged from 'stable'; define an update strategy."
+        $script:setupUpdateAssessment.CanFastForward = $false
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.UpdateKind = 'Diverged'
+        $state.UpdateStrategy = $Strategy
+        $state.CreateBackupBeforeUpdate = $false
+        $state.BackupChoiceConfirmed = $false
+
+        {
+            Invoke-AzDoSharedRepositorySetupUpdate `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -UpstreamGitSource 'https://example.invalid/upstream' `
+                -Reference stable `
+                -UpdateStrategy $Strategy
+        } | Should -Throw '*backup decision must be confirmed*'
+
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+        $state.PendingUpdate | Should -BeTrue
+    }
+
+    It 'rejects a stale strategy after re-assessment during Apply' {
+        $script:setupUpdateAssessment.UpdateKind = 'Diverged'
+        $script:setupUpdateAssessment.UpdateStatus = "Diverged from 'stable'; define an update strategy."
+        $script:setupUpdateAssessment.CanFastForward = $false
+
+        {
+            Invoke-AzDoSharedRepositorySetupUpdate `
+                -RepositoryState $script:setupUpdateState `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -UpstreamGitSource 'https://example.invalid/upstream' `
+                -Reference stable `
+                -UpdateStrategy FastForward
+        } | Should -Throw '*Fast-forward is no longer available*'
+
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+        $script:setupUpdateState.PendingUpdate | Should -BeTrue
+    }
+
+    It 'treats a repository that no longer needs an update as a no-op and still refreshes templates' {
+        $script:setupUpdateAssessment.UpdateKind = 'UpToDate'
+        $script:setupUpdateAssessment.UpdateStatus = "Already up to date with 'stable'."
+        $script:setupUpdateAssessment.PendingUpdate = $false
+        $script:setupUpdateAssessment.CanFastForward = $false
+
+        $result = Invoke-AzDoSharedRepositorySetupUpdate `
+            -RepositoryState $script:setupUpdateState `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -UpstreamGitSource 'https://example.invalid/upstream' `
+            -Reference stable `
+            -UpdateStrategy FastForward
+
+        $result.Changed | Should -BeFalse
+        $result.PendingUpdate | Should -BeFalse
+        $result.UpdateStrategy | Should -Be 'None'
+        $result.RefreshTemplateSource | Should -BeTrue
+        $script:setupUpdateState.PendingUpdate | Should -BeFalse
+        $script:setupUpdateState.UpdateKind | Should -Be 'UpToDate'
+        $script:setupUpdateState.UpdateStrategy | Should -Be 'None'
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+    }
+
+    It 'fails the Apply update when re-assessment reports an error' {
+        $script:setupUpdateAssessment = [pscustomobject]@{
+            UpdateKind = 'Error'
+            UpdateStatus = 'Check failed: service unavailable'
+            PendingUpdate = $false
+            CanFastForward = $false
+            IsAhead = $false
+            Changed = $false
+        }
+
+        {
+            Invoke-AzDoSharedRepositorySetupUpdate `
+                -RepositoryState $script:setupUpdateState `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -UpstreamGitSource 'https://example.invalid/upstream' `
+                -Reference stable `
+                -UpdateStrategy FastForward
+        } | Should -Throw '*service unavailable*'
+
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+        $script:setupUpdateState.PendingUpdate | Should -BeTrue
+    }
+
+    It 'does not check or change the shared repository when ShouldProcess declines the update' {
+        $result = Invoke-AzDoSharedRepositorySetupUpdate `
+            -RepositoryState $script:setupUpdateState `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -UpstreamGitSource 'https://example.invalid/upstream' `
+            -Reference stable `
+            -UpdateStrategy FastForward `
+            -WhatIf
+
+        $result.Skipped | Should -BeTrue
+        $result.Changed | Should -BeFalse
+        $result.PendingUpdate | Should -BeTrue
+        Should -Invoke Get-AzDoSharedRepositoryUpdateState -Times 0 -Exactly
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+    }
+
+    It 'does not check or change the shared repository for LeaveUnchanged in pre-apply' {
+        $script:setupUpdateState.UpdateStrategy = 'LeaveUnchanged'
+
+        $result = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $script:setupUpdateState `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -SharedTemplateGitSource 'https://example.invalid/upstream' `
+            -SharedTemplateRef stable `
+            -UpstreamGitSource 'https://example.invalid/upstream'
+
+        $result.Changed | Should -BeFalse
+        $result.TemplateSourceRefreshed | Should -BeFalse
+        $script:setupUpdateState.UpdateStrategy | Should -Be 'LeaveUnchanged'
+        Should -Invoke Get-AzDoSharedRepositoryUpdateState -Times 0 -Exactly
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 0 -Exactly
+    }
+
+    It 'propagates a sync failure from pre-apply without refreshing the template source' {
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        $previousClone = Join-Path $TestDrive 'previous-shared-clone'
+        New-Item -ItemType Directory -Path $localCopyRoot, $previousClone -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.ClonePath = $previousClone
+        $state.UsesLocalCopyRoot = $true
+        Mock Invoke-AzDoSharedRepositorySync { throw 'push rejected' }
+
+        {
+            Invoke-AzDoSharedRepositorySetupPreApply `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -SharedTemplateGitSource 'https://example.invalid/upstream' `
+                -SharedTemplateRef stable `
+                -UpstreamGitSource 'https://example.invalid/upstream'
+        } | Should -Throw '*push rejected*'
+
+        $state.PendingUpdate | Should -BeTrue
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.CopyRoot | Should -Be $localCopyRoot
+        (Test-Path -LiteralPath $previousClone) | Should -BeTrue
+    }
+
+    It 'clones the updated shared repository as the Apply template source when no local scaffold is used' {
+        $oldClone = Join-Path $TestDrive 'old-shared-clone'
+        $oldCopyRoot = Join-Path $oldClone 'copy-to-your-repo'
+        New-Item -ItemType Directory -Path $oldCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $oldCopyRoot
+        $state.ClonePath = $oldClone
+        $state.UsesLocalCopyRoot = $false
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'clone') {
+                $destination = [string]$args[-1]
+                New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
+            }
+            elseif ($args -contains 'for-each-ref') {
+                'refs/remotes/origin/main'
+            }
+        }
+
+        try {
+            $result = Invoke-AzDoSharedRepositorySetupPreApply `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -SharedTemplateGitSource 'https://example.invalid/upstream' `
+                -SharedTemplateRef stable `
+                -UpstreamGitSource 'https://example.invalid/upstream'
+
+            $result.TemplateSourceRefreshed | Should -BeTrue
+            $state.ClonePath | Should -Match 'ALM4Dataverse-SharedRepo-'
+            $state.CopyRoot | Should -Be (Join-Path $state.ClonePath 'copy-to-your-repo')
+            (Test-Path -LiteralPath $state.CopyRoot -PathType Container) | Should -BeTrue
+            (Test-Path -LiteralPath $oldClone) | Should -BeFalse
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'clone' }
+        }
+        finally {
+            if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) {
+                Remove-Item -LiteralPath $state.ClonePath -Recurse -Force
+            }
+        }
+    }
+
+    It 'keeps shared repository strategy selection free of sync calls and wires the Apply pre-step' {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-azdo.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $strategyStep = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.HashtableAst] -and
+            $node.Extent.Text.Contains("Name = 'Define shared repository update strategy'")
+        }, $true)
+        $strategyStep | Should -Not -BeNullOrEmpty
+        $strategyStep.Extent.Text | Should -Not -Match 'Invoke-AzDoSharedRepositorySync'
+        $strategyStep.Extent.Text | Should -Match 'Confirm-AzDoSharedRepositoryBackup'
+        $strategyStep.Extent.Text | Should -Match 'Apply changes'
+        $strategyStep.Extent.Text | Should -Match 'CreateBackupBeforeUpdate'
+        $strategyText = $strategyStep.Extent.Text
+        $strategyText.IndexOf("`$script:sharedRepositoryState.UpdateStrategy = ''") |
+            Should -BeGreaterThan -1
+        $strategyText.IndexOf("`$script:sharedRepositoryState.UpdateStrategy = ''") |
+            Should -BeLessThan $strategyText.IndexOf('& $refreshSharedRepositoryUpdateState')
+        $strategyText.IndexOf('Confirm-AzDoSharedRepositoryBackup') |
+            Should -BeLessThan $strategyText.IndexOf('$script:sharedRepositoryState.BackupChoiceConfirmed = $backupChoiceConfirmed')
+        $preApplyCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-AzDoSharedRepositorySetupPreApply'
+        }, $true)
+        $preApplyCall | Should -Not -BeNullOrEmpty
+        $wizardCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-AzDoBranchAwareSetup'
+        }, $true)
+        $wizardCall | Should -Not -BeNullOrEmpty
+        $wizardCall.Extent.Text | Should -Match '-PreApplyAction\s+\$preApplyAction'
+    }
+
+    It 'restores pending state when template source refresh fails after a successful sync' {
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.UsesLocalCopyRoot = $true
+        Mock Set-AzDoSharedRepositoryState { throw 'clone failed' }
+
+        {
+            Invoke-AzDoSharedRepositorySetupPreApply `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -SharedTemplateGitSource 'https://example.invalid/upstream' `
+                -SharedTemplateRef stable `
+                -UpstreamGitSource 'https://example.invalid/upstream'
+        } | Should -Throw '*clone failed*'
+
+        $state.PendingUpdate | Should -BeTrue
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.UpdateStrategy | Should -Be 'FastForward'
+        $state.CopyRoot | Should -Be $localCopyRoot
+    }
+
+    It 'clears GitHub strategy state before prompting and guards unconfirmed backup choices' {
+        $tokens = $null
+        $parseErrors = $null
+        $githubAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-github.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $strategyStep = $githubAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.HashtableAst] -and
+            $node.Extent.Text.Contains("Name = 'Define shared repository update strategy'")
+        }, $true)
+        $strategyStep | Should -Not -BeNullOrEmpty
+        $strategyText = $strategyStep.Extent.Text
+        $strategyText.IndexOf("`$script:sharedWorkflowRepositoryState.UpdateStrategy = ''") |
+            Should -BeGreaterThan -1
+        $strategyText.IndexOf("`$script:sharedWorkflowRepositoryState.UpdateStrategy = ''") |
+            Should -BeLessThan $strategyText.IndexOf('& $refreshSharedWorkflowRepositoryUpdateState')
+        $strategyText.IndexOf('Confirm-GitHubSharedWorkflowBackup') |
+            Should -BeLessThan $strategyText.IndexOf('$script:sharedWorkflowRepositoryState.UpdateStrategy = $selectedStrategy')
+        $preApplyAction = $githubAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Extent.Text.StartsWith('$preApplyAction = {')
+        }, $true)
+        $preApplyAction | Should -Not -BeNullOrEmpty
+        $preApplyAction.Extent.Text | Should -Match 'BackupChoiceConfirmed'
+    }
+
+    It 'guards shared-repository-only backup decisions on both providers' {
+        $azdoSource = Get-Content -LiteralPath (Join-Path $repoRoot 'setup/azdo/repository-selection-and-import.ps1') -Raw
+        $githubSource = Get-Content -LiteralPath (Join-Path $repoRoot 'setup/github/shared-workflow-repository.ps1') -Raw
+
+        foreach ($source in @($azdoSource, $githubSource)) {
+            $source | Should -Match 'BackupChoiceConfirmed = \$false'
+            $source | Should -Match 'if \(\$shouldUpdate -and \$strategy -in @\(''Rebase'', ''Reset''\) -and -not \[bool\]\$state\.BackupChoiceConfirmed\)'
+            $source | Should -Match 'A backup decision must be confirmed before rewriting shared repository'
+        }
+        $azdoConfirmIndex = $azdoSource.LastIndexOf('$createBackup = Confirm-AzDoSharedRepositoryBackup')
+        $azdoAssignIndex = $azdoSource.LastIndexOf('$state.UpdateStrategy = $selectedStrategy')
+        $azdoConfirmIndex | Should -BeGreaterThan -1
+        $azdoAssignIndex | Should -BeGreaterThan $azdoConfirmIndex
+        $githubConfirmIndex = $githubSource.LastIndexOf('$createBackup = Confirm-GitHubSharedWorkflowBackup')
+        $githubAssignIndex = $githubSource.LastIndexOf('$state.UpdateStrategy = $selectedStrategy')
+        $githubConfirmIndex | Should -BeGreaterThan -1
+        $githubAssignIndex | Should -BeGreaterThan $githubConfirmIndex
     }
 }
 

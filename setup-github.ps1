@@ -1239,6 +1239,7 @@ $script:sharedWorkflowRepositoryState = [ordered]@{
     UpdateStrategy                  = ''
     DefaultBranch                   = ''
     CreateBackupBeforeUpdate        = $false
+    BackupChoiceConfirmed           = $false
     CanFastForward                  = $false
     IsAhead                         = $false
     MatchesCanonicalUpstreamDefault = $false
@@ -1338,9 +1339,12 @@ $initialSetupSteps += [pscustomobject]@{
     }
     Action = {
         # Preview and Apply use the local template copy, so the repository is compared
-        # here and reconciled by PreApplyAction only after the user applies.
-        & $refreshSharedWorkflowRepositoryUpdateState
+        # here and reconciled by PreApplyAction only after the user applies. Clear any
+        # earlier plan first so Back or Escape cannot leave an unconfirmed strategy.
+        $script:sharedWorkflowRepositoryState.UpdateStrategy = ''
         $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedWorkflowRepositoryState.BackupChoiceConfirmed = $false
+        & $refreshSharedWorkflowRepositoryUpdateState
         $updateKind = [string]$script:sharedWorkflowRepositoryState.UpdateKind
         if ($updateKind -eq 'Error') {
             Write-Host $script:sharedWorkflowRepositoryState.UpdateStatus -ForegroundColor Red
@@ -1409,13 +1413,19 @@ $initialSetupSteps += [pscustomobject]@{
             Request-SetupWizardBack
         }
 
-        $script:sharedWorkflowRepositoryState.UpdateStrategy = [string]$strategies[$selection]
-        if ($script:sharedWorkflowRepositoryState.UpdateStrategy -in @('Rebase', 'Reset')) {
-            $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = Confirm-GitHubSharedWorkflowBackup `
+        $selectedStrategy = [string]$strategies[$selection]
+        $createBackup = $false
+        $backupChoiceConfirmed = $false
+        if ($selectedStrategy -in @('Rebase', 'Reset')) {
+            $createBackup = Confirm-GitHubSharedWorkflowBackup `
                 -RepositoryFullName $selectedRepository `
                 -DefaultBranch ([string]$script:sharedWorkflowRepositoryState.DefaultBranch) `
-                -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy)
+                -UpdateStrategy $selectedStrategy
+            $backupChoiceConfirmed = $true
         }
+        $script:sharedWorkflowRepositoryState.UpdateStrategy = $selectedStrategy
+        $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = $createBackup
+        $script:sharedWorkflowRepositoryState.BackupChoiceConfirmed = $backupChoiceConfirmed
         Write-Host "Shared workflow repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
     IsComplete = {
@@ -1644,13 +1654,20 @@ if (-not $ApplyConfig -and -not $useConfiguredSource) {
     # The shared workflow repository is reconciled only when the user applies, so
     # preview and the menu leave its content and access policy untouched.
     $preApplyAction = {
+        $applyStrategy = [string]$script:sharedWorkflowRepositoryState.UpdateStrategy
+        if (
+            $applyStrategy -in @('Rebase', 'Reset') -and
+            -not [bool]$script:sharedWorkflowRepositoryState.BackupChoiceConfirmed
+        ) {
+            throw "A backup decision must be confirmed before rewriting shared repository '$($script:sharedWorkflowRepositoryState.Repository)' with strategy '$applyStrategy'. Reopen setup and choose the update strategy again."
+        }
         [void](Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryState `
             -UpstreamFullName $upstreamWorkflowRepoFullName `
             -DefaultOwner $repoOwner `
             -UpstreamGitSource $upstreamGitSource `
             -Reference $ALM4DataverseRef `
-            -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy) `
+            -UpdateStrategy $applyStrategy `
             -CreateBackup ([bool]$script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate))
         $script:sharedWorkflowRepository = [string]$script:sharedWorkflowRepositoryState.Repository
         $script:sharedWorkflowReference = [string]$script:sharedWorkflowRepositoryState.Reference

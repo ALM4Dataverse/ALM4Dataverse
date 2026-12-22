@@ -366,7 +366,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-apply-confirmation'
             Provider = 'common'
-            ExpectedText = 'Apply these 22 reviewed actions now?'
+            ExpectedText = 'Apply these 24 reviewed actions now?'
             Rows = 34
             Interactions = @()
             WebViewportHeight = 1120
@@ -2567,7 +2567,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Update variable DATAVERSEENVVAR_contoso_apiurl'
-                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
                 }
             )
             WebActions = @([ordered]@{ clickText = 'Update variable DATAVERSEENVVAR_contoso_apiurl' })
@@ -2581,7 +2581,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Create variable group'
-                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
                 }
             )
             WebActions = @([ordered]@{ clickText = 'Create variable group' })
@@ -3711,9 +3711,9 @@ switch ($scene) {
                 "Leave 'ALM4Dataverse' unchanged"
             ) `
             -PromptGuidanceLines @(
-                "The repository differs from the ALM4Dataverse ref 'stable'.",
-                'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
-                'The selected update runs now so the preview uses the updated template source.'
+                "The repository differs from the selected ALM4Dataverse version 'stable'.",
+                'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
+                'The selected update runs when you choose Apply changes.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
@@ -4030,14 +4030,14 @@ switch ($scene) {
                     Target = 'ALM4Dataverse.alm4dataverse-azdo-extensions'
                 }
                 [pscustomobject]@{
-                    Action = 'Already applied'
+                    Action = 'Reset'
                     Resource = 'Shared repository history'
-                    Target = 'ALM4Dataverse@main'
+                    Target = 'ALM4Dataverse@v1.34.0'
                 }
                 [pscustomobject]@{
-                    Action = 'Already applied'
+                    Action = 'Create'
                     Resource = 'Shared repository backup branch'
-                    Target = 'ALM4Dataverse/alm4dataverse-setup-backup/main/20250101T120000000Z-a1b2c3d4'
+                    Target = 'ALM4Dataverse'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -4159,10 +4159,12 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
-                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main' when you apply changes.",
+                    "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
     'entra-app-creation-confirmation' {
@@ -4315,8 +4317,8 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
-                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main' when you apply changes.",
+                    "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -6181,7 +6183,7 @@ IsOptional = $true
                 "No action needed. Already up to date with 'stable'."
             }
             else {
-                "Seed from 'stable' during setup"
+                "Seed from 'stable' on apply"
             }
             Action = {}
             IsComplete = -not $isSharedRepositoryUnavailable
@@ -6378,14 +6380,14 @@ IsOptional = $true
                 [pscustomobject]@{
                     Action = 'Rebase'
                     Resource = 'Shared workflow repository history'
-                    Target = 'example-org/ALM4Dataverse'
-                    Details = "Rebase shared workflow repository 'example-org/ALM4Dataverse' onto 'v1.34.0' when Apply is confirmed."
+                    Target = 'example-org/ALM4Dataverse@v1.34.0'
+                    Details = "Rebase the shared repository onto 'v1.34.0'."
                 }
                 [pscustomobject]@{
-                    Action = 'Optional'
+                    Action = 'Create'
                     Resource = 'Shared workflow repository backup branch'
                     Target = 'example-org/ALM4Dataverse'
-                    Details = 'Before the Rebase, setup asks whether to create a backup branch from main. The default is No; the backup preserves only this shared repository history.'
+                    Details = 'During Apply, create a backup branch from the current default branch before the Rebase. The backup preserves only this shared repository''s history.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -6476,16 +6478,16 @@ IsOptional = $true
                     Details = 'Installed before Preview; it remains if setup is stopped.'
                 }
                 [pscustomobject]@{
-                    Action = 'Already applied'
+                    Action = 'Reset'
                     Resource = 'Shared repository history'
-                    Target = 'ALM4Dataverse@main'
-                    Details = "Updated during repository selection using 'FastForward' to ref 'v1.34.0'; Apply uses the updated template source."
+                    Target = 'ALM4Dataverse@v1.34.0'
+                    Details = "During Apply, reset the shared repository to 'v1.34.0' (force push)."
                 }
                 [pscustomobject]@{
-                    Action = 'Already applied'
+                    Action = 'Create'
                     Resource = 'Shared repository backup branch'
-                    Target = 'ALM4Dataverse/alm4dataverse-setup-backup/main/20250101T120000000Z-a1b2c3d4'
-                    Details = "Created before Preview from the shared repository's 'main' branch."
+                    Target = 'ALM4Dataverse'
+                    Details = "During Apply, create a backup branch from the current default branch immediately before the Reset rewrite. The backup preserves only this shared repository's history."
                 }
                 [pscustomobject]@{
                     Action = 'Update'
