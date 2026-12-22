@@ -3,7 +3,7 @@
     # appends arrays. Keep shared defaults here rather than in copied repositories.
     scriptDependencies = @{
         # 4.1.0 adds cloud-aware Dataverse environment discovery and includes the 3.5.5 fixes.
-        "Rnwood.Dataverse.Data.PowerShell" = "4.1.0"
+        "Rnwood.Dataverse.Data.PowerShell" = "4.1.1"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
         "Az.Accounts" = "5.5.0"
     }
