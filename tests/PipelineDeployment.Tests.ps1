@@ -1059,6 +1059,7 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
                 Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "hook:$HookType"
             }
             Mock Invoke-AlmDataDeploy {
+                if ($Operation -eq 'Delete') { return }
                 Add-Content -LiteralPath $env:ALM_DEPLOYMENT_ORDER_EVENT_LOG -Value "data:$(@($Entries | ForEach-Object { $_.Name } | Where-Object { $_ }) -join '+')"
             }
             Mock Invoke-AlmInfrastructureModule {
@@ -1147,6 +1148,7 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
                 Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "module:$($Modules[0].Source)"
             }
             Mock Invoke-AlmDataDeploy {
+                if ($Operation -eq 'Delete') { return }
                 Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_MATRIX_LOG -Value "data:$(@($Entries | ForEach-Object Name) -join '+')"
             }
             Mock Publish-CodeSite {
@@ -1307,6 +1309,90 @@ Describe 'Declarative configuration data deployment' {
         Should -Invoke Remove-DataverseRecord -Times 1 -Exactly -ParameterFilter {
             $TableName -eq 'contoso_category' -and $IfExists -and $MatchOn[0][0] -eq 'contoso_name'
         }
+    }
+
+    It 'upserts all data before deleting in reverse dependency order across phases' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/parent/deletions'), (Join-Path $TestDrive 'data/child/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/parent/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/child/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    dataJobs = @{ maxParallel = 1 }
+    data = @(
+        @{ tableName = 'contoso_parent'; path = 'data/parent' }
+        @{ tableName = 'contoso_child'; path = 'data/child'; dependsOn = @('data:contoso_parent', 'phase:afterData') }
+    )
+    hooks = @{}
+}
+'@
+
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        $events = @(Get-Content -LiteralPath $script:dataEventLogPath)
+        ($events -join ',') | Should -Be 'set:contoso_parent,set:contoso_child,remove:contoso_child,remove:contoso_parent'
+        Should -Invoke Remove-DataverseRecord -Times 1 -Exactly -ParameterFilter { $TableName -eq 'contoso_parent' }
+        Should -Invoke Remove-DataverseRecord -Times 1 -Exactly -ParameterFilter { $TableName -eq 'contoso_child' }
+    }
+
+    It 'keeps every data upsert before deletions when a non-data item splits them in one phase' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/first/deletions'), (Join-Path $TestDrive 'data/second/deletions'), (Join-Path $TestDrive 'infrastructure') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/first/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/second/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'infrastructure/between.bicep') -Value '// between'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    dataJobs = @{ maxParallel = 1 }
+    modules = @(
+        @{
+            type = 'bicep'
+            path = 'infrastructure/between.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'AZURE_SUBSCRIPTION_ID'; resourceGroup = 'AZURE_RESOURCE_GROUP' }
+            dependsOn = @('data:contoso_first')
+        }
+    )
+    data = @(
+        @{ tableName = 'contoso_first'; path = 'data/first' }
+        @{ tableName = 'contoso_second'; path = 'data/second'; dependsOn = @('data:contoso_first') }
+    )
+    hooks = @{}
+}
+'@
+        $savedSubscription = $env:AZURE_SUBSCRIPTION_ID
+        $savedResourceGroup = $env:AZURE_RESOURCE_GROUP
+        $env:AZURE_SUBSCRIPTION_ID = 'sub'
+        $env:AZURE_RESOURCE_GROUP = 'rg'
+        try {
+            Mock Invoke-AlmInfrastructureModule {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG -Value 'module'
+            }
+            & $script:deployScript -ArtifactsPath $TestDrive
+        }
+        finally {
+            $env:AZURE_SUBSCRIPTION_ID = $savedSubscription
+            $env:AZURE_RESOURCE_GROUP = $savedResourceGroup
+        }
+
+        $events = @(Get-Content -LiteralPath $script:dataEventLogPath)
+        ($events -join ',') | Should -Be 'set:contoso_first,module,set:contoso_second,remove:contoso_second,remove:contoso_first'
+        Should -Invoke Invoke-AlmInfrastructureModule -Times 1 -Exactly
+    }
+
+    It 'keeps the combined upsert and delete passes for direct callers' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/direct/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/direct/deletions/removed.json') -Value '{}'
+        $config = @{
+            dataJobs = @{ maxParallel = 1 }
+            data     = @(@{ tableName = 'contoso_direct'; path = 'data/direct' })
+        }
+
+        Invoke-AlmDataDeploy -Config $config -BaseDirectory $TestDrive | Out-Null
+
+        $events = @(Get-Content -LiteralPath $script:dataEventLogPath)
+        ($events -join ',') | Should -Be 'set:contoso_direct,remove:contoso_direct'
     }
 
     It 'deactivates removed records with the configured state instead of deleting them' {
