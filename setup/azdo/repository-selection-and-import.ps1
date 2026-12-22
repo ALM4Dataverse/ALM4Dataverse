@@ -509,7 +509,8 @@ function Invoke-AzDoSharedRepositorySync {
     when PromptForStrategy is not collecting that decision interactively.
     .OUTPUTS
     System.Management.Automation.PSCustomObject. UpdateKind, UpdateStatus, PendingUpdate,
-    CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed.
+    CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed; when a backup
+    branch is created, BackupBranchCreated, BackupBranchName and BackupSourceBranch too.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -818,13 +819,353 @@ function Invoke-AzDoSharedRepositorySync {
     }
 }
 
+function Confirm-AzDoSharedRepositoryBackup {
+    <#
+    .SYNOPSIS
+    Asks whether to back up shared repository history before a Rebase or Reset rewrite.
+    .DESCRIPTION
+    Collects the decision before Preview; callers create the branch only during Apply,
+    immediately before rewriting history. The prompt defaults to No and does not change
+    the shared repository.
+    .PARAMETER RepositoryName
+    Shared repository name shown in the prompt.
+    .PARAMETER DefaultBranch
+    Shared repository branch whose current history is preserved.
+    .PARAMETER UpdateStrategy
+    Rebase or Reset rewrite that the backup precedes.
+    .PARAMETER DocumentationRelativePath
+    Help document linked from the prompt.
+    .PARAMETER DocumentationRef
+    Documentation version or ref linked from the prompt.
+    .OUTPUTS
+    System.Boolean. True when the user chose to create a backup branch.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryName,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][ValidateSet('Rebase', 'Reset')][string]$UpdateStrategy,
+        [Parameter()][string]$DocumentationRelativePath = 'docs/setup/automated-setup.md',
+        [Parameter()][string]$DocumentationRef = $ALM4DataverseRef
+    )
+
+    return [bool](Read-YesNo `
+            -Prompt "Create a backup branch before rewriting shared repository '$RepositoryName'?" `
+            -PromptGuidanceLines @(
+                "The backup will be created on '$RepositoryName' from branch '$DefaultBranch' when you apply changes.",
+                "It preserves only the shared repository's current history before the '$UpdateStrategy' operation.",
+                'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+            ) `
+            -PromptGuidanceDocRelativePath $DocumentationRelativePath `
+            -PromptGuidanceRef $DocumentationRef `
+            -DefaultNo)
+}
+
+function Invoke-AzDoSharedRepositorySetupUpdate {
+    <#
+    .SYNOPSIS
+    Applies the shared repository update selected during full Azure DevOps setup.
+    .DESCRIPTION
+    Called only after Apply is confirmed and before application-repository publication.
+    Re-assesses the shared repository and rejects a selected strategy that no longer
+    matches its current update state. Rebase and Reset require a backup decision that was
+    collected before Preview; the backup branch is created immediately before the rewrite.
+    When re-assessment shows no pending update, the strategy is treated as already
+    satisfied and no history changes. Records the result on RepositoryState for later
+    previews and retries. Declined ShouldProcess calls return without checking or changing
+    the repository.
+    .PARAMETER RepositoryState
+    Mutable shared repository state; must identify the selected repository and remote.
+    .PARAMETER ProjectName
+    Azure DevOps project containing the shared repository.
+    .PARAMETER AccessToken
+    Bearer token used to check and push the shared repository.
+    .PARAMETER UpstreamGitSource
+    Git source containing the target template reference.
+    .PARAMETER Reference
+    Branch, tag or commit to reconcile the shared repository to.
+    .PARAMETER UpdateStrategy
+    Selected strategy; defaults to RepositoryState.UpdateStrategy when empty.
+    .PARAMETER CreateBackup
+    Whether the user chose a backup branch before Rebase or Reset.
+    .PARAMETER BackupChoiceConfirmed
+    Confirms the backup choice was collected. Required for Rebase and Reset.
+    .OUTPUTS
+    System.Management.Automation.PSCustomObject with UpdateKind, UpdateStatus,
+    PendingUpdate, Changed, UpdateStrategy, BackupBranchCreated, BackupBranchName,
+    BackupSourceBranch, RefreshTemplateSource and Skipped.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter(Mandatory)][string]$Reference,
+        [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
+        [Parameter()][bool]$CreateBackup = $false,
+        [Parameter()][switch]$BackupChoiceConfirmed
+    )
+
+    $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Name')
+    $repository = Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Repository'
+    $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')
+    $repositoryRemoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'remoteUrl')
+    if ([string]::IsNullOrWhiteSpace($repositoryName) -or [string]::IsNullOrWhiteSpace($repositoryId)) {
+        throw 'Applying a shared repository update requires the selected shared repository name and ID.'
+    }
+    if ([string]::IsNullOrWhiteSpace($repositoryRemoteUrl)) {
+        throw "Could not determine the remote URL for shared repository '$repositoryName'."
+    }
+
+    $strategy = if (-not [string]::IsNullOrWhiteSpace($UpdateStrategy)) {
+        $UpdateStrategy
+    }
+    else {
+        [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateStrategy')
+    }
+    if ([string]::IsNullOrWhiteSpace($strategy)) {
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'PendingUpdate')) {
+            throw "No update strategy was selected for shared repository '$repositoryName'."
+        }
+        $strategy = 'None'
+    }
+
+    if ($strategy -in @('None', 'LeaveUnchanged')) {
+        $RepositoryState.UpdateStrategy = $strategy
+        return [pscustomobject]@{
+            UpdateKind             = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateKind')
+            UpdateStatus           = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateStatus')
+            PendingUpdate          = [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'PendingUpdate')
+            Changed                = $false
+            UpdateStrategy         = $strategy
+            BackupBranchCreated    = $false
+            BackupBranchName       = ''
+            BackupSourceBranch     = ''
+            RefreshTemplateSource  = $false
+            Skipped                = $false
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess("$ProjectName/$repositoryName", "Update shared repository with strategy '$strategy'")) {
+        return [pscustomobject]@{
+            UpdateKind             = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateKind')
+            UpdateStatus           = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateStatus')
+            PendingUpdate          = [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'PendingUpdate')
+            Changed                = $false
+            UpdateStrategy         = $strategy
+            BackupBranchCreated    = $false
+            BackupBranchName       = ''
+            BackupSourceBranch     = ''
+            RefreshTemplateSource  = $false
+            Skipped                = $true
+        }
+    }
+
+    $assessment = Get-AzDoSharedRepositoryUpdateState `
+        -ProjectName $ProjectName `
+        -RepositoryId $repositoryId `
+        -RepositoryName $repositoryName `
+        -RepositoryRemoteUrl $repositoryRemoteUrl `
+        -UpstreamGitSource $UpstreamGitSource `
+        -Reference $Reference `
+        -AccessToken $AccessToken `
+        -ContinueOnError
+    if ([string]$assessment.UpdateKind -eq 'Error') {
+        throw "Could not check shared repository '$repositoryName' before updating: $($assessment.UpdateStatus)"
+    }
+
+    if (-not [bool]$assessment.PendingUpdate) {
+        $RepositoryState.UpdateKind = [string]$assessment.UpdateKind
+        $RepositoryState.PendingUpdate = $false
+        $RepositoryState.UpdateStatus = [string]$assessment.UpdateStatus
+        $RepositoryState.CanFastForward = [bool]$assessment.CanFastForward
+        $RepositoryState.IsAhead = [bool]$assessment.IsAhead
+        $RepositoryState.UpdateStrategy = 'None'
+        $RepositoryState.Changed = $false
+        return [pscustomobject]@{
+            UpdateKind             = [string]$assessment.UpdateKind
+            UpdateStatus           = [string]$assessment.UpdateStatus
+            PendingUpdate          = $false
+            Changed                = $false
+            UpdateStrategy         = 'None'
+            BackupBranchCreated    = $false
+            BackupBranchName       = ''
+            BackupSourceBranch     = ''
+            RefreshTemplateSource  = $true
+            Skipped                = $false
+        }
+    }
+
+    $expectedUpdateKind = switch ($strategy) {
+        'Seed' { 'Seed' }
+        'FastForward' { 'FastForward' }
+        'Rebase' { 'Diverged' }
+        'Reset' { 'Diverged' }
+    }
+    if ([string]$assessment.UpdateKind -ne $expectedUpdateKind) {
+        $strategyUnavailableReason = switch ($strategy) {
+            'Seed' { "Seeding is not available for shared repository '$repositoryName'." }
+            'FastForward' { "Fast-forward is no longer available for shared repository '$repositoryName'." }
+            'Rebase' { "Rebase is not available for shared repository '$repositoryName'." }
+            'Reset' { "Reset is not available for shared repository '$repositoryName'." }
+        }
+        throw "$strategyUnavailableReason The repository is now '$($assessment.UpdateKind)' ($($assessment.UpdateStatus)). Reopen setup and choose an update strategy again."
+    }
+    if ($strategy -in @('Rebase', 'Reset') -and -not $BackupChoiceConfirmed) {
+        throw "A backup decision must be confirmed before rewriting shared repository '$repositoryName' with strategy '$strategy'. Reopen setup and choose the update strategy again."
+    }
+
+    $effectiveCreateBackup = $CreateBackup -and $strategy -in @('Rebase', 'Reset')
+    Write-Section -Message "Updating shared repository '$repositoryName'"
+    $syncResult = Invoke-AzDoSharedRepositorySync `
+        -ProjectName $ProjectName `
+        -RepositoryId $repositoryId `
+        -RepositoryName $repositoryName `
+        -RepositoryRemoteUrl $repositoryRemoteUrl `
+        -UpstreamGitSource $UpstreamGitSource `
+        -Reference $Reference `
+        -AccessToken $AccessToken `
+        -UpdateStrategy $strategy `
+        -CreateBackup $effectiveCreateBackup
+
+    $backupBranchCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchCreated')
+    $backupBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchName')
+    $backupSourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupSourceBranch')
+    $changed = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'Changed')
+    $RepositoryState.UpdateKind = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'UpdateKind')
+    $RepositoryState.PendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'PendingUpdate')
+    $RepositoryState.UpdateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'UpdateStatus')
+    $RepositoryState.CanFastForward = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'CanFastForward')
+    $RepositoryState.IsAhead = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'IsAhead')
+    $RepositoryState.UpdateStrategy = $strategy
+    $RepositoryState.Changed = $changed
+    $RepositoryState.VersionUpdatedDuringSetup = $changed
+    $RepositoryState.BackupBranchCreatedDuringSetup = $backupBranchCreated
+    $RepositoryState.BackupBranchName = $backupBranchName
+    $RepositoryState.BackupSourceBranch = $backupSourceBranch
+
+    return [pscustomobject]@{
+        UpdateKind             = [string]$RepositoryState.UpdateKind
+        UpdateStatus           = [string]$RepositoryState.UpdateStatus
+        PendingUpdate          = [bool]$RepositoryState.PendingUpdate
+        Changed                = $changed
+        UpdateStrategy         = $strategy
+        BackupBranchCreated    = $backupBranchCreated
+        BackupBranchName       = $backupBranchName
+        BackupSourceBranch     = $backupSourceBranch
+        RefreshTemplateSource  = $true
+        Skipped                = $false
+    }
+}
+
+function Invoke-AzDoSharedRepositorySetupPreApply {
+    <#
+    .SYNOPSIS
+    Applies the pending shared repository update during full Azure DevOps setup Apply.
+    .DESCRIPTION
+    Runs only after Apply is confirmed and before application-repository publication.
+    Applies the pending update and backup choice, then refreshes the template source so
+    Apply publishes from the updated shared repository. A local copy-to-your-repo
+    scaffold stays in use while any previous clone is cleaned up; otherwise the updated
+    shared repository is cloned again. Returns a no-op result when no mutating strategy
+    is pending.
+    .PARAMETER RepositoryState
+    Mutable shared repository state from full setup.
+    .PARAMETER ProjectName
+    Azure DevOps project containing the shared repository.
+    .PARAMETER AccessToken
+    Bearer token used for Azure DevOps and Git operations.
+    .PARAMETER SharedTemplateGitSource
+    Git source containing the target template reference.
+    .PARAMETER SharedTemplateRef
+    Target template reference used to assess and update the shared repository.
+    .PARAMETER UpstreamGitSource
+    Git source used to seed templates when a shared repository is empty.
+    .PARAMETER SharedSourceProvider
+    GitHub or AzureDevOps template source.
+    .PARAMETER SharedSourceRepository
+    GitHub owner/repository when SharedSourceProvider is GitHub.
+    .PARAMETER SharedSourceRef
+    GitHub reference when SharedSourceProvider is GitHub.
+    .OUTPUTS
+    System.Management.Automation.PSCustomObject from the update helper, with
+    TemplateSourceRefreshed indicating whether Set-AzDoSharedRepositoryState ran.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter(Mandatory)][string]$SharedTemplateGitSource,
+        [Parameter(Mandatory)][string]$SharedTemplateRef,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$SharedSourceProvider = 'AzureDevOps',
+        [Parameter()][string]$SharedSourceRepository = '',
+        [Parameter()][string]$SharedSourceRef = ''
+    )
+
+    $strategy = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateStrategy')
+    $pendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'PendingUpdate')
+    if (-not $pendingUpdate -or $strategy -in @('', 'None', 'LeaveUnchanged')) {
+        return [pscustomobject]@{
+            UpdateKind            = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateKind')
+            UpdateStatus          = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'UpdateStatus')
+            PendingUpdate         = $pendingUpdate
+            Changed               = $false
+            UpdateStrategy        = $strategy
+            BackupBranchCreated   = $false
+            BackupBranchName      = ''
+            BackupSourceBranch    = ''
+            RefreshTemplateSource = $false
+            Skipped               = $false
+            TemplateSourceRefreshed = $false
+        }
+    }
+
+    $updateResult = Invoke-AzDoSharedRepositorySetupUpdate `
+        -RepositoryState $RepositoryState `
+        -ProjectName $ProjectName `
+        -AccessToken $AccessToken `
+        -UpstreamGitSource $SharedTemplateGitSource `
+        -Reference $SharedTemplateRef `
+        -UpdateStrategy $strategy `
+        -CreateBackup ([bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'CreateBackupBeforeUpdate')) `
+        -BackupChoiceConfirmed:([bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'BackupChoiceConfirmed'))
+
+    $templateSourceRefreshed = $false
+    if ([bool]$updateResult.RefreshTemplateSource) {
+        $initialization = [pscustomobject]@{
+            SharedRepo                    = Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Repository'
+            SharedRepoName                = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Name')
+            SharedRepositoryRef           = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Ref')
+            SharedRepositorySelectionError = ''
+        }
+        [void](Set-AzDoSharedRepositoryState `
+                -RepositoryState $RepositoryState `
+                -Initialization $initialization `
+                -AccessToken $AccessToken `
+                -UpstreamGitSource $UpstreamGitSource `
+                -SharedSourceProvider $SharedSourceProvider `
+                -SharedSourceRepository $SharedSourceRepository `
+                -SharedSourceRef $SharedSourceRef)
+        $templateSourceRefreshed = $true
+    }
+    $updateResult | Add-Member -NotePropertyName TemplateSourceRefreshed -NotePropertyValue $templateSourceRefreshed -Force
+    return $updateResult
+}
+
 function Get-AzDoSharedRepositoryUpdateSummary {
     <#
     .SYNOPSIS
     Formats the Azure DevOps shared repository update state for the guided setup menu.
     .DESCRIPTION
-    Distinguishes a required strategy, a completed update and a comparison with no
-    action required. Errors are returned verbatim so the user can see why it failed.
+    Distinguishes a required strategy, a selected strategy deferred until Apply, a
+    completed early operation and a comparison with no action required. Errors are
+    returned verbatim so the user can see why it failed.
     .PARAMETER RepositoryState
     State recorded after an Azure DevOps shared repository check or update.
     .PARAMETER Reference
@@ -851,11 +1192,11 @@ function Get-AzDoSharedRepositoryUpdateSummary {
     }
 
     switch ($updateStrategy) {
-        'FastForward' { return "Fast-forward to '$Reference' during setup" }
-        'Rebase' { return "Rebase onto '$Reference' during setup" }
-        'Reset' { return "Reset to '$Reference' during setup" }
-        'Seed' { return "Seed from '$Reference' during setup" }
-        'LeaveUnchanged' { return 'Leave unchanged (no repository update)' }
+        'FastForward' { return "Fast-forward to '$Reference' on apply" }
+        'Rebase' { return "Rebase onto '$Reference' on apply" }
+        'Reset' { return "Reset to '$Reference' on apply" }
+        'Seed' { return "Seed from '$Reference' on apply" }
+        'LeaveUnchanged' { return 'Leave unchanged (no repository update on apply)' }
         'None' { return "No action needed. $updateStatus" }
     }
 
@@ -1692,16 +2033,12 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 if ($null -eq $selection) { Request-SetupWizardBack }
                 $state.UpdateStrategy = [string]$strategies[$selection]
                 if ($state.UpdateStrategy -in @('Rebase', 'Reset') -and $updateKind -notin @('UpToDate', 'Ahead')) {
-                    $state.CreateBackup = Read-YesNo `
-                        -Prompt "Create a backup branch before rewriting shared repository '$repositoryName'?" `
-                        -PromptGuidanceLines @(
-                            "The backup will be created on '$repositoryName' from branch '$($state.Ref)' during Apply.",
-                            "It preserves only the shared repository's current history before the '$($state.UpdateStrategy)' operation.",
-                            'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
-                        ) `
-                        -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
-                        -PromptGuidanceRef $setup.Reference `
-                        -DefaultNo
+                    $state.CreateBackup = Confirm-AzDoSharedRepositoryBackup `
+                        -RepositoryName $repositoryName `
+                        -DefaultBranch ([string]$state.Ref) `
+                        -UpdateStrategy ([string]$state.UpdateStrategy) `
+                        -DocumentationRelativePath 'docs/setup/shared-repository-updates.md' `
+                        -DocumentationRef $setup.Reference
                 }
                 Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
             }

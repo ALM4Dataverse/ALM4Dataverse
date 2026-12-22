@@ -215,10 +215,9 @@ select that application repository:
 2. Setup compares the shared copy with the upstream version setup is running from. When
    the shared copy is behind and can fast-forward, setup offers **Fast-forward** to that
    version. Choose it.
-3. Apply the setup change. On GitHub, the update is part of the Apply plan. On Azure
-   DevOps, full setup updates the shared repository during repository selection before
-   Preview and uses the updated templates for the rest of setup; **Update a shared
-   repository only** applies the update during Apply.
+3. Preview and apply the setup change. On both GitHub and Azure DevOps, Preview lists the
+   planned shared-repository update and any chosen backup branch, and setup performs them
+   only during **Apply**. **Update a shared repository only** uses the same Apply timing.
 
 From the command line, `alm4d shared update --strategy fast-forward`, or its default
 strategy, fast-forwards the shared repository configured for an application target from

@@ -11,7 +11,10 @@ publication choices. Remote resource provisioning can occur before repository ch
 are published; cancelling publication does not roll back those resources.
 ApplyConfig reads the selected existing repository's committed alm-config.psd1,
 reviews generated changes and publishes them without editing settings or provisioning
-Azure DevOps pipelines, permissions or environment resources.
+Azure DevOps pipelines, permissions or environment resources. Existing shared-repository
+history updates are deferred until Apply; selecting a strategy and Preview only record
+and display the plan, and a Rebase or Reset backup branch is created during Apply
+immediately before rewriting history.
 Interactive setup opens the guided wizard in a local browser window unless NoBrowser
 is specified. Console forces the console menu, and environments that cannot show the
 browser page fall back to it automatically. Azure Cloud Shell keeps the wizard and
@@ -1125,6 +1128,7 @@ $script:sharedRepositoryState = [ordered]@{
     Repository = $null
     Name = ''
     Ref = ''
+    Reference = ''
     CopyRoot = $localCopyRoot
     ClonePath = $null
     UsesLocalCopyRoot = [bool]$localCopyRoot
@@ -1137,6 +1141,11 @@ $script:sharedRepositoryState = [ordered]@{
     IsAhead = $false
     CreatedDuringSetup = $false
     VersionUpdatedDuringSetup = $false
+    CreateBackupBeforeUpdate = $false
+    BackupChoiceConfirmed = $false
+    BackupBranchCreatedDuringSetup = $false
+    BackupBranchName = ''
+    BackupSourceBranch = ''
 }
 [void](Set-AzDoSharedRepositoryState `
     -RepositoryState $script:sharedRepositoryState `
@@ -1191,6 +1200,7 @@ $refreshSharedRepositoryUpdateState = {
         return
     }
 
+    $script:sharedRepositoryState.Reference = $sharedTemplateRef
     $selectionError = [string]$script:sharedRepositoryState.ValidationError
     $repository = $script:sharedRepositoryState.Repository
     if (-not [string]::IsNullOrWhiteSpace($selectionError) -or $null -eq $repository) {
@@ -1203,6 +1213,8 @@ $refreshSharedRepositoryUpdateState = {
             $selectionError
         }
         $script:sharedRepositoryState.UpdateStrategy = ''
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
         return
     }
 
@@ -1210,6 +1222,7 @@ $refreshSharedRepositoryUpdateState = {
         [bool]$script:sharedRepositoryState.CreatedDuringSetup -and
         [bool]$script:sharedRepositoryState.VersionUpdatedDuringSetup
     ) {
+        $script:sharedRepositoryState.UpdateStrategy = 'Seed'
         return
     }
 
@@ -1219,6 +1232,8 @@ $refreshSharedRepositoryUpdateState = {
         $script:sharedRepositoryState.PendingUpdate = $false
         $script:sharedRepositoryState.UpdateStatus = 'Check failed: Could not determine the shared repository remote URL.'
         $script:sharedRepositoryState.UpdateStrategy = ''
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
         return
     }
 
@@ -1232,13 +1247,37 @@ $refreshSharedRepositoryUpdateState = {
         -AccessToken $azDevOpsAccessToken `
         -ContinueOnError
 
+    $previousStrategy = [string]$script:sharedRepositoryState.UpdateStrategy
     $script:sharedRepositoryState.UpdateKind = [string]$updateState.UpdateKind
     $script:sharedRepositoryState.PendingUpdate = [bool]$updateState.PendingUpdate
     $script:sharedRepositoryState.UpdateStatus = [string]$updateState.UpdateStatus
     $script:sharedRepositoryState.CanFastForward = [bool]$updateState.CanFastForward
     $script:sharedRepositoryState.IsAhead = [bool]$updateState.IsAhead
-    $script:sharedRepositoryState.UpdateStrategy = if ([bool]$updateState.PendingUpdate) { '' } else { 'None' }
     $script:sharedRepositoryState.VersionUpdatedDuringSetup = $false
+    if ([bool]$updateState.PendingUpdate) {
+        $allowedStrategies = switch ([string]$updateState.UpdateKind) {
+            'Seed' { @('Seed', 'LeaveUnchanged') }
+            'FastForward' { @('FastForward', 'LeaveUnchanged') }
+            'Diverged' { @('Rebase', 'Reset', 'LeaveUnchanged') }
+            default { @() }
+        }
+        $nextStrategy = if (-not [string]::IsNullOrWhiteSpace($previousStrategy) -and $allowedStrategies -contains $previousStrategy) {
+            $previousStrategy
+        }
+        else {
+            ''
+        }
+        $script:sharedRepositoryState.UpdateStrategy = $nextStrategy
+        if ($nextStrategy -notin @('Rebase', 'Reset')) {
+            $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+            $script:sharedRepositoryState.BackupChoiceConfirmed = $false
+        }
+    }
+    else {
+        $script:sharedRepositoryState.UpdateStrategy = 'None'
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
+    }
 }
 & $refreshSharedRepositoryUpdateState
 
@@ -1313,7 +1352,11 @@ $initialSetupSteps += [pscustomobject]@{
             throw 'The shared repository version cannot be updated while applying committed configuration.'
         }
 
+        # Preview uses the template source prepared during selection. The chosen strategy
+        # and backup branch are recorded here and applied only after Apply is confirmed.
         & $refreshSharedRepositoryUpdateState
+        $script:sharedRepositoryState.CreateBackupBeforeUpdate = $false
+        $script:sharedRepositoryState.BackupChoiceConfirmed = $false
         $updateKind = [string]$script:sharedRepositoryState.UpdateKind
         if ($updateKind -in @('Error', 'Unavailable')) {
             Write-Host $script:sharedRepositoryState.UpdateStatus -ForegroundColor Red
@@ -1321,7 +1364,7 @@ $initialSetupSteps += [pscustomobject]@{
         }
 
         if (-not [bool]$script:sharedRepositoryState.PendingUpdate) {
-            $script:sharedRepositoryState.UpdateStrategy = 'None'
+            $script:sharedRepositoryState.UpdateStrategy = if ($updateKind -eq 'Seed' -and [bool]$script:sharedRepositoryState.CreatedDuringSetup -and [bool]$script:sharedRepositoryState.VersionUpdatedDuringSetup) { 'Seed' } else { 'None' }
             Write-Host "Shared repository: $($script:sharedRepositoryState.UpdateStatus)" -ForegroundColor Green
             return
         }
@@ -1329,7 +1372,7 @@ $initialSetupSteps += [pscustomobject]@{
         $repositoryName = [string]$script:sharedRepositoryState.Name
         if ([bool]$script:sharedRepositoryState.CreatedDuringSetup -and $updateKind -eq 'Seed') {
             $updateStrategy = 'Seed'
-            Write-Host "New shared repository '$repositoryName' will be seeded from '$sharedTemplateRef' without an update-strategy prompt." -ForegroundColor Green
+            Write-Host "New shared repository '$repositoryName' was seeded from '$sharedTemplateRef' without an update-strategy prompt." -ForegroundColor Green
         }
         else {
             $menuItems = switch ($updateKind) {
@@ -1365,7 +1408,7 @@ $initialSetupSteps += [pscustomobject]@{
                 -PromptGuidanceLines @(
                     "The repository differs from the selected ALM4Dataverse version '$sharedTemplateRef'.",
                     'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
-                    'The selected update runs now so the preview uses the updated template source.'
+                    'The selected update runs when you choose Apply changes.'
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
@@ -1375,49 +1418,21 @@ $initialSetupSteps += [pscustomobject]@{
 
             $updateStrategy = [string]$strategies[$selection]
         }
-        $repository = $script:sharedRepositoryState.Repository
-        $repositoryRemoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'remoteUrl')
-        $updateState = Invoke-AzDoSharedRepositorySync `
-            -ProjectName $selectedProject.Name `
-            -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')) `
-            -RepositoryName $repositoryName `
-            -RepositoryRemoteUrl $repositoryRemoteUrl `
-            -UpstreamGitSource $sharedTemplateGitSource `
-            -Reference $sharedTemplateRef `
-            -AccessToken $azDevOpsAccessToken `
-            -UpdateStrategy $updateStrategy
-
-        $script:sharedRepositoryState.UpdateKind = [string]$updateState.UpdateKind
-        $script:sharedRepositoryState.PendingUpdate = [bool]$updateState.PendingUpdate
-        $script:sharedRepositoryState.UpdateStatus = [string]$updateState.UpdateStatus
-        $script:sharedRepositoryState.CanFastForward = [bool]$updateState.CanFastForward
-        $script:sharedRepositoryState.IsAhead = [bool]$updateState.IsAhead
         $script:sharedRepositoryState.UpdateStrategy = $updateStrategy
-        $script:sharedRepositoryState.VersionUpdatedDuringSetup = [bool]$updateState.Changed
-
-        if ($updateState.Changed) {
-            # Refresh the template source so preview and Apply use the updated shared history.
-            $updatedInitialization = Initialize-AzDoProjectAndRepository `
-                -SharedRepositoryOnly `
-                -UsePreferredSharedRepository `
-                -SelectedProjectForSharedRepository $selectedProject `
-                -MainRepoForSharedRepository $mainRepo `
-                -MainRepoWorkingTreeForSharedRepository $mainRepoWorkingTree `
-                -MainRepoWorkingRootForSharedRepository $mainRepoWorkingRoot `
-                -AccessTokenForSharedRepository $azDevOpsAccessToken `
-                -PreferredSharedRepositoryName ([string]$script:sharedRepositoryState.Name) `
-                -PreferredSharedRepositoryRef ([string]$script:sharedRepositoryState.Ref) `
-                -SharedTemplateGitSource $sharedTemplateGitSource `
-                -SharedTemplateRef $sharedTemplateRef `
-                -SkipSharedRepositoryVersionUpdate
-            [void](Set-AzDoSharedRepositoryState `
-                -RepositoryState $script:sharedRepositoryState `
-                -Initialization $updatedInitialization `
-                -AccessToken $azDevOpsAccessToken `
-                -UpstreamGitSource $upstreamRepo `
-                -SharedSourceProvider $SharedSourceProvider `
-                -SharedSourceRepository $SharedSourceRepository `
-                -SharedSourceRef $SharedSourceRef)
+        if ($updateStrategy -in @('Rebase', 'Reset')) {
+            $backupSourceBranch = if (-not [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.Ref)) {
+                [string]$script:sharedRepositoryState.Ref
+            }
+            else {
+                'main'
+            }
+            $script:sharedRepositoryState.CreateBackupBeforeUpdate = Confirm-AzDoSharedRepositoryBackup `
+                -RepositoryName $repositoryName `
+                -DefaultBranch $backupSourceBranch `
+                -UpdateStrategy $updateStrategy `
+                -DocumentationRelativePath 'docs/setup/automated-setup.md' `
+                -DocumentationRef $ALM4DataverseRef
+            $script:sharedRepositoryState.BackupChoiceConfirmed = $true
         }
 
         Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
@@ -1548,6 +1563,24 @@ $providerOptions = [ordered]@{
     )
     runner = Get-SetupRunnerConfiguration -Configuration $existingConfiguration
 }
+$preApplyAction = $null
+if (-not $ApplyConfig -and -not $useConfiguredSource) {
+    # Applying the selected shared-repository update only after the user confirms Apply
+    # keeps Preview and cancellation side-effect free for an existing shared repository.
+    $preApplyAction = {
+        $null = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $script:sharedRepositoryState `
+            -ProjectName ([string]$selectedProject.Name) `
+            -AccessToken $azDevOpsAccessToken `
+            -SharedTemplateGitSource $sharedTemplateGitSource `
+            -SharedTemplateRef $sharedTemplateRef `
+            -UpstreamGitSource $upstreamRepo `
+            -SharedSourceProvider $SharedSourceProvider `
+            -SharedSourceRepository $SharedSourceRepository `
+            -SharedSourceRef $SharedSourceRef
+    }
+}
+
 try {
     $postApplyAction = $null
     if (-not $ApplyConfig) {
@@ -1579,6 +1612,7 @@ try {
         -PrerequisiteSteps $initialSetupSteps `
         -SharedRepositoryState $script:sharedRepositoryState `
         -PostApplyAction $postApplyAction `
+        -PreApplyAction $preApplyAction `
         -ApplyConfig:$ApplyConfig `
         -IsNewRepository:$isNewRepository `
         -PreviewOnly:$PreviewOnly `

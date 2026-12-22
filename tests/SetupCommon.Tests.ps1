@@ -2531,6 +2531,78 @@ Describe 'Setup wizard navigation menu' {
         $result | Should -Be applied
     }
 
+    It 'does not run the pre-apply callback when setup exits after preview without applying' {
+        $script:wizardMenuChoices = [System.Collections.Generic.Queue[string]]::new()
+        @('First', 'Preview', 'Exit') | ForEach-Object { $script:wizardMenuChoices.Enqueue($_) }
+        Mock Select-FromMenu {
+            $choice = $script:wizardMenuChoices.Dequeue()
+            $pattern = switch ($choice) {
+                'First' { '*First*' }
+                'Preview' { 'Preview changes' }
+                'Exit' { 'Exit without applying changes' }
+            }
+            $item = @($Items | Where-Object { $_ -like $pattern } | Select-Object -First 1)
+            return [Array]::IndexOf([string[]]$Items, [string]$item[0])
+        }
+        Mock Read-YesNo { $true }
+        $script:stepCalls = @{ Preview = 0; PreApply = 0; Apply = 0 }
+        $steps = @([pscustomobject]@{ Name = 'First'; Action = {} })
+
+        {
+            Invoke-SetupWizard `
+                -Title 'Setup' `
+                -Steps $steps `
+                -PreviewAction { $script:stepCalls.Preview++ } `
+                -PreApplyAction { $script:stepCalls.PreApply++ } `
+                -ApplyAction { $script:stepCalls.Apply++ }
+        } | Should -Throw 'Setup exited without applying changes.'
+
+        $script:stepCalls.Preview | Should -Be 1
+        $script:stepCalls.PreApply | Should -Be 0
+        $script:stepCalls.Apply | Should -Be 0
+    }
+
+    It 'does not run the apply action when the pre-apply callback fails' {
+        $script:wizardMenuChoices = [System.Collections.Generic.Queue[string]]::new()
+        @('First', 'Preview', 'Apply', 'Exit') | ForEach-Object { $script:wizardMenuChoices.Enqueue($_) }
+        Mock Select-FromMenu {
+            $choice = $script:wizardMenuChoices.Dequeue()
+            $pattern = switch ($choice) {
+                'First' { '*First*' }
+                'Preview' { 'Preview changes' }
+                'Apply' { 'Apply changes - Ready' }
+                'Exit' { 'Exit without applying changes' }
+            }
+            $item = @($Items | Where-Object { $_ -like $pattern } | Select-Object -First 1)
+            return [Array]::IndexOf([string[]]$Items, [string]$item[0])
+        }
+        Mock Read-YesNo { $true }
+        Mock Write-SetupWizardApplyFailure {}
+        $script:stepCalls = @{ Preview = 0; PreApply = 0; Apply = 0 }
+        $steps = @([pscustomobject]@{ Name = 'First'; Action = {} })
+
+        {
+            Invoke-SetupWizard `
+                -Title 'Setup' `
+                -Steps $steps `
+                -PreviewAction { $script:stepCalls.Preview++ } `
+                -RequirePreview `
+                -ConfirmApplyAction { $true } `
+                -PreApplyAction {
+                    $script:stepCalls.PreApply++
+                    throw 'Shared repository update failed.'
+                } `
+                -ApplyAction { $script:stepCalls.Apply++ }
+        } | Should -Throw 'Setup exited without applying changes.'
+
+        $script:stepCalls.Preview | Should -Be 1
+        $script:stepCalls.PreApply | Should -Be 1
+        $script:stepCalls.Apply | Should -Be 0
+        Should -Invoke Write-SetupWizardApplyFailure -Times 1 -Exactly -ParameterFilter {
+            $ErrorRecord.Exception.Message -eq 'Shared repository update failed.'
+        }
+    }
+
     It 'requires a successful preview before applying when configured' {
         foreach ($selection in @(0, 0, 1, 0)) {
             $script:wizardSelections.Enqueue($selection)

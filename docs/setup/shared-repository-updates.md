@@ -10,9 +10,12 @@ repository before it can generate workflows and pipelines.
 Setup compares the shared repository with the version of setup you are running.
 
 - A **new repository** is initialized from the selected version without asking for an
-  update strategy. A private GitHub repository starts empty and is seeded automatically.
+  update strategy. A private GitHub repository starts empty and is seeded automatically;
+  setup anchors a newly created Azure Repos repository from the selected template source
+  automatically.
 - An existing repository that **already matches or is ahead** of the setup version needs
   no update.
+- An existing empty repository is seeded from the selected version during Apply.
 - An existing repository that **differs** needs an update strategy. You can retry a failed
   check.
 
@@ -33,21 +36,30 @@ commits and is not a backup.
 
 ## When Changes Happen
 
-The update timing differs by platform today:
+GitHub and Azure DevOps follow the same lifecycle for an existing shared repository:
 
-- **GitHub:** Setup performs the selected update during **Apply**. When Rebase or Reset
-  is selected, setup asks before **Preview** whether to create a backup branch. If
-  chosen, setup creates that backup during **Apply**, immediately before rewriting
-  history.
-- **Azure DevOps:** During full setup, setup performs an existing-repository update
-  during repository selection, before **Preview**, so Preview uses the updated templates.
-  Setup asks about a backup immediately before the history rewrite during selection.
-  Creating and initializing a new shared repository also happens before Preview. In
-  [shared-repository-only mode](automated-setup.md#update-a-shared-repository-only), Azure
-  DevOps applies existing-repository updates at **Apply** and asks about a Rebase or Reset
-  backup before Preview. In
-  [create-only mode](automated-setup.md#create-a-shared-repository-only), repository
-  creation and seeding happen during **Apply**.
+1. Selecting the shared repository and choosing an update strategy only checks and
+   records the plan. Setup does not modify the existing shared repository's history
+   before **Preview**.
+2. When **Rebase** or **Reset** is selected, setup asks before **Preview** whether to
+   create a backup branch. The answer defaults to **No**.
+3. **Preview** lists the planned history update and, when chosen, the backup branch that
+   will be created during **Apply**.
+4. Setup performs the selected update only during **Apply**, after you confirm the review.
+   If a backup was chosen, setup creates it during **Apply** immediately before
+   rewriting history.
+5. Cancelling setup or reviewing **Preview** without applying leaves an existing shared
+   repository unchanged.
+
+Creating a new shared repository and its initial seed happen during selection before
+Preview on both platforms, except in
+[create-only mode](automated-setup.md#create-a-shared-repository-only), where repository
+creation and seeding happen during **Apply**. Seeding an existing empty shared repository
+is also deferred until **Apply**, and Preview shows that planned update.
+
+The same timing applies in [shared-repository-only mode](automated-setup.md#update-a-shared-repository-only):
+setup records the update and backup choice before Preview, then applies them during
+**Apply**.
 
 A backup preserves only the shared repository's Git history. It does not back up
 secrets, application identities, variable groups, service connections, Dataverse
@@ -81,10 +93,10 @@ update automation. Fast-forward it from upstream instead:
 - **Recommended when an existing application repository uses the copy:** run setup from
   the upstream version you want, select that existing application repository, and choose
   the offered **Fast-forward** option. Setup compares the shared copy with the version
-  setup is running from. On GitHub the update runs at Apply; on Azure DevOps it runs
-  during repository selection before Preview. To update the shared copy without an
-  application repository, choose **Update a shared repository only** or pass
-  `-SharedRepositoryOnly`, or use `alm4d shared update` from the command line.
+  setup is running from and performs the update at **Apply** on both GitHub and Azure
+  DevOps. To update the shared copy without an application repository, choose **Update a
+  shared repository only** or pass `-SharedRepositoryOnly`, or use `alm4d shared update`
+  from the command line.
 - **On an unmodified GitHub fork without setup:** choose **Sync fork > Update branch**,
   or use a fast-forward-only Git merge from upstream.
 - **On an unmodified Azure Repos copy without setup:** use the same local fast-forward

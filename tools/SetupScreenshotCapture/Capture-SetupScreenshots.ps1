@@ -3644,9 +3644,9 @@ switch ($scene) {
                 "Leave 'ALM4Dataverse' unchanged"
             ) `
             -PromptGuidanceLines @(
-                "The repository differs from the ALM4Dataverse ref 'stable'.",
-                'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
-                'The selected update runs now so the preview uses the updated template source.'
+                "The repository differs from the selected ALM4Dataverse version 'stable'.",
+                'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
+                'The selected update runs when you choose Apply changes.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
@@ -4092,10 +4092,12 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
-                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main' when you apply changes.",
+                    "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
     'entra-app-creation-confirmation' {
@@ -4248,8 +4250,8 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
-                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main' when you apply changes.",
+                    "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
                 -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -6114,7 +6116,7 @@ IsOptional = $true
                 "No action needed. Already up to date with 'stable'."
             }
             else {
-                "Seed from 'stable' during setup"
+                "Seed from 'stable' on apply"
             }
             Action = {}
             IsComplete = -not $isSharedRepositoryUnavailable

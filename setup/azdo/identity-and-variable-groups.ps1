@@ -942,6 +942,8 @@ function Set-AzDoSharedRepositoryState {
     scaffold until it is seeded; repositories created during setup default to this seed
     without asking for an update strategy. The CreatedDuringSetup marker survives
     refreshes of the same repository and is cleared when the selection changes.
+    Selecting a different repository also clears pending update strategy and backup
+    choices so a later Preview cannot reuse a decision made for another repository.
     Replaced temporary clones are removed after the new source is ready. Cloning and
     replacing the template source are gated by ShouldProcess.
     .PARAMETER RepositoryState
@@ -1202,6 +1204,11 @@ function Set-AzDoSharedRepositoryState {
         $RepositoryState.IsAhead = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'IsAhead')
         $RepositoryState.UpdateStrategy = 'Seed'
         $RepositoryState.VersionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'Changed')
+        $RepositoryState.CreateBackupBeforeUpdate = $false
+        $RepositoryState.BackupChoiceConfirmed = $false
+        $RepositoryState.BackupBranchCreatedDuringSetup = $false
+        $RepositoryState.BackupBranchName = ''
+        $RepositoryState.BackupSourceBranch = ''
     }
     elseif (-not $sameRepository) {
         $RepositoryState.UpdateKind = 'Unknown'
@@ -1211,6 +1218,11 @@ function Set-AzDoSharedRepositoryState {
         $RepositoryState.IsAhead = $false
         $RepositoryState.UpdateStrategy = ''
         $RepositoryState.VersionUpdatedDuringSetup = $false
+        $RepositoryState.CreateBackupBeforeUpdate = $false
+        $RepositoryState.BackupChoiceConfirmed = $false
+        $RepositoryState.BackupBranchCreatedDuringSetup = $false
+        $RepositoryState.BackupBranchName = ''
+        $RepositoryState.BackupSourceBranch = ''
     }
     $script:repo = $selectedSharedRepository
     $script:sharedRepoName = $selectedSharedRepositoryName

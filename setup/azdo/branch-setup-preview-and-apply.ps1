@@ -1054,8 +1054,9 @@ function Get-AzDoSetupResourceChange {
     Describes Azure DevOps and Dataverse changes deferred until setup is applied.
     .DESCRIPTION
     The plan contains resource names and settings only; credential values are omitted.
-    When SharedRepositoryState is supplied, shared-repository creation, version
-    reconciliation, and a deliberately unchanged history are disclosed.
+    When SharedRepositoryState is supplied, shared-repository creation, the pending
+    history update and backup choice deferred until Apply, and early operations that
+    already ran before preview are disclosed.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -1107,6 +1108,10 @@ function Get-AzDoSetupResourceChange {
         else {
             [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Name')
         }
+        $sharedReference = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Reference')
+        if ([string]::IsNullOrWhiteSpace($sharedReference)) {
+            $sharedReference = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Ref')
+        }
         if ([bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'CreatedDuringSetup')) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Already applied'
@@ -1116,14 +1121,60 @@ function Get-AzDoSetupResourceChange {
                 })
         }
         $versionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'VersionUpdatedDuringSetup')
+        $pendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'PendingUpdate')
+        $updateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStatus')
+        $updateStrategy = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStrategy')
         if ($versionUpdatedDuringSetup) {
-            $updateStrategy = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStrategy')
-            $updateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStatus')
             $changes.Add([pscustomobject]@{
                     Action   = 'Already applied'
                     Resource = 'Shared repository history'
                     Target   = $sharedName
-                    Details  = "Updated during setup before preview using strategy '$updateStrategy' ($updateStatus); Apply uses the updated template source."
+                    Details  = "Updated during setup using strategy '$updateStrategy' ($updateStatus); Apply uses the updated template source."
+                })
+        }
+        elseif ($pendingUpdate) {
+            $strategyDetails = switch ($updateStrategy) {
+                'Seed' { [pscustomobject]@{ Action = 'Seed'; Details = "During Apply, seed the empty shared repository from '$sharedReference'." } }
+                'FastForward' { [pscustomobject]@{ Action = 'Fast-forward'; Details = "During Apply, fast-forward the shared repository to '$sharedReference'." } }
+                'Rebase' { [pscustomobject]@{ Action = 'Rebase'; Details = "During Apply, rebase the shared repository onto '$sharedReference'." } }
+                'Reset' { [pscustomobject]@{ Action = 'Reset'; Details = "During Apply, reset the shared repository to '$sharedReference' (force push)." } }
+                'LeaveUnchanged' { $null }
+                'None' { $null }
+                default {
+                    [pscustomobject]@{
+                        Action  = 'Review'
+                        Details = "$updateStatus Choose the update strategy in the guided menu."
+                    }
+                }
+            }
+            if ($strategyDetails) {
+                $changes.Add([pscustomobject]@{
+                        Action   = $strategyDetails.Action
+                        Resource = 'Shared repository history'
+                        Target   = "$sharedName@$sharedReference"
+                        Details  = $strategyDetails.Details
+                    })
+                if (
+                    $updateStrategy -in @('Rebase', 'Reset') -and
+                    [bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'CreateBackupBeforeUpdate')
+                ) {
+                    $changes.Add([pscustomobject]@{
+                            Action   = 'Create'
+                            Resource = 'Shared repository backup branch'
+                            Target   = $sharedName
+                            Details  = "During Apply, create a backup branch from the current default branch immediately before the $updateStrategy rewrite. The backup preserves only this shared repository's history."
+                        })
+                }
+            }
+        }
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'BackupBranchCreatedDuringSetup')) {
+            $backupBranch = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'BackupBranchName')
+            $backupSourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'BackupSourceBranch')
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Shared repository backup branch'
+                    Target   = "$sharedName/$backupBranch"
+                    Details  = "Created during Apply from shared repository branch '$backupSourceBranch' before the history rewrite."
                 })
         }
     }
