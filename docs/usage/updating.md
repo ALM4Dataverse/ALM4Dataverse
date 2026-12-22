@@ -164,7 +164,8 @@ To create a shared repository copy without an application repository, use one of
 - **CLI:** use `alm4d shared create --github <owner>/<repository> --visibility <private|public>`
   for GitHub or
   `alm4d shared create --azdo <organization>/<project>/<repository>` for Azure Repos.
-  Pass `--upstream-github` and `--upstream-ref` when the upstream is not
+  Pass `--upstream-github` (or set `UPSTREAM_REPOSITORY`) and `--upstream-ref` (or
+  `latest` for the latest stable published release) when the upstream is not
   `ALM4Dataverse/ALM4Dataverse` at `stable`. See
   [shared source commands](../cli/shared.md#create-a-shared-repository).
 
@@ -210,11 +211,15 @@ select that application repository:
    your fork or Azure Repos copy.
    You can also choose **Update a shared repository only** or pass
    `-SharedRepositoryOnly` to update the shared repository copy without opening an
-   application repository. Setup assesses the copy against the running ALM4Dataverse
-   version, shows a preview, and applies the update after you confirm.
-2. Setup compares the shared copy with the upstream version setup is running from. When
-   the shared copy is behind and can fast-forward, setup offers **Fast-forward** to that
-   version. Choose it.
+   application repository. That flow also works from an older fork: confirm the detected
+   upstream repository and choose a release newer than the copy's current upstream
+   release, with the latest stable release first and selected by default. For a private
+   upstream, reuse an existing GitHub login or sign in with a different account when
+   prompted; that login affects upstream access only. Setup assesses the copy against the
+   selected release, shows a preview, and applies the update after you confirm.
+2. Setup compares the shared copy with the selected upstream version. When the shared copy
+   is behind and can fast-forward, setup offers **Fast-forward** to that version. Choose
+   it.
 3. Apply the setup change. On GitHub, the update is part of the Apply plan. On Azure
    DevOps, full setup updates the shared repository during repository selection before
    Preview and uses the updated templates for the rest of setup; **Update a shared
@@ -222,10 +227,14 @@ select that application repository:
 
 From the command line, `alm4d shared update --strategy fast-forward`, or its default
 strategy, fast-forwards the shared repository configured for an application target from
-upstream. It resolves the configured shared branch and upstream target, plans the
-update, and uses a non-force push with remote verification. A diverged branch returns
-the non-retryable `shared_update_diverged` error with guidance; use a pull request or
-the setup wizard's Rebase or Reset strategy in that case. See
+upstream. It resolves the configured shared branch and upstream target from
+`--upstream-github`, `UPSTREAM_REPOSITORY`, or the shared branch's committed
+`.github/upstream-release.json` tracking file. Use `--upstream-ref latest` to select the
+latest stable published release, or list versions with `alm4d shared upstream releases`.
+For a private upstream, set `UPSTREAM_READ_TOKEN`. The command plans the update and uses
+a non-force push with remote verification. A diverged branch returns the non-retryable
+`shared_update_diverged` error with guidance; use a pull request or the setup wizard's
+Rebase or Reset strategy in that case. See
 [shared source commands](../cli/shared.md#update-a-shared-repository).
 
 The shared repository changes do not edit any application repository. Each consuming

@@ -390,3 +390,89 @@ Describe 'alm4d shared update authentication' {
     }
 }
 }
+
+Describe 'alm4d shared upstream release selection' {
+    It 'orders release versions with stable releases above prereleases' {
+        InModuleScope $script:moduleName {
+            $stable = ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'v1.2.0'
+            $beta2 = ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'v1.2.1-beta.2'
+            $beta10 = ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'v1.2.1-beta.10'
+            $left = [pscustomobject]@{ Version = $beta2.Version; PreReleaseLabel = $beta2.PreReleaseLabel }
+            $right = [pscustomobject]@{ Version = $beta10.Version; PreReleaseLabel = $beta10.PreReleaseLabel }
+            (Compare-Alm4dUpstreamReleaseVersion -Left $right -Right $left) | Should -BeGreaterThan 0
+            $stableRelease = [pscustomobject]@{ Version = $stable.Version; PreReleaseLabel = $stable.PreReleaseLabel }
+            (Compare-Alm4dUpstreamReleaseVersion -Left $stableRelease -Right $right) | Should -BeLessThan 0
+            ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'not-a-release' | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'resolves latest to the newest stable published release' {
+        InModuleScope $script:moduleName {
+            Mock Get-Alm4dSharedUpstreamReleases {
+                [pscustomobject]@{ Releases = @(); LatestStable = 'v1.4.0' }
+            }
+            $resolved = Resolve-Alm4dSharedUpstreamRef -Options @{ 'upstream-ref' = 'latest' } -UpstreamRepository 'contoso/upstream' -DefaultRef 'main'
+            $resolved | Should -Be 'v1.4.0'
+            Mock Get-Alm4dSharedUpstreamReleases {
+                [pscustomobject]@{ Releases = @(); LatestStable = '' }
+            }
+            { Resolve-Alm4dSharedUpstreamRef -Options @{ 'upstream-ref' = 'latest' } -UpstreamRepository 'contoso/upstream' -DefaultRef 'main' } | Should -Throw '*no stable published release*'
+        }
+    }
+
+    It 'uses UPSTREAM_REPOSITORY for upstream detection when no option is passed' {
+        InModuleScope $script:moduleName {
+            $original = $env:UPSTREAM_REPOSITORY
+            try {
+                $env:UPSTREAM_REPOSITORY = 'contoso/environment-upstream'
+                Resolve-Alm4dSharedUpstreamRepository -Options @{} | Should -Be 'contoso/environment-upstream'
+            }
+            finally { $env:UPSTREAM_REPOSITORY = $original }
+        }
+    }
+
+    It 'uses the normal GitHub token for an upstream-only operation when no upstream read token is set' {
+        InModuleScope $script:moduleName {
+            $repoPath = Join-Path $TestDrive ("auth-upstream-only-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path (Join-Path $repoPath '.git') -Force
+            $originalUpstream = $env:UPSTREAM_READ_TOKEN
+            try {
+                $env:GH_TOKEN = 'fixture-github-token'
+                $env:UPSTREAM_READ_TOKEN = ''
+                Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $repoPath -UpstreamRepository 'contoso/private-upstream'
+                $configText = Get-Content -LiteralPath (Join-Path $repoPath '.git/config') -Raw
+                $githubBasic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('x-access-token:fixture-github-token'))
+                $configText | Should -Match ([regex]::Escape('[http "https://github.com/"]'))
+                $configText | Should -Match ([regex]::Escape("AUTHORIZATION: basic $githubBasic"))
+            }
+            finally {
+                $env:UPSTREAM_READ_TOKEN = $originalUpstream
+                Remove-Item -LiteralPath $repoPath -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'keeps upstream read token separate from the fork token for a same-host GitHub upstream' {
+        InModuleScope $script:moduleName {
+            $repoPath = Join-Path $TestDrive ("auth-shared-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path (Join-Path $repoPath '.git') -Force
+            $originalUpstream = $env:UPSTREAM_READ_TOKEN
+            try {
+                $env:GH_TOKEN = 'fixture-github-token'
+                $env:UPSTREAM_READ_TOKEN = 'fixture-upstream-token'
+                Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $repoPath -SharedProvider 'GitHub' -SharedRepositoryUrl 'https://github.com/acme/shared.git' -UpstreamRepository 'contoso/private-upstream'
+                $configText = Get-Content -LiteralPath (Join-Path $repoPath '.git/config') -Raw
+                $sharedBasic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('x-access-token:fixture-github-token'))
+                $upstreamBasic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('x-access-token:fixture-upstream-token'))
+                $configText | Should -Match ([regex]::Escape('https://github.com/acme/shared.git'))
+                $configText | Should -Match ([regex]::Escape("AUTHORIZATION: basic $sharedBasic"))
+                $configText | Should -Match ([regex]::Escape('https://github.com/contoso/private-upstream.git'))
+                $configText | Should -Match ([regex]::Escape("AUTHORIZATION: basic $upstreamBasic"))
+            }
+            finally {
+                $env:UPSTREAM_READ_TOKEN = $originalUpstream
+                Remove-Item -LiteralPath $repoPath -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}

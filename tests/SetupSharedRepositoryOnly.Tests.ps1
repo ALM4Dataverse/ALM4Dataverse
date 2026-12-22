@@ -62,6 +62,34 @@ Describe 'GitHub shared-repository-only guided setup' {
 
         Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
         Mock Publish-SetupWebIdentity { }
+        Mock Get-GitHubSharedRepositoryUpstreamMetadata {
+            [ordered]@{
+                StateFileUpstreamRepository = 'ALM4Dataverse/ALM4Dataverse'
+                StateFileTag                = 'v1.2.3'
+                RepositoryVariableUpstream  = ''
+                LocalUpstreamRepository     = ''
+                LocalTag                    = ''
+            }
+        }
+        Mock Resolve-SharedRepositoryUpstreamTarget {
+            param(
+                $DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef,
+                $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag,
+                $ExistingToken, [switch]$AllowLoginToken, [switch]$IncludeAllReleases,
+                $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef
+            )
+            $null = @($DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef, $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag, $ExistingToken, $AllowLoginToken, $IncludeAllReleases, $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+            [pscustomobject]@{
+                UpstreamRepository   = 'ALM4Dataverse/ALM4Dataverse'
+                UpstreamGitSource    = 'https://github.com/ALM4Dataverse/ALM4Dataverse.git'
+                TargetReference      = 'v1.2.3'
+                CurrentRelease       = 'v1.2.3'
+                CurrentReleaseSource = 'StateFile'
+                Releases             = @()
+                AvailableReleases    = @()
+                UpstreamAccessToken  = ''
+            }
+        }
         Mock Initialize-GitHubSharedWorkflowFork {
             param(
                 $UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference,
@@ -93,13 +121,17 @@ Describe 'GitHub shared-repository-only guided setup' {
             }
         }
         Mock Update-GitHubSharedWorkflowRepositoryState {
-            param($RepositoryState, $UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference, $CheckOnly, $ContinueOnCheckError, $UpdateStrategy, $CreateBackup, $AccessPolicyCheckOnly)
-            $null = @($UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $ContinueOnCheckError, $AccessPolicyCheckOnly)
-            $script:githubUpdateCalls.Add([pscustomobject]@{
-                    RepositoryState = $RepositoryState
-                    CheckOnly       = [bool]$CheckOnly
-                    UpdateStrategy  = [string]$UpdateStrategy
-                    CreateBackup    = [bool]$CreateBackup
+            param($RepositoryState, $UpstreamFullName, $DefaultOwner, $UpstreamGitSource, $Reference, $CheckOnly, $ContinueOnCheckError, $UpdateStrategy, $CreateBackup, $AccessPolicyCheckOnly, $UpstreamAccessToken)
+            $null = @($DefaultOwner, $ContinueOnCheckError, $AccessPolicyCheckOnly)
+                $script:githubUpdateCalls.Add([pscustomobject]@{
+                    RepositoryState    = $RepositoryState
+                    UpstreamFullName   = $UpstreamFullName
+                    UpstreamGitSource  = $UpstreamGitSource
+                    UpstreamAccessToken = $UpstreamAccessToken
+                    Reference          = $Reference
+                    CheckOnly          = [bool]$CheckOnly
+                    UpdateStrategy     = [string]$UpdateStrategy
+                    CreateBackup       = [bool]$CreateBackup
                 })
             if ($CheckOnly) {
                 $RepositoryState.UpdateKind = $script:githubUpdateKind
@@ -148,6 +180,32 @@ Describe 'GitHub shared-repository-only guided setup' {
         $script:githubSelectionCalls[0].ExistingOnly | Should -BeTrue
     }
 
+    It 'uses the selected upstream repository, release and read token for the update' {
+        Mock Resolve-SharedRepositoryUpstreamTarget {
+            [pscustomobject]@{
+                UpstreamRepository   = 'contoso/private-upstream'
+                UpstreamGitSource    = 'https://github.com/contoso/private-upstream.git'
+                TargetReference      = 'v1.9.0'
+                CurrentRelease       = 'v1.2.3'
+                CurrentReleaseSource = 'StateFile'
+                Releases             = @()
+                AvailableReleases    = @()
+                UpstreamAccessToken  = 'fixture-upstream-token'
+            }
+        }
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3' -PreferredUpstreamRepository 'contoso/private-upstream'
+        $result.UpstreamRepository | Should -Be 'contoso/private-upstream'
+        $result.TargetVersion | Should -Be 'v1.9.0'
+        $applyCalls = @($script:githubUpdateCalls | Where-Object { -not $_.CheckOnly })
+        $applyCalls.Count | Should -Be 1
+        $applyCalls[0].UpstreamFullName | Should -Be 'contoso/private-upstream'
+        $applyCalls[0].UpstreamGitSource | Should -Be 'https://github.com/contoso/private-upstream.git'
+        $applyCalls[0].Reference | Should -Be 'v1.9.0'
+        $applyCalls[0].UpstreamAccessToken | Should -Be 'fixture-upstream-token'
+        $script:completion.SummaryValues['Current upstream release'] | Should -Be 'v1.2.3'
+        Should -Invoke Get-GitHubSharedRepositoryUpstreamMetadata -Times 1 -Exactly
+    }
+
     It 'reports leaving a repository unchanged separately from having no update' {
         $script:githubStrategyIndex = 1
         $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
@@ -192,6 +250,33 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
         Mock Initialize-AzDoAuthentication { [pscustomobject]@{ AuthResult = [pscustomobject]@{ TenantId = 'tenant-1' }; AccessToken = [pscustomobject]@{ Token = 'fixture-azdo-token' }; SecureToken = 'secure' } }
         Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
         Mock Get-VSTeamProject { @([pscustomobject]@{ Name = 'ExampleProject'; Id = 'project-1' }) }
+        Mock Get-AzDoSharedRepositoryUpstreamMetadata {
+            [ordered]@{
+                StateFileUpstreamRepository = 'ALM4Dataverse/ALM4Dataverse'
+                StateFileTag                = 'v1.2.3'
+                LocalUpstreamRepository     = ''
+                LocalTag                    = ''
+            }
+        }
+        Mock Resolve-SharedRepositoryUpstreamTarget {
+            param(
+                $DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef,
+                $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag,
+                $ExistingToken, [switch]$AllowLoginToken, [switch]$IncludeAllReleases,
+                $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef
+            )
+            $null = @($DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef, $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag, $ExistingToken, $AllowLoginToken, $IncludeAllReleases, $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+            [pscustomobject]@{
+                UpstreamRepository   = 'ALM4Dataverse/ALM4Dataverse'
+                UpstreamGitSource    = 'https://github.com/ALM4Dataverse/ALM4Dataverse.git'
+                TargetReference      = 'v1.2.3'
+                CurrentRelease       = 'v1.2.3'
+                CurrentReleaseSource = 'StateFile'
+                Releases             = @()
+                AvailableReleases    = @()
+                UpstreamAccessToken  = ''
+            }
+        }
         Mock Select-AzDoSharedRepository {
             param($ProjectName, $PreferredRepositoryName, $ExcludeRepositoryName, [switch]$UsePreferredIfAvailable, [switch]$RequirePreferred, [switch]$ValidatePreferredOnly, [switch]$ExistingOnly)
             $null = @($ProjectName, $PreferredRepositoryName, $ExcludeRepositoryName, $UsePreferredIfAvailable, $RequirePreferred, $ValidatePreferredOnly)
@@ -222,8 +307,8 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
             }
         }
         Mock Get-AzDoSharedRepositoryUpdateState {
-            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $ContinueOnError)
-            $null = @($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $ContinueOnError)
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $ContinueOnError, $UpstreamAccessToken)
+            $null = @($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $ContinueOnError, $UpstreamAccessToken)
             [pscustomobject]@{
                 UpdateKind    = $script:azdoUpdateKind
                 UpdateStatus  = if ($script:azdoUpdateKind -eq 'Diverged') { "Diverged from '$Reference'; define an update strategy." } else { "Fast-forward from '$Reference' is available." }
@@ -233,8 +318,8 @@ Describe 'Azure DevOps shared-repository-only guided setup' {
             }
         }
         Mock Invoke-AzDoSharedRepositorySync {
-            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
-            $null = @($RepositoryId, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $PromptForStrategy)
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup, $UpstreamAccessToken)
+            $null = @($RepositoryId, $RepositoryRemoteUrl, $UpstreamGitSource, $AccessToken, $PromptForStrategy, $UpstreamAccessToken)
             $script:azdoUpdateCalls.Add([pscustomobject]@{
                     ProjectName = $ProjectName; RepositoryName = $RepositoryName; UpdateStrategy = [string]$UpdateStrategy; CreateBackup = [bool]$CreateBackup
                 })
@@ -369,6 +454,25 @@ Describe 'GitHub shared-repository-only creation guided setup' {
 
         Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
         Mock Publish-SetupWebIdentity { }
+        Mock Resolve-SharedRepositoryUpstreamTarget {
+            param(
+                $DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef,
+                $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag,
+                $ExistingToken, [switch]$AllowLoginToken, [switch]$IncludeAllReleases,
+                $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef
+            )
+            $null = @($DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef, $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag, $ExistingToken, $AllowLoginToken, $IncludeAllReleases, $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+            [pscustomobject]@{
+                UpstreamRepository   = 'ALM4Dataverse/ALM4Dataverse'
+                UpstreamGitSource    = 'https://github.com/ALM4Dataverse/ALM4Dataverse.git'
+                TargetReference      = 'v1.2.3'
+                CurrentRelease       = ''
+                CurrentReleaseSource = 'None'
+                Releases             = @()
+                AvailableReleases    = @()
+                UpstreamAccessToken  = ''
+            }
+        }
         Mock Set-Alm4DataverseDocumentationSource { }
         Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
         Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
@@ -390,9 +494,9 @@ Describe 'GitHub shared-repository-only creation guided setup' {
             [pscustomobject]@{ nameWithOwner = "$Owner/$Repo"; defaultBranchRef = [pscustomobject]@{ name = $script:githubDefaultBranch } }
         }
         Mock Invoke-GitHubSharedWorkflowRepositorySync {
-            param($RepositoryFullName, $DefaultBranch, $WorkRoot, $UpstreamFullName, $UpstreamGitSource, $Reference, $UpdateStrategy, $AlignNewRepository, $CheckOnly, $CreateBackup)
-            $null = @($WorkRoot, $UpstreamFullName, $UpstreamGitSource, $CheckOnly, $CreateBackup)
-            $script:githubCreateSyncCalls.Add([pscustomobject]@{ RepositoryFullName = $RepositoryFullName; DefaultBranch = $DefaultBranch; Reference = $Reference; UpdateStrategy = $UpdateStrategy; AlignNewRepository = [bool]$AlignNewRepository })
+            param($RepositoryFullName, $DefaultBranch, $WorkRoot, $UpstreamFullName, $UpstreamGitSource, $Reference, $UpdateStrategy, $AlignNewRepository, $CheckOnly, $CreateBackup, $UpstreamAccessToken)
+            $null = @($WorkRoot, $CheckOnly, $CreateBackup, $UpstreamAccessToken)
+            $script:githubCreateSyncCalls.Add([pscustomobject]@{ RepositoryFullName = $RepositoryFullName; DefaultBranch = $DefaultBranch; UpstreamFullName = $UpstreamFullName; UpstreamGitSource = $UpstreamGitSource; Reference = $Reference; UpdateStrategy = $UpdateStrategy; AlignNewRepository = [bool]$AlignNewRepository })
             [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
         }
         Mock Initialize-GitHubSharedWorkflowAccessPolicy {
@@ -500,6 +604,25 @@ Describe 'Azure DevOps shared-repository-only creation guided setup' {
 
         Mock Initialize-AzDoAuthentication { [pscustomobject]@{ AuthResult = [pscustomobject]@{ TenantId = 'tenant-1' }; AccessToken = [pscustomobject]@{ Token = 'fixture-azdo-token' }; SecureToken = 'secure' } }
         Mock Initialize-AzDoOrganization { [pscustomobject]@{ Name = 'ExampleOrg'; Uri = 'https://dev.azure.com/ExampleOrg' } }
+        Mock Resolve-SharedRepositoryUpstreamTarget {
+            param(
+                $DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef,
+                $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag,
+                $ExistingToken, [switch]$AllowLoginToken, [switch]$IncludeAllReleases,
+                $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef
+            )
+            $null = @($DetectedRepository, $PreferredRepository, $FallbackRepository, $PreferredRef, $FallbackCurrentTag, $StateFileUpstreamRepository, $StateFileTag, $FindHistoryTag, $ExistingToken, $AllowLoginToken, $IncludeAllReleases, $SelectionTitle, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+            [pscustomobject]@{
+                UpstreamRepository   = 'ALM4Dataverse/ALM4Dataverse'
+                UpstreamGitSource    = 'https://github.com/ALM4Dataverse/ALM4Dataverse.git'
+                TargetReference      = 'v1.2.3'
+                CurrentRelease       = ''
+                CurrentReleaseSource = 'None'
+                Releases             = @()
+                AvailableReleases    = @()
+                UpstreamAccessToken  = ''
+            }
+        }
         Mock Get-VSTeamProject { $script:azdoCreateProjects }
         Mock Get-VSTeamGitRepository { $script:azdoCreateRepositories }
         Mock New-AzDoProject {
@@ -523,9 +646,9 @@ Describe 'Azure DevOps shared-repository-only creation guided setup' {
         Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
         Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
         Mock Invoke-AzDoSharedRepositorySync {
-            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup)
-            $null = @($UpstreamGitSource, $AccessToken, $PromptForStrategy, $CreateBackup)
-            $script:azdoCreateSyncCalls.Add([pscustomobject]@{ ProjectName = $ProjectName; RepositoryId = $RepositoryId; RepositoryName = $RepositoryName; RepositoryRemoteUrl = $RepositoryRemoteUrl; UpdateStrategy = $UpdateStrategy })
+            param($ProjectName, $RepositoryId, $RepositoryName, $RepositoryRemoteUrl, $UpstreamGitSource, $Reference, $AccessToken, $UpdateStrategy, $PromptForStrategy, $CreateBackup, $UpstreamAccessToken)
+            $null = @($AccessToken, $PromptForStrategy, $CreateBackup, $UpstreamAccessToken)
+            $script:azdoCreateSyncCalls.Add([pscustomobject]@{ ProjectName = $ProjectName; RepositoryId = $RepositoryId; RepositoryName = $RepositoryName; RepositoryRemoteUrl = $RepositoryRemoteUrl; UpstreamGitSource = $UpstreamGitSource; Reference = $Reference; UpdateStrategy = $UpdateStrategy })
             [pscustomobject]@{ UpdateKind = 'Seed'; UpdateStatus = "Seeded from '$Reference'."; PendingUpdate = $false; Changed = $true; CanFastForward = $false; IsAhead = $false }
         }
         Mock Show-SetupCompletionScreen {

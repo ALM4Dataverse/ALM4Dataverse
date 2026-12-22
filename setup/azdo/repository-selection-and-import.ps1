@@ -127,7 +127,8 @@ function Get-AzDoSharedRepositorySyncState {
         [Parameter(Mandatory)][string]$WorkRoot,
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$Reference,
-        [Parameter(Mandatory)][string]$AccessToken
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     # Git can write progress to stderr on success. Use exit codes for native failures
@@ -135,6 +136,7 @@ function Get-AzDoSharedRepositorySyncState {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
+        $upstreamAuthArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $UpstreamGitSource -AccessToken $UpstreamAccessToken)
 
         & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" clone $RepositoryRemoteUrl $WorkRoot | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -142,9 +144,9 @@ function Get-AzDoSharedRepositorySyncState {
         }
 
         & git -C $WorkRoot remote add upstream $UpstreamGitSource | Out-Null
-        & git -C $WorkRoot fetch upstream | Out-Null
+        & git @upstreamAuthArguments -C $WorkRoot fetch upstream | Out-Null
 
-        & git -C $WorkRoot ls-remote --exit-code upstream $Reference | Out-Null
+        & git @upstreamAuthArguments -C $WorkRoot ls-remote --exit-code upstream $Reference | Out-Null
         if ($LASTEXITCODE -eq 2) {
             throw "Could not resolve reference '$Reference' from upstream repository."
         }
@@ -152,7 +154,7 @@ function Get-AzDoSharedRepositorySyncState {
             throw "Git ls-remote failed with exit code $LASTEXITCODE"
         }
 
-        $lsRemoteOutput = (& git -C $WorkRoot ls-remote upstream $Reference | Select-Object -First 1)
+        $lsRemoteOutput = (& git @upstreamAuthArguments -C $WorkRoot ls-remote upstream $Reference | Select-Object -First 1)
         if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
             $commitSha = $Matches[1]
             $fullRef = $Matches[2]
@@ -221,13 +223,15 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested repository seed callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Reference', Justification = 'Used by the nested repository seed callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Used by the nested repository push callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamAccessToken', Justification = 'Used by the nested upstream fetch callback.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$RepositoryName,
         [Parameter(Mandatory)][string]$RepositoryRemoteUrl,
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$Reference,
-        [Parameter(Mandatory)][string]$AccessToken
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     Invoke-WithErrorHandling -OperationName "Initializing Shared Repository" -ScriptBlock {
@@ -258,6 +262,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
 
             $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-Init-" + [guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
+            $upstreamAuthArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $upstreamSource -AccessToken $UpstreamAccessToken)
 
             try {
                 Push-Location $workRoot
@@ -266,10 +271,10 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 if ($LASTEXITCODE -ne 0) { throw "Git init failed with exit code $LASTEXITCODE" }
 
                 & git remote add origin $upstreamSource | Out-Null
-                & git fetch origin | Out-Null
+                & git @upstreamAuthArguments fetch origin | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git fetch failed with exit code $LASTEXITCODE" }
 
-                & git ls-remote --exit-code origin $Reference | Out-Null
+                & git @upstreamAuthArguments ls-remote --exit-code origin $Reference | Out-Null
                 if ($LASTEXITCODE -eq 2) {
                     throw "Could not resolve reference '$Reference' from upstream repository."
                 }
@@ -277,7 +282,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                     throw "Git ls-remote failed with exit code $LASTEXITCODE"
                 }
 
-                $lsRemoteOutput = (& git ls-remote origin $Reference | Select-Object -First 1)
+                $lsRemoteOutput = (& git @upstreamAuthArguments ls-remote origin $Reference | Select-Object -First 1)
                 if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
                     $commitSha = $Matches[1]
                     $fullRef = $Matches[2]
@@ -354,6 +359,7 @@ function Get-AzDoSharedRepositoryUpdateState {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepositoryRemoteUrl', Justification = 'Used by the nested repository check callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested repository check callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Used by the nested repository check callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamAccessToken', Justification = 'Used by the nested upstream comparison callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -364,7 +370,8 @@ function Get-AzDoSharedRepositoryUpdateState {
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$Reference,
         [Parameter(Mandatory)][string]$AccessToken,
-        [Parameter()][switch]$ContinueOnError
+        [Parameter()][switch]$ContinueOnError,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     try {
@@ -390,7 +397,8 @@ function Get-AzDoSharedRepositoryUpdateState {
                     -WorkRoot $workRoot `
                     -UpstreamGitSource $UpstreamGitSource `
                     -Reference $Reference `
-                    -AccessToken $AccessToken
+                    -AccessToken $AccessToken `
+                    -UpstreamAccessToken $UpstreamAccessToken
             }
             return ConvertTo-AzDoSharedRepositoryUpdateState -SyncState $syncState -Reference $Reference
         }
@@ -523,7 +531,8 @@ function Invoke-AzDoSharedRepositorySync {
         [Parameter(Mandatory)][string]$AccessToken,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
         [Parameter()][switch]$PromptForStrategy,
-        [Parameter()][bool]$CreateBackup = $false
+        [Parameter()][bool]$CreateBackup = $false,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     try {
@@ -566,7 +575,8 @@ function Invoke-AzDoSharedRepositorySync {
                 -RepositoryRemoteUrl $RepositoryRemoteUrl `
                 -UpstreamGitSource $UpstreamGitSource `
                 -Reference $Reference `
-                -AccessToken $AccessToken)
+                -AccessToken $AccessToken `
+                -UpstreamAccessToken $UpstreamAccessToken)
             $result.UpdateStatus = "Seeded from '$Reference'."
             $result.PendingUpdate = $false
             $result.Changed = $true
@@ -582,7 +592,8 @@ function Invoke-AzDoSharedRepositorySync {
                     -WorkRoot $workRoot `
                     -UpstreamGitSource $UpstreamGitSource `
                     -Reference $Reference `
-                    -AccessToken $AccessToken
+                    -AccessToken $AccessToken `
+                    -UpstreamAccessToken $UpstreamAccessToken
             }
             $result = ConvertTo-AzDoSharedRepositoryUpdateState -SyncState $syncState -Reference $Reference
 
@@ -1405,6 +1416,128 @@ function Initialize-AzDoProjectAndRepository {
     }
 }
 
+function Get-AzDoSharedRepositoryUpstreamMetadata {
+    <#
+    .SYNOPSIS
+        Reads upstream tracking hints for an Azure Repos shared repository.
+    .DESCRIPTION
+        Reads .github/upstream-release.json from the selected repository through the
+        Azure DevOps Git Items API and, when present, from the local setup checkout.
+        Missing or unreadable metadata returns blank values so setup can prompt.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the tracking metadata fields used by upstream release discovery.')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$RepositoryId,
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter()][string]$OrganizationName = '',
+        [Parameter()][string]$OrganizationUri = '',
+        [Parameter()][AllowEmptyString()][string]$LocalRepositoryRoot = ''
+    )
+
+    $metadata = [ordered]@{
+        StateFileUpstreamRepository = ''
+        StateFileTag                = ''
+        LocalUpstreamRepository     = ''
+        LocalTag                    = ''
+    }
+    $localMetadata = Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot $LocalRepositoryRoot
+    if ($null -ne $localMetadata) {
+        $metadata.LocalUpstreamRepository = [string]$localMetadata.UpstreamRepository
+        $metadata.LocalTag = [string]$localMetadata.Tag
+    }
+
+    $baseUri = if (-not [string]::IsNullOrWhiteSpace($OrganizationUri)) {
+        $OrganizationUri.TrimEnd('/')
+    }
+    else {
+        "https://dev.azure.com/$([uri]::EscapeDataString($OrganizationName))"
+    }
+    if ([string]::IsNullOrWhiteSpace($baseUri) -or [string]::IsNullOrWhiteSpace($ProjectName) -or [string]::IsNullOrWhiteSpace($RepositoryId)) {
+        return $metadata
+    }
+    $uri = "$baseUri/$([uri]::EscapeDataString($ProjectName))/_apis/git/repositories/$([uri]::EscapeDataString($RepositoryId))/items?path=/.github/upstream-release.json&includeContent=true&api-version=7.1"
+    try {
+        $item = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" }
+        $content = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'content')
+        $stateMetadata = ConvertFrom-SharedRepositoryTrackingMetadataJson -JsonContent $content
+        if ($null -ne $stateMetadata) {
+            $metadata.StateFileUpstreamRepository = [string]$stateMetadata.UpstreamRepository
+            $metadata.StateFileTag = [string]$stateMetadata.Tag
+        }
+    }
+    catch {
+        Write-Verbose "Could not read .github/upstream-release.json from Azure Repos repository '$RepositoryId': $($_.Exception.Message)"
+    }
+    return $metadata
+}
+
+function Get-AzDoSharedRepositoryHistoryUpstreamTag {
+    <#
+    .SYNOPSIS
+        Finds an Azure Repos shared copy's current upstream release from its Git history.
+    .DESCRIPTION
+        Clones the shared repository into a temporary directory, fetches upstream tags
+        under a private ref namespace, and returns the newest release tag reachable from
+        the selected branch. Lookup failures are best effort and return blank.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRemoteUrl,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter()][AllowEmptyCollection()][pscustomobject[]]$Releases = @(),
+        [Parameter()][string]$AccessToken = '',
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = '',
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = 'main'
+    )
+
+    if (@($Releases).Count -eq 0) {
+        return ''
+    }
+    $workParent = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-AzDoUpstreamHistory-" + [guid]::NewGuid().ToString('n'))
+    $workRoot = Join-Path $workParent 'repo'
+    New-DirectoryIfMissing -Path $workParent
+    try {
+        $branch = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch }
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" clone $RepositoryRemoteUrl $workRoot 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Verbose 'Could not clone the Azure Repos shared repository to inspect its upstream release history.'
+                return ''
+            }
+            & git -C $workRoot checkout $branch 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                & git -C $workRoot checkout -b $branch "origin/$branch" 2>&1 | Out-Null
+            }
+            & git -C $workRoot remote add upstream-tags $UpstreamGitSource 2>&1 | Out-Null
+            $authArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $UpstreamGitSource -AccessToken $UpstreamAccessToken)
+            & git @authArguments -C $workRoot fetch --quiet --no-tags upstream-tags '+refs/tags/*:refs/setup-upstream-tags/*' 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Verbose 'Could not fetch upstream tags for the Azure Repos shared repository; using the fallback release baseline.'
+                return ''
+            }
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+        return Find-SharedRepositoryUpstreamHistoryTag -RepositoryPath $workRoot -Releases $Releases
+    }
+    catch {
+        Write-Verbose "Could not determine the upstream release history of the Azure Repos shared repository: $($_.Exception.Message)"
+        return ''
+    }
+    finally {
+        if (Test-Path -LiteralPath $workParent) {
+            try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the upstream history clone; continuing cleanup.' }
+        }
+    }
+}
+
 function Invoke-AzDoSharedRepositoryOnlySetup {
     <#
     .SYNOPSIS
@@ -1423,6 +1556,8 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][string]$PreferredSharedRepositoryName = '',
         [Parameter()][string]$PreferredSharedRepositoryRef = '',
+        [Parameter()][string]$PreferredUpstreamRepository = '',
+        [Parameter()][string]$PreferredUpstreamRef = '',
         [Parameter()][string]$OrganizationName = '',
         [Parameter()][string]$ProjectName = '',
         [Parameter()][string]$TenantId = '',
@@ -1430,11 +1565,28 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         [Parameter()][switch]$WebMode
     )
 
+    $defaultUpstreamFullName = 'ALM4Dataverse/ALM4Dataverse'
+    try {
+        $defaultUpstreamFullName = ConvertTo-SharedRepositoryUpstreamRepositoryName -Value $UpstreamGitSource -Default $defaultUpstreamFullName
+    }
+    catch {
+        Write-Verbose "Could not derive a GitHub upstream repository name from '$UpstreamGitSource'; using '$defaultUpstreamFullName'."
+    }
     $script:AzDoSharedRepositoryOnlySetup = @{
         UpstreamGitSource              = $UpstreamGitSource
+        DefaultUpstreamGitSource       = $UpstreamGitSource
+        DefaultUpstreamFullName        = $defaultUpstreamFullName
+        UpstreamRepository             = $defaultUpstreamFullName
+        UpstreamAccessToken            = ''
         Reference                      = $Reference
+        TargetReference                = $Reference
+        CurrentUpstreamRelease         = ''
+        CurrentUpstreamReleaseSource   = ''
+        AvailableReleases              = @()
         PreferredSharedRepositoryName  = $PreferredSharedRepositoryName
         PreferredSharedRepositoryRef   = $PreferredSharedRepositoryRef
+        PreferredUpstreamRepository    = $PreferredUpstreamRepository
+        PreferredUpstreamRef           = $PreferredUpstreamRef
         OrganizationName               = $OrganizationName
         ProjectName                    = $ProjectName
         TenantId                       = $TenantId
@@ -1458,6 +1610,10 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             BackupBranchCreated = $false
             BackupBranchName    = ''
             BackupSourceBranch  = ''
+            UpstreamRepository  = $defaultUpstreamFullName
+            TargetReference     = $Reference
+            CurrentUpstreamRelease = ''
+            CurrentUpstreamReleaseSource = ''
         }
     }
 
@@ -1480,9 +1636,10 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             -RepositoryName ([string]$state.Name) `
             -RepositoryRemoteUrl $remoteUrl `
             -UpstreamGitSource $setup.UpstreamGitSource `
-            -Reference $setup.Reference `
+            -Reference $setup.TargetReference `
             -AccessToken $token `
-            -ContinueOnError
+            -ContinueOnError `
+            -UpstreamAccessToken $setup.UpstreamAccessToken
         $state.UpdateKind = [string]$updateState.UpdateKind
         $state.UpdateStatus = [string]$updateState.UpdateStatus
         $state.PendingUpdate = [bool]$updateState.PendingUpdate
@@ -1532,6 +1689,9 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             Summary = {
                 $state = $script:AzDoSharedRepositoryOnlySetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Name)) { 'Not selected' }
+                elseif (-not [string]::IsNullOrWhiteSpace([string]$state.TargetReference)) {
+                    "$($state.ProjectName)/$($state.Name) ($($state.Ref)) <- $($state.UpstreamRepository) ($($state.TargetReference))"
+                }
                 else { "$($state.ProjectName)/$($state.Name) ($($state.Ref))" }
             }
             Action = {
@@ -1593,6 +1753,59 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 $state.BackupBranchName = ''
                 $state.BackupSourceBranch = ''
                 $setup.ProjectName = [string]$selectedProject.Name
+
+                $token = if ($script:adoAccessToken -and $script:adoAccessToken.Token) { [string]$script:adoAccessToken.Token } else { '' }
+                $localRepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { '' }
+                $metadata = Get-AzDoSharedRepositoryUpstreamMetadata `
+                    -ProjectName ([string]$selectedProject.Name) `
+                    -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'Id')) `
+                    -AccessToken $token `
+                    -OrganizationName ([string]$state.Organization) `
+                    -OrganizationUri ([string]$script:orgUri) `
+                    -LocalRepositoryRoot $localRepositoryRoot
+                $detectedUpstream = ''
+                foreach ($candidate in @(
+                        [string]$env:UPSTREAM_REPOSITORY,
+                        [string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileUpstreamRepository'),
+                        [string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'LocalUpstreamRepository')
+                    )) {
+                    if (-not [string]::IsNullOrWhiteSpace($candidate)) { $detectedUpstream = $candidate; break }
+                }
+                $remoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'remoteUrl')
+                $selectedUpstream = Resolve-SharedRepositoryUpstreamTarget `
+                    -DetectedRepository $detectedUpstream `
+                    -PreferredRepository $setup.PreferredUpstreamRepository `
+                    -FallbackRepository $setup.DefaultUpstreamFullName `
+                    -PreferredRef $setup.PreferredUpstreamRef `
+                    -FallbackCurrentTag $setup.Reference `
+                    -StateFileUpstreamRepository ([string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileUpstreamRepository')) `
+                    -StateFileTag ([string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileTag')) `
+                    -FindHistoryTag {
+                        param($releaseList, $accessToken, $upstreamRepository)
+                        Get-AzDoSharedRepositoryHistoryUpstreamTag `
+                            -RepositoryRemoteUrl $remoteUrl `
+                            -UpstreamGitSource (ConvertTo-SharedRepositoryUpstreamGitSource -RepositoryFullName $upstreamRepository) `
+                            -Releases $releaseList `
+                            -AccessToken $token `
+                            -UpstreamAccessToken ([string]$accessToken) `
+                            -DefaultBranch $ref
+                    } `
+                    -AllowLoginToken `
+                    -SelectionTitle "Select the upstream release to update '$name' to" `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                $setup.UpstreamRepository = [string]$selectedUpstream.UpstreamRepository
+                $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
+                $setup.UpstreamAccessToken = [string]$selectedUpstream.UpstreamAccessToken
+                $setup.TargetReference = [string]$selectedUpstream.TargetReference
+                $setup.CurrentUpstreamRelease = [string]$selectedUpstream.CurrentRelease
+                $setup.CurrentUpstreamReleaseSource = [string]$selectedUpstream.CurrentReleaseSource
+                $setup.AvailableReleases = @($selectedUpstream.AvailableReleases)
+                $state.UpstreamRepository = [string]$setup.UpstreamRepository
+                $state.TargetReference = [string]$setup.TargetReference
+                $state.CurrentUpstreamRelease = [string]$setup.CurrentUpstreamRelease
+                $state.CurrentUpstreamReleaseSource = [string]$setup.CurrentUpstreamReleaseSource
+
                 Set-Alm4DataverseDocumentationSource -Repository $name -Ref $ref
                 & $setup.RefreshAssessment
             }
@@ -1603,7 +1816,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
             Summary = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
-                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
             }
             Action = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
@@ -1618,9 +1831,11 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                     'Azure DevOps project' = [string]$state.ProjectName
                     'Shared repository'    = [string]$state.Name
                     'Shared branch'        = [string]$state.Ref
+                    'Upstream repository'  = [string]$setup.UpstreamRepository
                     'Template source'      = [string]$setup.UpstreamGitSource
-                    'Target version'       = [string]$setup.Reference
-                    'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+                    'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$setup.CurrentUpstreamRelease)) { "$($setup.CurrentUpstreamRelease) ($(Get-SharedRepositoryCurrentReleaseSourceText -Source ([string]$setup.CurrentUpstreamReleaseSource)))" } else { 'Unknown' }
+                    'Target version'       = [string]$setup.TargetReference
+                    'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.TargetReference
                     'Status'               = [string]$state.UpdateStatus
                 })
             }
@@ -1635,7 +1850,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
             Summary = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
-                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+                Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
             }
             Action = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
@@ -1643,6 +1858,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 $state = $setup.State
                 $state.CreateBackup = $false
                 $updateKind = [string]$state.UpdateKind
+                $targetReference = [string]$setup.TargetReference
                 if ($updateKind -eq 'Error') {
                     Write-Host $state.UpdateStatus -ForegroundColor Red
                     Request-SetupWizardBack
@@ -1656,20 +1872,20 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 $menuItems = switch ($updateKind) {
                     'Seed' {
                         @(
-                            "Seed '$repositoryName' from '$($setup.Reference)'"
+                            "Seed '$repositoryName' from '$targetReference'"
                             "Leave '$repositoryName' empty"
                         )
                     }
                     'FastForward' {
                         @(
-                            "Fast-forward '$repositoryName' to '$($setup.Reference)'"
+                            "Fast-forward '$repositoryName' to '$targetReference'"
                             "Leave '$repositoryName' unchanged"
                         )
                     }
                     default {
                         @(
-                            "Rebase '$repositoryName' onto '$($setup.Reference)'"
-                            "Reset '$repositoryName' to '$($setup.Reference)' (force push)"
+                            "Rebase '$repositoryName' onto '$targetReference'"
+                            "Reset '$repositoryName' to '$targetReference' (force push)"
                             "Leave '$repositoryName' unchanged"
                         )
                     }
@@ -1683,12 +1899,12 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                     -Title "Choose how to update shared repository '$repositoryName'" `
                     -Items $menuItems `
                     -PromptGuidanceLines @(
-                        "The repository differs from the selected ALM4Dataverse template source '$($setup.Reference)'.",
+                        "The repository differs from upstream release '$targetReference' in $($setup.UpstreamRepository).",
                         'Rebase preserves local commits, reset force-aligns to the source ref, and leave keeps the current history.',
                         'The selected update runs when you choose Apply.'
                     ) `
                     -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
-                    -PromptGuidanceRef $setup.Reference
+                    -PromptGuidanceRef $targetReference
                 if ($null -eq $selection) { Request-SetupWizardBack }
                 $state.UpdateStrategy = [string]$strategies[$selection]
                 if ($state.UpdateStrategy -in @('Rebase', 'Reset') -and $updateKind -notin @('UpToDate', 'Ahead')) {
@@ -1700,10 +1916,10 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                             'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                         ) `
                         -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
-                        -PromptGuidanceRef $setup.Reference `
+                        -PromptGuidanceRef $targetReference `
                         -DefaultNo
                 }
-                Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
+                Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference)." -ForegroundColor Green
             }
             IsComplete = {
                 $state = $script:AzDoSharedRepositoryOnlySetup.State
@@ -1724,12 +1940,13 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             return $false
         }
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
+        $targetReference = [string]$setup.TargetReference
         $planAction = if ([bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')) {
             switch ($strategy) {
-                'Seed' { "Seed '$($state.Name)' from '$($setup.Reference)'" }
-                'FastForward' { "Fast-forward '$($state.Name)' to '$($setup.Reference)'" }
-                'Rebase' { "Rebase '$($state.Name)' onto '$($setup.Reference)'" }
-                'Reset' { "Reset '$($state.Name)' to '$($setup.Reference)'" }
+                'Seed' { "Seed '$($state.Name)' from '$targetReference'" }
+                'FastForward' { "Fast-forward '$($state.Name)' to '$targetReference'" }
+                'Rebase' { "Rebase '$($state.Name)' onto '$targetReference'" }
+                'Reset' { "Reset '$($state.Name)' to '$targetReference'" }
             }
         }
         else { 'No repository update required' }
@@ -1738,9 +1955,11 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             'Azure DevOps project' = [string]$state.ProjectName
             'Shared repository'    = [string]$state.Name
             'Shared branch'        = [string]$state.Ref
+            'Upstream repository'  = [string]$setup.UpstreamRepository
             'Template source'      = [string]$setup.UpstreamGitSource
-            'Target version'       = [string]$setup.Reference
-            'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+            'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$setup.CurrentUpstreamRelease)) { "$($setup.CurrentUpstreamRelease) ($(Get-SharedRepositoryCurrentReleaseSourceText -Source ([string]$setup.CurrentUpstreamReleaseSource)))" } else { 'Unknown' }
+            'Target version'       = $targetReference
+            'Assessment'           = Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference
             'Strategy'             = $strategy
             'Backup branch'        = if ([bool]$state.CreateBackup) { 'Create before rewriting history' } else { 'None' }
             'Planned change'       = $planAction
@@ -1751,6 +1970,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
     $applyAction = {
         $setup = $script:AzDoSharedRepositoryOnlySetup
         $state = $setup.State
+        $targetReference = [string]$setup.TargetReference
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
         $shouldUpdate = [bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')
         if ($shouldUpdate) {
@@ -1763,10 +1983,11 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                 -RepositoryName ([string]$state.Name) `
                 -RepositoryRemoteUrl $remoteUrl `
                 -UpstreamGitSource ([string]$setup.UpstreamGitSource) `
-                -Reference ([string]$setup.Reference) `
+                -Reference $targetReference `
                 -AccessToken $token `
                 -UpdateStrategy $strategy `
-                -CreateBackup ([bool]$state.CreateBackup)
+                -CreateBackup ([bool]$state.CreateBackup) `
+                -UpstreamAccessToken ([string]$setup.UpstreamAccessToken)
             $state.UpdateKind = [string]$syncResult.UpdateKind
             $state.UpdateStatus = [string]$syncResult.UpdateStatus
             $state.PendingUpdate = [bool]$syncResult.PendingUpdate
@@ -1780,8 +2001,10 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             ProjectName         = [string]$state.ProjectName
             SharedRepository    = [string]$state.Name
             SharedBranch        = [string]$state.Ref
+            UpstreamRepository  = [string]$setup.UpstreamRepository
             TemplateSource      = [string]$setup.UpstreamGitSource
-            TargetVersion       = [string]$setup.Reference
+            TargetVersion       = $targetReference
+            CurrentUpstreamRelease = [string]$setup.CurrentUpstreamRelease
             UpdateKind          = [string]$state.UpdateKind
             UpdateStatus        = [string]$state.UpdateStatus
             Strategy            = $strategy
@@ -1832,7 +2055,9 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             'Azure DevOps project'   = $projectName
             'Shared repository'      = $repositoryName
             'Shared branch'          = [string]$result.SharedBranch
+            'Upstream repository'    = [string]$result.UpstreamRepository
             'Template source'        = [string]$result.TemplateSource
+            'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$result.CurrentUpstreamRelease)) { [string]$result.CurrentUpstreamRelease } else { 'Unknown' }
             'Target version'         = [string]$result.TargetVersion
             'Assessment'             = [string]$result.UpdateStatus
             'Update strategy'        = [string]$result.Strategy
@@ -1863,6 +2088,8 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][string]$PreferredSharedRepositoryName = '',
+        [Parameter()][string]$PreferredUpstreamRepository = '',
+        [Parameter()][string]$PreferredUpstreamRef = '',
         [Parameter()][string]$OrganizationName = '',
         [Parameter()][string]$ProjectName = '',
         [Parameter()][string]$TenantId = '',
@@ -1871,10 +2098,26 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
     )
 
     $defaultRepositoryName = if (-not [string]::IsNullOrWhiteSpace($PreferredSharedRepositoryName)) { $PreferredSharedRepositoryName } else { 'ALM4Dataverse' }
+    $defaultUpstreamFullName = 'ALM4Dataverse/ALM4Dataverse'
+    try {
+        $defaultUpstreamFullName = ConvertTo-SharedRepositoryUpstreamRepositoryName -Value $UpstreamGitSource -Default $defaultUpstreamFullName
+    }
+    catch {
+        Write-Verbose "Could not derive a GitHub upstream repository name from '$UpstreamGitSource'; using '$defaultUpstreamFullName'."
+    }
     $script:AzDoSharedRepositoryCreateSetup = @{
         UpstreamGitSource              = $UpstreamGitSource
+        DefaultUpstreamGitSource       = $UpstreamGitSource
+        DefaultUpstreamFullName        = $defaultUpstreamFullName
+        UpstreamRepository             = $defaultUpstreamFullName
+        UpstreamAccessToken            = ''
         Reference                      = $Reference
+        TargetReference                = $Reference
+        CurrentUpstreamRelease         = ''
+        CurrentUpstreamReleaseSource   = ''
         PreferredSharedRepositoryName  = $PreferredSharedRepositoryName
+        PreferredUpstreamRepository    = $PreferredUpstreamRepository
+        PreferredUpstreamRef           = $PreferredUpstreamRef
         OrganizationName               = $OrganizationName
         ProjectName                    = $ProjectName
         TenantId                       = $TenantId
@@ -2010,7 +2253,34 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
                 $state.ProjectName = $selectedProjectName
                 $state.RepositoryName = $repositoryName
                 & $setup.RefreshState
-                Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$setup.Reference)
+
+                $localRepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { '' }
+                $localMetadata = Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot $localRepositoryRoot
+                $detectedUpstream = ''
+                foreach ($candidate in @(
+                        [string]$env:UPSTREAM_REPOSITORY,
+                        [string](Get-OptionalObjectPropertyValue -InputObject $localMetadata -PropertyName 'UpstreamRepository')
+                    )) {
+                    if (-not [string]::IsNullOrWhiteSpace($candidate)) { $detectedUpstream = $candidate; break }
+                }
+                $selectedUpstream = Resolve-SharedRepositoryUpstreamTarget `
+                    -DetectedRepository $detectedUpstream `
+                    -PreferredRepository $setup.PreferredUpstreamRepository `
+                    -FallbackRepository $setup.DefaultUpstreamFullName `
+                    -PreferredRef $setup.PreferredUpstreamRef `
+                    -FallbackCurrentTag $setup.Reference `
+                    -AllowLoginToken `
+                    -IncludeAllReleases `
+                    -SelectionTitle "Select the upstream release to seed '$repositoryName' from" `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                $setup.UpstreamRepository = [string]$selectedUpstream.UpstreamRepository
+                $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
+                $setup.UpstreamAccessToken = [string]$selectedUpstream.UpstreamAccessToken
+                $setup.TargetReference = [string]$selectedUpstream.TargetReference
+                $setup.CurrentUpstreamRelease = [string]$selectedUpstream.CurrentRelease
+                $setup.CurrentUpstreamReleaseSource = [string]$selectedUpstream.CurrentReleaseSource
+                Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$setup.TargetReference)
             }
             IsComplete = {
                 $state = $script:AzDoSharedRepositoryCreateSetup.State
@@ -2023,11 +2293,12 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
     $previewAction = {
         $setup = $script:AzDoSharedRepositoryCreateSetup
         $state = $setup.State
+        $targetReference = [string]$setup.TargetReference
         $plannedChange = if ([bool]$state.ProjectCreatedDuringSetup) {
-            "Project '$($state.ProjectName)' was created during selection. Create repository '$($state.RepositoryName)' and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+            "Project '$($state.ProjectName)' was created during selection. Create repository '$($state.RepositoryName)' and seed '$($state.DefaultBranch)' from '$targetReference'."
         }
         else {
-            "Create repository '$($state.RepositoryName)' in project '$($state.ProjectName)' and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+            "Create repository '$($state.RepositoryName)' in project '$($state.ProjectName)' and seed '$($state.DefaultBranch)' from '$targetReference'."
         }
         Write-Section -Message 'Preview shared repository creation'
         Show-KeyValueSummaryTable -Heading 'Shared repository creation plan' -Values ([ordered]@{
@@ -2035,8 +2306,9 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
             'Azure DevOps project'      = [string]$state.ProjectName
             'Shared repository'         = [string]$state.RepositoryName
             'Shared branch'             = [string]$state.DefaultBranch
+            'Upstream repository'       = [string]$setup.UpstreamRepository
             'Template source'           = [string]$setup.UpstreamGitSource
-            'Target version'            = [string]$setup.Reference
+            'Target version'            = $targetReference
             'Planned change'            = $plannedChange
         })
         return $true
@@ -2062,19 +2334,21 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
             -RepositoryName ([string]$state.RepositoryName) `
             -RepositoryRemoteUrl $remoteUrl `
             -UpstreamGitSource ([string]$setup.UpstreamGitSource) `
-            -Reference ([string]$setup.Reference) `
+            -Reference ([string]$setup.TargetReference) `
             -AccessToken $token `
-            -UpdateStrategy 'Seed'
+            -UpdateStrategy 'Seed' `
+            -UpstreamAccessToken ([string]$setup.UpstreamAccessToken)
         $state.Created = $true
         $state.Changed = [bool]$syncResult.Changed
-        $state.UpdateStatus = "Created and seeded from '$($setup.Reference)'."
+        $state.UpdateStatus = "Created and seeded from '$($setup.TargetReference)'."
         return [pscustomobject]@{
             Organization     = [string]$state.Organization
             ProjectName      = [string]$state.ProjectName
             SharedRepository = [string]$state.RepositoryName
             SharedBranch     = [string]$state.DefaultBranch
+            UpstreamRepository = [string]$setup.UpstreamRepository
             TemplateSource   = [string]$setup.UpstreamGitSource
-            TargetVersion    = [string]$setup.Reference
+            TargetVersion    = [string]$setup.TargetReference
             UpdateStatus     = [string]$state.UpdateStatus
             Strategy         = 'Seed'
             Changed          = [bool]$state.Changed
@@ -2111,7 +2385,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
     if ($null -eq $result) { return $null }
 
     $state = $script:AzDoSharedRepositoryCreateSetup.State
-    Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$script:AzDoSharedRepositoryCreateSetup.Reference)
+    Set-Alm4DataverseDocumentationSource -Repository ([string]$state.RepositoryName) -Ref ([string]$script:AzDoSharedRepositoryCreateSetup.TargetReference)
     Show-SetupCompletionScreen `
         -Heading 'Shared repository created successfully!' `
         -AccessLabel 'Open the shared repository' `
@@ -2121,6 +2395,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
             'Azure DevOps project'      = [string]$state.ProjectName
             'Shared repository'         = [string]$state.RepositoryName
             'Shared branch'             = [string]$result.SharedBranch
+            'Upstream repository'       = [string]$result.UpstreamRepository
             'Template source'           = [string]$result.TemplateSource
             'Target version'            = [string]$result.TargetVersion
             'Shared repository state'   = [string]$result.UpdateStatus

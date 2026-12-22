@@ -12,6 +12,7 @@
         'common/wizard-context-and-flow.ps1'
         'common/prompt-interaction.ps1'
         'common/setup-input-and-guidance.ps1'
+        'common/shared-repository-upstream.ps1'
         'common/change-planning.ps1'
         'common/solution-configuration.ps1'
         'common/d365-app-configuration.ps1'
