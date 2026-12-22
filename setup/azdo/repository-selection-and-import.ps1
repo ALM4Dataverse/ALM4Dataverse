@@ -895,6 +895,7 @@ function Update-AzDoSharedRepositoryAppliedUpdateState {
     .OUTPUTS
     System.Boolean true when the recorded facts were preserved.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates in-memory setup state only; it does not change system state.')]
     [CmdletBinding()]
     [OutputType([bool])]
     param(
