@@ -200,6 +200,38 @@ Describe 'Shared configuration diagnostics facts' {
         $codeApp.MatchTokens | Should -Contain 'contoso_portal'
         $codeApp.Source | Should -Be 'Dataverse'
     }
+
+    It 'keeps a script-only web-resource bundle when a live candidate is merged first' {
+        $root = Join-Path $TestDrive 'script-only-merge'
+        Initialize-DiagnosticTestRepository -Root $root
+        $fileBundle = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $root -SolutionEntries @(@{ name = 'Example' })) |
+            Where-Object Kind -eq 'Web resource bundle'
+        $fileBundle.ScriptWebResourceOnly | Should -BeTrue
+
+        $liveBundle = [pscustomobject]@{
+            SolutionName = 'Example'
+            Kind         = 'Web resource bundle'
+            Name         = [string]$fileBundle.Name
+            DisplayName  = 'Portal bundle (1 resource)'
+            MatchTokens  = @('contoso_/portal/main.js')
+            Source       = 'Dataverse'
+        }
+        $merged = @(Merge-AlmSolutionComponentCandidate -Candidates @($liveBundle, $fileBundle) |
+                Where-Object Kind -eq 'Web resource bundle')
+
+        $merged.Count | Should -Be 1
+        $merged[0].ScriptWebResourceOnly | Should -BeTrue
+
+        $configuration = @{ solutions = @(@{ name = 'Example'; mappings = @(); codeApps = @() }) }
+        $facts = @{
+            ComponentCandidates         = $merged
+            ScriptWebResourceCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $root -SolutionEntries @(@{ name = 'Example' }))
+        }
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
+
+        @($findings | Where-Object Code -eq 'ALM-001').Count | Should -Be 0
+        @($findings | Where-Object Code -eq 'ALM-040').Count | Should -Be 1
+    }
 }
 
 Describe 'Shared configuration diagnostic rules' {
@@ -414,6 +446,38 @@ Describe 'Shared configuration diagnostic rules' {
         @($active | Where-Object Code -eq 'ALM-101').Count | Should -Be 0
         @($all | Where-Object { $_.Code -eq 'ALM-101' -and $_.Suppressed }).Count | Should -BeGreaterThan 0
         @($active | Where-Object Code -eq 'ALM-100').Count | Should -BeGreaterThan 0
+    }
+
+    It 'tells a legacy .NET Framework project to set AnalysisMode for ALM-111' {
+        $root = Join-Path $TestDrive 'static-analysis-legacy-analysis-mode'
+        $projectDirectory = Join-Path $root 'src/Legacy'
+        New-Item -ItemType Directory -Path $projectDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $projectDirectory 'Legacy.csproj') -Value @'
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <EffectiveAnalysisLevel>9</EffectiveAnalysisLevel>
+    <AnalysisLevel>latest-Recommended</AnalysisLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0" />
+    <PackageReference Include="ALM4Dataverse.DataverseAnalyzers" Version="1.0.0" />
+  </ItemGroup>
+</Project>
+'@
+        $defaults = Import-PowerShellDataFile -LiteralPath (Join-Path $script:repoRoot 'alm-config-defaults.psd1')
+        $application = @{
+            solutions      = @()
+            staticAnalysis = @{ ecosystems = $defaults.staticAnalysis.ecosystems }
+        }
+
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $application -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $application -RepositoryRoot $root -Facts $facts |
+                Where-Object Code -eq 'ALM-111')
+
+        $findings.Count | Should -Be 1
+        $findings[0].ComponentName | Should -Be 'src/Legacy/Legacy.csproj'
+        $findings[0].Fix | Should -Match 'legacy \.NET Framework project must set AnalysisMode'
+        $findings[0].Fix | Should -Not -Match 'or set AnalysisLevel'
     }
 
     It 'assigns every rule a unique ID and its own documentation page' {
@@ -886,6 +950,46 @@ Describe 'Shared live-only configuration rules' {
         @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $safeFacts | Where-Object Code -eq 'ALM-034').Count | Should -Be 0
         $notRequiredFacts = @{ BranchProtectionState = @{ DefaultBranch = 'main'; PullRequestsRequired = $false; BranchStates = @(@{ BranchName = 'main'; HasDevEnvironment = $true }) } }
         @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $notRequiredFacts | Where-Object Code -eq 'ALM-034').Count | Should -Be 0
+    }
+
+    It 'raises ALM-034 only when the default branch is the sole managed branch' {
+        $root = Join-Path $TestDrive 'branch-protection-branch-mapping'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+
+        $developOnlyFacts = @{
+            BranchProtectionState = @{
+                DefaultBranch        = 'main'
+                PullRequestsRequired = $true
+                BranchStates         = @(@{ BranchName = 'develop'; HasDevEnvironment = $true })
+            }
+        }
+        @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $developOnlyFacts | Where-Object Code -eq 'ALM-034').Count | Should -Be 0
+
+        $mainOnlyFacts = @{
+            BranchProtectionState = @{
+                DefaultBranch        = 'main'
+                PullRequestsRequired = $true
+                BranchStates         = @(@{ BranchName = 'main'; HasDevEnvironment = $false })
+            }
+        }
+        $mainOnlyFindings = @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $mainOnlyFacts | Where-Object Code -eq 'ALM-034')
+        $mainOnlyFindings.Count | Should -Be 1
+        $mainOnlyFindings[0].Message | Should -Match 'only manages that branch'
+
+        $devOnDefaultFacts = @{
+            BranchProtectionState = @{
+                DefaultBranch        = 'main'
+                PullRequestsRequired = $true
+                BranchStates         = @(
+                    @{ BranchName = 'main'; HasDevEnvironment = $true }
+                    @{ BranchName = 'develop'; HasDevEnvironment = $true }
+                )
+            }
+        }
+        $devOnDefaultFindings = @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $devOnDefaultFacts | Where-Object Code -eq 'ALM-034')
+        $devOnDefaultFindings.Count | Should -Be 1
+        $devOnDefaultFindings[0].Message | Should -Match 'DEV environment'
+        $devOnDefaultFindings[0].Message | Should -Not -Match 'only manages that branch'
     }
 
     It 'evaluates live deployment identity, service account and federated credential facts' {

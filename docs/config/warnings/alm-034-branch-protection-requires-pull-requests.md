@@ -6,8 +6,11 @@ The repository default branch requires pull requests through GitHub branch prote
 or rulesets, or Azure DevOps branch policies. EXPORT and deployment commit directly to
 the branch they run on, so those operations will be blocked when:
 
-- setup only manages the default branch; or
+- guided setup manages the default branch and no other branch; or
 - the default branch has a DEV environment whose exports commit directly to it.
+
+Managing only another branch, such as `develop`, does not trigger the first condition
+because the default branch is not a managed export or deployment target in that layout.
 
 Add a second branch such as `develop` and use it for DEV and deployment work while
 keeping the default branch for releases, or adjust the branch mapping in guided setup.
