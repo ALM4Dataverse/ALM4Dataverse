@@ -5,26 +5,29 @@ Use this page to find the guide for the task in front of you. The
 guide explains the wider principles and compares delivery approaches. These pages explain
 how to configure and operate ALM4Dataverse.
 
-- **Set up your first application:** follow the GitHub Actions or Azure DevOps quickstart, then [Automated Setup](setup/automated-setup.md).
-- **Configure a feature or environment value:** use the setup guides and the [ALM configuration reference](config/alm-config.md).
-- **Run or improve a release:** see [Quality And Validation](usage/quality-and-validation.md) for where checks fit, or [EXPORT](usage/exporting-changes.md), [BUILD](usage/building-releases.md), [DEPLOY](usage/deploying.md), and [IMPORT](usage/importing-changes.md).
-- **Update ALM4Dataverse or maintain a shared copy:** start with [Updating And Customizing](usage/updating.md).
-- **Automate with a coding agent or script:** read the [CLI overview](cli/overview.md) and [agent guide](cli/agents.md).
-- **Look up a setting, warning, command, or tag:** use [Reference and Help](#reference-and-help).
+| Your task | Where to go |
+| --- | --- |
+| A deployment failed or didn't start | [Troubleshooting](usage/troubleshooting.md) and [retry or recovery](usage/deploying.md#retry-redeploy-and-recovery) |
+| Identify the build running in an environment | [Deployment tags](usage/deploying.md#deployment-tags) and [project dashboard (PREVIEW)](setup/project-dashboard.md) |
+| Change a setting | [Find the editor, key and command](config/alm-config.md#find-a-setting), then [regenerate from committed configuration](setup/apply-committed-config.md) if editing by hand |
+| Decide which checks to enable | [Quality and validation](usage/quality-and-validation.md) and [preview limits](usage/preview-features.md) |
+| Upgrade or automate | [Check your pin](concepts/versioning-and-pinning.md), [update an application](usage/updating.md) or [use the CLI](cli/overview.md) |
 
 ## Set Up Your First Application
 
-1. Choose your platform: [GitHub Actions](getting-started/quickstart-github.md) or
-   [Azure DevOps](getting-started/quickstart-azdo.md).
-2. Follow [Automated Setup](setup/automated-setup.md) to create or configure the
-   application repository, shared repository, identities, environments, and first
-   workflows or pipelines.
-3. Review [Responsibilities And Limits](concepts/responsibilities.md) before relying on
-   automation for production.
+Check [responsibilities and limits](concepts/responsibilities.md) and [platform requirements](setup/platform-limitations.md).
+For Dataverse, have development and test environments ready. A GitHub or Azure DevOps
+environment holds deployment controls; creating one doesn't create a Dataverse database.
 
-If you prefer to create resources yourself, use
-[GitHub Actions Manual Setup](setup/github-manual-setup.md) or
-[Azure DevOps Manual Setup](setup/azdo-manual-setup.md).
+Follow **one** quickstart: [GitHub Actions](getting-started/quickstart-github.md) or
+[Azure DevOps](getting-started/quickstart-azdo.md). Both include [guided setup](setup/automated-setup.md)
+and return you to EXPORT, BUILD and the first test deployment. Don't run setup a second time.
+If your administrators provision resources separately, use [GitHub manual setup](setup/github-manual-setup.md)
+or [Azure DevOps manual setup](setup/azdo-manual-setup.md).
+
+Before following a reference, check which release your application uses. From a configured
+application checkout run `./alm4d.ps1 version status` and select the corresponding docs version.
+The stable pages describe the current release, not necessarily your pin.
 
 ## Understand The Core Model
 
@@ -47,7 +50,7 @@ Setup guides cover the wizard editors and configuration options:
 - [Component Mappings](setup/component-mappings.md)
 - [Dynamics 365 Apps](setup/d365-apps.md)
 - [Configuration Data](setup/data-configuration.md)
-- [Assets And Hooks](setup/assets-and-hooks.md)
+- [Assets And Hooks](setup/assets-and-hooks.md) and [Deployment Ordering](setup/deployment-ordering.md)
 - [Configuration Settings](setup/configuration-settings.md)
 - [Dataverse Runtime Values](setup/dataverse-runtime-values.md)
 - [Environment Value Sources](setup/environment-value-sources.md)
@@ -62,7 +65,8 @@ Setup guides cover the wizard editors and configuration options:
   [Advanced Settings](setup/advanced-settings.md)
 - [Recommended Static Analysis](setup/static-analysis.md)
 - [Warning Suppressions And Error-Level Warnings](config/configuration-warnings.md)
-- [Deployment Assurance](setup/deployment-assurance.md)
+- [Deployment Assurance (PREVIEW)](setup/deployment-assurance.md)
+- [Apply a committed configuration](setup/apply-committed-config.md) without provisioning resources
 
 Use [ALM Configuration](config/alm-config.md) for every setting, default, merge rule, and
 configuration example.
@@ -77,15 +81,14 @@ configuration example.
   Solution Checker and deployment validation, and configuration warnings.
 - [Deploying](usage/deploying.md) promotes that package and covers monitoring, retry,
   redeploy, and recovery.
-- [Environment Analysis](usage/environment-analysis.md) compares an environment with the
-  proposed and last-deployed builds.
-- [Importing Changes](usage/importing-changes.md) rebuilds a development environment from
-  source.
+- [Environment Analysis (PREVIEW)](usage/environment-analysis.md) compares the target with the proposed and last-deployed builds. Results can be incomplete or incorrect.
+- [Importing Changes](usage/importing-changes.md) synchronizes an existing development environment from source. It does not reset it.
 - [Quality And Validation](usage/quality-and-validation.md) maps all checks to where they
   run and what they prove.
 - [Versioning Configuration Data](usage/versioning-configuration-data.md),
   [Environment Value Sources](usage/environment-value-sources.md), and
   [Writing Hooks](usage/writing-hooks.md) cover data and customization.
+- [Copilot Managed Runtime apps (PREVIEW, experimental)](usage/copilot-managed-runtime-apps.md) covers source and artifact deployment, including apps without Dataverse.
 - [Adding Dataverse Components](usage/adding-dataverse-components.md),
   [Adding UI Tests](usage/adding-ui-tests.md),
   [Managed Identities](usage/managed-identities.md),

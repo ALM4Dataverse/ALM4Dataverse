@@ -1,8 +1,15 @@
 # Adding Playwright UI Tests
 
-ALM4Dataverse can run Playwright tests against the deployed application before EXPORT
-and before DEPLOY, and from a manual DEV test workflow or pipeline. This guide covers
-the test project and how tests use account slots.
+ALM4Dataverse packages your Playwright project in BUILD. [Choose the test stages and accounts](../setup/playwright-tests.md) before relying on a green run. Tests are off by default.
+
+| Stage | What the run exercises |
+| --- | --- |
+| `preExport` | The development app after the pre-export hook, before capture. |
+| `preDeploy` | The existing target after the pre-deploy hook, before solution import. A pass cannot validate the incoming package. |
+| `postDeploy` | The newly deployed app after post-deployment settings. Select this explicitly to test the change. |
+| `standalone` | The selected development app on demand through the manual test job. |
+
+When enabled, the default `runOn` selection is `preExport` and `preDeploy`. Select environments too. Review [report and failure behavior](#reports-and-failure-behavior) before using the results as a gate.
 
 > **Concepts first:** browser tests are the end-to-end layer of a test portfolio —
 > few, high-value journeys run as representative personas, with flakiness treated as a

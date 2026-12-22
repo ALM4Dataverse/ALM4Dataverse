@@ -23,7 +23,10 @@ Setup checks the declaration without reading environment-variable values. Requir
 variables must exist when deployment runs. Keep secrets and target identifiers out of
 `alm-config.psd1`.
 
-BUILD validates local modules and DEPLOY runs them before solution imports. The shared
+> [!IMPORTANT]
+> DEPLOY runs Terraform with `apply -auto-approve`. Approving a release does not approve a saved Terraform plan. If you must apply the exact reviewed plan, leave that module out of this deployment and use a separate gated infrastructure job. Changes to Azure survive a later failure in Dataverse.
+
+BUILD validates local modules. By default DEPLOY runs them before solution imports. The shared
 dependency installer manages Azure CLI, Bicep CLI, and Terraform when modules are
 configured. For the development workflow and state requirements, see
 [Adding Azure resources](../usage/adding-azure-resources.md).
