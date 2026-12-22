@@ -59,6 +59,9 @@ Describe 'GitHub shared-repository-only guided setup' {
         $script:githubBackupConfirmed = $false
         $script:githubStrategyIndex = 0
         $script:githubApplyResult = $null
+        $script:githubAccessPolicyChecked = $true
+        $script:githubAccessPolicyChangeRequired = $true
+        $script:githubSummaryTables = [System.Collections.Generic.List[object]]::new()
 
         Mock Initialize-GitHubSetupAuthentication { [pscustomobject]@{ TenantId = ''; GitHubUser = 'fixture'; GitHubUserId = 1 } }
         Mock Publish-SetupWebIdentity { }
@@ -105,7 +108,10 @@ Describe 'GitHub shared-repository-only guided setup' {
             }
         }
         Mock Set-Alm4DataverseDocumentationSource { }
-        Mock Show-KeyValueSummaryTable { param($Heading, $Values) $null = @($Heading, $Values) }
+        Mock Show-KeyValueSummaryTable {
+            param($Heading, $Values)
+            $script:githubSummaryTables.Add([pscustomobject]@{ Heading = $Heading; Values = $Values })
+        }
         Mock Get-Alm4DataverseDocUrl { param($RelativePath) "https://example.invalid/$RelativePath" }
         Mock Confirm-GitHubSharedWorkflowBackup { $script:githubBackupConfirmed }
         Mock Select-FromMenu { $script:githubStrategyIndex }
@@ -140,6 +146,10 @@ Describe 'GitHub shared-repository-only guided setup' {
                 $RepositoryState.CanFastForward = $script:githubUpdateKind -eq 'FastForward'
                 $RepositoryState.IsAhead = $false
                 $RepositoryState.UpdateStrategy = ''
+                $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = $script:githubAccessPolicyChecked
+                $RepositoryState.ActionsAccessPolicyChangedDuringSetup = $false
+                $RepositoryState.ActionsAccessPolicyChangeRequired = $script:githubAccessPolicyChangeRequired
+                $RepositoryState.ActionsAccessLevel = 'organization'
             }
             else {
                 $RepositoryState.Changed = $true
@@ -178,6 +188,28 @@ Describe 'GitHub shared-repository-only guided setup' {
         $script:githubSelectionCalls.Count | Should -Be 1
         $script:githubSelectionCalls[0].SelectOnly | Should -BeTrue
         $script:githubSelectionCalls[0].ExistingOnly | Should -BeTrue
+    }
+
+    It 'lists the Actions access-policy write in the shared-repository-only assessment and preview' {
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Changed | Should -BeTrue
+        $assessmentTable = $script:githubSummaryTables | Where-Object { $_.Heading -eq 'Shared repository assessment' } | Select-Object -Last 1
+        $previewTable = $script:githubSummaryTables | Where-Object { $_.Heading -eq 'Shared repository update plan' } | Select-Object -Last 1
+        $assessmentTable | Should -Not -BeNullOrEmpty
+        $previewTable | Should -Not -BeNullOrEmpty
+        $assessmentTable.Values['Actions access policy'] | Should -Match '^Update:'
+        $assessmentTable.Values['Actions access policy'] | Should -Match "'organization'"
+        $previewTable.Values['Actions access policy'] | Should -Match '^Update:'
+        $previewTable.Values['Actions access policy'] | Should -Match "'organization'"
+    }
+
+    It 'reports an unverified Actions access policy as a review item' {
+        $script:githubAccessPolicyChecked = $false
+        $result = Invoke-GitHubSharedRepositoryOnlySetup -UpstreamFullName 'ALM4Dataverse/ALM4Dataverse' -UpstreamGitSource 'https://github.com/ALM4Dataverse/ALM4Dataverse.git' -Reference 'v1.2.3'
+        $result.Changed | Should -BeTrue
+        $previewTable = $script:githubSummaryTables | Where-Object { $_.Heading -eq 'Shared repository update plan' } | Select-Object -Last 1
+        $previewTable.Values['Actions access policy'] | Should -Match '^Review:'
+        $previewTable.Values['Actions access policy'] | Should -Match 'could not verify'
     }
 
     It 'uses the selected upstream repository, release and read token for the update' {

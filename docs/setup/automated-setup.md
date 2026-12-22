@@ -396,11 +396,14 @@ Check **Already applied** against [the actions you confirmed earlier](#before-yo
 
 Choose **Preview changes** to review generated files, configuration diffs, and platform
 or Dataverse changes that remain. The plan lists any planned shared-repository history
-update and optional backup branch that Apply will perform. Changes are grouped by
-platform repository or project and target, and selecting a file action opens its exact
-diff. Unchanged lines in long diffs start collapsed. Preview itself does not change the
-repository or environments. A successful preview is required before **Apply changes**
-is enabled; any edit after previewing requires a new Preview.
+update, the Actions access-policy change Apply will check, and the optional backup branch
+that Apply will perform. For a fork or private copy, the history item names the upstream
+release or reference setup will apply (for example `v1.53.0`), not the copy's own branch
+such as `main`. Changes are grouped by platform repository or project and target, and
+selecting a file action opens its exact diff. Unchanged lines in long diffs start
+collapsed. Preview itself does not change the repository or environments. A successful
+preview is required before **Apply changes** is enabled; any edit after previewing
+requires a new Preview.
 
 Preview checks Dataverse users and role assignments in every configured environment on
 each run. If it cannot inspect an environment because of missing access or any other
@@ -450,7 +453,11 @@ After Apply, the results view shows each action as completed, **Not run** if set
 before starting it, or **Outcome not confirmed** if setup failed and could not determine
 the exact per-resource state. Check those resources before retrying. Completed changes
 are never rolled back automatically. If Apply fails, fix the problem and retry, and merge
-any pull request before continuing.
+any pull request before continuing. A shared-repository history update or backup branch
+that already ran stays marked **Already applied** when you return to the setup menu, so
+the plan does not ask for it again and a retry does not create a second backup. Choosing a
+different shared repository or target version clears that recorded result and assesses the
+new choice.
 
 The unattended `-ApplyConfig` path only regenerates and publishes repository files from
 committed configuration; it does not provision platform or Dataverse resources. See

@@ -100,6 +100,17 @@ GitHub and Azure DevOps follow the same lifecycle for an existing shared reposit
 5. Cancelling setup or reviewing **Preview** without applying leaves an existing shared
    repository unchanged.
 
+Preview names the upstream release or reference that Apply will reconcile the copy to,
+such as `v1.53.0`, rather than the copy's own branch such as `main`. It also lists the
+Actions access-policy check or update that Apply performs on a private GitHub shared
+repository, or reports that the signed-in account could not verify the policy.
+
+If Apply updates the shared repository or creates its backup branch and then fails before
+finishing, setup keeps those completed facts when you return to the menu: the history and
+backup rows stay **Already applied**, and retrying does not create a second backup. Select a
+different shared repository or target version to clear the recorded result and assess the
+new choice.
+
 Creating a new shared repository and its initial seed happen during selection before
 Preview on both platforms, except in
 [create-only mode](automated-setup.md#create-a-shared-repository-only), where repository
