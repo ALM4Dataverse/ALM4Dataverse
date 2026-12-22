@@ -1199,8 +1199,25 @@ function Initialize-GitHubSharedWorkflowFork {
     $sharedRepoParts = $selectedSharedRepositoryFullName.Split('/', 2)
     $sharedRepoOwnerName = $sharedRepoParts[0]
     $sharedRepoName = $sharedRepoParts[1]
-    $sharedRepo = Invoke-WithSpectreStatus -Status "Loading repository details for '$selectedSharedRepositoryFullName'..." -ScriptBlock {
-        Get-GitHubRepo -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+
+    # GitHub can return from creation before the repository is visible through gh.
+    # Wait before the first metadata read or clone so a freshly created repository
+    # never aborts setup; reuse the details the wait returned instead of looking
+    # the repository up a second time.
+    $createdRepositoryDetails = $null
+    if ($createdNewSharedRepository) {
+        $createdRepositoryDetails = Invoke-WithSpectreStatus -Status "Waiting for newly created shared workflow repository '$selectedSharedRepositoryFullName' to become available..." -ScriptBlock {
+            Wait-GitHubRepositoryReady -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+        }
+    }
+
+    $sharedRepo = if ($null -ne $createdRepositoryDetails) {
+        $createdRepositoryDetails
+    }
+    else {
+        Invoke-WithSpectreStatus -Status "Loading repository details for '$selectedSharedRepositoryFullName'..." -ScriptBlock {
+            Get-GitHubRepo -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+        }
     }
 
     $defaultBranch = 'main'
@@ -1242,7 +1259,12 @@ function Initialize-GitHubSharedWorkflowFork {
         try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared workflow repository; continuing cleanup.' }
     }
 
-    $resultRepository = Wait-GitHubRepositoryReady -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+    $resultRepository = if ($null -ne $createdRepositoryDetails) {
+        $createdRepositoryDetails
+    }
+    else {
+        Wait-GitHubRepositoryReady -Owner $sharedRepoOwnerName -Repo $sharedRepoName
+    }
     if ($createdNewSharedRepository) {
         $resultRepository | Add-Member -NotePropertyName 'NewlyCreated' -NotePropertyValue $true
     }

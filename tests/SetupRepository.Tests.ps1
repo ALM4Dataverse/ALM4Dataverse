@@ -1994,6 +1994,62 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Select-FromMenu -Times 2 -Exactly
     }
 
+    It 'waits for a newly created inline shared repository before loading and syncing it' -Skip:($Provider -ne 'GitHub') {
+        Mock Get-GitHubAccessibleForksOfRepository { @() }
+        Mock Get-GitHubAccessibleRepository { @() }
+        $script:repositorySelection = 1
+        Mock Read-TextWithDefault {
+            if ($Prompt -eq 'Shared workflow repository owner (user or organization)') { return $DefaultValue }
+            return 'shared'
+        }
+        Mock Select-FromMenu {
+            if ($Title -like 'How should*') { 1 }
+            else { $script:repositorySelection }
+        }
+        Mock Read-YesNo { $true }
+        Mock gh { $global:LASTEXITCODE = 0 }
+        Mock Get-GitHubForkSyncState {
+            [pscustomobject]@{
+                IsEmpty = $true
+                UpstreamRef = 'upstream/stable'
+                LocalHash = ''
+                UpstreamHash = 'abcdef'
+                CanFastForward = $false
+                IsAhead = $false
+                MatchesCanonicalUpstreamDefault = $false
+            }
+        }
+        Mock Invoke-GitHubSharedWorkflowRepositorySync {
+            [pscustomobject]@{
+                UpdateKind = 'Seed'
+                UpdateStatus = 'Seeded.'
+                PendingUpdate = $false
+                Changed = $true
+                CanFastForward = $false
+                IsAhead = $false
+                MatchesCanonicalUpstreamDefault = $false
+            }
+        }
+        $script:createdRepoLookupAttempts = 0
+        Mock Get-GitHubRepo {
+            $script:createdRepoLookupAttempts++
+            if ($script:createdRepoLookupAttempts -eq 1) {
+                throw "repository '$Owner/$Repo' is not visible yet"
+            }
+            [pscustomobject]@{ nameWithOwner = "$Owner/$Repo"; defaultBranchRef = [pscustomobject]@{ name = 'main' } }
+        }
+        Mock Start-Sleep { }
+
+        $result = Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner main-org -UpstreamGitSource $repoRoot -Reference stable
+
+        $result.nameWithOwner | Should -Be 'main-org/shared'
+        $result.NewlyCreated | Should -BeTrue
+        $script:createdRepoLookupAttempts | Should -Be 2
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+        Should -Invoke gh -Times 1 -Exactly -ParameterFilter { $args -contains 'create' }
+        Should -Invoke Invoke-GitHubSharedWorkflowRepositorySync -Times 1 -Exactly
+    }
+
     It 'cancels GitHub shared workflow repository creation when the confirmation is declined' -Skip:($Provider -ne 'GitHub') {
         Mock Get-GitHubAccessibleForksOfRepository { @() }
         Mock Get-GitHubAccessibleRepository { @() }
@@ -3185,7 +3241,7 @@ Describe 'Azure DevOps shared repository full setup Apply timing' {
         $wizardCall.Extent.Text | Should -Match '-PreApplyAction\s+\$preApplyAction'
     }
 
-    It 'restores pending state when template source refresh fails after a successful sync' {
+    It 'restores pending plan state but keeps applied facts when template source refresh fails after a successful sync' {
         $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
         New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
         $state = [ordered]@{}
@@ -3205,9 +3261,138 @@ Describe 'Azure DevOps shared repository full setup Apply timing' {
         } | Should -Throw '*clone failed*'
 
         $state.PendingUpdate | Should -BeTrue
-        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
         $state.UpdateStrategy | Should -Be 'FastForward'
         $state.CopyRoot | Should -Be $localCopyRoot
+    }
+
+    It 'keeps a completed rebase and backup visible and does not repeat them when Apply is retried' {
+        $script:setupUpdateAssessment.UpdateKind = 'Diverged'
+        $script:setupUpdateAssessment.UpdateStatus = "Diverged from 'stable'; define an update strategy."
+        $script:setupUpdateAssessment.CanFastForward = $false
+        $localCopyRoot = Join-Path $TestDrive 'local-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $localCopyRoot -Force | Out-Null
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.CopyRoot = $localCopyRoot
+        $state.UsesLocalCopyRoot = $true
+        $state.UpdateKind = 'Diverged'
+        $state.UpdateStatus = $script:setupUpdateAssessment.UpdateStatus
+        $state.UpdateStrategy = 'Rebase'
+        $state.CreateBackupBeforeUpdate = $true
+        $state.BackupChoiceConfirmed = $true
+        Mock Set-AzDoSharedRepositoryState { throw 'clone failed' }
+
+        {
+            Invoke-AzDoSharedRepositorySetupPreApply `
+                -RepositoryState $state `
+                -ProjectName project `
+                -AccessToken fake-token `
+                -SharedTemplateGitSource 'https://example.invalid/upstream' `
+                -SharedTemplateRef stable `
+                -UpstreamGitSource 'https://example.invalid/upstream'
+        } | Should -Throw '*clone failed*'
+
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
+        $state.BackupBranchCreatedDuringSetup | Should -BeTrue
+        $state.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly
+
+        # The retry re-assesses the repository. The history and backup already happened,
+        # so the retry refreshes templates without creating a second backup branch.
+        $script:setupUpdateAssessment.UpdateKind = 'UpToDate'
+        $script:setupUpdateAssessment.UpdateStatus = "Already up to date with 'stable'."
+        $script:setupUpdateAssessment.PendingUpdate = $false
+        Mock Set-AzDoSharedRepositoryState {
+            param($RepositoryState, $Initialization, $AccessToken, $UpstreamGitSource, $SharedSourceProvider, $SharedSourceRepository, $SharedSourceRef)
+            $null = @($Initialization, $AccessToken, $UpstreamGitSource, $SharedSourceProvider, $SharedSourceRepository, $SharedSourceRef)
+            $RepositoryState.CopyRoot = $localCopyRoot
+        }
+
+        $retryResult = Invoke-AzDoSharedRepositorySetupPreApply `
+            -RepositoryState $state `
+            -ProjectName project `
+            -AccessToken fake-token `
+            -SharedTemplateGitSource 'https://example.invalid/upstream' `
+            -SharedTemplateRef stable `
+            -UpstreamGitSource 'https://example.invalid/upstream'
+
+        $retryResult.TemplateSourceRefreshed | Should -BeTrue
+        $retryResult.Changed | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
+        $state.BackupBranchCreatedDuringSetup | Should -BeTrue
+        $state.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly
+    }
+
+    It 'keeps applied update facts across a refresh and clears them when the repository or target changes' {
+        $state = [ordered]@{}
+        foreach ($key in $script:setupUpdateState.Keys) { $state[$key] = $script:setupUpdateState[$key] }
+        $state.VersionUpdatedDuringSetup = $true
+        $state.BackupBranchCreatedDuringSetup = $true
+        $state.BackupBranchName = 'alm4dataverse-setup-backup/main/test'
+        $state.BackupSourceBranch = 'main'
+        $state.AppliedUpdateRepositoryId = 'shared-id'
+        $state.AppliedUpdateReference = 'stable'
+        $state.AppliedUpdateStrategy = 'Rebase'
+
+        (Update-AzDoSharedRepositoryAppliedUpdateState -RepositoryState $state -RepositoryId 'shared-id' -Reference 'stable') | Should -BeTrue
+        $state.VersionUpdatedDuringSetup | Should -BeTrue
+        $state.BackupBranchName | Should -Be 'alm4dataverse-setup-backup/main/test'
+
+        Mock Get-AzDoSetupPipelineDefinitionPlan { [pscustomobject]@{ Changes = @(); Definitions = @([pscustomobject]@{ Id = 0; Name = 'BUILD' }) } }
+        Mock Get-AzDoSetupPipelinePermissionChanges { @() }
+        Mock Get-AzDoSetupBuildServicePermissionChange { $null }
+        $changes = @(Get-AzDoSetupResourceChange `
+                -BranchStates @() `
+                -OrganizationName 'org' `
+                -SelectedProject ([pscustomobject]@{ Name = 'project' }) `
+                -MainRepo ([pscustomobject]@{ Name = 'main' }) `
+                -SharedRepositoryName 'shared' `
+                -SharedRepositoryState $state)
+        ($changes | Where-Object { $_.Resource -eq 'Shared repository history' }).Action | Should -Be 'Already applied'
+        ($changes | Where-Object { $_.Resource -eq 'Shared repository backup branch' }).Target | Should -Be 'shared/alm4dataverse-setup-backup/main/test'
+
+        (Update-AzDoSharedRepositoryAppliedUpdateState -RepositoryState $state -RepositoryId 'other-id' -Reference 'stable') | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.BackupBranchCreatedDuringSetup | Should -BeFalse
+        $state.BackupBranchName | Should -Be ''
+        $state.AppliedUpdateReference | Should -Be ''
+
+        $state.VersionUpdatedDuringSetup = $true
+        $state.AppliedUpdateRepositoryId = 'shared-id'
+        $state.AppliedUpdateReference = 'stable'
+        (Update-AzDoSharedRepositoryAppliedUpdateState -RepositoryState $state -RepositoryId 'shared-id' -Reference 'v1.53.0') | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.AppliedUpdateReference | Should -Be ''
+
+        $state.VersionUpdatedDuringSetup = $true
+        $state.BackupBranchCreatedDuringSetup = $true
+        $state.BackupBranchName = 'alm4dataverse-setup-backup/main/test'
+        $state.AppliedUpdateRepositoryId = 'shared-id'
+        $state.AppliedUpdateReference = 'stable'
+        (Update-AzDoSharedRepositoryAppliedUpdateState -RepositoryState $state -RepositoryId 'shared-id' -Reference 'stable' -Clear) | Should -BeFalse
+        $state.VersionUpdatedDuringSetup | Should -BeFalse
+        $state.BackupBranchCreatedDuringSetup | Should -BeFalse
+        $state.BackupBranchName | Should -Be ''
+    }
+
+    It 'shows the currently selected shared repository name in the Azure DevOps completion summary' {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-azdo.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $completionCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Show-SetupCompletionScreen' -and
+            $node.Extent.Text.Contains('Azure DevOps setup completed successfully!')
+        }, $true)
+        $completionCall | Should -Not -BeNullOrEmpty
+        $completionText = $completionCall.Extent.Text
+        $completionText | Should -Match "'Shared repository'\s*=\s*\$\(if"
+        $completionText | Should -Match 'sharedRepositoryState\.Name'
+        $completionText | Should -Match '\$sharedRepoName'
     }
 
     It 'clears GitHub strategy state before prompting and guards unconfirmed backup choices' {
@@ -4122,6 +4307,42 @@ Describe 'GitHub shared workflow Actions access policy preview' {
             'repos/owner/shared/actions/permissions/access'
         )
         Should -Invoke Invoke-GhApi -Times 2 -Exactly -ParameterFilter { $Method -ne 'PUT' }
+    }
+
+    It 'plans the access-policy write, its completed state, and an unverified review consistently' {
+        $planned = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState ([ordered]@{
+                Repository = 'owner/shared'
+                IsUpstreamRepository = $false
+                ActionsAccessPolicyCheckedDuringSetup = $true
+                ActionsAccessPolicyChangedDuringSetup = $false
+                ActionsAccessPolicyChangeRequired = $true
+                ActionsAccessLevel = 'organization'
+            })
+        $planned.Action | Should -Be 'Update'
+        $planned.Details | Should -Match "'organization'"
+
+        $applied = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState ([ordered]@{
+                Repository = 'owner/shared'
+                IsUpstreamRepository = $false
+                ActionsAccessPolicyCheckedDuringSetup = $true
+                ActionsAccessPolicyChangedDuringSetup = $true
+                ActionsAccessLevel = 'organization'
+            })
+        $applied.Action | Should -Be 'Already applied'
+
+        $unverified = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState ([ordered]@{
+                Repository = 'owner/shared'
+                IsUpstreamRepository = $false
+                ActionsAccessPolicyCheckedDuringSetup = $false
+            })
+        $unverified.Action | Should -Be 'Review'
+        $unverified.Details | Should -Match 'could not verify'
+
+        $upstream = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState ([ordered]@{
+                Repository = 'owner/upstream'
+                IsUpstreamRepository = $true
+            })
+        $upstream | Should -BeNullOrEmpty
     }
 }
 

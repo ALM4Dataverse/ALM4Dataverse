@@ -2511,6 +2511,29 @@ Describe 'Provider setup artifact preview scopes' {
         $sharedRepositoryChanges.Resource | Should -Contain 'GitHub shared-workflow Actions access policy'
         ($sharedRepositoryChanges | Where-Object { $_.Resource -eq 'GitHub Actions pull-request creation permission' }).Action | Should -Be 'Already applied'
 
+        $upstreamTargetChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $false `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false `
+                -SharedWorkflowTargetReference 'v1.53.0' `
+                -SharedWorkflowRepositoryState ([ordered]@{
+                    Repository = 'owner/shared'
+                    Reference = 'main'
+                    TargetReference = 'v1.53.0'
+                    UpdateKind = 'FastForward'
+                    PendingUpdate = $true
+                    UpdateStatus = "Fast-forward from 'v1.53.0' is available."
+                    UpdateStrategy = 'FastForward'
+                }))
+        $upstreamTargetChange = $upstreamTargetChanges | Where-Object { $_.Resource -eq 'Shared workflow repository history' }
+        $upstreamTargetChange.Target | Should -Be 'owner/shared@v1.53.0'
+        $upstreamTargetChange.Details | Should -Match 'v1\.53\.0'
+        $upstreamTargetChange.Details | Should -Not -Match "'main'"
+
         $backupPlanChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates @() `
                 -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `

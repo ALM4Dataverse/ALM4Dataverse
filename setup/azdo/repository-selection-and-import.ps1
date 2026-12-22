@@ -873,6 +873,60 @@ function Confirm-AzDoSharedRepositoryBackup {
             -DefaultNo)
 }
 
+function Update-AzDoSharedRepositoryAppliedUpdateState {
+    <#
+    .SYNOPSIS
+    Keeps or clears the shared repository update facts that a completed Apply cannot undo.
+    .DESCRIPTION
+    A shared repository version update and its backup branch become irreversible once the
+    push succeeds. A later failure or menu refresh must keep those facts visible when the
+    selected repository and target reference still match the completed update. Selecting
+    another repository or reference clears them so the next assessment and preview cannot
+    reuse a stale result or create a second backup for the old target.
+    .PARAMETER RepositoryState
+    Mutable shared repository state from full setup.
+    .PARAMETER RepositoryId
+    Currently selected Azure Repos repository ID.
+    .PARAMETER Reference
+    Currently selected target template reference.
+    .PARAMETER Clear
+    Clears the recorded facts even when the repository and reference still match, used when
+    the user chooses a new update plan for the same target.
+    .OUTPUTS
+    System.Boolean true when the recorded facts were preserved.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter()][AllowEmptyString()][string]$RepositoryId = '',
+        [Parameter()][AllowEmptyString()][string]$Reference = '',
+        [Parameter()][switch]$Clear
+    )
+
+    $appliedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'AppliedUpdateRepositoryId')
+    $appliedReference = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'AppliedUpdateReference')
+    $preserve = (
+        -not $Clear -and
+        -not [string]::IsNullOrWhiteSpace($appliedRepositoryId) -and
+        -not [string]::IsNullOrWhiteSpace($Reference) -and
+        $appliedRepositoryId -eq $RepositoryId -and
+        $appliedReference -eq $Reference
+    )
+
+    if (-not $preserve) {
+        $RepositoryState.VersionUpdatedDuringSetup = $false
+        $RepositoryState.BackupBranchCreatedDuringSetup = $false
+        $RepositoryState.BackupBranchName = ''
+        $RepositoryState.BackupSourceBranch = ''
+        $RepositoryState.AppliedUpdateRepositoryId = ''
+        $RepositoryState.AppliedUpdateReference = ''
+        $RepositoryState.AppliedUpdateStrategy = ''
+    }
+
+    return $preserve
+}
+
 function Invoke-AzDoSharedRepositorySetupUpdate {
     <#
     .SYNOPSIS
@@ -1057,6 +1111,9 @@ function Invoke-AzDoSharedRepositorySetupUpdate {
     $RepositoryState.BackupBranchCreatedDuringSetup = $backupBranchCreated
     $RepositoryState.BackupBranchName = $backupBranchName
     $RepositoryState.BackupSourceBranch = $backupSourceBranch
+    $RepositoryState.AppliedUpdateRepositoryId = $repositoryId
+    $RepositoryState.AppliedUpdateReference = $Reference
+    $RepositoryState.AppliedUpdateStrategy = $strategy
 
     return [pscustomobject]@{
         UpdateKind             = [string]$RepositoryState.UpdateKind
@@ -1139,8 +1196,7 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
 
     $stateKeysToRestore = @(
         'UpdateKind', 'UpdateStatus', 'PendingUpdate', 'CanFastForward', 'IsAhead',
-        'UpdateStrategy', 'Changed', 'VersionUpdatedDuringSetup',
-        'BackupBranchCreatedDuringSetup', 'BackupBranchName', 'BackupSourceBranch'
+        'UpdateStrategy', 'Changed'
     )
     $previousStateValues = @{}
     foreach ($stateKey in $stateKeysToRestore) {
@@ -1178,7 +1234,9 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
         catch {
             # The remote update may already have run. Keep the pre-update plan state
             # so a retry re-assesses and refreshes the template source instead of
-            # publishing from the stale clone.
+            # publishing from the stale clone. Do not restore the applied-update and
+            # backup facts: those writes already happened and stay visible so a retry
+            # does not repeat them.
             foreach ($stateKey in $stateKeysToRestore) {
                 $RepositoryState[$stateKey] = $previousStateValues[$stateKey]
             }
