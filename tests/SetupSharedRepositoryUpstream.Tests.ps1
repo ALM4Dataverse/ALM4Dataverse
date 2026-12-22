@@ -1,0 +1,237 @@
+param()
+
+BeforeAll {
+    $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $script:repoRoot 'tests/helpers/SetupTestHelpers.ps1')
+}
+
+Describe 'Shared repository upstream repository names' {
+    It 'normalizes owner/repository names and GitHub URLs' {
+        ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'contoso/upstream' | Should -Be 'contoso/upstream'
+        ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'https://github.com/contoso/upstream.git' | Should -Be 'contoso/upstream'
+        ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'git@github.com:contoso/upstream.git' | Should -Be 'contoso/upstream'
+        ConvertTo-SharedRepositoryUpstreamRepositoryName -Value '' -Default 'contoso/default' | Should -Be 'contoso/default'
+        ConvertTo-SharedRepositoryUpstreamGitSource -RepositoryFullName 'contoso/upstream' | Should -Be 'https://github.com/contoso/upstream.git'
+    }
+
+    It 'rejects values that are not GitHub repository names or URLs' {
+        { ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'not a repository' } | Should -Throw '*owner/repository*'
+    }
+
+    It 'ignores an invalid detected upstream and falls back to the prompt default' {
+        $script:promptDefault = ''
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue)
+            $null = $Prompt
+            $script:promptDefault = $DefaultValue
+            $DefaultValue
+        }
+        $script:invalidDetectedWarning = $null
+        Mock Write-Warning { param($Message) $script:invalidDetectedWarning = $Message }
+        Read-SharedRepositoryUpstreamRepositoryName -DetectedRepository 'not-a-repository' -FallbackRepository 'contoso/fallback' | Should -Be 'contoso/fallback'
+        $script:promptDefault | Should -Be 'contoso/fallback'
+        $script:invalidDetectedWarning | Should -Match 'Ignoring invalid detected upstream'
+        { Read-SharedRepositoryUpstreamRepositoryName -DetectedRepository 'contoso/valid' -PreferredRepository 'not-a-repository' } | Should -Throw '*owner/repository*'
+    }
+}
+
+Describe 'Shared repository upstream releases' {
+    It 'parses and orders stable and prerelease version tags like upstream tracking' {
+        $stable = New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.20.0'
+        $beta2 = New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.21.0-beta.2'
+        $beta10 = New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.21.0-beta.10'
+        $stable.IsPrerelease | Should -BeFalse
+        $beta2.IsPrerelease | Should -BeTrue
+        (Compare-SharedRepositoryRelease -Left $beta10 -Right $beta2) | Should -BeGreaterThan 0
+        (Compare-SharedRepositoryRelease -Left $stable -Right $beta2) | Should -BeLessThan 0
+        New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'not-a-version' | Should -BeNullOrEmpty
+    }
+
+    It 'lists releases after the current release with the latest stable first and prereleases included' {
+        $releases = @(
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.4.0-beta.2'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.1-beta.1'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.3.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.1.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.5'
+        )
+        $selected = @(Get-SharedRepositorySelectableRelease -Releases $releases -CurrentTag 'v1.2.0')
+        $selected[0].Tag | Should -Be 'v1.3.0'
+        $selected.Tag | Should -Contain 'v1.4.0-beta.2'
+        $selected.Tag | Should -Contain 'v1.2.1-beta.1'
+        $selected.Tag | Should -Contain 'v1.2.5'
+        $selected.Tag | Should -Not -Contain 'v1.2.0'
+
+        $all = @(Get-SharedRepositorySelectableRelease -Releases $releases -IncludeAll)
+        $all[0].Tag | Should -Be 'v1.3.0'
+        $all.Count | Should -Be 6
+    }
+
+    It 'treats a single selectable release as the chosen tag without a menu' {
+        $release = New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.5.0'
+        Select-SharedRepositoryUpstreamRelease -Releases @($release) -Title 'Select release' | Should -Be 'v1.5.0'
+    }
+
+    It 'shows selectable releases in a version table and returns the selected tag' {
+        $releases = @(
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.5.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.6.0-beta.1'
+        )
+        $script:capturedMenu = $null
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections)
+            $script:capturedMenu = @{ Title = $Title; Items = @($Items); Sections = @($MenuSections) }
+            1
+        }
+        Select-SharedRepositoryUpstreamRelease -Releases $releases -Title 'Select the upstream release' | Should -Be 'v1.6.0-beta.1'
+        $script:capturedMenu.Sections[0].Columns | Should -Be @('Version', 'Type')
+        $script:capturedMenu.Sections[0].Rows.Count | Should -Be 2
+        $script:capturedMenu.Sections[0].Rows[0].Cells[0] | Should -Be 'v1.5.0'
+        $script:capturedMenu.Sections[0].Rows[0].Cells[1] | Should -Be 'Stable'
+        $script:capturedMenu.Sections[0].Rows[1].Cells[1] | Should -Be 'Prerelease'
+    }
+}
+
+Describe 'Shared repository tracking metadata and current release' {
+    It 'formats the current release source for user-facing prompts and tables' {
+        Get-SharedRepositoryCurrentReleaseSourceText -Source 'StateFile' | Should -Be 'the .github/upstream-release.json tracking metadata'
+        Get-SharedRepositoryCurrentReleaseSourceText -Source 'History' | Should -Match 'history'
+        Get-SharedRepositoryCurrentReleaseSourceText -Source 'RunningSetup' | Should -Be 'the running setup version'
+        Get-SharedRepositoryCurrentReleaseSourceText -Source 'Other' | Should -Be 'the shared copy metadata'
+    }
+
+    It 'parses committed tracking metadata and ignores incomplete content' {
+        $metadata = ConvertFrom-SharedRepositoryTrackingMetadataJson -JsonContent '{"upstreamRepository":"contoso/upstream","tag":"v1.4.0","commit":"abc"}'
+        $metadata.UpstreamRepository | Should -Be 'contoso/upstream'
+        $metadata.Tag | Should -Be 'v1.4.0'
+        ConvertFrom-SharedRepositoryTrackingMetadataJson -JsonContent 'not-json' | Should -BeNullOrEmpty
+        ConvertFrom-SharedRepositoryTrackingMetadataJson -JsonContent '{"other":true}' | Should -BeNullOrEmpty
+    }
+
+    It 'reads tracking metadata from a local checkout when present' {
+        $root = Join-Path $TestDrive 'local-metadata'
+        $null = New-Item -ItemType Directory -Path (Join-Path $root '.github') -Force
+        Set-Content -LiteralPath (Join-Path $root '.github/upstream-release.json') -Value '{"upstreamRepository":"contoso/upstream","tag":"v1.4.0"}'
+        $metadata = Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot $root
+        $metadata.UpstreamRepository | Should -Be 'contoso/upstream'
+        $metadata.Tag | Should -Be 'v1.4.0'
+        Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot (Join-Path $TestDrive 'missing') | Should -BeNullOrEmpty
+    }
+
+    It 'prefers matching state file metadata, then history, then the running setup tag' {
+        $releases = @(
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.3.0'
+        )
+        $stateResult = Get-SharedRepositoryCurrentUpstreamRelease -Releases $releases -UpstreamRepository 'contoso/upstream' -StateFileUpstreamRepository 'contoso/upstream' -StateFileTag 'v1.2.0' -FallbackTag 'v1.3.0'
+        $stateResult.Tag | Should -Be 'v1.2.0'
+        $stateResult.Source | Should -Be 'StateFile'
+
+        $historyResult = Get-SharedRepositoryCurrentUpstreamRelease -Releases $releases -UpstreamRepository 'contoso/upstream' -StateFileUpstreamRepository 'other/upstream' -StateFileTag 'v1.1.0' -FallbackTag 'v1.2.0' -FindHistoryTag { param($releaseList, $token, $repo) $null = @($releaseList, $token, $repo); 'v1.3.0' }
+        $historyResult.Tag | Should -Be 'v1.3.0'
+        $historyResult.Source | Should -Be 'History'
+
+        $fallbackResult = Get-SharedRepositoryCurrentUpstreamRelease -Releases $releases -UpstreamRepository 'contoso/upstream' -FallbackTag 'v1.2.0'
+        $fallbackResult.Tag | Should -Be 'v1.2.0'
+        $fallbackResult.Source | Should -Be 'RunningSetup'
+        $noneResult = Get-SharedRepositoryCurrentUpstreamRelease -Releases $releases -UpstreamRepository 'contoso/upstream' -FallbackTag 'main'
+        $noneResult.Tag | Should -Be ''
+        $noneResult.Source | Should -Be 'None'
+    }
+
+    It 'finds the newest upstream tag present in a local repository history' {
+        $root = Join-Path $TestDrive 'history-repo'
+        $null = New-Item -ItemType Directory -Path $root -Force
+        & git -C $root init --quiet --initial-branch=main | Out-Null
+        & git -C $root config user.name 'Fixture'
+        & git -C $root config user.email 'fixture@example.invalid'
+        Set-Content -LiteralPath (Join-Path $root 'file.txt') -Value 'one'
+        & git -C $root add file.txt | Out-Null
+        & git -C $root commit --quiet -m 'one' | Out-Null
+        $first = (& git -C $root rev-parse HEAD).Trim()
+        Set-Content -LiteralPath (Join-Path $root 'file.txt') -Value 'two'
+        & git -C $root add file.txt | Out-Null
+        & git -C $root commit --quiet -m 'two' | Out-Null
+        $second = (& git -C $root rev-parse HEAD).Trim()
+        & git -C $root update-ref 'refs/setup-upstream-tags/v1.2.0' $first | Out-Null
+        & git -C $root update-ref 'refs/setup-upstream-tags/v1.3.0' $second | Out-Null
+        & git -C $root update-ref 'refs/setup-upstream-tags/v1.4.0' $second | Out-Null
+        $releases = @(
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.3.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.4.0'
+        )
+        Find-SharedRepositoryUpstreamHistoryTag -RepositoryPath $root -Releases $releases | Should -Be 'v1.4.0'
+    }
+}
+
+Describe 'Shared repository upstream authentication and prompting' {
+    It 'builds GitHub-only authentication arguments and omits them for local or blank sources' {
+        $argsWithToken = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource 'https://github.com/contoso/upstream.git' -AccessToken 'fixture-token')
+        $argsWithToken.Count | Should -Be 2
+        $argsWithToken[0] | Should -Be '-c'
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('x-access-token:fixture-token'))
+        $argsWithToken[1] | Should -Match ([regex]::Escape("AUTHORIZATION: basic $encoded"))
+        @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource 'https://github.com/contoso/upstream.git' -AccessToken '').Count | Should -Be 0
+        @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource 'C:\local\upstream' -AccessToken 'fixture-token').Count | Should -Be 0
+    }
+
+    It 'lists releases anonymously and returns no token when public access succeeds' {
+        Mock Get-SharedRepositoryUpstreamRelease { @(New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.0') }
+        $result = Resolve-SharedRepositoryUpstreamRelease -UpstreamRepository 'contoso/upstream'
+        $result.Releases.Count | Should -Be 1
+        $result.Token | Should -Be ''
+        Should -Invoke Get-SharedRepositoryUpstreamRelease -Times 1 -Exactly -ParameterFilter { -not $Token }
+    }
+
+    It 'prompts for a read token and retries when a private upstream rejects anonymous access' {
+        $script:releaseAttempts = 0
+        Mock Get-SharedRepositoryUpstreamRelease {
+            param($UpstreamRepository, $Token)
+            $script:releaseAttempts++
+            if (-not $Token) { throw 'HTTP 404 Not Found' }
+            @(New-SharedRepositoryReleaseRecord -UpstreamRepository $UpstreamRepository -Tag 'v1.3.0')
+        }
+        Mock Get-SharedRepositoryUpstreamReadToken { '' }
+        Mock Read-SecretText { 'private-read-token' }
+        $originalToken = $env:UPSTREAM_READ_TOKEN
+        try {
+            $env:UPSTREAM_READ_TOKEN = ''
+            $result = Resolve-SharedRepositoryUpstreamRelease -UpstreamRepository 'contoso/private-upstream'
+            $result.Token | Should -Be 'private-read-token'
+            $result.PromptedToken | Should -BeTrue
+            $result.Releases[0].Tag | Should -Be 'v1.3.0'
+            $script:releaseAttempts | Should -Be 2
+        }
+        finally {
+            $env:UPSTREAM_READ_TOKEN = $originalToken
+        }
+    }
+
+    It 'resolves upstream repository, latest stable release and private token through the target helper' {
+        Mock Read-SharedRepositoryUpstreamRepositoryName { 'contoso/upstream' }
+        Mock Resolve-SharedRepositoryUpstreamRelease {
+            [pscustomobject]@{
+                Releases = @(
+                    (New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.2.0'),
+                    (New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.3.0'),
+                    (New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v1.4.0-beta.1')
+                )
+                Token = 'fixture-token'
+                PromptedToken = $false
+            }
+        }
+        Mock Select-SharedRepositoryUpstreamRelease {
+            param($Releases, $Title)
+            $null = $Title
+            $Releases[0].Tag
+        }
+        $result = Resolve-SharedRepositoryUpstreamTarget -DetectedRepository 'contoso/upstream' -PreferredRepository 'contoso/upstream' -FallbackCurrentTag 'v1.1.0' -SelectionTitle 'Choose release'
+        $result.UpstreamRepository | Should -Be 'contoso/upstream'
+        $result.TargetReference | Should -Be 'v1.3.0'
+        $result.UpstreamAccessToken | Should -Be 'fixture-token'
+        $result.AvailableReleases.Tag | Should -Contain 'v1.4.0-beta.1'
+    }
+}

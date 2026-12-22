@@ -199,6 +199,30 @@ function Get-CaptureScene {
             WebWaitText = 'After this update'
         },
         [pscustomobject]@{
+            Name = 'shared-upstream-repository-prompt'
+            Provider = 'common'
+            ExpectedText = 'Upstream GitHub repository (owner/repository)'
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'Upstream GitHub repository (owner/repository)'
+        },
+        [pscustomobject]@{
+            Name = 'shared-upstream-release-picker'
+            Provider = 'common'
+            ExpectedText = 'v1.37.0'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'v1.37.0'
+        },
+        [pscustomobject]@{
+            Name = 'shared-upstream-token-prompt'
+            Provider = 'common'
+            ExpectedText = "GitHub token with read access to upstream repository 'contoso/private-upstream'"
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'GitHub token with read access to upstream repository'
+        },
+        [pscustomobject]@{
             Name = 'cloud-selection'
             Provider = 'common'
             ExpectedText = 'Select the cloud for Power Platform and Dataverse'
@@ -2614,6 +2638,9 @@ function Get-CaptureScene {
         'setup-mode-choice'
         'shared-repository-only-create-menu'
         'shared-repository-only-create-completion'
+        'shared-upstream-repository-prompt'
+        'shared-upstream-release-picker'
+        'shared-upstream-token-prompt'
         'branch-strategy'
         'branch-name'
         'branch-mapping'
@@ -3565,9 +3592,9 @@ switch ($scene) {
             -Title 'GitHub shared repository setup' `
             -Steps @(
                 [pscustomobject]@{ Name = 'Authenticate with GitHub'; Summary = 'Signed in to GitHub'; Action = {}; IsComplete = $true }
-                [pscustomobject]@{ Name = 'Select shared repository'; Summary = 'example-org/ALM4Dataverse (main)'; Action = {}; IsComplete = $true }
-                [pscustomobject]@{ Name = 'Assess shared repository update'; Summary = "Fast-forward from 'stable' is available."; Action = {}; IsComplete = $true }
-                [pscustomobject]@{ Name = 'Define shared repository update strategy'; Summary = "Fast-forward to 'stable' on apply"; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Select shared repository'; Summary = 'example-org/ALM4Dataverse (main) <- contoso/shared-upstream (v1.37.0)'; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Assess shared repository update'; Summary = "Fast-forward from 'v1.37.0' is available."; Action = {}; IsComplete = $true }
+                [pscustomobject]@{ Name = 'Define shared repository update strategy'; Summary = "Fast-forward to 'v1.37.0' on apply"; Action = {}; IsComplete = $true }
             ) `
             -PreviewAction { return $true } `
             -PreviewActionName 'Preview shared repository update' `
@@ -3575,6 +3602,57 @@ switch ($scene) {
             -ApplyAction { return $null } `
             -ApplyActionName 'Apply shared repository update' `
             -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' | Out-Null
+    }
+    'shared-upstream-repository-prompt' {
+        Read-SharedRepositoryUpstreamRepositoryName `
+            -DetectedRepository 'contoso/shared-upstream' `
+            -PreferredRepository '' `
+            -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef
+    }
+    'shared-upstream-release-picker' {
+        $upstreamReleases = @(
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/shared-upstream' -Tag 'v1.37.0'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/shared-upstream' -Tag 'v1.38.0-beta.1'
+            New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/shared-upstream' -Tag 'v1.36.0'
+        )
+        $orderedReleases = @(Get-SharedRepositorySelectableRelease -Releases $upstreamReleases -CurrentTag 'v1.35.0')
+        Select-SharedRepositoryUpstreamRelease `
+            -Releases $orderedReleases `
+            -Title "Select the upstream release to update 'example-org/ALM4Dataverse' to" `
+            -PromptGuidanceLines @(
+                "Current upstream release 'v1.35.0' was taken from the .github/upstream-release.json tracking metadata.",
+                'Upstream releases after the current release are listed, including prereleases; the latest stable release is first.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef
+    }
+    'shared-upstream-token-prompt' {
+        $originalReleaseLookup = Get-Item Function:\Get-SharedRepositoryUpstreamRelease -ErrorAction SilentlyContinue
+        $originalTokenLookup = Get-Item Function:\Get-SharedRepositoryUpstreamReadToken -ErrorAction SilentlyContinue
+        $originalUpstreamReadToken = $env:UPSTREAM_READ_TOKEN
+        try {
+            $env:UPSTREAM_READ_TOKEN = ''
+            Set-Item Function:\Get-SharedRepositoryUpstreamRelease -Value {
+                param($UpstreamRepository, $Token)
+                $null = @($UpstreamRepository, $Token)
+                throw "Could not list the releases of upstream repository '$UpstreamRepository'. Response status code does not indicate success: 404 (Not Found)."
+            }
+            Set-Item Function:\Get-SharedRepositoryUpstreamReadToken -Value {
+                param([switch]$AllowGhCli)
+                $null = $AllowGhCli
+                ''
+            }
+            Resolve-SharedRepositoryUpstreamRelease `
+                -UpstreamRepository 'contoso/private-upstream' `
+                -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef
+        }
+        finally {
+            if ($originalReleaseLookup) { Set-Item Function:\Get-SharedRepositoryUpstreamRelease -Value $originalReleaseLookup.ScriptBlock }
+            if ($originalTokenLookup) { Set-Item Function:\Get-SharedRepositoryUpstreamReadToken -Value $originalTokenLookup.ScriptBlock }
+            $env:UPSTREAM_READ_TOKEN = $originalUpstreamReadToken
+        }
     }
     'shared-repository-only-completion' {
         Show-SetupCompletionScreen `

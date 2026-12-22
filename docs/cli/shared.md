@@ -12,17 +12,19 @@ Create or update a shared ALM4Dataverse repository copy, or show and set the sha
 | `alm4d shared history backup` | Action | Required | Required | Yes | Plan a backup of shared repository history. The command currently returns a blocked plan. |
 | `alm4d shared show` | Read | Required | Not required | No | Show the configured shared workflow source. |
 | `alm4d shared source set` | Configuration | Required | Not required | Yes | Set the shared workflow repository and ref. |
+| `alm4d shared upstream releases` | Read | Required | Required for a private upstream | No | List published upstream GitHub releases for the shared repository. |
 | `alm4d shared update` | Action | Required | Required | Yes | Plan and apply a fast-forward update of the shared repository from upstream. |
 
 ## Arguments And Options
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d shared create` | none | `--visibility <private\|public>`: repository type, default `private`. `private` creates a private GitHub repository or Azure Repos repository seeded from upstream. `public` creates a public GitHub fork and aligns the target branch to upstream; Azure Repos supports `private` only. `--branch <branch>`: branch to create or align in the new shared repository, default `main`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag or commit to seed or align from; defaults to `stable`. |
+| `alm4d shared create` | none | `--visibility <private\|public>`: repository type, default `private`. `private` creates a private GitHub repository or Azure Repos repository seeded from upstream. `public` creates a public GitHub fork and aligns the target branch to upstream; Azure Repos supports `private` only. `--branch <branch>`: branch to create or align in the new shared repository, default `main`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `UPSTREAM_REPOSITORY` or `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag, commit or `latest` for the latest stable published release; defaults to `stable`. |
 | `alm4d shared history backup` | none | `--branch <branch>`: shared repository branch to back up. The command currently returns a blocked plan. |
 | `alm4d shared show` | none | none |
 | `alm4d shared source set` | none | `--source-github <owner/repository>` or `--source-azdo <organization>/<project>/<repository>` (one required): shared ALM4Dataverse source. `--source-ref <ref>`: shared branch, tag or commit; defaults to the configured `ref`. `--source-local <path>`: accepted only to report that a local shared source cannot be recorded. |
-| `alm4d shared update` | none | `--strategy <fast-forward\|rebase\|reset>`: shared update strategy; defaults to `fast-forward`, which is the only supported strategy and rejects history that has diverged. `--backup <on\|off>`: create a backup before updating; fast-forward keeps existing history and rejects `--backup on`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag or commit to fast-forward to; defaults to the configured shared `ref`. |
+| `alm4d shared update` | none | `--strategy <fast-forward\|rebase\|reset>`: shared update strategy; defaults to `fast-forward`, which is the only supported strategy and rejects history that has diverged. `--backup <on\|off>`: create a backup before updating; fast-forward keeps existing history and rejects `--backup on`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `UPSTREAM_REPOSITORY`, then the shared repository's committed `.github/upstream-release.json` tracking metadata, then `ALM4Dataverse/ALM4Dataverse`. `--upstream-ref <ref>`: upstream branch, tag, commit or `latest` for the latest stable published release; defaults to the configured shared `ref`. |
+| `alm4d shared upstream releases` | none | `--upstream-github <owner/repository>`: upstream GitHub repository to list; defaults to the same detection used by `shared update`. |
 
 ## Shared Options And Behavior
 
@@ -59,13 +61,22 @@ move the ref forwards to the new version, and apply the changes.
 ### Update A Shared Repository
 
 `shared update` resolves the configured shared repository and branch from the
-application target's `alm-config.psd1`, compares the shared branch with the upstream
-target, and records the shared repository, branch, current commit, target commit,
-upstream version, strategy, and backup status in the plan. Apply after confirmation
-fast-forwards the shared branch and verifies the remote tip. A stale plan is rejected
-with `plan_stale`, and diverged history is rejected with the non-retryable
-`shared_update_diverged` error. Resolve divergence through a pull request or the setup
-wizard's Rebase or Reset strategies.
+application target's `alm-config.psd1`, then resolves the upstream repository from
+`--upstream-github`, `UPSTREAM_REPOSITORY`, the shared branch's committed
+`.github/upstream-release.json` tracking file, or `ALM4Dataverse/ALM4Dataverse`. It
+compares the shared branch with the upstream target and records the shared repository,
+branch, current commit, target commit, upstream version, strategy, and backup status in
+the plan. Pass `--upstream-ref latest` to select the latest stable published upstream
+release instead of the configured shared branch, or list available versions with
+`shared upstream releases`. Apply after confirmation fast-forwards the shared branch and
+verifies the remote tip. A stale plan is rejected with `plan_stale`, and diverged history
+is rejected with the non-retryable `shared_update_diverged` error. Resolve divergence
+through a pull request or the setup wizard's Rebase or Reset strategies.
+
+For a private upstream, set `UPSTREAM_READ_TOKEN` to a token with read access to that
+repository. The fork uses the normal GitHub or Azure DevOps login; the upstream read
+token is sent only to the upstream remote. Without `UPSTREAM_READ_TOKEN`, the normal
+GitHub token is used for both remotes.
 
 ## Related Pages
 

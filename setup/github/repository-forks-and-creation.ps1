@@ -133,13 +133,16 @@ function Resolve-GitTargetRefFromRemote {
         Uses the first ls-remote match: branches become RemoteName/branch and tags
         become the returned SHA; other matches retain Ref. Throws for no match or
         failed queries. Does not fetch: callers must already have the objects locally.
+        GitAuthArguments are inserted before the Git command so private upstream
+        lookups can authenticate for that call without storing credentials.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$RemoteName,
         [Parameter(Mandatory)][string]$Ref,
-        [Parameter()][string]$RepositoryPath
+        [Parameter()][string]$RepositoryPath,
+        [Parameter()][AllowEmptyCollection()][string[]]$GitAuthArguments = @()
     )
 
     $gitArgs = @()
@@ -147,7 +150,7 @@ function Resolve-GitTargetRefFromRemote {
         $gitArgs += @('-C', $RepositoryPath)
     }
 
-    & git @gitArgs ls-remote --exit-code $RemoteName $Ref | Out-Null
+    & git @GitAuthArguments @gitArgs ls-remote --exit-code $RemoteName $Ref | Out-Null
     if ($LASTEXITCODE -eq 2) {
         throw "Could not resolve reference '$Ref' from remote '$RemoteName'."
     }
@@ -155,7 +158,7 @@ function Resolve-GitTargetRefFromRemote {
         throw "git ls-remote failed for '$RemoteName' with exit code $LASTEXITCODE"
     }
 
-    $lsRemoteOutput = (& git @gitArgs ls-remote $RemoteName $Ref | Select-Object -First 1)
+    $lsRemoteOutput = (& git @GitAuthArguments @gitArgs ls-remote $RemoteName $Ref | Select-Object -First 1)
     if (-not $lsRemoteOutput) {
         throw "Could not resolve reference '$Ref' from remote '$RemoteName'."
     }
@@ -197,8 +200,11 @@ function Get-GitHubForkSyncState {
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$UpstreamFullName,
         [Parameter(Mandatory)][string]$Reference,
-        [Parameter(Mandatory)][string]$DefaultBranch
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
+
+    $upstreamAuthArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $UpstreamGitSource -AccessToken $UpstreamAccessToken)
 
     if (Test-Path -LiteralPath $WorkRoot) {
         try {
@@ -305,7 +311,7 @@ function Get-GitHubForkSyncState {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $fetchUpstreamOutput = @(& git -C $WorkRoot fetch upstream 2>&1)
+        $fetchUpstreamOutput = @(& git @upstreamAuthArguments -C $WorkRoot fetch upstream 2>&1)
         $fetchUpstreamExitCode = $LASTEXITCODE
     }
     finally {
@@ -318,7 +324,7 @@ function Get-GitHubForkSyncState {
         throw "Failed to fetch upstream remote. $fetchUpstreamErrorMessage"
     }
 
-    $upstreamRef = Resolve-GitTargetRefFromRemote -RemoteName 'upstream' -Ref $Reference -RepositoryPath $WorkRoot
+    $upstreamRef = Resolve-GitTargetRefFromRemote -RemoteName 'upstream' -Ref $Reference -RepositoryPath $WorkRoot -GitAuthArguments $upstreamAuthArguments
 
     $upstreamHash = (& git -C $WorkRoot rev-parse $upstreamRef).Trim()
     if ($isEmpty) {
@@ -362,10 +368,11 @@ function Get-GitHubForkSyncState {
         }
 
         if ($addCanonicalRemoteExitCode -eq 0) {
+            $canonicalAuthArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $canonicalUpstreamSource -AccessToken $UpstreamAccessToken)
             $previousErrorActionPreference = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                [void](& git -C $WorkRoot fetch upstream-github $DefaultBranch 2>&1)
+                [void](& git @canonicalAuthArguments -C $WorkRoot fetch upstream-github $DefaultBranch 2>&1)
                 $fetchCanonicalRemoteExitCode = $LASTEXITCODE
             }
             finally {
@@ -447,6 +454,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested repository comparison callback.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamAccessToken', Justification = 'Used by the nested repository comparison callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -461,7 +469,8 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         [Parameter()][switch]$PromptForStrategy,
         [Parameter()][switch]$PromptForBackup,
         [Parameter()][bool]$CreateBackup = $false,
-        [Parameter()][switch]$AlignNewRepository
+        [Parameter()][switch]$AlignNewRepository,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     if ($RepositoryFullName.Trim() -ieq $UpstreamFullName.Trim()) {
@@ -475,7 +484,8 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             -UpstreamGitSource $UpstreamGitSource `
             -UpstreamFullName $UpstreamFullName `
             -Reference $Reference `
-            -DefaultBranch $DefaultBranch
+            -DefaultBranch $DefaultBranch `
+            -UpstreamAccessToken $UpstreamAccessToken
     }
 
     $isEmpty = [bool](Get-OptionalObjectPropertyValue -InputObject $forkSyncState -PropertyName 'IsEmpty')
