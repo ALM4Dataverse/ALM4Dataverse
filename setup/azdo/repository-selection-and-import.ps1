@@ -460,6 +460,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     if ([bool]$SyncState.CanFastForward) {
@@ -471,6 +474,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     if ([bool]$SyncState.IsAhead) {
@@ -482,6 +488,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $true
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     return [pscustomobject]@{
@@ -492,6 +501,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
         IsAhead                         = $false
         MatchesCanonicalUpstreamDefault = $false
         Changed                         = $false
+        BackupBranchCreated             = $false
+        BackupBranchName                = ''
+        BackupSourceBranch              = ''
     }
 }
 
