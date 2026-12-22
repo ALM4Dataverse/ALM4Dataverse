@@ -97,6 +97,22 @@ function Get-SetupSolutionCodeSitePathValue {
     return [string]$Value
 }
 
+function Get-SetupSolutionCodeSiteNormalizedPath {
+    <#
+    .SYNOPSIS
+        Normalizes a codeSites path for matching a stored entry to an edited path.
+    .DESCRIPTION
+        Stored paths may use backslashes or a trailing slash while the setup
+        validator returns a forward-slash relative path. Compare both forms the
+        same way so an edit keeps the existing dependency object.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    return (Get-SetupSolutionCodeSitePathValue -Value $Value).Trim().Replace('\', '/').TrimEnd('/')
+}
+
 function Get-SetupSolutionAdvancedSettingsSummary {
     <#
     .SYNOPSIS
@@ -1899,14 +1915,43 @@ function Invoke-SetupSolutionAdvancedSettings {
                         }
                         else {
                             $existingCodeSites = @($entry['codeSites'])
+                            $uniqueCodeSitePaths = @($validatedPaths | Select-Object -Unique)
+                            # Reuse stored entries so dependsOn and other hand-edited
+                            # properties survive. Match normalized paths first; when the
+                            # count is unchanged, pair remaining entries by position so a
+                            # renamed path keeps its dependencies.
+                            $existingByPathIndex = @($existingCodeSites | ForEach-Object { Get-SetupSolutionCodeSiteNormalizedPath -Value $_ })
+                            $matchedEntries = [object[]]::new($uniqueCodeSitePaths.Count)
+                            $usedExistingIndices = [System.Collections.Generic.HashSet[int]]::new()
+                            for ($pathIndex = 0; $pathIndex -lt $uniqueCodeSitePaths.Count; $pathIndex++) {
+                                $normalizedPath = Get-SetupSolutionCodeSiteNormalizedPath -Value $uniqueCodeSitePaths[$pathIndex]
+                                for ($existingIndex = 0; $existingIndex -lt $existingCodeSites.Count; $existingIndex++) {
+                                    if ($usedExistingIndices.Contains($existingIndex)) { continue }
+                                    if ($existingByPathIndex[$existingIndex] -ine $normalizedPath) { continue }
+                                    $matchedEntries[$pathIndex] = $existingCodeSites[$existingIndex]
+                                    $null = $usedExistingIndices.Add($existingIndex)
+                                    break
+                                }
+                            }
+                            if ($uniqueCodeSitePaths.Count -eq $existingCodeSites.Count) {
+                                $unmatchedPathIndices = @(for ($pathIndex = 0; $pathIndex -lt $uniqueCodeSitePaths.Count; $pathIndex++) {
+                                        if ($null -eq $matchedEntries[$pathIndex]) { $pathIndex }
+                                    })
+                                $unmatchedExistingIndices = @(for ($existingIndex = 0; $existingIndex -lt $existingCodeSites.Count; $existingIndex++) {
+                                        if (-not $usedExistingIndices.Contains($existingIndex)) { $existingIndex }
+                                    })
+                                for ($pairIndex = 0; $pairIndex -lt $unmatchedPathIndices.Count; $pairIndex++) {
+                                    $matchedEntries[$unmatchedPathIndices[$pairIndex]] = $existingCodeSites[$unmatchedExistingIndices[$pairIndex]]
+                                }
+                            }
                             $entry['codeSites'] = @(
-                                foreach ($validatedPath in @($validatedPaths | Select-Object -Unique)) {
-                                    $existingEntry = $existingCodeSites | Where-Object { (Get-SetupSolutionCodeSitePathValue -Value $_) -ieq $validatedPath } | Select-Object -First 1
+                                for ($pathIndex = 0; $pathIndex -lt $uniqueCodeSitePaths.Count; $pathIndex++) {
+                                    $existingEntry = $matchedEntries[$pathIndex]
                                     if ($null -ne $existingEntry -and $existingEntry -is [System.Collections.IDictionary]) {
-                                        $existingEntry['path'] = $validatedPath
+                                        $existingEntry['path'] = $uniqueCodeSitePaths[$pathIndex]
                                         $existingEntry
                                     }
-                                    else { $validatedPath }
+                                    else { $uniqueCodeSitePaths[$pathIndex] }
                                 }
                             )
                         }

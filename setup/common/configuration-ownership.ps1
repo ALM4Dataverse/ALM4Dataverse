@@ -23,6 +23,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'cmrApps'                     = @('key', 'sourceNamePattern', 'displayName', 'deploymentMode', 'roleAssignments', 'connectionReferenceOverrides', 'appSettings', 'configurationFiles', 'dependsOn')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
+        'solutions.codeSites'         = @('path', 'dependsOn')
         'deploymentAssurance'         = @('preflight', 'verification', 'backup')
         'deploymentAssurance.backup'  = @('environments')
         'securityAssignments'         = @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments', 'maxParallel')
@@ -201,6 +202,23 @@ function Get-SetupConfigurationOwnership {
                                         -Status 'Preserved' `
                                         -Description 'Supported build command property that guided setup does not edit.'))
                         }
+                    }
+                }
+            }
+            if ($solution.Contains('codeSites') -and
+                $solution.codeSites -is [System.Collections.IEnumerable] -and
+                $solution.codeSites -isnot [System.Collections.IDictionary] -and
+                $solution.codeSites -isnot [string]) {
+                $codeSiteIndex = 0
+                foreach ($codeSite in @($solution.codeSites)) {
+                    $codeSiteIndex++
+                    if ($codeSite -isnot [System.Collections.IDictionary]) { continue }
+                    foreach ($property in @($codeSite.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested['solutions.codeSites']) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "solutions[$solutionLabel].codeSites[$codeSiteIndex].$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Supported code site property that guided setup does not edit.'))
                     }
                 }
             }
