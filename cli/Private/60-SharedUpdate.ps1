@@ -34,6 +34,8 @@ function ConvertTo-Alm4dSharedGitHubRepositoryName {
         Accepts owner/repository and owner/repository.git so options and saved plans that
         use either form build the same HTTPS URL. Other values are trimmed and returned
         unchanged for the caller's own validation. Blank input returns an empty string.
+        Use this function only for GitHub names: an Azure Repos repository name is not an
+        owner/repository value and may legitimately end in .git.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -46,6 +48,28 @@ function ConvertTo-Alm4dSharedGitHubRepositoryName {
         if (-not [string]::IsNullOrWhiteSpace($repository)) { return "$($Matches['owner'])/$repository" }
     }
     return $trimmed
+}
+
+function ConvertTo-Alm4dSharedRepositoryName {
+    <#
+    .SYNOPSIS
+        Normalizes a shared repository name for its Git platform.
+    .DESCRIPTION
+        GitHub owner/repository values lose a trailing .git that belongs to a clone URL
+        shorthand. Azure Repos and other names are not owner/repository values and may
+        legitimately end in .git, so they are only trimmed. Pass the provider recorded in
+        the plan or configuration.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][AllowNull()][string]$Value,
+        [Parameter()][AllowEmptyString()][string]$Provider = ''
+    )
+
+    if ($Provider -eq 'GitHub') { return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value $Value) }
+    if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
+    return $Value.Trim()
 }
 
 function Compare-Alm4dPreReleaseLabel {
@@ -239,7 +263,8 @@ function Get-Alm4dSharedRepositoryTrackingMetadata {
     .DESCRIPTION
         Uses a temporary Git repository and the existing platform authentication so
         detection follows the same committed tracking state as track-upstream-release.
-        Missing or unreadable metadata returns $null.
+        Azure DevOps project and repository names are percent-encoded, so names with
+        spaces produce a usable Git URL. Missing or unreadable metadata returns $null.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the tracking metadata state object.')]
     [CmdletBinding()]
@@ -252,8 +277,13 @@ function Get-Alm4dSharedRepositoryTrackingMetadata {
         [Parameter()][string]$Project = ''
     )
 
-    $sharedRepositoryName = ConvertTo-Alm4dSharedGitHubRepositoryName -Value $SharedRepository
-    $sharedUrl = if ($SharedProvider -eq 'GitHub') { "https://github.com/$sharedRepositoryName.git" } else { "https://dev.azure.com/$Organization/$Project/_git/$SharedRepository" }
+    $sharedRepositoryName = ConvertTo-Alm4dSharedRepositoryName -Value $SharedRepository -Provider $SharedProvider
+    $sharedUrl = if ($SharedProvider -eq 'GitHub') {
+        "https://github.com/$sharedRepositoryName.git"
+    }
+    else {
+        Get-Alm4dAzureDevOpsRepositoryUrl -Organization $Organization -Project $Project -Repository $sharedRepositoryName
+    }
     $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-shared-metadata-" + [guid]::NewGuid().ToString('n'))
     $null = New-Item -ItemType Directory -Path $workRoot -Force
     try {
@@ -349,7 +379,7 @@ function Invoke-Alm4dSharedUpstreamRead {
 
     $target = Get-Alm4dTargetForContext -Context $Context
     $sharedProvider = if ($target.Provider -in @('GitHub', 'azDO')) { $target.Provider } elseif ($target.Provider -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
-    $sharedRepository = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string](Get-Alm4dMapValue -Map $target.Config -Key 'repository'))
+    $sharedRepository = ConvertTo-Alm4dSharedRepositoryName -Value ([string](Get-Alm4dMapValue -Map $target.Config -Key 'repository')) -Provider $sharedProvider
     $branch = ([string](Get-Alm4dMapValue -Map $target.Config -Key 'ref')).Trim()
     if ($branch.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) { $branch = $branch.Substring('refs/heads/'.Length) }
     $upstreamRepository = Resolve-Alm4dSharedUpstreamRepository -Options $Context.Options -SharedProvider $sharedProvider -SharedRepository $sharedRepository -Branch $branch -Organization ([string]$target.Organization) -Project ([string]$target.Project)
@@ -377,9 +407,10 @@ function Get-Alm4dSharedUpdateRequestFromPayload {
     [OutputType([hashtable])]
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Payload)
 
+    $provider = [string](Get-Alm4dMapValue -Map $Payload -Key 'sharedProvider')
     $request = @{
-        sharedProvider     = [string](Get-Alm4dMapValue -Map $Payload -Key 'sharedProvider')
-        sharedRepository   = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Payload -Key 'sharedRepository'))
+        sharedProvider     = $provider
+        sharedRepository   = ConvertTo-Alm4dSharedRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Payload -Key 'sharedRepository')) -Provider $provider
         branch             = [string](Get-Alm4dMapValue -Map $Payload -Key 'branch')
         organization       = [string](Get-Alm4dMapValue -Map $Payload -Key 'organization')
         project            = [string](Get-Alm4dMapValue -Map $Payload -Key 'project')
@@ -423,7 +454,8 @@ function Get-Alm4dSharedUpdateRemoteState {
         Uses an ephemeral Git repository with separate origin and upstream remotes so
         it never touches an application checkout. Platform tokens are written to that
         ephemeral Git config with host-scoped headers; private upstream repositories
-        use GitHub authentication just like private shared repositories. When WorkRoot
+        use GitHub authentication just like private shared repositories. Azure DevOps
+        project and repository names are percent-encoded in the origin URL. When WorkRoot
         is omitted the temporary directory is removed before returning.
     #>
     [CmdletBinding()]
@@ -434,7 +466,7 @@ function Get-Alm4dSharedUpdateRemoteState {
     )
 
     $provider = [string]$Request['sharedProvider']
-    $sharedRepository = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string]$Request['sharedRepository'])
+    $sharedRepository = ConvertTo-Alm4dSharedRepositoryName -Value ([string]$Request['sharedRepository']) -Provider $provider
     $branch = [string]$Request['branch']
     $upstreamRepository = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string]$Request['upstreamRepository'])
     $upstreamRef = [string]$Request['upstreamRef']
@@ -442,7 +474,7 @@ function Get-Alm4dSharedUpdateRemoteState {
         "https://github.com/$sharedRepository.git"
     }
     else {
-        "https://dev.azure.com/$($Request['organization'])/$($Request['project'])/_git/$sharedRepository"
+        Get-Alm4dAzureDevOpsRepositoryUrl -Organization ([string]$Request['organization']) -Project ([string]$Request['project']) -Repository $sharedRepository
     }
     $upstreamUrl = "https://github.com/$upstreamRepository.git"
 
@@ -584,7 +616,7 @@ function Get-Alm4dSharedUpdatePlan {
 
     $sharedProviderRaw = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'provider')
     $sharedProvider = if ($sharedProviderRaw -ieq 'GitHub') { 'GitHub' } elseif ($sharedProviderRaw -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
-    $sharedRepository = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository'))
+    $sharedRepository = ConvertTo-Alm4dSharedRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository')) -Provider $sharedProvider
     $branch = ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')).Trim()
     if ($branch.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) { $branch = $branch.Substring('refs/heads/'.Length) }
     if (-not $sharedProvider) { $blockers.Add('The configured shared source must use GitHub or Azure DevOps. Set provider, repository and ref in alm-config.psd1.') }
@@ -1155,8 +1187,10 @@ function Invoke-Alm4dSharedRepositorySeedAction {
         Re-fetches upstream in an ephemeral repository and refuses to push when the upstream
         ref moved after planning. An absent target branch is created with a normal push; an
         existing branch (such as a newly created fork's branch) is aligned with an explicit
-        force-with-lease so concurrent edits are not overwritten. The remote tip is verified
-        after pushing and unconfirmed outcomes are marked so apply does not retry blindly.
+        force-with-lease so concurrent edits are not overwritten. The Azure DevOps target URL
+        percent-encodes its organization, project and repository path segments. The remote tip
+        is verified after pushing and unconfirmed outcomes are marked so apply does not retry
+        blindly.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Action)
@@ -1177,7 +1211,7 @@ function Invoke-Alm4dSharedRepositorySeedAction {
         "https://github.com/$(ConvertTo-Alm4dSharedGitHubRepositoryName -Value $sharedRepository).git"
     }
     else {
-        "https://dev.azure.com/$($request['organization'])/$($request['project'])/_git/$($request['repoName'])"
+        Get-Alm4dAzureDevOpsRepositoryUrl -Organization ([string]$request['organization']) -Project ([string]$request['project']) -Repository ([string]$request['repoName'])
     }
     $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-shared-create-" + [guid]::NewGuid().ToString('n'))
     $null = New-Item -ItemType Directory -Path $workRoot -Force

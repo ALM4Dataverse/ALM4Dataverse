@@ -77,6 +77,10 @@ diverged history is rejected with the non-retryable `shared_update_diverged` err
 Resolve divergence through a pull request or the setup wizard's Rebase or Reset
 strategies.
 
+Azure DevOps organization, project and repository names are used as raw names and
+percent-encoded when the command builds a Git URL, so a project with a space works. Pass
+the name as written in Azure DevOps, not a value that is already percent-encoded.
+
 For a private upstream, set `UPSTREAM_READ_TOKEN` to a token with read access to that
 repository. The fork uses the normal GitHub or Azure DevOps login; the upstream read
 token is sent only to the upstream remote. Without `UPSTREAM_READ_TOKEN`, the normal

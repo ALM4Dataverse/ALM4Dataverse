@@ -92,13 +92,33 @@ function Get-Alm4dProviderFromGitUrl {
     return @{}
 }
 
+function Get-Alm4dAzureDevOpsRepositoryUrl {
+    <#
+    .SYNOPSIS
+        Builds an Azure DevOps Git repository URL with percent-encoded path segments.
+    .DESCRIPTION
+        Organization, project and repository are raw names, not values that are already
+        percent-encoded. Each path segment is encoded once, so a project named
+        "ALM Project" becomes "ALM%20Project" and Git can clone the repository.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][string]$Repository
+    )
+
+    return "https://dev.azure.com/$([uri]::EscapeDataString($Organization))/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($Repository))"
+}
+
 function Get-Alm4dRepositoryUrl {
     param([Parameter(Mandatory)][hashtable]$Descriptor)
     if ($Descriptor.Mode -eq 'GitHub') {
         return "https://github.com/$($Descriptor.Owner)/$($Descriptor.RepoName).git"
     }
     if ($Descriptor.Mode -eq 'AzDo') {
-        return "https://dev.azure.com/$($Descriptor.Organization)/$($Descriptor.Project)/_git/$($Descriptor.RepoName)"
+        return Get-Alm4dAzureDevOpsRepositoryUrl -Organization $Descriptor.Organization -Project $Descriptor.Project -Repository $Descriptor.RepoName
     }
     return ''
 }

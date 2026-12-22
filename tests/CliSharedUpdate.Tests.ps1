@@ -576,3 +576,97 @@ Describe 'alm4d shared upstream ref fallback' {
         }
     }
 }
+
+Describe 'alm4d Azure DevOps shared repository URLs' {
+    It 'encodes the project name and keeps an Azure Repos repository .git suffix' {
+        InModuleScope $script:moduleName {
+            $script:recordedGitCalls = [System.Collections.Generic.List[string]]::new()
+            Mock Set-Alm4dSharedWorkRepositoryGitAuthentication { }
+            Mock Invoke-Alm4dProcess {
+                param($FilePath, $Arguments)
+                $null = $FilePath
+                $script:recordedGitCalls.Add((@($Arguments) -join ' '))
+                if (@($Arguments) -contains 'init' -or @($Arguments) -contains 'remote') {
+                    return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' }
+                }
+                return [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = 'stop' }
+            }
+
+            $null = Get-Alm4dSharedRepositoryTrackingMetadata `
+                -SharedProvider 'azDO' `
+                -SharedRepository 'shared.git' `
+                -Branch main `
+                -Organization 'acme' `
+                -Project 'ALM Project'
+
+            ($script:recordedGitCalls -join "`n") |
+                Should -Match ([regex]::Escape('remote add origin https://dev.azure.com/acme/ALM%20Project/_git/shared.git'))
+        }
+    }
+
+    It 'encodes the project name in the shared update origin URL' {
+        InModuleScope $script:moduleName {
+            $script:recordedGitCalls = [System.Collections.Generic.List[string]]::new()
+            $script:workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-azdo-url-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $script:workRoot -Force
+            try {
+                Mock Set-Alm4dSharedWorkRepositoryGitAuthentication { }
+                Mock Invoke-Alm4dProcess {
+                    param($FilePath, $Arguments)
+                    $null = $FilePath
+                    $script:recordedGitCalls.Add((@($Arguments) -join ' '))
+                    $succeeded = { param([string]$standardOutput) [pscustomobject]@{ ExitCode = 0; StdOut = $standardOutput; StdErr = '' } }
+                    if (@($Arguments) -contains 'fetch') { return (& $succeeded '') }
+                    if (@($Arguments) -contains 'rev-parse') { return (& $succeeded 'commit-one') }
+                    return (& $succeeded '')
+                }
+
+                $request = @{
+                    sharedProvider     = 'azDO'
+                    sharedRepository   = 'shared.git'
+                    branch             = 'main'
+                    organization       = 'acme'
+                    project            = 'ALM Project'
+                    upstreamRepository = 'contoso/upstream'
+                    upstreamRef        = 'main'
+                }
+                $state = Get-Alm4dSharedUpdateRemoteState -Request $request -WorkRoot $script:workRoot
+
+                $state.Relationship | Should -Be 'up-to-date'
+                ($script:recordedGitCalls -join "`n") |
+                    Should -Match ([regex]::Escape('remote add origin https://dev.azure.com/acme/ALM%20Project/_git/shared.git'))
+            }
+            finally {
+                Remove-Item -LiteralPath $script:workRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'normalizes a GitHub shared repository name but not an Azure DevOps name' {
+        InModuleScope $script:moduleName {
+            $azdo = Get-Alm4dSharedUpdateRequestFromPayload -Payload @{
+                sharedProvider     = 'azDO'
+                sharedRepository   = 'shared.git'
+                branch             = 'main'
+                organization       = 'acme'
+                project            = 'ALM Project'
+                upstreamRepository = 'contoso/upstream.git'
+                upstreamRef        = 'main'
+            }
+            $azdo.sharedRepository | Should -Be 'shared.git'
+            $azdo.upstreamRepository | Should -Be 'contoso/upstream'
+
+            $github = Get-Alm4dSharedUpdateRequestFromPayload -Payload @{
+                sharedProvider     = 'GitHub'
+                sharedRepository   = 'acme/shared.git'
+                branch             = 'main'
+                organization       = ''
+                project            = ''
+                upstreamRepository = 'contoso/upstream.git'
+                upstreamRef        = 'main'
+            }
+            $github.sharedRepository | Should -Be 'acme/shared'
+            $github.upstreamRepository | Should -Be 'contoso/upstream'
+        }
+    }
+}

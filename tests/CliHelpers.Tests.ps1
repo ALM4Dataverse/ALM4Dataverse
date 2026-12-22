@@ -316,6 +316,15 @@ Describe 'alm4d provider adapters in isolation' {
             Resolve-Alm4dProcessFilePath -FilePath './az' | Should -Be './az'
         }
 
+        It 'encodes Azure DevOps repository path segments without changing the URL shape' {
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'AzDo'; Organization = 'acme'; Project = 'ALM Project'; RepoName = 'Shared Repo' } |
+                Should -Be 'https://dev.azure.com/acme/ALM%20Project/_git/Shared%20Repo'
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'AzDo'; Organization = 'acme'; Project = 'Platform'; RepoName = 'app' } |
+                Should -Be 'https://dev.azure.com/acme/Platform/_git/app'
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'GitHub'; Owner = 'acme'; RepoName = 'app' } |
+                Should -Be 'https://github.com/acme/app.git'
+        }
+
         It 'creates pull requests for both providers' {
             Mock Invoke-Alm4dGitHubApi { return @{ number = 12; html_url = 'https://example.invalid/pr/12' } }
             Mock Invoke-Alm4dAzDoApi { return @{ pullRequestId = 9; _links = @{ web = @{ href = 'https://example.invalid/pr/9' } } } }
