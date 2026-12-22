@@ -6142,13 +6142,21 @@ function Invoke-AlmDataDeploy {
         configured entry. Used when the deployment plan has already selected an
         ordered subset for one phase; dependency edges outside this subset are assumed
         to have completed already.
+    .PARAMETER Operation
+        Selects the passes to run. All (default) upserts and then deletes in one call,
+        Upsert runs only the upsert pass, and Delete runs only the deletion pass.
+        Deployment uses Upsert at each plan position and one Delete pass with every
+        entry in plan order, so deletion reversals apply across the whole plan rather
+        than to each contiguous data batch. Direct callers that omit this parameter
+        keep the original single-call behavior.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][string]$BaseDirectory,
         [hashtable]$AdditionalContext = @{},
-        [AllowNull()][AllowEmptyCollection()][object[]]$Entries = $null
+        [AllowNull()][AllowEmptyCollection()][object[]]$Entries = $null,
+        [Parameter()][ValidateSet('All', 'Upsert', 'Delete')][string]$Operation = 'All'
     )
 
     if ($PSBoundParameters.ContainsKey('Entries')) {
@@ -6233,71 +6241,76 @@ function Invoke-AlmDataDeploy {
         }
     }
 
-    Write-AlmCiSection 'Deploying configuration data'
-    $upsertJobs = @(foreach ($entry in $entries) {
-        $entryLabel = "'$($entry.Name)' ($($entry.Path))"
-        $inputPath = Join-Path $BaseDirectory $entry.Path
-        $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeployParameters -Context $context -EntryLabel $entryLabel -MapName 'deployParameters'
-        if (-not $parameters.ContainsKey('TableName')) {
-            $parameters['TableName'] = $entry.TableName
-        }
-        if ($null -ne $entry.MatchOn -and -not $parameters.ContainsKey('MatchOn')) {
-            $parameters['MatchOn'] = $entry.MatchOn
-        }
-        $filesPath = Join-Path $inputPath 'files'
-        if ((Test-Path -LiteralPath $filesPath -PathType Container) -and -not $parameters.ContainsKey('FileDirectory')) {
-            $parameters['FileDirectory'] = $filesPath
-        }
-        [pscustomobject]@{
-            Name              = $entry.Name
-            Label             = "Upsert configuration data $entryLabel"
-            DependsOn         = @($phaseDependenciesByName[$entry.Name])
-            DependsOnProvided = [bool]$entry.DependsOnProvided
-            ForceSequential   = $false
-            InputPath         = $inputPath
-            Parameters        = $parameters
-            Action            = $upsertAction
-        }
-    })
     $operationTimeoutSeconds = Get-AlmOperationTimeout -Config $Config
-    Invoke-AlmDataJobPhase -Jobs $upsertJobs -Phase 'Upsert' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds
-
-    $deleteJobs = @(foreach ($entry in $entries) {
-        $entryLabel = "'$($entry.Name)' ($($entry.Path))"
-        $inputPath = Join-Path $BaseDirectory $entry.Path
-        $onDeleteScript = if ($entry.OnDelete -is [scriptblock]) { $entry.OnDelete } else { $null }
-        $parameters = @{}
-        $state = @{}
-        if ($entry.OnDelete -in @('delete', 'deactivate')) {
-            $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeleteParameters -Context $context -EntryLabel $entryLabel -MapName 'deleteParameters'
+    if ($Operation -in @('All', 'Upsert')) {
+        Write-AlmCiSection 'Deploying configuration data'
+        $upsertJobs = @(foreach ($entry in $entries) {
+            $entryLabel = "'$($entry.Name)' ($($entry.Path))"
+            $inputPath = Join-Path $BaseDirectory $entry.Path
+            $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeployParameters -Context $context -EntryLabel $entryLabel -MapName 'deployParameters'
             if (-not $parameters.ContainsKey('TableName')) {
                 $parameters['TableName'] = $entry.TableName
             }
             if ($null -ne $entry.MatchOn -and -not $parameters.ContainsKey('MatchOn')) {
                 $parameters['MatchOn'] = $entry.MatchOn
             }
-        }
-        if ($entry.OnDelete -eq 'deactivate') {
-            $state = Resolve-AlmDataParameterMap -Parameters $entry.DeleteState -Context $context -EntryLabel $entryLabel -MapName 'deleteState'
-        }
-        [pscustomobject]@{
-            Name              = $entry.Name
-            Label             = "Process removed records for configuration data $entryLabel"
-            DependsOn         = @($phaseDependenciesByName[$entry.Name])
-            DependsOnProvided = [bool]$entry.DependsOnProvided
-            ForceSequential   = ($null -ne $onDeleteScript)
-            InputPath         = $inputPath
-            Parameters        = $parameters
-            State             = $state
-            Deactivate        = ($entry.OnDelete -eq 'deactivate')
-            OnDeleteMode      = if ($entry.OnDelete -is [scriptblock]) { 'script' } else { $entry.OnDelete }
-            OnDeleteScript    = $onDeleteScript
-            Entry             = $entry
-            Context           = $context
-            Action            = $deleteAction
-        }
-    })
-    Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds -ReverseDependencies
+            $filesPath = Join-Path $inputPath 'files'
+            if ((Test-Path -LiteralPath $filesPath -PathType Container) -and -not $parameters.ContainsKey('FileDirectory')) {
+                $parameters['FileDirectory'] = $filesPath
+            }
+            [pscustomobject]@{
+                Name              = $entry.Name
+                Label             = "Upsert configuration data $entryLabel"
+                DependsOn         = @($phaseDependenciesByName[$entry.Name])
+                DependsOnProvided = [bool]$entry.DependsOnProvided
+                ForceSequential   = $false
+                InputPath         = $inputPath
+                Parameters        = $parameters
+                Action            = $upsertAction
+            }
+        })
+        Invoke-AlmDataJobPhase -Jobs $upsertJobs -Phase 'Upsert' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds
+    }
+
+    if ($Operation -in @('All', 'Delete')) {
+        Write-AlmCiSection 'Processing configuration data deletions'
+        $deleteJobs = @(foreach ($entry in $entries) {
+            $entryLabel = "'$($entry.Name)' ($($entry.Path))"
+            $inputPath = Join-Path $BaseDirectory $entry.Path
+            $onDeleteScript = if ($entry.OnDelete -is [scriptblock]) { $entry.OnDelete } else { $null }
+            $parameters = @{}
+            $state = @{}
+            if ($entry.OnDelete -in @('delete', 'deactivate')) {
+                $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeleteParameters -Context $context -EntryLabel $entryLabel -MapName 'deleteParameters'
+                if (-not $parameters.ContainsKey('TableName')) {
+                    $parameters['TableName'] = $entry.TableName
+                }
+                if ($null -ne $entry.MatchOn -and -not $parameters.ContainsKey('MatchOn')) {
+                    $parameters['MatchOn'] = $entry.MatchOn
+                }
+            }
+            if ($entry.OnDelete -eq 'deactivate') {
+                $state = Resolve-AlmDataParameterMap -Parameters $entry.DeleteState -Context $context -EntryLabel $entryLabel -MapName 'deleteState'
+            }
+            [pscustomobject]@{
+                Name              = $entry.Name
+                Label             = "Process removed records for configuration data $entryLabel"
+                DependsOn         = @($phaseDependenciesByName[$entry.Name])
+                DependsOnProvided = [bool]$entry.DependsOnProvided
+                ForceSequential   = ($null -ne $onDeleteScript)
+                InputPath         = $inputPath
+                Parameters        = $parameters
+                State             = $state
+                Deactivate        = ($entry.OnDelete -eq 'deactivate')
+                OnDeleteMode      = if ($entry.OnDelete -is [scriptblock]) { 'script' } else { $entry.OnDelete }
+                OnDeleteScript    = $onDeleteScript
+                Entry             = $entry
+                Context           = $context
+                Action            = $deleteAction
+            }
+        })
+        Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -WaitTimeoutSeconds $operationTimeoutSeconds -ReverseDependencies
+    }
 }
 
 function Get-AlmHookEntries {

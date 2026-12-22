@@ -155,14 +155,87 @@ function Invoke-DeploymentHookPhase {
     Invoke-Hook -HookType $HookType -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext $AdditionalContext
 }
 
+function Initialize-DeploymentDataDeleteState {
+    <#
+    .SYNOPSIS
+        Collects normalized data entries in plan order for the one global deletion pass.
+    .DESCRIPTION
+        Upserts run at each data batch's resolved plan position, so deletion cannot run
+        with a batch: a parent marker could otherwise run before a dependent child in
+        another batch or phase was upserted. This state keeps every data entry in plan
+        order and records the phase holding the last one. Each entry keeps the
+        planner's resolved data dependencies so the existing reverse scheduler orders
+        deletion markers across the whole plan. Data is blocked when requiresDataverse
+        is false, so that branch initializes empty state instead.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]$Plan,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$PlanObjectById
+    )
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $lastPhase = ''
+    foreach ($phase in @($Plan.ItemsByPhase.Keys)) {
+        foreach ($node in @($Plan.ItemsByPhase[$phase])) {
+            if ($node.Kind -ne 'data') { continue }
+            $entry = $PlanObjectById[$node.Id]
+            if ($null -eq $entry) {
+                throw "Resolved deployment plan item '$($node.Id)' has no matching normalized data entry."
+            }
+            $dataDependencies = @($node.ResolvedDependsOn | Where-Object { $_ -match '^(?i)data:' } | ForEach-Object { $_ -replace '^(?i)data:', '' })
+            $entry.DependsOn = @($dataDependencies)
+            $entries.Add($entry)
+            $lastPhase = [string]$phase
+        }
+    }
+    return @{
+        Entries   = @($entries.ToArray())
+        LastPhase = $lastPhase
+        Completed = $false
+    }
+}
+
+function Invoke-DeploymentDataDeletion {
+    <#
+    .SYNOPSIS
+        Runs the single configuration-data deletion pass for a deployment plan.
+    .DESCRIPTION
+        Requires every planned data upsert to have completed. Entries are passed in
+        plan order so the existing reverse-dependency scheduler processes deletion
+        markers in global reverse resolved-dependency order. A failure propagates and
+        fails the deployment after its timing entry records the failure.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $entries = @($State.Entries)
+    if ($entries.Count -eq 0) { return }
+    & $startTargetMutation
+    $additionalContext = @{
+        ArtifactsPath         = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    $dataDeleteTiming = Start-AlmCiTimingPhase -Name 'Process configuration data deletions' -Category 'Deployment' -Path $timingPath -Scope $timingScope
+    try {
+        Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext $additionalContext -Entries $entries -Operation Delete
+    }
+    finally {
+        $dataDeleteSucceeded = $?
+        Stop-AlmCiTimingPhase -Timer $dataDeleteTiming -Status $(if ($dataDeleteSucceeded) { 'Succeeded' } else { 'Failed' })
+    }
+}
+
 function Invoke-DeploymentPlanItem {
     <#
     .SYNOPSIS
         Runs resolved deployment plan items assigned to one phase.
     .DESCRIPTION
-        Executes items in planner order. Consecutive data items run as one batch so
-        dataJobs.maxParallel still applies while cross-kind dependencies keep their
-        resolved order.
+        Executes items in planner order. Consecutive data items run as one upsert batch
+        so dataJobs.maxParallel still applies while cross-kind dependencies keep their
+        resolved order. One deletion pass runs after the last data item in the whole
+        plan, before leaving the phase that contains it.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Runs all configured items assigned to one deployment phase.')]
     [CmdletBinding()]
@@ -186,15 +259,13 @@ function Invoke-DeploymentPlanItem {
                 if ($null -eq $entry) {
                     throw "Resolved deployment plan item '$($dataNode.Id)' has no matching normalized data entry."
                 }
-                $dataDependencies = @($dataNode.ResolvedDependsOn | Where-Object { $_ -match '^(?i)data:(.+)$' } | ForEach-Object { $Matches[1] })
-                $entry.DependsOn = @($dataDependencies)
                 $dataBatch.Add($entry)
                 $nodeIndex++
             }
             if ($dataBatch.Count -gt 0) {
                 $dataDeployTiming = Start-AlmCiTimingPhase -Name 'Deploy configuration data' -Category 'Deployment' -Path $timingPath -Scope $timingScope
                 try {
-                    Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext $additionalContext -Entries @($dataBatch.ToArray())
+                    Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext $additionalContext -Entries @($dataBatch.ToArray()) -Operation Upsert
                 }
                 finally {
                     $dataDeploySucceeded = $?
@@ -282,6 +353,12 @@ function Invoke-DeploymentPlanItem {
         }
         $nodeIndex++
     }
+    if (-not $deploymentDataDeleteState.Completed -and $deploymentDataDeleteState.LastPhase -eq $Phase) {
+        # Mark completed before running so a failed deletion pass cannot be retried
+        # and the deployment fails once, as it did when deletes ran inside the batch.
+        $deploymentDataDeleteState.Completed = $true
+        Invoke-DeploymentDataDeletion -State $deploymentDataDeleteState
+    }
 }
 
 $timingPath = Get-AlmCiTimingPath -DefaultPath (Join-Path $ArtifactsPath 'deployment-timings.json')
@@ -331,6 +408,8 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     }
     $planObjectById = @{}
     foreach ($set in @($sharePointPnpSets)) { $planObjectById["sharepoint:$($set.Name)"] = $set }
+    # Declarative data is blocked in this branch, so no deletion pass is scheduled.
+    $deploymentDataDeleteState = @{ Entries = @(); LastPhase = ''; Completed = $false }
     $deploymentHookContext = @{
         ArtifactsPath = $ArtifactsPath
         UseUnmanagedSolutions = $UseUnmanagedSolutions
@@ -464,6 +543,9 @@ foreach ($solutionConfig in @($solutionsConfig.solutions)) {
         }
     }
 }
+# Deletion markers must wait for every data upsert, including entries in later
+# phases, so build the one global deletion pass before any phase runs.
+$deploymentDataDeleteState = Initialize-DeploymentDataDeleteState -Plan $deploymentPlan -PlanObjectById $planObjectById
 
 $prepareSolutionsTiming = Start-AlmCiTimingPhase -Name 'Prepare solution packages' -Category 'Deployment' -Path $timingPath -Scope $timingScope
 try {
