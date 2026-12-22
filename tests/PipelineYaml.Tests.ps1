@@ -360,14 +360,14 @@ Describe 'Workflow and pipeline YAML validation' {
 
         # The generated job identifiers are valid, unique Azure Pipelines identifiers
         # even for branch names with YAML or Azure expression punctuation. Mapped jobs
-        # use a Branch prefix and encode uppercase letters so they cannot collide with
-        # the fixed pack-only job or with case-only branch name variants.
+        # use a Branch prefix so they cannot collide with the fixed pack-only job.
+        # Keep the replace chain shallow enough for Azure Pipelines' expression-depth limit.
         $nameExpression = [regex]::Match($buildTemplate, 'name: BuildJob_(?:Branch_)?\$\{\{ (?<expression>replace\(.+?\)) \}\}').Groups['expression'].Value
         $nameExpression | Should -Not -BeNullOrEmpty
         $nameExpression | Should -Not -Match 'branch\.key(?!\)|,)'
         $nameExpression | Should -Match "replace\(branch\.key, '_', '__'\)"
-        $nameExpression | Should -Match ", 'A', '_UA'\)"
-        $sampleJobNames = @('BuildJob', 'BuildJob_PackOnly', 'BuildJob_Branch_main', 'BuildJob_Branch__UMain', 'BuildJob_Branch_release_1_0', 'BuildJob_Branch_feature__it_s_1')
+        ([regex]::Matches($nameExpression, 'replace\(')).Count | Should -BeLessThan 40
+        $sampleJobNames = @('BuildJob', 'BuildJob_PackOnly', 'BuildJob_Branch_main', 'BuildJob_Branch_PackOnly', 'BuildJob_Branch_release_1_0', 'BuildJob_Branch_feature__it_s_1')
         foreach ($jobName in $sampleJobNames) {
             $jobName | Should -Match '^[A-Za-z_][A-Za-z0-9_]*$'
         }
