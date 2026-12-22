@@ -18,8 +18,13 @@ function ConvertTo-SharedRepositoryUpstreamRepositoryName {
     if ([string]::IsNullOrWhiteSpace($trimmed)) {
         $trimmed = $Default.Trim()
     }
-    if ($trimmed -match '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
-        return $trimmed
+    if ($trimmed -match '^(?<owner>[A-Za-z0-9_.-]{1,100})/(?<repository>[A-Za-z0-9_.-]{1,100})$') {
+        # A Git clone URL shorthand such as owner/repository.git is accepted so callers can
+        # paste either form; the .git suffix is not part of the repository name.
+        $repositoryName = $Matches['repository'] -replace '\.git$', ''
+        if (-not [string]::IsNullOrWhiteSpace($repositoryName)) {
+            return "$($Matches['owner'])/$repositoryName"
+        }
     }
     if ($trimmed -match 'github\.com[:/]+([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?/?$') {
         return "$($Matches[1])/$($Matches[2])"
@@ -49,7 +54,8 @@ function ConvertTo-SharedRepositoryReleaseVersion {
     .DESCRIPTION
         Mirrors the version ordering used by upstream release tracking: two to four
         numeric parts with an optional leading v, optional SemVer prerelease label and
-        optional build metadata. Returns $null for tags that are not versions.
+        optional build metadata. Returns $null for tags that are not versions, including
+        numeric parts too large for a .NET version.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -63,10 +69,19 @@ function ConvertTo-SharedRepositoryReleaseVersion {
         return $null
     }
 
-    $numbers = [int[]]$match.Groups['numbers'].Value.Split('.')
-    $paddedNumbers = @($numbers) + @(0, 0, 0) | Select-Object -First 4
+    # Parse as long first: a tag with an oversized component must be rejected like any other
+    # unreadable tag instead of throwing from the version constructor or the int cast.
+    $numbers = [System.Collections.Generic.List[long]]::new()
+    foreach ($part in $match.Groups['numbers'].Value.Split('.')) {
+        [long]$number = 0
+        if (-not [long]::TryParse($part, [ref]$number) -or $number -gt [int]::MaxValue) {
+            return $null
+        }
+        $numbers.Add($number)
+    }
+    $paddedNumbers = @($numbers) + @(0L, 0L, 0L) | Select-Object -First 4
     return [pscustomobject]@{
-        Version         = [version]::new($paddedNumbers[0], $paddedNumbers[1], $paddedNumbers[2], $paddedNumbers[3])
+        Version         = [version]::new([int]$paddedNumbers[0], [int]$paddedNumbers[1], [int]$paddedNumbers[2], [int]$paddedNumbers[3])
         PreReleaseLabel = $match.Groups['label'].Value
     }
 }

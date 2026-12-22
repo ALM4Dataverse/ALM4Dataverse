@@ -336,6 +336,11 @@ Describe 'Upstream release ordering' {
         New-UpstreamReleaseRecord -UpstreamRepository 'a/b' -Tag 'nightly' | Should -BeNullOrEmpty
     }
 
+    It 'rejects version tags with numeric parts too large for a .NET version' {
+        New-UpstreamReleaseRecord -UpstreamRepository 'a/b' -Tag 'v99999999999.1.1' | Should -BeNullOrEmpty
+        (ConvertTo-UpstreamReleaseVersion -Tag 'v2147483647.1.1').Version | Should -Be ([version]::new(2147483647, 1, 1, 0))
+    }
+
     It 'treats a labelled tag as a prerelease even when GitHub does not flag it' {
         (New-UpstreamReleaseRecord -UpstreamRepository 'a/b' -Tag 'v2.0.0-rc.1' -IsPrerelease $false).IsPrerelease | Should -BeTrue
     }
@@ -400,6 +405,23 @@ Describe 'Upstream release discovery and selection' {
 
         $current.Source | Should -Be $Expected
         $current.Tag | Should -Be $Tag
+    }
+
+    It 'ignores a blank tracking tag and falls back to release history' {
+        Mock Invoke-Git {
+            $global:LASTEXITCODE = 0
+            '{"upstreamRepository":"a/b","tag":""}'
+        }
+        Mock Resolve-UpstreamTagCommit { "commit-$Tag" }
+        Mock Test-GitAncestor { $Ancestor -eq 'commit-v1.9.0' }
+
+        Read-UpstreamTrackingState -Ref 'refs/remotes/origin/main' -UpstreamRepository 'a/b' | Should -BeNullOrEmpty
+
+        $current = Resolve-CurrentUpstreamRelease -UpstreamRepository 'a/b' -Fork ([pscustomobject]@{ Platform = 'GitHub' }) `
+            -Releases $script:releases -BaseBranch main -BaseRef 'refs/remotes/origin/main'
+
+        $current.Source | Should -Be 'History'
+        $current.Tag | Should -Be 'v1.9.0'
     }
 }
 

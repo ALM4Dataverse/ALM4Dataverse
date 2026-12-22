@@ -407,7 +407,8 @@ function ConvertTo-UpstreamReleaseVersion {
         as zero, so 'v1.20' and 'v1.20.0' are the same version.
     .OUTPUTS
         [pscustomobject] with Version ([version], always four parts) and PreReleaseLabel
-        (empty for stable versions), or $null when the tag does not match the pattern.
+        (empty for stable versions), or $null when the tag does not match the pattern or a
+        numeric part does not fit a .NET version.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -422,11 +423,20 @@ function ConvertTo-UpstreamReleaseVersion {
         return $null
     }
 
-    $numbers = [int[]]$match.Groups['numbers'].Value.Split('.')
-    $paddedNumbers = @($numbers) + @(0, 0, 0) | Select-Object -First 4
+    # Parse as long first so an oversized component is rejected as an unreadable tag
+    # instead of throwing from the int cast or the version constructor.
+    $numbers = [System.Collections.Generic.List[long]]::new()
+    foreach ($part in $match.Groups['numbers'].Value.Split('.')) {
+        [long]$number = 0
+        if (-not [long]::TryParse($part, [ref]$number) -or $number -gt [int]::MaxValue) {
+            return $null
+        }
+        $numbers.Add($number)
+    }
+    $paddedNumbers = @($numbers) + @(0L, 0L, 0L) | Select-Object -First 4
 
     [pscustomobject]@{
-        Version         = [version]::new($paddedNumbers[0], $paddedNumbers[1], $paddedNumbers[2], $paddedNumbers[3])
+        Version         = [version]::new([int]$paddedNumbers[0], [int]$paddedNumbers[1], [int]$paddedNumbers[2], [int]$paddedNumbers[3])
         PreReleaseLabel = $match.Groups['label'].Value
     }
 }
@@ -706,10 +716,12 @@ function Read-UpstreamTrackingState {
         Reads the committed state file from a Git ref without checking it out.
     .DESCRIPTION
         A state file that names a different upstream repository is ignored, because a fork
-        of a fork inherits its parent's state file through the merge.
+        of a fork inherits its parent's state file through the merge. A state file with a
+        blank tag is also ignored so the caller can fall back to tags in history instead of
+        treating the blank value as the current release.
     .OUTPUTS
         [pscustomobject] with upstreamRepository, tag and commit, or $null when the file is
-        missing, unreadable or describes a different upstream.
+        missing, unreadable, describes a different upstream or has a blank tag.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -737,6 +749,7 @@ function Read-UpstreamTrackingState {
 
     $describesThisUpstream = $state.PSObject.Properties['upstreamRepository'] -and
         $state.PSObject.Properties['tag'] -and
+        -not [string]::IsNullOrWhiteSpace([string]$state.tag) -and
         [string]$state.upstreamRepository -eq $UpstreamRepository
     if (-not $describesThisUpstream) {
         return $null

@@ -2043,6 +2043,39 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         else { Should -Invoke git -Times 0 -Exactly }
     }
 
+    It 'leaves an ahead shared repository unchanged when reset is selected again' {
+        $script:sync.UpstreamHash = 'two'
+        $script:sync.CanFastForward = $false
+        $script:sync.IsAhead = $true
+        if ($Provider -eq 'GitHub') {
+            $result = Invoke-GitHubSharedWorkflowRepositorySync `
+                -RepositoryFullName owner/shared `
+                -DefaultBranch main `
+                -WorkRoot $TestDrive `
+                -UpstreamFullName owner/upstream `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -UpdateStrategy Reset `
+                -CreateBackup $true
+        }
+        else {
+            $result = Invoke-AzDoSharedRepositorySync `
+                -ProjectName project `
+                -RepositoryId shared-id `
+                -RepositoryName shared `
+                -RepositoryRemoteUrl 'https://example.invalid/shared' `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -AccessToken fake-token `
+                -UpdateStrategy Reset `
+                -CreateBackup $true
+        }
+        $result.UpdateKind | Should -Be 'Ahead'
+        $result.Changed | Should -BeFalse
+        $result.BackupBranchCreated | Should -BeFalse
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'reset' -or $args -contains 'push' }
+    }
+
     It 'propagates native sync failure and cleans the temporary repository' {
         $script:sync.UpstreamHash = 'two'
         $script:sync.CanFastForward = $true
@@ -2564,6 +2597,28 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         } | Should -Throw '*does not match the selected local commit*'
 
         Should -Invoke git -Times 0 -ParameterFilter { $args -contains 'push' }
+    }
+
+    It 'seeds an empty Azure DevOps shared repository from a full commit SHA upstream ref' -Skip:($Provider -ne 'Azure DevOps') {
+        $commitSha = 'a'.PadRight(40, 'a')
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains '--is-shallow-repository') { 'false' }
+            elseif ($args -contains 'ls-remote') { $global:LASTEXITCODE = 2 }
+            elseif ($args -contains 'rev-parse' -and $args -contains '--verify') { $commitSha }
+        }
+
+        Initialize-AzDoSharedRepositoryFromUpstream `
+            -RepositoryName shared `
+            -RepositoryRemoteUrl 'https://example.invalid/shared' `
+            -UpstreamGitSource $repoRoot `
+            -Reference $commitSha `
+            -AccessToken fake-token
+
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+            $args -contains 'checkout' -and $args -contains '-B' -and $args[-1] -eq $commitSha
+        }
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
     }
 
     It 'creates a project and resolves conflicting extension mode before installing dependencies' -Skip:($Provider -ne 'Azure DevOps') {
@@ -3316,6 +3371,150 @@ Describe 'GitHub empty shared repository detection' {
         $result.UpstreamRef | Should -Be 'upstream/stable'
         $result.LocalHash | Should -Be ''
         Should -Invoke gh -Times 1 -Exactly
+    }
+}
+
+Describe 'Shared repository upstream ref resolution' {
+    BeforeAll {
+        foreach ($entryPoint in @('setup-github.ps1', 'setup-azdo.ps1')) {
+            $providerAst = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint $entryPoint
+            foreach ($definition in $providerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+                Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+            }
+        }
+    }
+
+    BeforeEach {
+        $script:savedRefResolutionExitCode = Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        $global:LASTEXITCODE = 0
+        $script:refNativeGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        $script:refRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $script:refRoot -Force
+        $script:refUpstream = Join-Path $script:refRoot 'upstream'
+        $script:refSharedBare = Join-Path $script:refRoot 'shared.git'
+
+        & $script:refNativeGit init --quiet --initial-branch=main $script:refUpstream | Out-Null
+        & $script:refNativeGit -C $script:refUpstream config user.name 'Fixture'
+        & $script:refNativeGit -C $script:refUpstream config user.email 'fixture@example.invalid'
+        & $script:refNativeGit -C $script:refUpstream config commit.gpgsign false
+        Set-Content -LiteralPath (Join-Path $script:refUpstream 'template.txt') -Value 'one' -NoNewline
+        & $script:refNativeGit -C $script:refUpstream add template.txt | Out-Null
+        & $script:refNativeGit -C $script:refUpstream commit --quiet -m 'one' | Out-Null
+        & $script:refNativeGit init --bare --quiet --initial-branch=main $script:refSharedBare | Out-Null
+        & $script:refNativeGit -C $script:refUpstream push --quiet $script:refSharedBare main | Out-Null
+
+        Mock git {
+            $gitOutput = & $script:refNativeGit @args 2>&1
+            $gitExitCode = $LASTEXITCODE
+            $global:LASTEXITCODE = $gitExitCode
+            $gitOutput
+        }
+        Mock gh {
+            $cloneOutput = & $script:refNativeGit clone $script:refSharedBare ([string]$args[-1]) 2>&1
+            $cloneExitCode = $LASTEXITCODE
+            $global:LASTEXITCODE = $cloneExitCode
+            if ($cloneExitCode -ne 0) {
+                throw "Failed to clone the fixture shared repository: $cloneOutput"
+            }
+            $cloneOutput
+        }
+        # Keep the comparison against the local upstream fixture only.
+        Mock Resolve-UpstreamGitRemoteSource { '' }
+    }
+
+    AfterEach {
+        if ($script:savedRefResolutionExitCode) { $global:LASTEXITCODE = $script:savedRefResolutionExitCode.Value }
+        else { Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'compares an annotated upstream tag by its commit for GitHub' {
+        & $script:refNativeGit -C $script:refUpstream tag -a 'v1.2.3' -m 'Release v1.2.3' | Out-Null
+        $workRoot = Join-Path $script:refRoot 'github-work'
+
+        $sync = Get-GitHubForkSyncState `
+            -ForkFullName owner/shared `
+            -WorkRoot $workRoot `
+            -UpstreamGitSource $script:refUpstream `
+            -UpstreamFullName owner/upstream `
+            -Reference 'v1.2.3' `
+            -DefaultBranch main
+        $sync.LocalHash | Should -Be $sync.UpstreamHash
+
+        $result = Invoke-GitHubSharedWorkflowRepositorySync `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -WorkRoot $workRoot `
+            -UpstreamFullName owner/upstream `
+            -UpstreamGitSource $script:refUpstream `
+            -Reference 'v1.2.3' `
+            -UpdateStrategy Reset
+        $result.UpdateKind | Should -Be 'UpToDate'
+        $result.Changed | Should -BeFalse
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'reset' -or $args -contains 'push' }
+    }
+
+    It 'compares an annotated upstream tag by its commit for Azure DevOps' {
+        & $script:refNativeGit -C $script:refUpstream tag -a 'v1.2.3' -m 'Release v1.2.3' | Out-Null
+        Mock Test-AzDoGitRepositoryCommit { $true }
+        Mock Invoke-WithSpectreStatus { param($Status, $ScriptBlock) $null = $Status; & $ScriptBlock }
+        Mock Invoke-WithErrorHandling { param($OperationName, $StatusMessage, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($OperationName, $StatusMessage, $CaptureOutputInPanel); & $ScriptBlock }
+
+        $result = Invoke-AzDoSharedRepositorySync `
+            -ProjectName project `
+            -RepositoryId shared-id `
+            -RepositoryName shared `
+            -RepositoryRemoteUrl $script:refSharedBare `
+            -UpstreamGitSource $script:refUpstream `
+            -Reference 'v1.2.3' `
+            -AccessToken fake-token `
+            -UpdateStrategy Reset
+        $result.UpdateKind | Should -Be 'UpToDate'
+        $result.Changed | Should -BeFalse
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'reset' -or $args -contains 'push' }
+    }
+
+    It 'resolves a full commit SHA upstream ref for GitHub' {
+        Set-Content -LiteralPath (Join-Path $script:refUpstream 'template.txt') -Value 'two' -NoNewline
+        & $script:refNativeGit -C $script:refUpstream add template.txt | Out-Null
+        & $script:refNativeGit -C $script:refUpstream commit --quiet -m 'two' | Out-Null
+        $secondCommit = (& $script:refNativeGit -C $script:refUpstream rev-parse HEAD).Trim()
+        & $script:refNativeGit -C $script:refUpstream push --quiet $script:refSharedBare main | Out-Null
+
+        $result = Invoke-GitHubSharedWorkflowRepositorySync `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -WorkRoot (Join-Path $script:refRoot 'github-sha-work') `
+            -UpstreamFullName owner/upstream `
+            -UpstreamGitSource $script:refUpstream `
+            -Reference $secondCommit `
+            -UpdateStrategy Reset
+        $result.UpdateKind | Should -Be 'UpToDate'
+        $result.Changed | Should -BeFalse
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'reset' -or $args -contains 'push' }
+    }
+
+    It 'resolves a full commit SHA upstream ref for Azure DevOps' {
+        Set-Content -LiteralPath (Join-Path $script:refUpstream 'template.txt') -Value 'two' -NoNewline
+        & $script:refNativeGit -C $script:refUpstream add template.txt | Out-Null
+        & $script:refNativeGit -C $script:refUpstream commit --quiet -m 'two' | Out-Null
+        $secondCommit = (& $script:refNativeGit -C $script:refUpstream rev-parse HEAD).Trim()
+        & $script:refNativeGit -C $script:refUpstream push --quiet $script:refSharedBare main | Out-Null
+        Mock Test-AzDoGitRepositoryCommit { $true }
+        Mock Invoke-WithSpectreStatus { param($Status, $ScriptBlock) $null = $Status; & $ScriptBlock }
+        Mock Invoke-WithErrorHandling { param($OperationName, $StatusMessage, $ScriptBlock, [switch]$CaptureOutputInPanel) $null = @($OperationName, $StatusMessage, $CaptureOutputInPanel); & $ScriptBlock }
+
+        $result = Invoke-AzDoSharedRepositorySync `
+            -ProjectName project `
+            -RepositoryId shared-id `
+            -RepositoryName shared `
+            -RepositoryRemoteUrl $script:refSharedBare `
+            -UpstreamGitSource $script:refUpstream `
+            -Reference $secondCommit `
+            -AccessToken fake-token `
+            -UpdateStrategy Reset
+        $result.UpdateKind | Should -Be 'UpToDate'
+        $result.Changed | Should -BeFalse
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'reset' -or $args -contains 'push' }
     }
 }
 
