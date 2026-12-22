@@ -60,7 +60,10 @@ See [Building Releases](building-releases.md) for how these validations work
 and how to configure a successful build as a PR/branch-policy requirement.
 If a baseline release is configured, BUILD deploys that successful package to
 the validation environment before the candidate from the current branch; the
-baseline source environment is separate from the validation target.
+baseline source environment is separate from the validation target. Each branch
+can select its own validation environment; on Azure DevOps, a branch without a
+configured BUILD validation environment still packs and publishes artifacts but
+does not deploy validation.
 
 > [!IMPORTANT]
 > For the `main`/`develop` and feature-branch models below, configure your repository's

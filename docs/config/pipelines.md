@@ -330,8 +330,8 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 
 | Template | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| [build](../../pipelines/templates/build.yml) | `buildEnvironmentName` | String | `''` | Validation service connection and `Environment-<name>` variable group used only when no branch mapping is configured. The selected service connection is compiled as a literal pipeline input. |
-| build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names; a matching branch compiles its service connection as a literal and selects its `Environment-<name>` variable group. A non-empty map is authoritative: branches without an entry do not validate. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
+| [build](../../pipelines/templates/build.yml) | `buildEnvironmentName` | String | `''` | Fallback validation service connection and `Environment-<name>` variable group used only when `buildValidationEnvironments` is empty. When set and the map is empty, every branch validates against it and the service connection is compiled as a literal pipeline input. Ignored when a branch mapping is configured. |
+| build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names. The template generates one build job per entry; each job is selected at runtime by comparing `refs/heads/<branch>` with the run's source branch, and its `Environment-<name>` variable group and `PowerPlatformSPN` service-connection input are compile-time literals for that entry. A non-empty map is authoritative: a branch without an entry does not deploy validation but still packs, publishes and tags artifacts. Branch keys should be unique ignoring case because Azure Pipelines runtime expressions compare strings case-insensitively. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
 | build | `useAlm4DataverseExtension` | Boolean | `true` | Use the ALM4Dataverse connection-variable task. |
 | build | `requiresDataverse` | Boolean | `true` | When `false`, BUILD resolves the validation target from `POWER_PLATFORM_ENVIRONMENT_ID` and `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET` in the variable group instead of a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | build | `timeoutInMinutes` | Number | `360` | BUILD job timeout in minutes. |
@@ -370,6 +370,8 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | [apply config](../../pipelines/templates/apply-config.yml) | `organizationUri` | String | `''` | Azure DevOps collection URI; the template derives the organization from it. The static APPLY-CONFIG pipeline passes `$(System.CollectionUri)`. |
 | apply config | `projectName` | String | `''` | Azure DevOps project name. The static APPLY-CONFIG pipeline passes `$(System.TeamProject)`. |
 | apply config | `preview` | Boolean | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |
+
+The shared build job template (`pipelines/templates/jobs/build.yml`) is used internally by `build.yml`. Besides the settings above, it accepts `name` (unique job identifier), `branchName` (source branch handled by that job), `selector` (the job whose output selects the pack-only job) and `hasValidationMap` (whether the branch validation map is configured, so an unmapped branch's run summary says it is not mapped). Generated pipelines do not reference it directly.
 
 Azure Pipelines never passes secret variables to scripts automatically. Each name in
 `secretVariables` is mapped from the attached variable group into the script

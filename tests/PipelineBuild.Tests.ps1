@@ -352,6 +352,20 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.pacCliVersion | Should -Be '2.16.1'
     }
 
+    It 'builds with an empty solutions array' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+solutions = @()
+assets = @('data')
+hooks = @{}
+}
+'@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Not -Throw
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+        Test-Path (Join-Path $script:artifactDirectory 'data/example.txt') | Should -BeTrue
+        Test-Path (Join-Path $script:artifactDirectory 'alm-config.psd1') | Should -BeTrue
+    }
+
     It 'repairs legacy agent attachment source and packages unless the workaround is disabled' -ForEach @(
         @{ Enabled = $true }
         @{ Enabled = $false }

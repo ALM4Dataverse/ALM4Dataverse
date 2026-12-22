@@ -182,10 +182,11 @@ function Get-SolutionBuildCommandPlan {
         Plans retain solution/mapping indexes, display name, executable, arguments,
         working directory and Parallel. GroupIndex changes when the next actual
         command's parallel flag changes, so sequential runs form ordering barriers.
+        An empty MappingPlans collection produces no plans.
     #>
     [OutputType([object[]])]
     param(
-        [Parameter(Mandatory)][array]$MappingPlans,
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$MappingPlans,
         [Parameter(Mandatory)][string]$SourceDirectory
     )
 
