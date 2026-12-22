@@ -2534,6 +2534,14 @@ Describe 'Provider setup artifact preview scopes' {
         $upstreamTargetChange.Details | Should -Match 'v1\.53\.0'
         $upstreamTargetChange.Details | Should -Not -Match "'main'"
 
+        # The application preview must pass the selected upstream target, not the shared
+        # copy's branch, which is what the state's Reference field holds.
+        $branchAwareTokens = $null
+        $branchAwareParseErrors = $null
+        $branchAwareAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup/github/branch-aware-setup.ps1'), [ref]$branchAwareTokens, [ref]$branchAwareParseErrors)
+        $branchAwareParseErrors | Should -BeNullOrEmpty
+        $branchAwareAst.Extent.Text | Should -Match 'SharedWorkflowTargetReference\s+\(\[string\]\$ALM4DataverseRef\)'
+
         $backupPlanChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates @() `
                 -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `

@@ -1433,7 +1433,7 @@ function Invoke-GitHubBranchAwareSetupPreview {
                 -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                 -IsNewRepository:$IsNewRepository `
                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState `
-                -SharedWorkflowTargetReference ([string]$SharedWorkflowRepositoryState.TargetReference))
+                -SharedWorkflowTargetReference ([string]$ALM4DataverseRef))
         'The list shows only changes that remain to be made.'
     }
 
