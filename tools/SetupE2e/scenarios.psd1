@@ -602,9 +602,9 @@
             # The invalid attempt returns to the editor menu without changing the value.
             @{ Action = 'Select'; Text = 'Set exact version' }
             @{ Action = 'Wait'; Text = 'Exact PAC CLI version'; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = '2.16.1' }
+            @{ Action = 'Type'; Text = '2.17.1' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'PAC CLI version (current: 2.16.1'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'PAC CLI version (current: 2.17.1'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Back to advanced settings' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 
@@ -627,9 +627,9 @@
             @{ Action = 'Type'; Text = 'Az.Accounts' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = "Version for module 'Az.Accounts'"; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = '5.5.0' }
+            @{ Action = 'Type'; Text = '5.5.5' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Az.Accounts=5.5.0'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'Az.Accounts=5.5.5'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Back to advanced settings' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 

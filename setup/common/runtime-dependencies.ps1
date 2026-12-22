@@ -21,7 +21,7 @@ function Get-SetupRuntimeDependencyVersionError {
         'PacCliVersion' {
             if ($trimmed -eq '' -or $trimmed -eq 'prerelease') { return $null }
             if ($trimmed -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?$') { return $null }
-            return "PAC CLI version '$Value' is invalid. Use '' for the latest stable release, 'prerelease', or an exact version such as '2.16.1'."
+            return "PAC CLI version '$Value' is invalid. Use '' for the latest stable release, 'prerelease', or an exact version such as '2.17.1'."
         }
         'NodeVersion' {
             # The installer strips a leading v, so an existing hand-edited value with
@@ -885,7 +885,7 @@ function Invoke-SetupRuntimeDependencyEditor {
                         $value = Read-TextWithDefault `
                             -Prompt 'Exact PAC CLI version' `
                             -DefaultValue $defaultValue `
-                            -PromptGuidanceLines @('Enter an exact NuGet version such as 2.16.1 or 2.16.1-preview.1.', 'Use the latest stable or prerelease actions for a floating selector.') `
+                            -PromptGuidanceLines @('Enter an exact NuGet version such as 2.17.1 or 2.17.1-preview.1.', 'Use the latest stable or prerelease actions for a floating selector.') `
                             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                             -PromptGuidanceRef $HelpRef
                         if ($null -eq $value) { continue }

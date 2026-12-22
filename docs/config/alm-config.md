@@ -197,20 +197,20 @@ modules = @(
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
-| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.0'`. |
+| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.5'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.1'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
-| `pacCliVersion` | String | `'2.16.1'`. |
+| `pacCliVersion` | String | `'2.17.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
-| `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
-| `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
-| `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
+| `azureCliVersion` | String | `'2.94.1'`; exact Azure CLI version required by infrastructure tooling. |
+| `bicepCliVersion` | String | `'0.50.24'`; exact Bicep CLI version required by infrastructure tooling. |
+| `terraformCliVersion` | String | `'1.17.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
 | `requiresDataverse` | Boolean | `$true`; set to `$false` for repositories whose Power Platform environments do not include Dataverse. See [Dataverse requirement](#dataverse-requirement). |
 | `dataverseDependentModules` | Array of setting names | Shared default only; lists the configuration modules rejected when `requiresDataverse` is `$false`. See [Dataverse requirement](#dataverse-requirement). |
 | `dataverseDependentPowerShellModules` | Array of module names | Shared default only; lists the `scriptDependencies` modules skipped when `requiresDataverse` is `$false`. See [PowerShell modules](../setup/runtime-dependencies.md#powershell-modules). |
 | `cmrApps` | Array of app keys or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
-| `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
+| `cmrNodeVersion` | Major or exact version string | `'24.24.0'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 | `fabricCliVersion` | String | `'1.9.0'`; exact Fabric CLI (`ms-fabric-cli`) version, `''` for latest stable, or `'prerelease'`. Exact pins are recommended. |
 | `fabric` | Hashtable | `@{ workspaces = @() }`; workspace-scoped Power BI and Fabric items. See [Power BI and Fabric workspaces](#power-bi-and-fabric-workspaces). |
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation, and for bounded parallel export, hook, operation-budget and configuration-data worker waits. |
@@ -1215,7 +1215,7 @@ exists, so set it before the first run when that tenant belongs to another cloud
 
 Cloud-aware Dataverse environment discovery needs `Rnwood.Dataverse.Data.PowerShell`
 `4.1.0` or later, which supports the `Get-DataverseEnvironment -DiscoveryServiceUrl`
-parameter. The shared defaults pin `4.1.0`; the public cloud keeps working with earlier
+parameter. The shared defaults pin `4.1.1`; the public cloud keeps working with earlier
 versions.
 
 ### Copilot Managed Runtime Apps
@@ -2879,14 +2879,14 @@ its package identifier.
 The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). The installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` (rather than an npm package) and installs it automatically using the configured version.
 
 ```powershell
-pacCliVersion = '2.16.1'
+pacCliVersion = '2.17.1'
 ```
 
 **Version Specifications:**
 
 - Empty string (`''`): Installs the latest stable version
 - `'prerelease'`: Installs the latest prerelease version
-- Specific version (for example `'2.16.1'`): Installs that exact version
+- Specific version (for example `'2.17.1'`): Installs that exact version
 
 For reproducible builds/deployments, pin an explicit version.
 
@@ -2894,7 +2894,7 @@ The selector is chosen in this order:
 
 1. Start with `pacCliVersion` from the application configuration merged with
    [the shared defaults](../../alm-config-defaults.psd1). The default is
-   `'2.16.1'`.
+   `'2.17.1'`.
 2. During BUILD, the dependency installer installs or updates
    `Microsoft.PowerApps.CLI.Tool` using that selector. An empty value means the
    latest stable release, `'prerelease'` means the latest prerelease, and an

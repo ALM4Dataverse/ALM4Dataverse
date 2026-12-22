@@ -14,6 +14,15 @@ public static class AlmBuildMappingTestCapture
 }
 '@
     }
+    if (-not ('AlmBuildForEachObjectShim' -as [type])) {
+        Add-Type -TypeDefinition @'
+public static class AlmBuildForEachObjectShim
+{
+    public static object RealCommand { get; set; }
+    public static System.Collections.Generic.List<object> Calls { get; set; } = new System.Collections.Generic.List<object>();
+}
+'@
+    }
     function Compress-DataverseSolutionFile {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [CmdletBinding()]
@@ -320,17 +329,65 @@ Describe 'Build artifacts and solution-check helpers' {
         Initialize-BuildArtifactsFixture
         # Most cases keep work in Pester's runspace so mocks remain visible. Both overlap cases
         # opt out and supply an importable pack module to exercise actual worker isolation.
-        Mock ForEach-Object {
-            $forEachObjectCommand = Microsoft.PowerShell.Core\Get-Command -Name 'ForEach-Object' -CommandType Cmdlet
-            $InputObject | & $forEachObjectCommand -Process $Process
-        } -ParameterFilter { $null -eq $Parallel }
-        Mock ForEach-Object {
-            if ($null -ne $Parallel -and $null -ne $InputObject -and $InputObject.PSObject.Properties['CommandName']) {
-                $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = 'true'
+        # Pester 6.3 resolves a mocked command to the real command inside its own mock body,
+        # so shadow ForEach-Object with a local function instead of a Pester Mock.
+        [AlmBuildForEachObjectShim]::RealCommand = Get-PesterRealCommand -Name 'ForEach-Object'
+        [AlmBuildForEachObjectShim]::Calls.Clear()
+        function ForEach-Object {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'Test double shadows the built-in cmdlet so Pester 6.3 can emulate parallel pipeline execution.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Test double shadows the built-in cmdlet so Pester 6.3 can emulate parallel pipeline execution.')]
+            [CmdletBinding()]
+            param(
+                [Parameter(ValueFromPipeline = $true)]$InputObject,
+                [Parameter(Position = 0)][scriptblock]$Process,
+                [scriptblock]$Begin,
+                [scriptblock]$End,
+                [string]$MemberName,
+                [object[]]$ArgumentList,
+                [scriptblock]$Parallel,
+                [int]$ThrottleLimit = 5,
+                [switch]$AsJob,
+                [int]$TimeoutSeconds
+            )
+            begin {
+                $null = @($AsJob, $TimeoutSeconds)
+                $items = [System.Collections.Generic.List[object]]::new()
             }
-            $forEachObjectCommand = Microsoft.PowerShell.Core\Get-Command -Name 'ForEach-Object' -CommandType Cmdlet
-            $InputObject | & $forEachObjectCommand -Process $Parallel
-        } -ParameterFilter { $null -ne $Parallel -and $env:ALM_BUILD_TEST_REAL_PARALLEL -ne 'true' }
+            process {
+                $items.Add($InputObject) | Out-Null
+            }
+            end {
+                [AlmBuildForEachObjectShim]::Calls.Add([pscustomobject]@{
+                        Parallel      = $Parallel
+                        ThrottleLimit = $ThrottleLimit
+                        Process       = $Process
+                        MemberName    = $MemberName
+                        InputCount    = $items.Count
+                    })
+                $realForEachObject = [AlmBuildForEachObjectShim]::RealCommand
+                if ($PSBoundParameters.ContainsKey('Parallel')) {
+                    if ($env:ALM_BUILD_TEST_REAL_PARALLEL -eq 'true') {
+                        $items | & $realForEachObject -ThrottleLimit $ThrottleLimit -Parallel $Parallel
+                        return
+                    }
+                    foreach ($item in $items) {
+                        if ($null -ne $item -and $item.PSObject.Properties['CommandName']) {
+                            $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = 'true'
+                        }
+                    }
+                    $items | & $realForEachObject -Process $Parallel
+                    return
+                }
+                if ($PSBoundParameters.ContainsKey('MemberName')) {
+                    $items | & $realForEachObject -MemberName $MemberName -ArgumentList $ArgumentList
+                    return
+                }
+                $forward = @{ Process = $Process }
+                if ($PSBoundParameters.ContainsKey('Begin')) { $forward.Begin = $Begin }
+                if ($PSBoundParameters.ContainsKey('End')) { $forward.End = $End }
+                $items | & $realForEachObject @forward
+            }
+        }
     }
 
     AfterEach {
@@ -341,7 +398,7 @@ Describe 'Build artifacts and solution-check helpers' {
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
         Should -Invoke Compress-DataverseSolutionFile -Times 1 -Exactly -ParameterFilter { $PackageType -eq 'Both' }
         Should -Invoke Register-AlmSolutionContent -Times 1 -Exactly -ParameterFilter { $SolutionName -eq 'Example' -and $Version.ToString() -eq '1.0.0.0' -and $Fingerprint -match '^[0-9a-f]{64}$' }
-        Should -Invoke ForEach-Object -Times 1 -Exactly -ParameterFilter { $null -ne $Parallel -and $ThrottleLimit -eq 2 }
+        @([AlmBuildForEachObjectShim]::Calls | Where-Object { $null -ne $_.Parallel -and $_.ThrottleLimit -eq 2 }).Count | Should -Be 1
         Should -Invoke Copy-AlmSharedRuntime -Times 1 -Exactly
         Test-Path (Join-Path $script:artifactDirectory 'data/example.txt') | Should -BeTrue
         Test-Path (Join-Path $script:artifactDirectory 'alm-config.psd1') | Should -BeTrue
@@ -966,7 +1023,7 @@ hooks = @{}
 }
 '@
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-        Should -Invoke ForEach-Object -Times 1 -Exactly -ParameterFilter { $null -ne $Parallel -and $ThrottleLimit -eq 2 }
+        @([AlmBuildForEachObjectShim]::Calls | Where-Object { $null -ne $_.Parallel -and $_.ThrottleLimit -eq 2 }).Count | Should -Be 1
         Should -Invoke Compress-DataverseSolutionFile -Times 1 -Exactly
     }
 
@@ -1323,7 +1380,7 @@ Write-Error 'simulated parallel script failure'
 }
 '@
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-        Should -Invoke ForEach-Object -Times 0 -Exactly -ParameterFilter { $null -ne $Parallel }
+        @([AlmBuildForEachObjectShim]::Calls | Where-Object { $null -ne $_.Parallel }).Count | Should -Be 0
         Should -Invoke Compress-DataverseSolutionFile -Times 1 -Exactly
     }
 
@@ -1338,7 +1395,7 @@ Write-Error 'simulated parallel script failure'
         { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
             Should -Throw '*Duplicate solution in build configuration: example*'
         Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
-        Should -Invoke ForEach-Object -Times 0 -Exactly -ParameterFilter { $null -ne $Parallel }
+        @([AlmBuildForEachObjectShim]::Calls | Where-Object { $null -ne $_.Parallel }).Count | Should -Be 0
     }
 
     It 'rejects intermediate and buildPath reparse points before code app work' {
@@ -1428,7 +1485,7 @@ Write-Error 'simulated parallel script failure'
 '@
         & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
         Should -Invoke Initialize-PacAuthentication -Times 1 -Exactly
-        Should -Invoke ForEach-Object -Times 1 -Exactly -ParameterFilter { $null -ne $Parallel -and $ThrottleLimit -eq 1 }
+        @([AlmBuildForEachObjectShim]::Calls | Where-Object { $null -ne $_.Parallel -and $_.ThrottleLimit -eq 1 }).Count | Should -Be 1
         Should -Invoke Invoke-TestPac -Times 1 -Exactly
         $report = Get-Content (Join-Path $script:artifactDirectory 'solution-check/solution-check-summary.json') -Raw | ConvertFrom-Json
         $report.results.Count | Should -Be 1

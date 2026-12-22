@@ -88,7 +88,7 @@ Describe 'ALM configuration loading' {
 
     It 'pins Az.Accounts to a Dataverse-compatible version' {
         $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
-        $defaults.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
+        $defaults.scriptDependencies['Az.Accounts'] | Should -Be '5.5.5'
     }
 
     It 'configures the DotLiquid NuGet library for filtered placeholders' {

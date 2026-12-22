@@ -986,17 +986,17 @@
     # Omitted uses the shared default in alm-config-defaults.psd1.
     # - '': latest stable release.
     # - 'prerelease': latest prerelease.
-    # - an exact version, for example '2.13.1'.
+    # - an exact version, for example '2.17.1'.
     # BUILD records the exact installed version in scriptDependencies.lock.json,
     # and later dependency installs use that locked value.
-    # pacCliVersion = '2.13.1'
+    # pacCliVersion = '2.17.1'
 
     # Infrastructure CLI versions used by hooks and module deployment tooling.
     # Omitted values inherit the shared defaults. BUILD records resolved versions
     # in scriptDependencies.lock.json.
-    # azureCliVersion = '2.77.0'
-    # bicepCliVersion = '0.37.4'
-    # terraformCliVersion = '1.13.3'
+    # azureCliVersion = '2.94.1'
+    # bicepCliVersion = '0.50.24'
+    # terraformCliVersion = '1.17.3'
 
     # Cloud used by the Power Platform API, BAP, Dataverse discovery, CMR and its
     # managed Git URLs, Microsoft Graph identity provisioning, Azure CLI/Az
@@ -1093,7 +1093,7 @@
     # Optional CMR CLI and Node.js overrides. CMR CLI 1.2.0 requires Node.js
     # 24.11 or newer. BUILD records resolved versions in scriptDependencies.lock.json.
     # cmrCliVersion = '1.2.0'
-    # cmrNodeVersion = '24.11.1'
+    # cmrNodeVersion = '24.24.0'
 
     # Client-side operation timeout in seconds for each solution import and
     # Dynamics 365 app installation. It also bounds parallel export, hook,

@@ -619,12 +619,13 @@ pin is not added without an update path and owner.
 | Surface | Where pinned | Update path | Exclusion or review note |
 | --- | --- | --- | --- |
 | GitHub Actions | Workflow and composite action `uses:` references | Dependabot `github-actions` | Follow [GitHub Actions pinning](#github-actions-pinning) and confirm the commit and version comment when merging a Dependabot PR. |
-| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; feature artifacts are digest-locked. The PowerShell feature `version` remains a supported runtime selector. |
+| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; feature artifacts are digest-locked. The PowerShell feature `version` remains a supported runtime selector and is pinned to 7.6 because PowerShell 7.7/.NET 11 currently fails to construct the Dataverse organization client. |
 | Validation PowerShell modules | `scripts/powershell-validation.psd1` | Manual | Pester, PSScriptAnalyzer and powershell-yaml are exact-pinned in the policy file and installed by Repository Validation. They are Gallery modules without a repository manifest. |
-| Validation and Copilot workflow toolchains | `.github/workflows/validation.yml` and `.github/workflows/copilot-setup-steps.yml` | Manual | Pinned gitleaks 8.30.1 (checksum-verified), actionlint v1.7.12, Azure Pipelines language service 0.9.2 and schema commit, plus Go 1.24.x, Node 22.x and .NET 10.x runtime lines. Update deliberately and verify workflow validation behavior. |
+| Validation and Copilot workflow toolchains | `.github/workflows/validation.yml` and `.github/workflows/copilot-setup-steps.yml` | Manual | Pinned gitleaks 8.30.1 (checksum-verified), actionlint v1.7.12, Azure Pipelines language service 0.9.3 and schema commit, plus Go 1.27.x, Node 26.x and .NET 10.x runtime lines. Update deliberately and verify workflow validation behavior. |
 | PowerShell modules | `scriptDependencies` in `alm-config-defaults.psd1` | Update Script Dependencies workflow | The custom updater checks PowerShell Gallery and opens dependency PRs. |
 | PAC CLI | `pacCliVersion` in `alm-config-defaults.psd1` | Manual | Intentionally excluded from the PowerShell updater because it is a NuGet-delivered tool, not a Gallery module. Update it deliberately and test installer/cache/lock behavior. |
 | Runtime infrastructure and package pins | `azureCliVersion`, `bicepCliVersion`, `terraformCliVersion`, `nodeVersion`, `fabricCliVersion`, `cmrCliVersion`, `cmrNodeVersion` and `nugetDependencies` in `alm-config-defaults.psd1` | Manual | Pinned versions are checked during tool installation and recorded in `scriptDependencies.lock.json`. The `pip` installer is used only for the configured Azure CLI wheel; there is no separate requirements manifest. |
+| Console framework | `$spectreVersion` in `setup/common/console-runtime-and-rendering.ps1` | Manual | PowerShell Core loads Spectre.Console 0.57.2 and its Spectre.Console.Ansi dependency into the temporary package cache; Windows PowerShell keeps Spectre.Console 0.49.1 and its .NET Framework support assemblies because 0.50+ requires .NET 8 references. Update deliberately and verify console rendering and screenshot capture. |
 | Screenshot-capture NuGet packages | `Get-CapturePackageSpecification` in `tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1` | Manual | Versions are embedded in the capture tool and downloaded at runtime rather than declared in a `.csproj` manifest. Review Avalonia/SkiaSharp/Terminal upgrades and regenerate affected captures and tests. |
 | Screenshot-capture Playwright npm tooling | `$script:CaptureWebPlaywrightVersion` in `Capture-SetupScreenshots.ps1` | Manual | Installed into a runtime cache, not a repository `package.json` manifest. Review browser compatibility and regenerate browser captures. |
 | Bootstrap downloads | `setup/common/bootstrap-dependencies.ps1` | Manual | Portable Git and GitHub CLI are pinned by version, direct release URL and per-architecture SHA-256 digest. Update the version, URL and digest together with the focused bootstrap tests. |
@@ -634,16 +635,20 @@ pin is not added without an update path and owner.
 
 Every external `uses:` reference in the [maintainer workflows](../.github/workflows) and
 [composite actions](../.github/actions) is pinned to a full 40-character commit SHA with
-a trailing `# vX.Y.Z` comment. The generated COMPARE workflow pins its artifact
-upload the same way. The comment names the reviewed release; the SHA is the immutable
-supply-chain boundary. Local action references and the shared-repository refs generated
-for application workflows and pipelines stay symbolic on purpose.
+a trailing `# vX.Y.Z` comment. The generated COMPARE and TEST workflows pin their
+artifact uploads and checkouts the same way. The comment names the reviewed release; the
+SHA is the immutable supply-chain boundary. Local action references and the
+shared-repository refs generated for application workflows and pipelines stay symbolic
+on purpose.
 
 Maintainer workflows use GitHub-hosted runners and pin `actions/checkout` to v7.0.1.
-Composite actions also run in application workflows that may use self-hosted runners, so
-they keep `actions/checkout` on v4.3.1, which does not require the newer Node 24 runner
-minimum; do not move those references to v7 without documenting and validating the
-minimum self-hosted runner version first.
+Composite actions pin `actions/checkout` to v4.4.0, the latest v4 release, and their
+other `uses:` references to current releases, including Node 24 actions such as
+`actions/cache` v6, `actions/upload-artifact` v7, `actions/download-artifact` v8,
+`actions/github-script` v9 and `azure/login` v3. These Node 24 actions require GitHub
+Actions Runner 2.327.1 or later. Application workflows using self-hosted runners must
+run that runner version or later; validate the minimum runner version before relying on
+them.
 
 Update a pin deliberately:
 
@@ -653,7 +658,7 @@ Update a pin deliberately:
    uses it.
 2. Update every occurrence to the target commit SHA and `# vX.Y.Z` comment together.
 3. Run `./scripts/Test-PowerShell.ps1` and the checks in [local checks](#local-checks).
-4. If the pin changes the generated COMPARE workflow, update
+4. If the pin changes a generated workflow, update
    [workflow-template-updates.ps1](../setup/github/workflow-template-updates.ps1) and the
    focused setup tests too.
 

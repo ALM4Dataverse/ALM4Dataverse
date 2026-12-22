@@ -2,21 +2,21 @@
     # Consumer configuration overrides scalars, recursively merges hashtables and
     # appends arrays. Keep shared defaults here rather than in copied repositories.
     scriptDependencies = @{
-        # 4.1.0 adds cloud-aware Dataverse environment discovery and includes the 3.5.5 fixes.
-        "Rnwood.Dataverse.Data.PowerShell" = "4.1.0"
+        # 4.1.1 includes the cloud-aware Dataverse environment discovery added in 4.1.0 and the 3.5.5 fixes.
+        "Rnwood.Dataverse.Data.PowerShell" = "4.1.1"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
-        "Az.Accounts" = "5.5.0"
+        "Az.Accounts" = "5.5.5"
     }
 
     # Power Apps CLI version used by pipeline scripts.
     # Supports: '' (latest stable), 'prerelease', or an exact version.
-    pacCliVersion = '2.16.1'
+    pacCliVersion = '2.17.1'
 
     # Infrastructure command-line tools used by built-in module deployments.
     # Values are exact versions; BUILD records the installed versions in the lock file.
-    azureCliVersion = '2.77.0'
-    bicepCliVersion = '0.37.4'
-    terraformCliVersion = '1.13.3'
+    azureCliVersion = '2.94.1'
+    bicepCliVersion = '0.50.24'
+    terraformCliVersion = '1.17.3'
 
     # NuGet libraries downloaded from nuget.org and cached under
     # HOME/.alm4dataverse/tools/nuget. Values must be exact versions; BUILD records
@@ -41,7 +41,7 @@
     # CMR CLI 1.2.0 requires Node.js 24.11 or newer; Node 24 remains isolated from codeApps' nodeVersion.
     # cmrCliVersion accepts '' (latest stable), 'prerelease', or an exact npm version.
     cmrCliVersion = '1.2.0'
-    cmrNodeVersion = '24.11.1'
+    cmrNodeVersion = '24.24.0'
     cmrApps = @()
 
     # Fabric CLI version used when Fabric workspaces are configured.
