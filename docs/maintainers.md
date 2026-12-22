@@ -60,13 +60,15 @@ pages. List new preview or experimental capabilities in
 
 BUILD copies the shared working tree into the artifact's `alm` directory with
 `Copy-AlmSharedRuntime`. It excludes `.git` and top-level maintainer-only entries:
-`.devcontainer`, `.github`, `.gitignore`, `AGENTS.md`, `cli`, `CONTRIBUTING.md`,
-`README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`, `icon.png`, `logo.png`,
-`logo.svg`, `prepare-release.ps1`, `scripts`, `setup`, `setup-azdo.ps1`,
-`setup-github.ps1`, `tests` and `tools`. Git checkouts also exclude files ignored by
-Git; non-Git GitHub action archives already contain only tracked files. `LICENSE`,
-`alm-config-defaults.psd1`, `pipelines` and other shared folders remain packaged.
-Linked or reparse paths fail instead of being followed.
+`.agents`, `.devcontainer`, `.github`, `.gitleaks.toml`, `.gitignore`, `AGENTS.md`,
+`cli`, `CONTRIBUTING.md`, `README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`,
+`icon.png`, `logo.png`, `logo.svg`, `prepare-release.ps1`, `scripts`, `setup`,
+`setup-azdo.ps1`, `setup-github.ps1`, `tests` and `tools`. It also omits the nested
+maintainer-only `pipelines/maintenance` folder so the upstream release tracking
+pipeline is not shipped in deployment artifacts. Git checkouts also exclude files
+ignored by Git; non-Git GitHub action archives already contain only tracked files.
+`LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared folders remain
+packaged. Linked or reparse paths fail instead of being followed.
 
 When adding a top-level file or folder, decide whether deployment, BUILD validation,
 environment analysis or shared `[alm]` hooks need it in the artifact. If not, add it to

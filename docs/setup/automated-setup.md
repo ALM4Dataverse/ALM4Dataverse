@@ -134,7 +134,10 @@ the repository is configured to use and shows the available choices. A branch su
   and pin to an intermediate or the latest supported version. The latest upgrade is
   highlighted first but is never selected automatically.
 - **Moving branch:** keep following the branch for automatic updates, or pin a fixed
-  version for this repository.
+  version for this repository. Setup only offers a fixed version whose shared template
+  version matches the setup you are running, because it must generate files that version
+  accepts. If the version you want is not offered, run setup from that release and pin to
+  it there.
 - **Unrecognized version:** choose a supported version to upgrade and pin before setup
   can configure the repository.
 

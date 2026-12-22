@@ -251,6 +251,47 @@ Describe 'Shared runtime artifact copy' {
         }
     }
 
+    It 'excludes maintainer-only entries and nested maintenance paths in <Mode> copies' -ForEach @(
+        @{ Mode = 'Git'; Git = $true }
+        @{ Mode = 'non-Git'; Git = $false }
+    ) {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:source 'pipelines/scripts'), (Join-Path $script:source 'pipelines/maintenance'), (Join-Path $script:source '.agents') -Force
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/scripts/run.ps1') -Value 'runtime'
+        Set-Content -LiteralPath (Join-Path $script:source 'pipelines/maintenance/track-upstream-release.yml') -Value 'maintenance'
+        Set-Content -LiteralPath (Join-Path $script:source '.agents/notes.md') -Value 'agent instructions'
+        Set-Content -LiteralPath (Join-Path $script:source '.gitleaks.toml') -Value 'scan configuration'
+        if ($Git) {
+            & git -C $script:source init --quiet 2>$null
+            & git -C $script:source add pipelines/scripts/run.ps1 pipelines/maintenance/track-upstream-release.yml .agents/notes.md .gitleaks.toml 2>$null
+            $global:LASTEXITCODE | Should -Be 0
+        }
+
+        Copy-AlmSharedRuntime -SourcePath $script:source -DestinationPath $script:destination
+
+        Get-Content -LiteralPath (Join-Path $script:destination 'pipelines/scripts/run.ps1') | Should -Be 'runtime'
+        Test-Path -LiteralPath (Join-Path $script:destination 'pipelines/maintenance') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination '.agents') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:destination '.gitleaks.toml') | Should -BeFalse
+    }
+
+    It 'classifies every real top-level repository entry as packaged or excluded' {
+        $exclusions = Get-AlmSharedRuntimeExclusion
+        $packagedTopLevelEntries = @('LICENSE', 'alm-config-defaults.psd1', 'pipelines')
+        # Use tracked paths so local logs, coverage output and other ignored working-tree
+        # files cannot make this classification test depend on who ran it.
+        $realEntries = @(& git -C $script:repositoryRoot ls-files |
+                ForEach-Object { ($_ -split '/')[0] } |
+                Sort-Object -Unique)
+
+        foreach ($entry in $realEntries) {
+            $classified = ($exclusions.TopLevelEntries -contains $entry) -or ($packagedTopLevelEntries -contains $entry)
+            $classified | Should -BeTrue -Because "top-level '$entry' must be deliberately packaged or excluded"
+        }
+        $exclusions.TopLevelEntries | Should -Contain '.agents'
+        $exclusions.TopLevelEntries | Should -Contain '.gitleaks.toml'
+        $exclusions.RelativePaths | Should -Contain 'pipelines/maintenance'
+    }
+
     It 'accepts a Git checkout reached through a linked ancestor' {
         $realParent = Join-Path $script:root 'real-parent'
         $repoSource = Join-Path $realParent 'shared'
