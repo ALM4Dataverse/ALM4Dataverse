@@ -406,6 +406,46 @@ Describe 'alm4d shared upstream release selection' {
         }
     }
 
+    It 'rejects release tags with numeric parts too large for a .NET version' {
+        InModuleScope $script:moduleName {
+            ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'v99999999999.1.1' | Should -BeNullOrEmpty
+            (ConvertTo-Alm4dUpstreamReleaseVersion -Tag 'v2147483647.1.1').Version | Should -Be ([version]::new(2147483647, 1, 1, 0))
+        }
+    }
+
+    It 'normalizes an owner/repository.git upstream name once' {
+        InModuleScope $script:moduleName {
+            ConvertTo-Alm4dSharedGitHubRepositoryName -Value 'contoso/upstream.git' | Should -Be 'contoso/upstream'
+            ConvertTo-Alm4dSharedGitHubRepositoryName -Value ' contoso/upstream ' | Should -Be 'contoso/upstream'
+            ConvertTo-Alm4dSharedGitHubRepositoryName -Value '' | Should -Be ''
+            ConvertTo-Alm4dSharedGitHubRepositoryName -Value 'not a repository' | Should -Be 'not a repository'
+            Resolve-Alm4dSharedUpstreamRepository -Options @{ 'upstream-github' = 'contoso/upstream.git' } | Should -Be 'contoso/upstream'
+        }
+    }
+
+    It 'pages through every upstream release page' {
+        InModuleScope $script:moduleName {
+            Mock Get-Alm4dUpstreamGitHubToken { '' }
+            $script:releasePages = @{
+                'https://api.github.com/repos/contoso/upstream/releases?per_page=100&page=1' = @(
+                    0..99 | ForEach-Object {
+                        [ordered]@{ tag_name = "v1.0.$_"; draft = $false; prerelease = $false; published_at = ''; html_url = '' }
+                    }
+                )
+                'https://api.github.com/repos/contoso/upstream/releases?per_page=100&page=2' = @(
+                    [ordered]@{ tag_name = 'v2.0.0'; draft = $false; prerelease = $false; published_at = ''; html_url = '' }
+                )
+            }
+            Mock Invoke-Alm4dHttpJson { $script:releasePages[$Uri] }
+
+            $listing = Get-Alm4dSharedUpstreamReleases -UpstreamRepository 'contoso/upstream'
+
+            @($listing.Releases).Count | Should -Be 101
+            $listing.LatestStable | Should -Be 'v2.0.0'
+            Should -Invoke Invoke-Alm4dHttpJson -Times 1 -Exactly -ParameterFilter { $Uri -like '*page=2' }
+        }
+    }
+
     It 'resolves latest to the newest stable published release' {
         InModuleScope $script:moduleName {
             Mock Get-Alm4dSharedUpstreamReleases {
@@ -473,6 +513,160 @@ Describe 'alm4d shared upstream release selection' {
                 $env:UPSTREAM_READ_TOKEN = $originalUpstream
                 Remove-Item -LiteralPath $repoPath -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+    }
+}
+
+Describe 'alm4d shared upstream ref fallback' {
+    It 'resolves a fetched upstream <Kind> when the direct fetch by name fails' -ForEach @(
+        @{ Kind = 'branch'; Ref = 'release'; ResolvedCandidate = 'refs/remotes/upstream/release^{commit}' }
+        @{ Kind = 'tag'; Ref = 'v1.2.3'; ResolvedCandidate = 'refs/tags/v1.2.3^{commit}' }
+    ) {
+        InModuleScope $script:moduleName -Parameters @{ Ref = $Ref; ResolvedCandidate = $ResolvedCandidate } {
+            param($Ref, $ResolvedCandidate)
+
+            $script:fallbackRef = $Ref
+            $script:fallbackResolvedCandidate = $ResolvedCandidate
+            $script:fallbackWorkRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-fallback-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $script:fallbackWorkRoot -Force
+            try {
+                Mock Set-Alm4dSharedWorkRepositoryGitAuthentication { }
+                Mock Invoke-Alm4dProcess {
+                    param($FilePath, $Arguments)
+                    $null = $FilePath
+                    $items = @($Arguments)
+                    $succeeded = { param([string]$standardOutput) [pscustomobject]@{ ExitCode = 0; StdOut = $standardOutput; StdErr = '' } }
+                    if ($items -contains 'init') { return (& $succeeded '') }
+                    if ($items -contains 'remote' -and $items -contains 'add') { return (& $succeeded '') }
+                    if ($items -contains 'fetch') {
+                        if ($items -contains 'origin') { return (& $succeeded '') }
+                        if ($items[-1] -eq $script:fallbackRef) {
+                            return [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = "fatal: couldn't find remote ref $($script:fallbackRef)" }
+                        }
+                        return (& $succeeded '')
+                    }
+                    if ($items -contains 'rev-parse') {
+                        $candidate = [string]$items[-1]
+                        if ($candidate -eq 'refs/remotes/origin/main^{commit}') { return (& $succeeded 'current-sha') }
+                        if ($candidate -eq $script:fallbackResolvedCandidate) { return (& $succeeded 'target-sha') }
+                        return [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = '' }
+                    }
+                    if ($items -contains 'merge-base' -and $items[-1] -eq 'target-sha') { return (& $succeeded '') }
+                    return (& $succeeded '')
+                }
+
+                $request = @{
+                    sharedProvider     = 'GitHub'
+                    sharedRepository   = 'acme/shared'
+                    branch             = 'main'
+                    organization       = ''
+                    project            = ''
+                    upstreamRepository = 'contoso/upstream'
+                    upstreamRef        = $script:fallbackRef
+                }
+                $state = Get-Alm4dSharedUpdateRemoteState -Request $request -WorkRoot $script:fallbackWorkRoot
+
+                $state.CurrentCommit | Should -Be 'current-sha'
+                $state.TargetCommit | Should -Be 'target-sha'
+                $state.Relationship | Should -Be 'fast-forward'
+            }
+            finally {
+                Remove-Item -LiteralPath $script:fallbackWorkRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+Describe 'alm4d Azure DevOps shared repository URLs' {
+    It 'encodes the project name and keeps an Azure Repos repository .git suffix' {
+        InModuleScope $script:moduleName {
+            $script:recordedGitCalls = [System.Collections.Generic.List[string]]::new()
+            Mock Set-Alm4dSharedWorkRepositoryGitAuthentication { }
+            Mock Invoke-Alm4dProcess {
+                param($FilePath, $Arguments)
+                $null = $FilePath
+                $script:recordedGitCalls.Add((@($Arguments) -join ' '))
+                if (@($Arguments) -contains 'init' -or @($Arguments) -contains 'remote') {
+                    return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' }
+                }
+                return [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = 'stop' }
+            }
+
+            $null = Get-Alm4dSharedRepositoryTrackingMetadata `
+                -SharedProvider 'azDO' `
+                -SharedRepository 'shared.git' `
+                -Branch main `
+                -Organization 'acme' `
+                -Project 'ALM Project'
+
+            ($script:recordedGitCalls -join "`n") |
+                Should -Match ([regex]::Escape('remote add origin https://dev.azure.com/acme/ALM%20Project/_git/shared.git'))
+        }
+    }
+
+    It 'encodes the project name in the shared update origin URL' {
+        InModuleScope $script:moduleName {
+            $script:recordedGitCalls = [System.Collections.Generic.List[string]]::new()
+            $script:workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-azdo-url-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $script:workRoot -Force
+            try {
+                Mock Set-Alm4dSharedWorkRepositoryGitAuthentication { }
+                Mock Invoke-Alm4dProcess {
+                    param($FilePath, $Arguments)
+                    $null = $FilePath
+                    $script:recordedGitCalls.Add((@($Arguments) -join ' '))
+                    $succeeded = { param([string]$standardOutput) [pscustomobject]@{ ExitCode = 0; StdOut = $standardOutput; StdErr = '' } }
+                    if (@($Arguments) -contains 'fetch') { return (& $succeeded '') }
+                    if (@($Arguments) -contains 'rev-parse') { return (& $succeeded 'commit-one') }
+                    return (& $succeeded '')
+                }
+
+                $request = @{
+                    sharedProvider     = 'azDO'
+                    sharedRepository   = 'shared.git'
+                    branch             = 'main'
+                    organization       = 'acme'
+                    project            = 'ALM Project'
+                    upstreamRepository = 'contoso/upstream'
+                    upstreamRef        = 'main'
+                }
+                $state = Get-Alm4dSharedUpdateRemoteState -Request $request -WorkRoot $script:workRoot
+
+                $state.Relationship | Should -Be 'up-to-date'
+                ($script:recordedGitCalls -join "`n") |
+                    Should -Match ([regex]::Escape('remote add origin https://dev.azure.com/acme/ALM%20Project/_git/shared.git'))
+            }
+            finally {
+                Remove-Item -LiteralPath $script:workRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'normalizes a GitHub shared repository name but not an Azure DevOps name' {
+        InModuleScope $script:moduleName {
+            $azdo = Get-Alm4dSharedUpdateRequestFromPayload -Payload @{
+                sharedProvider     = 'azDO'
+                sharedRepository   = 'shared.git'
+                branch             = 'main'
+                organization       = 'acme'
+                project            = 'ALM Project'
+                upstreamRepository = 'contoso/upstream.git'
+                upstreamRef        = 'main'
+            }
+            $azdo.sharedRepository | Should -Be 'shared.git'
+            $azdo.upstreamRepository | Should -Be 'contoso/upstream'
+
+            $github = Get-Alm4dSharedUpdateRequestFromPayload -Payload @{
+                sharedProvider     = 'GitHub'
+                sharedRepository   = 'acme/shared.git'
+                branch             = 'main'
+                organization       = ''
+                project            = ''
+                upstreamRepository = 'contoso/upstream.git'
+                upstreamRef        = 'main'
+            }
+            $github.sharedRepository | Should -Be 'acme/shared'
+            $github.upstreamRepository | Should -Be 'contoso/upstream'
         }
     }
 }

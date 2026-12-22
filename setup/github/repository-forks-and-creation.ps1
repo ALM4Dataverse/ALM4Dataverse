@@ -131,10 +131,12 @@ function Resolve-GitTargetRefFromRemote {
         Resolves a branch/tag/commit ref against a remote to a local git ref for checkout/merge operations.
     .DESCRIPTION
         Uses the first ls-remote match: branches become RemoteName/branch and tags
-        become the returned SHA; other matches retain Ref. Throws for no match or
-        failed queries. Does not fetch: callers must already have the objects locally.
-        GitAuthArguments are inserted before the Git command so private upstream
-        lookups can authenticate for that call without storing credentials.
+        become the tag's commit. Other matches, including a commit SHA that the remote
+        does not advertise as a ref, are resolved locally because the caller has already
+        fetched the objects. Throws when neither lookup finds the ref. Does not fetch:
+        callers must already have the objects locally. GitAuthArguments are inserted
+        before the Git command so private upstream lookups can authenticate for that call
+        without storing credentials.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -150,17 +152,14 @@ function Resolve-GitTargetRefFromRemote {
         $gitArgs += @('-C', $RepositoryPath)
     }
 
+    $lsRemoteOutput = $null
     & git @GitAuthArguments @gitArgs ls-remote --exit-code $RemoteName $Ref | Out-Null
-    if ($LASTEXITCODE -eq 2) {
-        throw "Could not resolve reference '$Ref' from remote '$RemoteName'."
+    $remoteLookupExitCode = $LASTEXITCODE
+    if ($remoteLookupExitCode -eq 0) {
+        $lsRemoteOutput = (& git @GitAuthArguments @gitArgs ls-remote $RemoteName $Ref | Select-Object -First 1)
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw "git ls-remote failed for '$RemoteName' with exit code $LASTEXITCODE"
-    }
-
-    $lsRemoteOutput = (& git @GitAuthArguments @gitArgs ls-remote $RemoteName $Ref | Select-Object -First 1)
-    if (-not $lsRemoteOutput) {
-        throw "Could not resolve reference '$Ref' from remote '$RemoteName'."
+    elseif ($remoteLookupExitCode -ne 2) {
+        throw "git ls-remote failed for '$RemoteName' with exit code $remoteLookupExitCode"
     }
 
     if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
@@ -171,6 +170,12 @@ function Resolve-GitTargetRefFromRemote {
             return "$RemoteName/$($Matches[1])"
         }
         elseif ($fullRef -match '^refs/tags/') {
+            # Annotated tags advertise the tag object's ID, so peel it before the caller
+            # compares it with a branch tip.
+            $peeledCommit = (& git @GitAuthArguments @gitArgs rev-parse --verify --quiet "$commitSha^{commit}" 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($peeledCommit)) {
+                return ([string]$peeledCommit).Trim()
+            }
             return $commitSha
         }
         else {
@@ -178,7 +183,14 @@ function Resolve-GitTargetRefFromRemote {
         }
     }
 
-    return $Ref
+    # Some servers do not advertise a commit SHA as a ref, and ls-remote exits 2 for it.
+    # The caller fetched the objects first, so resolve the value from the local repository.
+    $localCommit = (& git @GitAuthArguments @gitArgs rev-parse --verify --quiet "$Ref^{commit}" 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($localCommit)) {
+        return ([string]$localCommit).Trim()
+    }
+
+    throw "Could not resolve reference '$Ref' from remote '$RemoteName'."
 }
 
 function Get-GitHubForkSyncState {
@@ -326,7 +338,8 @@ function Get-GitHubForkSyncState {
 
     $upstreamRef = Resolve-GitTargetRefFromRemote -RemoteName 'upstream' -Ref $Reference -RepositoryPath $WorkRoot -GitAuthArguments $upstreamAuthArguments
 
-    $upstreamHash = (& git -C $WorkRoot rev-parse $upstreamRef).Trim()
+    # Peel the resolved ref so a tag object and a branch tip are compared as commits.
+    $upstreamHash = (& git -C $WorkRoot rev-parse "$upstreamRef^{commit}").Trim()
     if ($isEmpty) {
         return [pscustomobject]@{
             IsEmpty                         = $true
@@ -423,7 +436,9 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         Reference against that repository directly.
         PromptForStrategy reproduces the interactive update flow used by direct
         Initialize-GitHubSharedWorkflowFork callers. Otherwise UpdateStrategy must name a
-        supported strategy and the remote is reconciled without prompts. The caller owns
+        supported strategy and the remote is reconciled without prompts. A Reset selected
+        earlier is a no-op when re-assessment finds the repository up to date or ahead, so
+        no history is discarded. The caller owns
         WorkRoot cleanup.
     .PARAMETER RepositoryFullName
         Owner/repository name of the shared workflow repository.
@@ -744,7 +759,10 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             } | Out-Null
         }
         'Reset' {
-            if ($updateKind -eq 'UpToDate') {
+            # A re-assessment during Apply can find the repository already up to date or
+            # ahead of the selected ref. Reset never rewrites history in that case: doing so
+            # would discard shared-repository commits and report a change that was not needed.
+            if ($updateKind -in @('UpToDate', 'Ahead')) {
                 return $result
             }
 
