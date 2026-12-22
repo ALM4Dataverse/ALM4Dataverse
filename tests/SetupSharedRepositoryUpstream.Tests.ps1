@@ -168,6 +168,22 @@ Describe 'Shared repository tracking metadata and current release' {
 }
 
 Describe 'Shared repository upstream authentication and prompting' {
+    BeforeAll {
+        $script:ghCapturedArguments = @()
+        $script:ghOutputLines = @()
+        $script:ghExitCode = 0
+        function script:gh {
+            $script:ghCapturedArguments = @($args)
+            foreach ($line in @($script:ghOutputLines)) {
+                Microsoft.PowerShell.Utility\Write-Output ([string]$line)
+            }
+            $global:LASTEXITCODE = [int]$script:ghExitCode
+        }
+    }
+    AfterAll {
+        Remove-Item Function:\script:gh -ErrorAction SilentlyContinue
+    }
+
     It 'builds GitHub-only authentication arguments and omits them for local or blank sources' {
         $argsWithToken = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource 'https://github.com/contoso/upstream.git' -AccessToken 'fixture-token')
         $argsWithToken.Count | Should -Be 2
@@ -303,5 +319,97 @@ Describe 'Shared repository upstream authentication and prompting' {
         $result.TargetReference | Should -Be 'v1.3.0'
         $result.UpstreamAccessToken | Should -Be 'fixture-token'
         $result.AvailableReleases.Tag | Should -Contain 'v1.4.0-beta.1'
+    }
+
+    It 'captures GitHub CLI output and restores temporary environment overrides' {
+        $script:ghCapturedArguments = @()
+        $script:ghOutputLines = @('fixture-output')
+        $script:ghExitCode = 0
+        $originalValue = $env:ALM4D_SHARED_UPSTREAM_TEST
+        try {
+            $env:ALM4D_SHARED_UPSTREAM_TEST = 'before'
+            $result = Invoke-SharedRepositoryGitHubCliCapture `
+                -Arguments @('auth', 'status') `
+                -EnvironmentOverrides @{ ALM4D_SHARED_UPSTREAM_TEST = 'during'; ALM4D_SHARED_UPSTREAM_REMOVED = $null }
+            $result.ExitCode | Should -Be 0
+            ($result.Output -join ' ') | Should -Be 'fixture-output'
+            $script:ghCapturedArguments | Should -Be @('auth', 'status')
+            $env:ALM4D_SHARED_UPSTREAM_TEST | Should -Be 'before'
+            $env:ALM4D_SHARED_UPSTREAM_REMOVED | Should -BeNullOrEmpty
+        }
+        finally {
+            $env:ALM4D_SHARED_UPSTREAM_TEST = $originalValue
+        }
+    }
+
+    It 'lists stored GitHub accounts and returns a per-account token without switching accounts' {
+        Mock Invoke-SharedRepositoryGitHubCliCapture {
+            param($Arguments, $EnvironmentOverrides)
+            $null = $EnvironmentOverrides
+            if ($Arguments -contains 'status') {
+                return [pscustomobject]@{ Output = @('alice', 'not a login', 'alice', 'bob'); ExitCode = 0 }
+            }
+            if ($Arguments -contains 'token') {
+                return [pscustomobject]@{ Output = @('bob-token'); ExitCode = 0 }
+            }
+            return [pscustomobject]@{ Output = @(); ExitCode = 1 }
+        }
+        @(Get-SharedRepositoryUpstreamGitHubAccountList) | Should -Be @('alice', 'bob')
+        Get-SharedRepositoryUpstreamGitHubTokenForAccount -Account 'bob' | Should -Be 'bob-token'
+
+        Mock Invoke-SharedRepositoryGitHubCliCapture { [pscustomobject]@{ Output = @(); ExitCode = 1 } }
+        @(Get-SharedRepositoryUpstreamGitHubAccountList).Count | Should -Be 0
+        Get-SharedRepositoryUpstreamGitHubTokenForAccount -Account 'bob' | Should -Be ''
+    }
+
+    It 'prompts to sign in directly when no stored GitHub login exists' {
+        Mock Get-SharedRepositoryUpstreamGitHubAccountList { [string[]]@() }
+        $selection = Read-SharedRepositoryUpstreamGitHubAuthentication -UpstreamRepository 'contoso/private-upstream'
+        $selection.Kind | Should -Be 'SignIn'
+        $selection.Account | Should -Be ''
+    }
+
+    It 'runs the GitHub login command with isolated environment and browser device messages' {
+        $script:ghOutputLines = @(
+            '! First copy your one-time code: ABCD-1234',
+            'Open https://github.com/login/device in your browser.'
+        )
+        $script:ghExitCode = 0
+        $script:deviceMessages = [System.Collections.Generic.List[string]]::new()
+        Mock Get-SetupWebHost { [pscustomobject]@{ Title = 'Setup' } }
+        Mock Publish-SetupWebBusy { param($Message) $null = $Message }
+        Mock Publish-SetupWebDeviceCode { param($Message) $script:deviceMessages.Add([string]$Message) }
+        $originalConfig = $env:GH_CONFIG_DIR
+        $originalToken = $env:GH_TOKEN
+        try {
+            $env:GH_TOKEN = 'main-token'
+            $exitCode = Invoke-SharedRepositoryUpstreamGitHubLoginProcess `
+                -Arguments @('auth', 'login', '--web') `
+                -EnvironmentOverrides @{ GH_CONFIG_DIR = 'C:\temp\isolated-gh'; GH_TOKEN = $null } `
+                -Status 'Waiting for sign-in...'
+            $exitCode | Should -Be 0
+            ($script:deviceMessages -join ' ') | Should -Match 'ABCD-1234'
+            $env:GH_TOKEN | Should -Be 'main-token'
+            $env:GH_CONFIG_DIR | Should -BeNullOrEmpty
+        }
+        finally {
+            $env:GH_CONFIG_DIR = $originalConfig
+            $env:GH_TOKEN = $originalToken
+        }
+    }
+
+    It 'runs the GitHub login command in console mode and reports login failure' {
+        $script:ghOutputLines = @('console device code')
+        $script:ghExitCode = 0
+        Mock Get-SetupWebHost { $null }
+        $exitCode = Invoke-SharedRepositoryUpstreamGitHubLoginProcess -Arguments @('auth', 'login') -Status 'Waiting'
+        $exitCode | Should -Be 0
+        Mock Invoke-SharedRepositoryUpstreamGitHubLoginProcess { 1 }
+        { Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn } | Should -Throw '*GitHub authentication failed*'
+    }
+
+    It 'requires GitHub CLI for browser sign-in' {
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'gh' -and $CommandType -eq 'Application' }
+        { Invoke-SharedRepositoryUpstreamGitHubBrowserSignIn } | Should -Throw '*GitHub CLI (gh) is required*'
     }
 }
