@@ -238,25 +238,33 @@ Describe 'Workflow and pipeline YAML validation' {
         $emptyMapScript = $buildTemplate.Substring($emptyMapIndex, $nonEmptyMapIndex - $emptyMapIndex)
         $nonEmptyMapScript = $buildTemplate.Substring($nonEmptyMapIndex)
         $emptyMapScript | Should -Match 'name: BuildJob'
-        $emptyMapScript | Should -Match 'buildEnvironmentName: \$\{\{ convertToJson\(parameters\.buildEnvironmentName\) \}\}'
+        $emptyMapScript | Should -Match 'buildEnvironmentName: \$\{\{ parameters\.buildEnvironmentName \}\}'
         $emptyMapScript | Should -Not -Match 'each branch in parameters\.buildValidationEnvironments'
         $emptyMapScript | Should -Not -Match 'BuildValidationSelector'
         $nonEmptyMapScript | Should -Match 'job: BuildValidationSelector'
         $nonEmptyMapScript | Should -Match 'each branch in parameters\.buildValidationEnvironments'
         $nonEmptyMapScript | Should -Not -Match 'parameters\.buildEnvironmentName'
         $branchCall = [regex]::Match($nonEmptyMapScript, '(?ms)- template: jobs/build\.yml\s+parameters:\s+(?<parameters>.*?)\n        - template: jobs/build\.yml').Groups['parameters'].Value
-        $branchCall | Should -Match 'buildEnvironmentName: \$\{\{ convertToJson\(branch\.value\) \}\}'
-        $branchCall | Should -Match 'branchName: \$\{\{ convertToJson\(branch\.key\) \}\}'
-        $branchCall | Should -Match 'name: BuildJob_\$\{\{ replace\('
+        $branchCall | Should -Match 'buildEnvironmentName: \$\{\{ branch\.value \}\}'
+        $branchCall | Should -Match 'branchName: \$\{\{ branch\.key \}\}'
+        $branchCall | Should -Match 'name: BuildJob_Branch_\$\{\{ replace\('
         $nonEmptyMapScript | Should -Match "(?ms)name: BuildJob_PackOnly\s+buildEnvironmentName: ''\s+selector: BuildValidationSelector"
 
+        # Template expressions inject typed strings directly; convertToJson on a
+        # string parameter would include JSON quotes in the value. Only the map
+        # object passed to the selector is JSON-serialized.
+        $combinedTemplates = $buildTemplate + [Environment]::NewLine + $jobTemplate
+        $combinedTemplates | Should -Not -Match 'convertToJson\(parameters\.buildEnvironmentName\)'
+        $combinedTemplates | Should -Not -Match 'convertToJson\(branch\.(?:key|value)\)'
+
         # The selected environment is the only source for the variable group and
-        # both service-connection task variants, and every scalar is serialized
-        # as YAML-safe JSON instead of interpolated into a runtime variable.
-        ([regex]::Matches($jobTemplate, 'group: \$\{\{ convertToJson\(format\(''Environment-\{0\}'', parameters\.buildEnvironmentName\)\) \}\}')).Count |
+        # both service-connection task variants, and its literal inputs are passed
+        # without runtime variable indirection.
+        ([regex]::Matches($jobTemplate, "group: 'Environment-\$\{\{ parameters\.buildEnvironmentName \}\}'")).Count |
             Should -Be 1
+        $jobTemplate | Should -Match 'value: \$\{\{ parameters\.buildEnvironmentName \}\}'
         $jobTemplate | Should -Not -Match 'PowerPlatformSPN:\s*\$\(BuildValidationEnvironmentName\)'
-        ([regex]::Matches($jobTemplate, 'PowerPlatformSPN: \$\{\{ convertToJson\(parameters\.buildEnvironmentName\) \}\}')).Count |
+        ([regex]::Matches($jobTemplate, 'PowerPlatformSPN: \$\{\{ parameters\.buildEnvironmentName \}\}')).Count |
             Should -Be 2
         ([regex]::Matches($jobTemplate, 'alm4dataverse-set-connection-variables\.ALM4DataverseSetConnectionVariables@1')).Count |
             Should -Be 1
@@ -294,25 +302,15 @@ Describe 'Workflow and pipeline YAML validation' {
         $parsedCondition = $conditionLine | ConvertFrom-Yaml
         $parsedCondition.condition | Should -Be "and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/release/it''s#1'))"
 
-        # Service connection and variable group names are serialized as JSON
-        # double-quoted YAML scalars, so quotes, hashes, colons and backslashes
-        # remain valid YAML and keep compiling as literal inputs.
+        # The selector parses the map object as JSON; service connection and
+        # branch names with quotes, hashes, colons and backslashes stay intact.
         $specialEnvironment = 'Build "it''s" #1: main\release'
-        $jsonEnvironment = ConvertTo-Json -InputObject $specialEnvironment -Compress
-        $jsonGroup = ConvertTo-Json -InputObject "Environment-$specialEnvironment" -Compress
-        $specialYaml = @(
-            'variables:'
-            '  - name: BuildValidationEnvironmentName'
-            "    value: $jsonEnvironment"
-            "  - group: $jsonGroup"
-            'inputs:'
-            "  authenticationType: 'PowerPlatformSPN'"
-            "  PowerPlatformSPN: $jsonEnvironment"
-        ) -join "`n"
-        $parsedSpecial = $specialYaml | ConvertFrom-Yaml
-        $parsedSpecial.variables[0].value | Should -Be $specialEnvironment
-        $parsedSpecial.variables[1].group | Should -Be "Environment-$specialEnvironment"
-        $parsedSpecial.inputs.PowerPlatformSPN | Should -Be $specialEnvironment
+        $specialBranch = "release/it's#1"
+        $specialMapJson = ConvertTo-Json -InputObject ([ordered]@{ $specialBranch = $specialEnvironment }) -Compress
+        $parsedSpecial = ConvertFrom-Json -InputObject $specialMapJson -AsHashtable
+        $parsedSpecial[$specialBranch] | Should -Be $specialEnvironment
+        $buildTemplate | Should -Match 'branchName: \$\{\{ branch\.key \}\}'
+        $buildTemplate | Should -Not -Match 'convertToJson\(branch\.key\)'
 
         # The selector job checks the runtime source branch against the map and
         # gates the pack-only job, so branches without an entry only pack.
@@ -360,17 +358,22 @@ Describe 'Workflow and pipeline YAML validation' {
         $selectorJob.steps[0].parameters.sharedTemplateVersion | Should -Be '${{ parameters.sharedTemplateVersion }}'
         ([regex]::Matches($buildTemplate, 'sharedTemplateVersion: \$\{\{ parameters\.sharedTemplateVersion \}\}')).Count | Should -Be 4
 
-        # The generated job identifiers are valid Azure Pipelines identifiers even
-        # for branch names with YAML or Azure expression punctuation.
-        $nameExpression = [regex]::Match($buildTemplate, 'name: BuildJob_\$\{\{ (?<expression>replace\(.+?\)) \}\}').Groups['expression'].Value
+        # The generated job identifiers are valid, unique Azure Pipelines identifiers
+        # even for branch names with YAML or Azure expression punctuation. Mapped jobs
+        # use a Branch prefix and encode uppercase letters so they cannot collide with
+        # the fixed pack-only job or with case-only branch name variants.
+        $nameExpression = [regex]::Match($buildTemplate, 'name: BuildJob_(?:Branch_)?\$\{\{ (?<expression>replace\(.+?\)) \}\}').Groups['expression'].Value
         $nameExpression | Should -Not -BeNullOrEmpty
         $nameExpression | Should -Not -Match 'branch\.key(?!\)|,)'
         $nameExpression | Should -Match "replace\(branch\.key, '_', '__'\)"
-        $sampleJobNames = @('BuildJob', 'BuildJob_PackOnly', 'BuildJob_main', 'BuildJob_release_1_0', 'BuildJob_feature__it_s_1')
+        $nameExpression | Should -Match ", 'A', '_UA'\)"
+        $sampleJobNames = @('BuildJob', 'BuildJob_PackOnly', 'BuildJob_Branch_main', 'BuildJob_Branch__UMain', 'BuildJob_Branch_release_1_0', 'BuildJob_Branch_feature__it_s_1')
         foreach ($jobName in $sampleJobNames) {
             $jobName | Should -Match '^[A-Za-z_][A-Za-z0-9_]*$'
         }
         $sampleJobNames | Select-Object -Unique | Should -HaveCount $sampleJobNames.Count
+        $sampleJobNames | Should -Not -Contain 'BuildJob_PackOnly_branch'
+        $buildTemplate | Should -Not -Match 'name: BuildJob_PackOnly_\$'
     }
 
     It 'signs in to Az PowerShell from the selected Azure DevOps service connection before DEPLOY' {

@@ -111,7 +111,7 @@ function isKnownTemplateExpressionDiagnostic(diagnostic, lines) {
   const line = lines[diagnostic.range.start.line] || '';
   return (
     /^String does not match the pattern of "\^\[-_A-Za-z0-9\]\*\$"/.test(diagnostic.message) &&
-    /^\s*-\s*job:\s*(?:[-_A-Za-z0-9]*\$\{\{[^{}]+\}\}[-_A-Za-z0-9]*|\$\{\{[^{}]+\}\})\s*$/.test(line)
+    /^\s*-\s*job:\s*\$\{\{\s*parameters\.[A-Za-z_][A-Za-z0-9_]*\s*\}\}\s*$/.test(line)
   );
 }
 

@@ -14,6 +14,10 @@ parameters:
 - name: selector
   type: string
   default: ''
+# True when a branch validation map is configured, even if this branch is not mapped.
+- name: hasValidationMap
+  type: boolean
+  default: false
 - name: useAlm4DataverseExtension
   type: boolean
   default: true
@@ -59,8 +63,8 @@ jobs:
       # existing step conditions remain deterministic.
       - ${{ if ne(parameters.buildEnvironmentName, '') }}:
         - name: BuildValidationEnvironmentName
-          value: ${{ convertToJson(parameters.buildEnvironmentName) }}
-        - group: ${{ convertToJson(format('Environment-{0}', parameters.buildEnvironmentName)) }}
+          value: ${{ parameters.buildEnvironmentName }}
+        - group: 'Environment-${{ parameters.buildEnvironmentName }}'
       - ${{ if eq(parameters.buildEnvironmentName, '') }}:
         - name: BuildValidationEnvironmentName
           value: ''
@@ -113,7 +117,7 @@ jobs:
           name: ALM4DataverseSetConnectionVariables
           inputs:
             authenticationType: 'PowerPlatformSPN'
-            PowerPlatformSPN: ${{ convertToJson(parameters.buildEnvironmentName) }}
+            PowerPlatformSPN: ${{ parameters.buildEnvironmentName }}
 
     - ${{ if and(ne(parameters.useAlm4DataverseExtension, true), eq(parameters.requiresDataverse, true)) }}:
       - ${{ if ne(parameters.buildEnvironmentName, '') }}:
@@ -123,7 +127,7 @@ jobs:
           name: PowerPlatformSetConnectionVariables
           inputs:
             authenticationType: 'PowerPlatformSPN'
-            PowerPlatformSPN: ${{ convertToJson(parameters.buildEnvironmentName) }}
+            PowerPlatformSPN: ${{ parameters.buildEnvironmentName }}
 
     - ${{ if ne(parameters.buildEnvironmentName, '') }}:
       - pwsh: |
@@ -685,7 +689,7 @@ jobs:
             'Version'     = if ($version) { $version } else { '-' }
             'Source tag'  = if ($tagName) { $tagName } else { '-' }
             'Source commit' = $env:ALM_BUILD_SOURCE_VERSION
-            'Validation'  = if ($validationEnvironment) { "$validationEnvironment (baseline and candidate)" } else { 'Not configured' }
+            'Validation'  = if ($validationEnvironment) { "$validationEnvironment (baseline and candidate)" } elseif ($env:ALM_BUILD_HAS_VALIDATION_MAP -eq 'true') { 'Not mapped for this branch' } else { 'Not configured' }
             'Artifacts'   = 'artifacts pipeline artifact; solution-check-report when checks run'
             'Solution check' = $solutionCheck
             'Run'         = "[$($env:ALM_BUILD_ID)]($($env:ALM_BUILD_RUN_URL))"
@@ -712,6 +716,7 @@ jobs:
         ALM_BUILD_SEMVER: $(BuildSemVer)
         ALM_BUILD_TAG: $(BuildSemVerTag)
         ALM_BUILD_VALIDATION_ENVIRONMENT: $(BuildValidationEnvironmentName)
+        ALM_BUILD_HAS_VALIDATION_MAP: '${{ parameters.hasValidationMap }}'
         ALM_BUILD_REPOSITORY_NAME: $(Build.Repository.Name)
         ALM_BUILD_SOURCE_BRANCH: $(Build.SourceBranch)
         ALM_BUILD_SOURCE_VERSION: $(Build.SourceVersion)

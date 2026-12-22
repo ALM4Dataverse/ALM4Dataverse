@@ -55,7 +55,7 @@ stages:
         - template: jobs/build.yml
           parameters:
             name: BuildJob
-            buildEnvironmentName: ${{ convertToJson(parameters.buildEnvironmentName) }}
+            buildEnvironmentName: ${{ parameters.buildEnvironmentName }}
             useAlm4DataverseExtension: ${{ parameters.useAlm4DataverseExtension }}
             requiresDataverse: ${{ parameters.requiresDataverse }}
             timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
@@ -100,9 +100,10 @@ stages:
         - ${{ each branch in parameters.buildValidationEnvironments }}:
           - template: jobs/build.yml
             parameters:
-              name: BuildJob_${{ replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(branch.key, '_', '__'), '!', '_a'), '"', '_b'), '#', '_c'), '$', '_d'), '%', '_e'), '&', '_f'), '''', '_g'), '(', '_h'), ')', '_i'), '*', '_j'), '+', '_k'), ',', '_l'), '-', '_m'), '.', '_n'), '/', '_o'), ':', '_p'), ';', '_q'), '<', '_r'), '=', '_s'), '>', '_t'), '?', '_u'), '@', '_v'), '[', '_w'), '\', '_x'), ']', '_y'), '^', '_z'), '`', '_A'), '{', '_B'), '|', '_C'), '}', '_D'), '~', '_E') }}
-              buildEnvironmentName: ${{ convertToJson(branch.value) }}
-              branchName: ${{ convertToJson(branch.key) }}
+              name: BuildJob_Branch_${{ replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(branch.key, '_', '__'), '!', '_a'), '"', '_b'), '#', '_c'), '$', '_d'), '%', '_e'), '&', '_f'), '''', '_g'), '(', '_h'), ')', '_i'), '*', '_j'), '+', '_k'), ',', '_l'), '-', '_m'), '.', '_n'), '/', '_o'), ':', '_p'), ';', '_q'), '<', '_r'), '=', '_s'), '>', '_t'), '?', '_u'), '@', '_v'), '[', '_w'), '\', '_x'), ']', '_y'), '^', '_z'), '`', '_A'), '{', '_B'), '|', '_C'), '}', '_D'), '~', '_E'), 'A', '_UA'), 'B', '_UB'), 'C', '_UC'), 'D', '_UD'), 'E', '_UE'), 'F', '_UF'), 'G', '_UG'), 'H', '_UH'), 'I', '_UI'), 'J', '_UJ'), 'K', '_UK'), 'L', '_UL'), 'M', '_UM'), 'N', '_UN'), 'O', '_UO'), 'P', '_UP'), 'Q', '_UQ'), 'R', '_UR'), 'S', '_US'), 'T', '_UT'), 'U', '_UU'), 'V', '_UV'), 'W', '_UW'), 'X', '_UX'), 'Y', '_UY'), 'Z', '_UZ') }}
+              buildEnvironmentName: ${{ branch.value }}
+              branchName: ${{ branch.key }}
+              hasValidationMap: true
               useAlm4DataverseExtension: ${{ parameters.useAlm4DataverseExtension }}
               requiresDataverse: ${{ parameters.requiresDataverse }}
               timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
@@ -114,6 +115,7 @@ stages:
             name: BuildJob_PackOnly
             buildEnvironmentName: ''
             selector: BuildValidationSelector
+            hasValidationMap: true
             useAlm4DataverseExtension: ${{ parameters.useAlm4DataverseExtension }}
             requiresDataverse: ${{ parameters.requiresDataverse }}
             timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
