@@ -140,6 +140,136 @@ function ConvertTo-Alm4dConfigText {
     return $updated
 }
 
+function Get-Alm4dDeploymentOrderIssue {
+    <#
+    .SYNOPSIS
+        Validates deployment ordering and hook dependencies in a configuration.
+    .DESCRIPTION
+        Reads dependsOn values with the runtime reader so empty and unsupported
+        entries fail before deployment, then asks the runtime planner to resolve
+        every reference. The planner reports unknown references, self-dependencies
+        and cycles for data, modules, SharePoint PnP sets, classic Power Pages sites,
+        CMR apps, solution code sites and named hook entries.
+    .PARAMETER Config
+        Imported alm-config.psd1 data.
+    .OUTPUTS
+        Error issues with a configuration path and an actionable message.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $issues = [System.Collections.Generic.List[object]]::new()
+    $targets = [System.Collections.Generic.List[object]]::new()
+
+    if ($Config.Contains('data') -and $Config['data'] -isnot [string] -and $Config['data'] -isnot [System.Collections.IDictionary]) {
+        $index = 0
+        foreach ($entry in @($Config['data'])) {
+            $index++
+            if ($entry -is [System.Collections.IDictionary]) {
+                $targets.Add([pscustomobject]@{ Path = "data[$index].dependsOn"; Entry = $entry; Label = "Configuration data entry $index" })
+            }
+        }
+    }
+    if ($Config.Contains('modules') -and $Config['modules'] -isnot [string] -and $Config['modules'] -isnot [System.Collections.IDictionary]) {
+        $index = 0
+        foreach ($entry in @($Config['modules'])) {
+            $index++
+            if ($entry -is [System.Collections.IDictionary]) {
+                $path = [string]$entry['path']
+                $targets.Add([pscustomobject]@{ Path = "modules[$index].dependsOn"; Entry = $entry; Label = "Module '$path'" })
+            }
+        }
+    }
+    if ($Config.Contains('sharepointpnp') -and $Config['sharepointpnp'] -is [System.Collections.IDictionary] -and
+        $Config['sharepointpnp'].Contains('sets') -and $null -ne $Config['sharepointpnp']['sets']) {
+        $index = 0
+        foreach ($entry in @($Config['sharepointpnp']['sets'])) {
+            $index++
+            if ($entry -is [System.Collections.IDictionary]) {
+                $name = [string]$entry['name']
+                $targets.Add([pscustomobject]@{ Path = "sharepointpnp.sets[$index].dependsOn"; Entry = $entry; Label = "SharePoint PnP set '$name'" })
+            }
+        }
+    }
+    if ($Config.Contains('classicPowerPagesSites') -and $Config['classicPowerPagesSites'] -isnot [string] -and $Config['classicPowerPagesSites'] -isnot [System.Collections.IDictionary]) {
+        $index = 0
+        foreach ($entry in @($Config['classicPowerPagesSites'])) {
+            $index++
+            if ($entry -is [System.Collections.IDictionary]) {
+                $name = [string]$entry['name']
+                $targets.Add([pscustomobject]@{ Path = "classicPowerPagesSites[$index].dependsOn"; Entry = $entry; Label = "Classic Power Pages site '$name'" })
+            }
+        }
+    }
+    if ($Config.Contains('cmrApps') -and $Config['cmrApps'] -isnot [string] -and $Config['cmrApps'] -isnot [System.Collections.IDictionary]) {
+        $index = 0
+        foreach ($entry in @($Config['cmrApps'])) {
+            $index++
+            if ($entry -is [System.Collections.IDictionary]) {
+                $key = [string]$entry['key']
+                $targets.Add([pscustomobject]@{ Path = "cmrApps[$index].dependsOn"; Entry = $entry; Label = "CMR app '$key'" })
+            }
+        }
+    }
+    if ($Config.Contains('solutions') -and $Config['solutions'] -isnot [string] -and $Config['solutions'] -isnot [System.Collections.IDictionary]) {
+        $solutionIndex = 0
+        foreach ($solution in @($Config['solutions'])) {
+            $solutionIndex++
+            if ($solution -isnot [System.Collections.IDictionary]) { continue }
+            $codeSites = $solution['codeSites']
+            if ($codeSites -is [string]) { $codeSites = @($codeSites) }
+            $codeSiteIndex = 0
+            foreach ($codeSite in @($codeSites)) {
+                $codeSiteIndex++
+                if ($codeSite -is [System.Collections.IDictionary]) {
+                    $path = [string]$codeSite['path']
+                    $targets.Add([pscustomobject]@{ Path = "solutions[$solutionIndex].codeSites[$codeSiteIndex].dependsOn"; Entry = $codeSite; Label = "Code site '$path'" })
+                }
+            }
+        }
+    }
+
+    foreach ($target in @($targets)) {
+        try {
+            $null = Get-AlmDeploymentDependencyList -Entry $target.Entry -Label $target.Label
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = $target.Path; Message = $_.Exception.Message })
+        }
+    }
+    if ($issues.Count -gt 0) {
+        # The planner cannot resolve entries with invalid dependsOn shapes, so report
+        # those first and avoid repeating the same failure under a generic path.
+        return @($issues)
+    }
+
+    # Run the planner only when deployment ordering is configured. Otherwise its
+    # unrelated entry validation (for example Upsert without matchOn) would turn a
+    # dependency check into a broader data validation change.
+    $orderingConfigured = @($targets | Where-Object { $_.Entry.Contains('dependsOn') -and $null -ne $_.Entry['dependsOn'] }).Count -gt 0
+    if (-not $orderingConfigured -and $Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
+        foreach ($stageValue in @($Config['hooks'].Values)) {
+            foreach ($entry in @($stageValue)) {
+                if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('dependsOn') -and $null -ne $entry['dependsOn']) {
+                    $orderingConfigured = $true
+                    break
+                }
+            }
+            if ($orderingConfigured) { break }
+        }
+    }
+    if (-not $orderingConfigured) { return @($issues) }
+
+    try {
+        $null = Get-AlmDeploymentPlan -Config $Config
+    }
+    catch {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'deploymentOrder'; Message = $_.Exception.Message })
+    }
+    return @($issues)
+}
+
 function Test-Alm4dConfigData {
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -299,31 +429,40 @@ function Test-Alm4dConfigData {
             }
         }
     }
-    if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
-        $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'postDeployVerification', 'dataMigrations')
-        foreach ($stage in @($Config['hooks'].Keys)) {
-            if ([string]$stage -notin $validStages) {
-                $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = "hooks.$stage"; Message = "Hook stage '$stage' is not recognized by the runtime and is preserved." })
-                continue
+    if ($Config.Contains('hooks') -and $null -ne $Config['hooks']) {
+        if ($Config['hooks'] -isnot [System.Collections.IDictionary]) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'hooks'; Message = 'hooks must be a hashtable of stage names to script lists.' })
+        }
+        else {
+            # Use the runtime stage catalogue so a stage accepted by deployment is
+            # never reported as unknown here.
+            foreach ($stage in @($Config['hooks'].Keys)) {
+                if (-not (Get-AlmHookStageOperation -Stage ([string]$stage))) {
+                    $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = "hooks.$stage"; Message = "Hook stage '$stage' is not recognized by the runtime and is preserved." })
+                }
             }
-            foreach ($entry in @($Config['hooks'][$stage])) {
-                if ($null -eq $entry -or $entry -is [string]) { continue }
-                if ($entry -isnot [System.Collections.IDictionary]) {
-                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Each hook entry must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled.' })
-                    continue
-                }
-                $unknown = @($entry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
-                if ($unknown.Count -gt 0) {
-                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = "Hook entry has unsupported properties: $($unknown -join ', '). Supported properties: path, skipWhenDataverseDisabled." })
-                }
-                elseif (-not $entry.Contains('path') -or $entry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($entry['path'])) {
-                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry must specify a non-empty path.' })
-                }
-                elseif ($entry.Contains('skipWhenDataverseDisabled') -and $null -ne $entry['skipWhenDataverseDisabled'] -and $entry['skipWhenDataverseDisabled'] -isnot [bool]) {
-                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry skipWhenDataverseDisabled must be $true or $false.' })
-                }
+            try {
+                $null = Get-AlmNormalizedHookEntry -Config $Config
+            }
+            catch {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'hooks'; Message = $_.Exception.Message })
             }
         }
+    }
+    if ($Config.Contains('dataJobs') -and $null -ne $Config['dataJobs']) {
+        $dataJobs = $Config['dataJobs']
+        if ($dataJobs -isnot [System.Collections.IDictionary]) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'dataJobs'; Message = 'dataJobs must be a hashtable.' })
+        }
+        elseif ($dataJobs.Contains('maxParallel') -and $null -ne $dataJobs['maxParallel']) {
+            $maxParallel = $dataJobs['maxParallel']
+            if ($maxParallel -isnot [int] -or $maxParallel -lt 1 -or $maxParallel -gt 8) {
+                $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'dataJobs.maxParallel'; Message = 'dataJobs.maxParallel must be an integer between 1 and 8.' })
+            }
+        }
+    }
+    foreach ($deploymentOrderIssue in @(Get-Alm4dDeploymentOrderIssue -Config $Config)) {
+        $issues.Add($deploymentOrderIssue)
     }
     if ($Config.Contains('fabric') -or $Config.Contains('fabricCliVersion')) {
         try {

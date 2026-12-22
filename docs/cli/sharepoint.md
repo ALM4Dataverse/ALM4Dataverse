@@ -16,10 +16,10 @@ Manage SharePoint PnP provisioning template sets used for deployment.
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d sharepoint add` | `<name>` (required): unique SharePoint PnP template set label. | `--path <path>` (required for add): repository-relative folder containing the templates. `--site-url-env <variable>`: environment variable holding the target site URL for this set. `--export <on\|off>`: enable or disable export for the set (default on). |
+| `alm4d sharepoint add` | `<name>` (required): unique SharePoint PnP template set label. | `--path <path>` (required for add): repository-relative folder containing the templates. `--site-url-env <variable>`: environment variable holding the target site URL for this set. `--export <on\|off>`: enable or disable export for the set (default on). `--depends-on <reference>` (repeatable): deployment steps or phases the set waits for. |
 | `alm4d sharepoint list` | none | none |
 | `alm4d sharepoint remove` | `<name>` (required): configured set label to remove. | none |
-| `alm4d sharepoint set` | `<name>` (required): configured set label to update. | `--path <path>`, `--site-url-env <variable>`, `--export <on\|off>`: update supplied properties only. |
+| `alm4d sharepoint set` | `<name>` (required): configured set label to update. | `--path <path>`, `--site-url-env <variable>`, `--export <on\|off>` and `--depends-on <reference>`: update supplied properties only. |
 | `alm4d sharepoint show` | `<name>` (required): configured set label to show. | none |
 
 ## Shared Options And Behavior
