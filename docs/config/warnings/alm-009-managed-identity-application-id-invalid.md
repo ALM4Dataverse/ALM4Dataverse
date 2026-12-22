@@ -13,5 +13,7 @@ placeholders are configured.
 BUILD evaluates this from `alm-config.psd1` without calling Entra or Dataverse. See
 [managed identities](../../usage/managed-identities.md) for details.
 
+**Verify the fix.** Check for a partial placeholder or a display name in place of the ID. Validate the declaration and then confirm that the selected target supplies a valid value.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

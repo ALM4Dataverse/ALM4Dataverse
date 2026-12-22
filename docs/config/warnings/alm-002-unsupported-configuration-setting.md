@@ -14,5 +14,7 @@ Otherwise remove it. A hook stage must name one of the supported stages (`preBui
 `postExportSolution`, `postExport`, `preDeploy`, `dataMigrations`, `postDeploy` or
 `postDeployVerification`).
 
+**Verify the fix.** For example, a misspelled root key can survive a setup edit without affecting a deployment. Check the effective configuration and repeat the operation that reads the corrected setting.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -14,5 +14,7 @@ setup or `alm-config.psd1`.
 BUILD reads only the configuration and unpacked solution XML files. See
 [managed identities](../../usage/managed-identities.md) for the component binding shape.
 
+**Verify the fix.** Inspect the binding in development, export again and check the component is associated with the intended identity in the new source.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

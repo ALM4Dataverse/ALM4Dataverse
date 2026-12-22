@@ -16,6 +16,8 @@ Fix the JSON syntax or root object shape in `package.json`. Run `npm pkg get nam
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-104` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Validate `package.json` and restore dependencies again. Check for merge markers or comments in the JSON before changing analyzer settings.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

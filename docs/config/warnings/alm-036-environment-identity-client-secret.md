@@ -18,3 +18,5 @@ when that live fact is unavailable.
 See [authentication options](../../setup/authentication-options.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Test a federated sign-in on the intended branch and environment before retiring the old secret. Verify a different target can't use that trust.

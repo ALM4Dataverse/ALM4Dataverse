@@ -16,6 +16,8 @@ Add `<EffectiveAnalysisLevel>9</EffectiveAnalysisLevel>` to the project or its s
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-113` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Check the legacy project's effective analysis level in a clean build. Don't assume an SDK-style project's defaults apply to it.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

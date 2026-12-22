@@ -21,3 +21,5 @@ unassessed.
 See [branching strategies](../../usage/branching-strategies.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Export to an integration branch. Confirm that a proposed change can reach the protected branch only through its required review.

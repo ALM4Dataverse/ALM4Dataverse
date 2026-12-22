@@ -26,5 +26,7 @@ reset the item in guided setup. If the override is intentional, no action is req
 Invalid version syntax is an error handled by BUILD and `installdependencies.ps1`, not
 this warning.
 
+**Verify the fix.** Compare the next build's dependency lock with the intended pin. An unchanged package from a previous build cannot demonstrate a new pin.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -13,5 +13,7 @@ BUILD reads the configuration and unpacked solution XML files without connecting
 Dataverse. See [managed identities](../../usage/managed-identities.md) for component
 binding guidance.
 
+**Verify the fix.** Check package and assembly bindings separately. After resolving the duplicate in development, export and verify that only the intended binding remains.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).
