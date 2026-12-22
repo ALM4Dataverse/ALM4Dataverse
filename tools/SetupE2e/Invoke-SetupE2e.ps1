@@ -1090,7 +1090,9 @@ function Select-SetupE2eMenuItem {
         # the visible window, so requiring it on screen first would walk the highlight
         # into unrelated steps without ever revealing it. The filter redraws one short
         # list, so the final Enter has much less redraw lag than repeated Down presses.
-        if ($filterState -eq 'None' -and $searchable -and $hasMenuSelection) {
+        # The filter hint only appears on searchable menus, so it is safe to type even
+        # when the highlight sits above a plan list taller than the visible terminal.
+        if ($filterState -eq 'None' -and $searchable) {
             Send-SetupE2eInput -Session $Session -InputText $Text
             $filterState = 'Filtered'
             # Give the interactive search a moment to repaint and highlight its best

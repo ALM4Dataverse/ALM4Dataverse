@@ -67,14 +67,24 @@ can select its own validation environment; on Azure DevOps, a branch without a
 configured BUILD validation environment still packs and publishes artifacts but
 does not deploy validation.
 
+On Azure DevOps, a **Build validation** branch policy runs the pipeline against
+the pull request's proposed merge result. BUILD resolves that run through the
+pull request's target branch, so validation uses the target branch's version
+line, validation mapping and baseline selector even though the checked-out commit
+is the merge. A target branch without a validation mapping still packs and
+publishes artifacts without deploying validation. Branch names in a validation
+mapping must be usable in an Azure Pipelines job identifier, so setup rejects
+names containing spaces or non-ASCII characters.
+
 > [!IMPORTANT]
 > For the `main`/`develop` and feature-branch models below, configure your repository's
 > PR policy to require successful validation before merging into `main`. ALM4Dataverse
-> builds branch pushes but does not create branch protection or PR policies.
+> does not create branch protection or PR policies.
 >
 > The default GitHub BUILD workflow checks pushed branch commits and has no `pull_request`
-> trigger. Add PR-triggered or merge-queue validation if your policy requires a fresh
-> build of the proposed merge result.
+> trigger. On Azure DevOps, a **Build validation** branch policy's pull-request run
+> validates the target branch mapping as described above. Add GitHub PR-triggered or
+> merge-queue validation if your policy requires a fresh build of the proposed merge result.
 
 ## Main only
 

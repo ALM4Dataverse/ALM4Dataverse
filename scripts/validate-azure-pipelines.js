@@ -107,7 +107,8 @@ function isKnownTemplateExpressionDiagnostic(diagnostic, lines) {
   // The static schema checks job names as literal identifiers and cannot expand
   // template expressions such as `job: ${{ parameters.name }}`. Allow only
   // expression-based job names here; their expanded values are covered by the
-  // template and Pester tests.
+  // template, by setup validation (which rejects a branch-mapped name that cannot
+  // become a valid identifier, such as a non-ASCII name) and by Pester tests.
   const line = lines[diagnostic.range.start.line] || '';
   return (
     /^String does not match the pattern of "\^\[-_A-Za-z0-9\]\*\$"/.test(diagnostic.message) &&

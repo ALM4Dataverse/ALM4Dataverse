@@ -7,6 +7,20 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration For Pull Request BUILD Validation
+
+**You'll see:** a shared template version error (`ALM4D_OUTDATED_PIPELINE` or
+`ALM4D_OUTDATED_WORKFLOW`) naming setup and the selected ref when an application
+repository still uses template version `13` after upgrading. Generated Azure
+DevOps BUILD pipelines now resolve a pull-request validation run through the pull
+request's target branch and select the validation job mapped to that branch.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
 ## v1.49.1
 
 ### Generated Workflows And Pipelines Need Regeneration For Deployment Reliability

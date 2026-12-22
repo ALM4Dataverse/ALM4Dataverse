@@ -206,6 +206,21 @@ without a mapping still build and publish artifacts but skip validation
 deployment. The validation environment is separate from each branch's
 `Dev-<branchname>` environment and from the environments in `DEPLOY-<branchname>`.
 
+An Azure DevOps **Build validation** branch policy runs the pipeline on the pull
+request's proposed merge (`refs/pull/<id>/merge`) rather than on the target
+branch's own commit. BUILD treats the pull request's target branch as the
+effective branch for that run, so the target branch's version line, validation
+mapping and baseline selector apply. A pull request into `main` therefore builds
+with `main`'s settings and version suffix even though the checked-out commit is
+the merge result. A pull request whose target branch has no validation mapping
+packs and publishes artifacts without deploying validation.
+
+A branch name in a validation map becomes part of an Azure Pipelines job
+identifier. Names may use letters, digits and standard branch punctuation such
+as `/`, `-` and `_`; setup rejects names containing spaces or non-ASCII
+characters because they cannot be escaped into a valid job identifier and would
+stop the pipeline from compiling.
+
 > [!CAUTION]
 > Choose a non-production target that is safe to update repeatedly. BUILD does not reset
 > it: solutions and hooks can change target state, and concurrent builds can interfere.
@@ -355,7 +370,7 @@ the operation summary instead of changing the published artifact.
 
 The BUILD result is useful as a merge gate: a failed build or enabled solution check marks that branch's build as failed. ALM4Dataverse does not automatically add branch protection or PR policies. Configure those in your source-control platform if a PR must not merge until validation succeeds:
 
-- **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline.
+- **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline. The policy's pull-request runs use the target branch's version line and validation mapping, and BUILD deploys validation for the mapped target branch when the mapping includes it.
 - **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The generated BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately.
 
 ### Solution Check Report Outputs

@@ -4257,6 +4257,58 @@ function Update-SolutionCodeAppPackage {
     }
 }
 
+function Resolve-AlmBuildBranch {
+    <#
+    .SYNOPSIS
+        Resolves the branch whose settings and version a BUILD run should use.
+    .DESCRIPTION
+        Azure DevOps branch-policy validation runs check out a synthetic
+        refs/pull/<id>/merge ref while the pull request's target branch owns the
+        version line, validation map entry and baseline selector. For those runs
+        this returns the target branch as a full refs/heads ref, accepting both
+        refs/heads/<name> (Azure Repos) and a bare <name> (GitHub); other runs
+        return the source branch unchanged so tag and other non-branch refs keep
+        their existing versioning diagnostic. Unresolved $(...) macro text and
+        blank values count as unavailable. A pull-request ref without a usable
+        target branch throws because neither value then identifies branch settings.
+    .OUTPUTS
+        A refs/heads ref, or the unchanged source ref so callers can report it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$SourceBranch = '',
+        [Parameter()][AllowEmptyString()][string]$TargetBranch = ''
+    )
+
+    # A missing Azure DevOps pre-defined variable expands to its literal macro,
+    # which is not a value the run actually supplied.
+    $source = $SourceBranch.Trim()
+    if ($source -match '^\$\(.+\)$') {
+        $source = ''
+    }
+    $target = $TargetBranch.Trim()
+    if ($target -match '^\$\(.+\)$') {
+        $target = ''
+    }
+
+    if ($source -match '^refs/pull/') {
+        if ([string]::IsNullOrWhiteSpace($target)) {
+            throw "Pull-request BUILD run '$source' has no target branch. Branch settings and versioning need System.PullRequest.TargetBranch to be set for the run."
+        }
+        if ($target -match '^refs/heads/(?<name>.+)$') {
+            return "refs/heads/$($Matches.name)"
+        }
+        if ($target -match '^refs/') {
+            throw "Pull-request BUILD target branch '$target' is not a refs/heads branch, so BUILD cannot select branch settings or a version."
+        }
+
+        return "refs/heads/$target"
+    }
+
+    return $source
+}
+
 function Resolve-AlmBranchBaseVersion {
     <#
     .SYNOPSIS
