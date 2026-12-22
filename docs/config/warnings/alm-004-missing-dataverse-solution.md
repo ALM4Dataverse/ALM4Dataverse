@@ -11,5 +11,7 @@ deploys no Dataverse solutions, set `requiresDataverse = $false`.
 
 BUILD evaluates this from `alm-config.psd1` alone, without connecting to Dataverse.
 
+**Verify the fix.** Check the selected branch after adding a solution. Confirm the next build contains that solution, or confirm the application genuinely runs without Dataverse before changing its requirement.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

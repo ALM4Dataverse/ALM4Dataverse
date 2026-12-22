@@ -33,6 +33,8 @@ squeezing the cards.
 
 ## Actions
 
+Open the dashboard **from guided setup** for the actions below. A direct `-Dashboard` launch is read-only. Confirm the target and build in the underlying run before acting.
+
 - **Development environments:** confirmed EXPORT and IMPORT actions dispatch the
   configured platform pipeline. EXPORT opens a dialog for its commit message. IMPORT opens
   a dialog with the branch commits and defaults to the most recent commit.
@@ -42,9 +44,8 @@ squeezing the cards.
 - **Compare:** development and deployment environment cards offer a read-only **Compare**
   action that starts the configured `COMPARE` workflow or pipeline for that branch and
   environment. Environment Analysis is a **PREVIEW** feature: it never deploys and may
-  report incomplete results. A **Daily** marker shows when that environment is included
-  in scheduled analysis. The **Last** label shows the most recent analysis run; a failed
-  run means the confirmed-drift check failed, so open the run to review the report.
+  report incomplete or incorrect results. A **Daily** marker shows when that environment is included
+  in scheduled analysis. The **Last** label shows the most recent analysis run; open a failed run to distinguish confirmed drift from an execution failure. Deployment-impact risks alone don't fail the run. A missing report isn't evidence of a clean environment.
 - **View by:** switch the board from **Environment** to **Release**. Release view shows
   one row per build and one column per deployment environment, so you can see which
   environments have that build, which are waiting for approval, and which still run an
@@ -53,11 +54,11 @@ squeezing the cards.
   chronological position; select a group to reveal its builds. A build that was deployed
   before but is no longer current stays marked **Deployed** and says which newer build
   superseded it. Pending cells can be approved, and cells on another build can deploy
-  that build for promotion or rollback.
+  that build again. [Redeployment is not rollback](../usage/deploying.md#retry-redeploy-and-recovery).
 
 When the dashboard is opened from the setup menu, every branch and environment has a
 settings button that opens the matching branch and environment editor in guided setup.
-A direct `-Dashboard` run remains read-only. Dashboard refreshes and actions keep the
+Dashboard refreshes and actions keep the
 current board visible and show progress in a stable status line rather than covering or
 shifting the page. Choose **Refresh dashboard** to reload platform state or **Return to
 setup** to continue.

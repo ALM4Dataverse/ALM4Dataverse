@@ -6,6 +6,8 @@ Git-format item folders such as semantic models, reports, notebooks, lakehouses 
 data pipelines. It does not manage solution-bound Power BI components stored inside
 Dataverse solutions.
 
+> **Concepts first:** [Verify the report as a restricted user](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/adjacent/fabric-and-power-bi/). Publishing a definition alone cannot prove the right data is visible.
+
 ## How it fits the lifecycle
 
 1. Author Power BI projects as PBIP folders or save Fabric workspace items to a

@@ -16,6 +16,8 @@ Add `ALM4Dataverse.DataverseAnalyzers` (for example with `PackageReference Inclu
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-105` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Restore packages and check the compiler actually loads the analyzer. A package reference doesn't prove a rule executes.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

@@ -21,3 +21,5 @@ having a live connection; BUILD has no tenant connection and marks the rule unas
 See [authentication options](../../setup/authentication-options.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Run a representative flow under the intended owner. A successful application-user import doesn't establish that the owner can activate or run it.

@@ -16,6 +16,8 @@ Set `AnalysisMode` to `Recommended`, `All`, or `AllEnabledByDefault`, or set `An
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-111` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Check whether a shared props file supplies the analysis mode. Compare what the build evaluates with what the repository check can read.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

@@ -14,5 +14,7 @@ repository.
 The condition is evaluated from `alm-config.psd1` and checked-in repository files. See
 [Copilot Managed Runtime apps](../../usage/copilot-managed-runtime-apps.md) for the source layout.
 
+**Verify the fix.** After EXPORT, check that the configured app key matches the folder containing `ms.config.json`. Don't substitute another app's metadata.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

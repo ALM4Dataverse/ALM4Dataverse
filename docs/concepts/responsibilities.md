@@ -1,9 +1,11 @@
 # Responsibilities And Limits
 
 ALM4Dataverse automates moving Dataverse solutions from source control into
-environments. It doesn't run your environments, test your application or decide who may
+environments. It doesn't run your environments, decide whether your tests are sufficient or who may
 release it. This page lists what you remain responsible for, so you can plan for it
 before production depends on the automation.
+
+Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/assessing-an-existing-process/). Can someone other than the author retrieve the package and prove who accepted it?
 
 ## What ALM4Dataverse Does
 
@@ -25,9 +27,7 @@ before production depends on the automation.
   solution downgrades, removed components and data migrations may not reverse. Plan
   forward fixes and environment restores. See
   [retry, redeploy and recovery](../usage/deploying.md#retry-redeploy-and-recovery).
-- **The BUILD validation environment.** When enabled, BUILD deploys every candidate into
-  it without resetting it, and all branches share it. Use a disposable non-production
-  environment.
+- **The BUILD validation environment.** Choose a disposable non-production target per branch, or share one and serialize access. BUILD changes the target without resetting it. A branch without a validation mapping can still produce a package. See [BUILD validation](../usage/building-releases.md#build-validation).
 
 ### Quality
 
@@ -49,6 +49,8 @@ before production depends on the automation.
   [configuration warnings](../config/configuration-warnings.md).
 - **Making hooks safe to repeat.** Retries and redeployments run hooks again. See
   [writing hooks](../usage/writing-hooks.md).
+
+For browser journeys you supply, [Playwright](../usage/adding-ui-tests.md) can exercise an app on selected targets. A passing test before import tells you about the old version. Check the new version separately.
 
 ### Access And Approval
 

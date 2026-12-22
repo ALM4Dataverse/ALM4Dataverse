@@ -36,5 +36,7 @@ discovery data; BUILD does not guess when that fact is unavailable.
 See [guided component mappings](../../setup/component-mappings.md) and the
 [mappings reference](../alm-config.md#guided-component-mappings).
 
+**Verify the fix.** For a new Code App, match its exported path to the project in the solution entry. Rebuild and inspect the package to confirm it contains the intended output.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

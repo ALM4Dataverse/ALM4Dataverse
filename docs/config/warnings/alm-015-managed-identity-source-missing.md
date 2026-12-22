@@ -13,5 +13,7 @@ BUILD evaluates this from `alm-config.psd1` and the repository folders without c
 to Dataverse or Entra. See [managed identities](../../usage/managed-identities.md) for
 the solution export workflow.
 
+**Verify the fix.** Check the solution's unique name and branch. After EXPORT, confirm the expected unpacked solution is in that branch before rerunning BUILD.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

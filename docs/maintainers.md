@@ -24,6 +24,62 @@ separate documentation site repository, so update it in the same release cycle a
 pages. List new preview or experimental capabilities in
 `docs/usage/preview-features.md` with their status and limits.
 
+## Documentation release review
+
+Start with one user decision: **what will the next run do, and what will the operator see if it fails?**
+Trace the answer through the [source map](#source-map), starting at the release tag you're documenting.
+While developing a change, keep unreleased behavior on the matching branch. Don't present an
+open proposal as a preview or an optional capability as a default.
+
+| If this changes | Update together | Evidence to check |
+| --- | --- | --- |
+| A setting, default or setup step | [Task map](start-here.md), editor guide, [setting index](config/alm-config.md#find-a-setting), reference and matching CLI group | Compare template, shared defaults, runtime fallback, actual saved value and unsupported older pin. |
+| A generated workflow or pipeline | Both quickstarts, manual routes, operation page, pipeline reference, diagnostics and recovery | Inspect the generated files for both platforms. Check triggers, required outside permissions, missing inputs, disabled gates and cancellation. |
+| An operation or warning | Setup, usage, CLI examples, warning catalog and individual fix page | Reproduce the symptom, fix it and identify the evidence that confirms it. Test a partial failure as well as success. |
+| A preview, compatibility boundary or upgrade | Preview list, version profiles, upgrade notes when breaking, shared-copy and application instructions | Identify which changes affect the next run, require regeneration or need a newly built artifact. |
+| A new page or renamed heading | Inbound links, setup help, CLI help, task map, docs-site navigation, compatibility map and redirects | Build the site. Follow links from the actual entry points and check the previous published version still works. |
+
+### Keep the two publications connected
+
+The [Enterprise ALM for Power Platform guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
+owns decisions, failure modes and trade-offs. This repository owns the supported procedure,
+options, permissions and proof. Don't duplicate long comparisons in the README or give
+the guide a second setup tutorial. At a decision point, add a short **Concepts first**
+link to the relevant stable chapter. In the guide's configuration section, link back
+to the most specific published operation. A link to a general reference isn't enough
+if a reader needs a particular editor. Don't add boilerplate to every diagnostic.
+
+Review the affected guide configuration notes, captions and generated diagrams against
+the released product. Separate native platform behavior, framework policy and controls
+teams must implement themselves. Check external links against the published version;
+coordinate companion PRs when a new URL isn't published yet. Record the versions and
+any pending hand-offs in the release PR.
+
+From the companion guide checkout, run `python scripts/check-docs.py --product-root ../ALM4Dataverse`
+with the path to this checkout. It checks both sets of cross-project links and selected
+return journeys offline. Check the published destinations separately after release.
+
+### Exercise the reader journeys
+
+Use synthetic data and a disposable checkout for local examples. For live verification
+follow [the live test boundaries](#live-verification-boundaries). Pick affected paths:
+
+- First GitHub deployment in both promotion modes: does the reader know whether to wait
+  or start a run? Can they distinguish a predecessor tag from a review?
+- Protected branch: demonstrate EXPORT to an integration branch and review before merge.
+- Azure DevOps retry: select the same run even after a newer build exists. Distinguish
+  the display version, source commit, run ID and deployed pointer.
+- Test failure: establish whether a check ran against the previous or incoming app.
+  Can support retrieve the report after a failed verification?
+- CLI plan: stage in a disposable clone, review the ID, change the target and confirm
+  that applying that ID stops. Applying a change set by name may replan.
+
+Keep the case-service example consistent with the guide: 184 replaces 183, rehearsal
+data is corrected outside the package, production times out and the team reconciles
+notifications before replay. Run [local checks](#local-checks) and inspect the rendered
+tables, command examples and mobile navigation. Link and syntax checks alone can't
+tell whether an instruction is safe to follow.
+
 ## Source Map
 
 | Location | Responsibility |
@@ -457,7 +513,7 @@ This repository keeps the canonical ALM4Dataverse Markdown under [docs](.) and t
 [version profile catalog](../setup/common/version-profiles.ps1); the site repository owns
 the shared MkDocs Material theme, navigation, build tooling and Pages workflow.
 
-The site publishes the ALM4Dataverse documentation at `/`, the
+The site publishes the ALM4Dataverse documentation at `/stable/`, the
 [Rnwood.Dataverse.Data.PowerShell](https://github.com/alm4dataverse/Rnwood.Dataverse.Data.PowerShell)
 module documentation at `/powershell/`,
 [Migration4Dataverse](https://github.com/alm4dataverse/Migration4Dataverse) at
@@ -473,8 +529,10 @@ banners derived from `setup/common/version-profiles.ps1`.
 
 **Versions and links.** For each project, `main` is published as `/latest/`, the latest
 stable release tag is published as `/stable/`, and recent release tags are kept as
-immutable `/vX.Y.Z/` paths. The site root redirects to the ALM4Dataverse `/stable/`
-release, and unversioned documentation URLs redirect to their project's `/stable/`
+immutable `/vX.Y.Z/` paths. The site root is a project directory. It links to the
+ALM4Dataverse `/stable/` release and the separate
+[enterprise guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/).
+Unversioned documentation URLs redirect to their project's `/stable/`
 equivalent. Links inside a versioned docs tree stay in that version, and source links
 point at the matching release tag. The site workflow polls this repository on a schedule
 for new release tags; no dispatch step is needed here.

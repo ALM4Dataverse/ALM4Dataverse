@@ -13,5 +13,7 @@ setup or `alm-config.psd1`.
 BUILD evaluates this from `alm-config.psd1` alone. See
 [security assignments](../../usage/security-assignments.md) for replace semantics.
 
+**Verify the fix.** Compare direct roles in the affected business unit before and after a test deployment. Verify unrelated roles survive if you intended an additive change. Check inherited team access separately.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -40,13 +40,13 @@ link, for example `/v1.38.0/`. Use `/latest/` for the main branch preview.
   projects belong to this application. Edit them freely; EXPORT rewrites records in the
   configured `data` folders.
 - Supported `alm-config.psd1` settings that guided setup exposes should be changed
-  through setup so validation, ownership reporting and both provider flows stay aligned.
+   through setup so validation, ownership reporting and both platform flows stay aligned.
   Run `./alm4d.ps1` for CLI help or `./alm4d.ps1 setup` to open setup for the application's configured shared version.
   Values that setup reports as preserved are still supported; edit them manually and
   keep the comments that explain their contract. If a fork adds a new configuration key,
   expose and classify it in the fork's setup source as described in the shared
   [maintainer guide](https://alm4dataverse.github.io/stable/maintainers/#configuration-format-changes).
-- Caller workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
+- Application workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
   from `alm-config.psd1`; editing them directly is not supported and they carry a shared
   template version that stops stale files. Change `alm-config.psd1`, commit it, and
   apply it again to regenerate them: the repository's APPLY-CONFIG pipeline or workflow

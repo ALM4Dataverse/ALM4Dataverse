@@ -1,10 +1,7 @@
 # Azure DevOps Organization Requirements
 
 Before setting up ALM4Dataverse, your Azure DevOps organization needs to be configured.
-The supplied setup targets **Azure DevOps Services** on the commercial Azure public cloud
-with Microsoft-hosted Windows agents. Azure DevOps Server, sovereign clouds, and
-custom/self-hosted pools require separate validation and are not automatically configured
-by these guides.
+The default route uses **Azure DevOps Services** with Microsoft-hosted Windows agents on the public cloud. You can select an existing self-hosted pool in [job runner settings](../config/alm-config.md#job-runners); you supply the machines, permissions and capacity. Check [tenant and cloud boundaries](platform-limitations.md) before creating resources.
 
 ## Create An Azure DevOps Organization
 
@@ -16,7 +13,7 @@ If you do not have an Azure DevOps organization, follow
 
 ## Pipeline Capacity
 
-Your organization must be able to run Microsoft-hosted pipelines. Choose free limited
+For Microsoft-hosted pipelines, check your organization has hosted capacity. Choose free limited
 usage for short jobs, or purchase hosted parallel jobs for longer deployments:
 
 - **Free limited pipelines usage:** if your organization qualifies, you can request the

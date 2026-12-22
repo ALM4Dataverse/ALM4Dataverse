@@ -1,6 +1,6 @@
 # ALM Configuration (alm-config.psd1)
 
-The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Credentials and target-specific values belong in your CI platform's environment configuration, not in this file.
+The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Keep credentials out of this file. Reference [target value sources](../usage/environment-value-sources.md) for each environment.
 
 > [!TIP]
 > **Edit with setup, not by hand.** The easiest way to change this file is to run
@@ -12,6 +12,44 @@ The `alm-config.psd1` file in your application repository configures both Azure 
 > and cautions, and [Apply a Committed Configuration](../setup/apply-committed-config.md)
 > to regenerate files from configuration you already committed with
 > `./alm4d.ps1 setup --apply-config` (add `--preview` to review the changes first).
+
+## Find a setting
+
+Start with the editor for the task. The setting link takes you to its behavior, allowed values and defaults. The command links show what you can automate. From an application checkout use `./alm4d.ps1 config show --effective` to inspect merged settings and `./alm4d.ps1 version status` to check the selected release. The template, shared defaults and values saved by setup can differ.
+
+| Task and editor | Key or source | CLI group | What to check |
+| --- | --- | --- | --- |
+| [Shared repository](../setup/shared-repository-updates.md) | [`repository`, `ref`](#setup-metadata-and-branch-environments) | [shared](../cli/shared.md), [version](../cli/version.md) | Verify the application pin after updating a copy. |
+| [Choose branches and environments](../setup/automated-setup.md#2-configure-branches-and-environments) | [`branches`](#setup-metadata-and-branch-environments) | [branch](../cli/branch.md), [environment](../cli/environment.md) | Confirm where EXPORT writes and DEPLOY promotes. See ALM-034. |
+| [Deployment strategy](github-secrets.md#approach-comparison) | [`GitHubDeploymentPromotionMode`](#settings-at-a-glance) | [deployment](../cli/deployment.md) | Check actual reviewers separately from stage ordering. |
+| [Authentication](../setup/authentication-options.md) | [Target credentials and roles](../concepts/responsibilities.md#access-and-approval) | [identity](../cli/identity.md) | Validate deployment and process-owner access separately. See ALM-035 to ALM-038. |
+| [Environment values](../setup/dataverse-runtime-values.md) | [Target variables or secrets](../usage/environment-value-sources.md) | [value](../cli/value.md), [value-source](../cli/value-source.md) | Resolve connection IDs and environment variables before import. See ALM-030 to ALM-033. |
+| [Organization settings](../setup/configuration-settings.md) | [`organizationSettings` and related maps](#organization-and-power-platform-settings) | [setting](../cli/setting.md) | Check whether the change runs before or after deployment. |
+| [Solutions](../setup/solutions-and-solution-checker.md) | [`solutions`](#solutions) | [solution](../cli/solution.md) | Check the order, package type and unmanaged cleanup mode. |
+| [Component mappings](../setup/component-mappings.md) | [`mappings`, `codeApps`, `codeSites`](#guided-component-mappings) | [solution mapping](../cli/solution.md) | Inspect packaged output. See ALM-001, ALM-040 and ALM-041. |
+| [Plug-in managed identities](../usage/managed-identities.md) | [`managedIdentities`](#solutions) | [solution options](../cli/solution.md) | Verify binding and federation after import. See ALM-005 to ALM-016. |
+| [Solution Checker](../setup/solutions-and-solution-checker.md) | [`solutionCheck`](#solution-check-pac-solution-check) | [solution-check](../cli/solution-check.md) | Check the optional package analysis result and severity threshold. |
+| [Build validation](../usage/building-releases.md#build-validation) | [Branch `buildValidation`](#build-validation-baseline) | [branch](../cli/branch.md) | Confirm the validation target and retained baseline before BUILD writes. |
+| [Static analysis](../setup/static-analysis.md) | [`staticAnalysis.ecosystems`](#recommended-static-analysis) | [static-analysis](../cli/static-analysis.md) | BUILD checks declarations. Run the analyzers in your project. See ALM-100 to ALM-114. |
+| [Warnings](../setup/advanced-settings.md#warning-suppressions-and-error-level-warnings) | [`warningSuppressions`, `warningErrors`](configuration-warnings.md) | [warning](../cli/warning.md) | Errors override suppressions. Review the ID and scope. |
+| [Browser tests](../setup/playwright-tests.md) | [`playwright`](#playwright-ui-tests) | [playwright](../cli/playwright.md) | Check selected accounts, targets and stages. See ALM-020 to ALM-026. |
+| [Deployment assurance (PREVIEW)](../setup/deployment-assurance.md) | [`deploymentAssurance`](#deployment-assurance) | [assurance](../cli/assurance.md) | Preflight, verification and backup are separate opt-ins. |
+| [Configuration data](../setup/data-configuration.md) | [`data`, `dataJobs`](#configuration-data) | [data](../cli/data.md) | Verify keys, dependencies and removal behavior. |
+| [Assets and hooks](../setup/assets-and-hooks.md) | [`assets`](#assets), [`hooks`](#hooks) | [asset](../cli/asset.md), [hook](../cli/hook.md) | Include the script in the build. Check retry behavior. |
+| [Deployment order](../setup/deployment-ordering.md) | [`dependsOn`](#deployment-dependencies) | [Inspect configuration](../cli/config.md) | Check the effective plan in setup. A deployment strategy is not an item dependency. |
+| [Security assignments](../setup/security-assignments.md) | [`securityAssignments`](#security-assignments) | [Inspect configuration](../cli/config.md) | Verify principals and removals after deployment. See ALM-027 to ALM-029. |
+| [Dynamics 365 apps](../setup/d365-apps.md) | [`d365Apps`](#dynamics-365-apps) | [d365-app](../cli/d365-app.md) | Check required versions and installation time. |
+| [Power Pages](../setup/classic-power-pages.md) | [`classicPowerPagesSites`](#classic-power-pages-sites) or [solution code sites](#power-pages-code-sites) | [classic-pages](../cli/classic-pages.md), [solution](../cli/solution.md) | Identify the site model before choosing an upload route. |
+| [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps), [`requiresDataverse`](#dataverse-requirement) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
+| [Azure resources](../setup/infrastructure-modules.md) | [`modules`](#bicep-and-terraform-modules) | [infrastructure-module](../cli/infrastructure-module.md) | Verify scope and Terraform state before automatic apply. |
+| [SharePoint](../setup/sharepoint-pnp.md) | [`sharepointpnp`](#sharepoint-pnp-template-sets) | [sharepoint](../cli/sharepoint.md) | Confirm the site grant and which content can change. |
+| [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
+| [Runners](../setup/advanced-settings.md#job-runners) and [dependencies](../setup/runtime-dependencies.md) | [`runner`](#job-runners), [tool versions](#runtime-and-dependency-versions) | [runner](../cli/runner.md), [runtime](../cli/runtime.md) | Check resolved versions, time limits and ALM-003 or ALM-039. |
+| [Build and export tuning](../setup/build-export-tuning.md) | [`build`, `export`, `buildVersion`](#settings-at-a-glance) | [tuning](../cli/tuning.md) | Check parallelism and version rules before changing them. |
+| [Build workarounds](../setup/build-export-tuning.md#build-concurrency-workarounds-and-version-collision-guard) | [`workarounds`](#workarounds) | [workaround](../cli/workaround.md) | Confirm the PAC CLI issue and compare the workaround's effect before changing it. |
+| [Cloud selection](../setup/platform-limitations.md) | [`cloud`](#cloud-selection) | [cloud](../cli/cloud.md) | Check endpoint selection and tested support separately. |
+
+For a finding, use the [warning catalog](configuration-warnings.md#warning-catalogue). To change generated files after editing the configuration directly, [apply the committed change](../setup/apply-committed-config.md).
 
 ## Location
 
@@ -1659,7 +1697,6 @@ the next upload to that environment: PAC updates the active site by name, but re
 uploads before activation can create additional inactive sites. This also applies when
 BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
 [activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
-
 
 ### Export Processing
 

@@ -6,13 +6,16 @@ unnecessary, and none replaces functional testing or approval by your team.
 
 ```mermaid
 flowchart LR
-    A["Edit configuration<br/>and source"] --> B["Guided setup checks<br/>and configuration warnings"]
-    B --> C["BUILD<br/>static analysis, checker,<br/>and package warnings"]
-    C --> D["BUILD validation<br/>deploy the candidate"]
-    D --> E["Environment Analysis<br/>compare proposed and deployed builds"]
-    E --> F["Deployment assurance<br/>preflight and post-deploy verification"]
-    F --> G["Tests, approvals,<br/>and production monitoring"]
+    A[Review changes and settings] --> B[BUILD and configured checks]
+    B --> C[Test deployment and acceptance]
+    C --> D{Production approval}
+    D -->|Withheld| H[Stop]
+    D -->|Granted| E[Optional preflight]
+    E --> F[Deploy selected build]
+    F --> G[Verify the new version and monitor]
 ```
+
+This is a suggested production policy. Configure the actual gates in your Git platform. A scheduled COMPARE run is separate from this sequence. [Choose tests by the failures they catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
 
 ## Checks At A Glance
 
@@ -24,7 +27,7 @@ flowchart LR
 | [BUILD validation](building-releases.md#build-validation) | Optional BUILD step | Deploys the candidate, and optionally a baseline, into a non-production validation environment. | A clean environment or complete rollback; validation updates its target in place. |
 | [Environment Analysis](environment-analysis.md) (**PREVIEW**) | Manual or scheduled `COMPARE` | Drift between an environment and its last deployed build, plus the proposed build's deployment impact. | A simulated import or a deployment gate; results may be incomplete or incorrect. |
 | [Deployment assurance](deployment-assurance.md) (**PREVIEW**) | DEPLOY when enabled | Read-only preflight before changes, verification after changes, receipts, and optional backup checkpoints. | Functional correctness, complete rollback, or that every environment surface is assessed. |
-| [Playwright UI tests](adding-ui-tests.md) | BUILD or deployment-assurance verification when configured | End-user flows in selected environments using configured test accounts. | Full application coverage or coverage of flows you did not write. |
+| [Playwright UI tests](adding-ui-tests.md) | Selected `preExport`, `preDeploy` or `postDeploy` stages, or manual development run | End-user flows in selected environments using configured test accounts. | Full application coverage or coverage of flows you did not write. |
 
 ## Before You Build
 
@@ -65,14 +68,12 @@ the packed result:
 
 - [Environment Analysis](environment-analysis.md) compares the proposed build with the
   last deployed build for a target. It marks surfaces it cannot assess instead of
-  guessing. The report is advisory and preview output; verify important findings in the
-  target environment.
+  guessing. **PREVIEW:** results may be incomplete or incorrect. Confirmed drift fails the comparison run, not the deployment. Inspect the target before acting.
 - [Deployment assurance](deployment-assurance.md) can run preflight checks before
   DEPLOY changes a target, verify the target afterwards, write deployment receipts, and
   create an optional backup checkpoint.
 - [Adding Playwright UI Tests](adding-ui-tests.md) covers end-user flows in selected
-  environments. It is not a replacement for lower-level unit tests or manual acceptance
-  testing.
+  environments. BUILD packages the project. `preDeploy` tests the existing app before import. To check build 184 after it replaces 183, enable `postDeploy` and verify which target ran. Check `failOperation` to see whether failure stops the operation.
 - [Deploying](deploying.md) covers retry, redeploy, and recovery after a failed release.
 
 ## Related Pages

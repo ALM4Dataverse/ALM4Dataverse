@@ -1,5 +1,7 @@
 # Frequently Asked Questions
 
+> **Concepts first:** If you're weighing an existing pipeline against a shared implementation, [compare the controls and ownership costs](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approach-comparison/). For setup and operating questions, use the answers below.
+
 ## Where Should I Start?
 
 Use [Start Here](start-here.md) to choose a guide for your task. For a first
@@ -69,8 +71,8 @@ You can use both approaches in one organization. For example, keep Power Platfor
 Pipelines for simple maker-led apps and use ALM4Dataverse for applications that need a
 repository-based release process. Promote each solution through one path so there is a
 single deployment history and approval trail. Start with the
-[workflow overview](../README.md#how-it-works) and
-[setup choices](../README.md#getting-started).
+[release workflow](start-here.md#run-and-improve-releases) and
+[setup choices](start-here.md#set-up-your-first-application).
 
 ## Do I Need Managed Environments Or Premium Power Platform Licenses?
 
@@ -117,7 +119,7 @@ templates.
 ## What If We Already Have Working Pipelines Or Build Tools Tasks?
 
 Keeping a pipeline that already works is a valid choice. Compare it with the
-[ALM4Dataverse feature list](../README.md#features) and
+[configuration choices](start-here.md#configure-your-application) and
 [when Power Platform Pipelines fits better](#why-should-i-use-this-instead-of-power-platform-pipelines),
 and move an application only when the shared release model, configuration data, hooks,
 or setup saves more effort than maintaining your own implementation.
@@ -234,7 +236,7 @@ BUILD always packages source. Optional Solution Checker provides static analysis
 optional deployment validation exercises installation/upgrade against a configured
 Dataverse environment. Neither replaces functional tests. Validation modifies its target
 and does not reset it automatically. PR checks must also be configured separately.
-See [BUILD validation](usage/building-releases.md#build-validation).
+See [BUILD validation](usage/building-releases.md#build-validation). For a browser check of the newly installed version, configure [Playwright](setup/playwright-tests.md) at `postDeploy`.
 
 ## Is GitHub Free Enough?
 

@@ -14,5 +14,7 @@ solution and export it again.
 BUILD reads the configuration and checked-in solution files without calling Dataverse
 or Entra. See [managed identities](../../usage/managed-identities.md) for details.
 
+**Verify the fix.** An empty list asserts that no identity exists. If a new plug-in now needs one, declare the actual identity rather than deleting its source record. Verify the binding in test.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).
