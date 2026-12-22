@@ -13,5 +13,7 @@ edit the rule in `alm-config.psd1`.
 BUILD evaluates this from `alm-config.psd1` alone. See
 [security assignments](../../usage/security-assignments.md) for broad-impact guidance.
 
+**Verify the fix.** Check the target team type and business unit. Use a team you manage and verify that membership of the system-managed team was left alone.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -47,6 +47,11 @@ steps are in [GitHub manual setup](../setup/github-manual-setup.md).
 New to the vocabulary? The [glossary](../concepts/glossary.md) explains the terms used
 below.
 
+> [!IMPORTANT]
+> For this exercise, use development and test only. Some creation prompts take
+> effect before Preview and survive cancellation. Check [what changes immediately](../setup/automated-setup.md#before-you-start)
+> before confirming. Verify which roles the deployment identity will receive.
+
 ## 1. Run Setup
 
 On Windows, install
@@ -93,13 +98,17 @@ BUILD validation for now; you can enable it later (see
 lists what it changed. If it opened pull requests, review and merge them before
 continuing.
 
+Check that the generated files have reached the intended branch. Save and publish your maker changes. Coordinate with anyone else using development: EXPORT captures all configured solutions.
+
 ## 2. Export Your Solutions
+
+This exercise uses a writable `main`. EXPORT pushes directly, without a pull request.
+If `main` already requires review, use [the integration branch pattern](../usage/branching-strategies.md#main-and-develop) instead. Export to `develop`, review the diff and merge into `main` before following the deployment steps. Don't disable branch protection.
 
 In your application repository on GitHub, open **Actions**, select **EXPORT**, choose
 **Run workflow** on `main` and enter a commit message such as `Initial export`.
 
-EXPORT copies the solutions from development into `solutions/` and commits them. Look at
-that commit: it is now the source of truth for your application. See
+EXPORT copies the solutions from development into `solutions/` and commits them. Inspect the commit and check the solution changes. If nothing changed, there may be no new build. See
 [exporting changes](../usage/exporting-changes.md).
 
 ## 3. Check The Build
@@ -113,32 +122,32 @@ If BUILD fails, open the failing step and look it up in
 
 ## 4. Deploy To Test
 
-A successful BUILD starts **DEPLOY-main** for the first deployment environment. How the
-deployment is promoted depends on your GitHub plan:
+Check **Configure GitHub deployment strategy** or `GitHubDeploymentPromotionMode` in `alm-config.psd1`. Your plan limits the available protections. The configured mode decides what happens next.
 
-- **Automatic promotion with environment approvals:** if the GitHub environment has
-  required reviewers, the run waits for their approval. Approve it, and later stages
-  continue automatically after earlier stages succeed.
-- **Manual promotion:** if your plan does not support required reviewers, setup configures
-  manual gate-tag promotion instead. Run **DEPLOY-main** yourself and select the target
-  environment. Later stages require the earlier stage to succeed for the same build.
+| Mode | What to do after BUILD |
+| --- | --- |
+| `environment-approval` | BUILD dispatches **DEPLOY-main** with the exact build. Check the run targets test. Required reviewers must approve if configured; without protection, later stages can run automatically. |
+| `manual-gate-tag` | No automatic first deployment. In Actions, run **DEPLOY-main**. Enter the test target in `target-environment` and the release tag from step 3 in `build-run-name`. Run each subsequent stage separately for the same build. |
 
-Open the application in your test environment and check that it works. To deploy again
-or choose a different build, run DEPLOY-main manually; see
-[deploying](../usage/deploying.md).
+Never leave the build selector blank for a promotion or retry: it can select a newer successful build. See [choosing a build and target](../usage/deploying.md#choose-a-build-and-target).
+
+Record the deployed build and solution version. As a test user, complete one business task, such as closing a case. Confirm that the notification reaches the **test** mailbox exactly once. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
 
 ## 5. Add Production
+
+First decide [who must review changes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branches-and-reviews/).
+If approval must precede entry to `main`, move routine exports to an integration branch,
+protect `main` and rehearse a reviewed merge. Require checks on the intended commit.
+Keep control of the release rules separate from production approval. Prove a rejected
+approval stops a test deployment before relying on that control in production.
 
 When test deployments are working:
 
 1. [Re-run setup for your existing repository](../setup/automated-setup.md#re-running-setup)
    and add your production environment. Use a separate application
    identity for production.
-2. Make sure the production GitHub environment has **required reviewers**, so a person
-   approves every production deployment. Setup configures them when your plan supports
-   them; otherwise it uses manual gate tags, which enforce order but not approval.
-3. Promote a build that was tested: run DEPLOY-main manually, choose the production
-   target and enter that build's release tag as `build-run-name`.
+2. Verify the protection rules on the production environment itself. Where required reviewers aren't supported, [manual gate tags](../setup/github-manual-setup.md#manual-gate-tag-promotion) prove order only. If you require an independent decision, provide an enforced external gate or use a plan that supports it before proceeding.
+3. Promote the exact release tested. For a manual run, select production and supply the tested release tag. If a new build was needed, test that build first.
 
 ## Next Steps
 

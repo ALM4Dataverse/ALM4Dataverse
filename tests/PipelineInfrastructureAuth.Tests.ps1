@@ -549,3 +549,43 @@ Describe 'Azure DevOps conditional Az connection' {
         Should -Invoke Get-AlmConfig -Times 0 -Exactly
     }
 }
+
+Describe 'Azure DevOps BUILD version branch resolution' {
+    BeforeAll {
+        $script:buildResolutionRepoRoot = Split-Path $PSScriptRoot -Parent
+        $script:prBuildConfigRoot = Join-Path $TestDrive 'pr-build-config'
+        New-Item -ItemType Directory -Path $script:prBuildConfigRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:prBuildConfigRoot 'alm-config.psd1') -Value "@{ buildVersion = @{ default = '1.0'; branches = @{ main = '2.5' } } }"
+    }
+
+    It 'resolves the version step for a pull-request merge ref from its target branch' {
+        $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Resolve BUILD SemVer and set run name'
+        $scriptText = $step.
+            Replace('. "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"', ". '$($script:buildResolutionRepoRoot)/pipelines/scripts/common.ps1'").
+            Replace('"$(Pipeline.Workspace)/self"', "'$($script:prBuildConfigRoot)'").
+            Replace('"$(Build.SourceBranch)"', "'refs/pull/42/merge'").
+            Replace('"$(System.PullRequest.TargetBranch)"', "'main'").
+            Replace('"$(Build.BuildId)"', "'42'").
+            Replace('$(Build.Repository.Name)', 'Example')
+
+        $output = & ([scriptblock]::Create($scriptText)) 6>&1 | Out-String
+
+        $output | Should -Match '##vso\[build\.updatebuildnumber\]Example-2\.5\.42-main'
+        $output | Should -Match 'Resolved BUILD version 2\.5\.42-main'
+    }
+
+    It 'keeps a branch push on its own version line' {
+        $step = Get-PipelineScript -Template $script:buildTemplate -DisplayName 'Resolve BUILD SemVer and set run name'
+        $scriptText = $step.
+            Replace('. "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"', ". '$($script:buildResolutionRepoRoot)/pipelines/scripts/common.ps1'").
+            Replace('"$(Pipeline.Workspace)/self"', "'$($script:prBuildConfigRoot)'").
+            Replace('"$(Build.SourceBranch)"', "'refs/heads/develop'").
+            Replace('"$(System.PullRequest.TargetBranch)"', "'`$(System.PullRequest.TargetBranch)'").
+            Replace('"$(Build.BuildId)"', "'43'").
+            Replace('$(Build.Repository.Name)', 'Example')
+
+        $output = & ([scriptblock]::Create($scriptText)) 6>&1 | Out-String
+
+        $output | Should -Match 'Resolved BUILD version 1\.0\.43-develop'
+    }
+}

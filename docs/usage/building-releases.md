@@ -74,9 +74,9 @@ deployment archives as both Actions artifacts and GitHub prerelease assets:
 The prerelease assets and Actions artifacts contain the same deployment package.
 Both retain the branch-suffixed BUILD tag and version.
 
-The `BUILD` job triggers automatically when any changes are made in the associated repo, including when `EXPORT` completes (unless no changes were found). The copied GitHub workflow and Azure Pipeline trigger on pushes to branches; setting a repository's PR or branch policy to require successful validation is a separate configuration step.
+The generated `BUILD` job handles pushes on configured branches. Azure DevOps sees the EXPORT commit as a push. On GitHub, [EXPORT explicitly dispatches BUILD](exporting-changes.md) with the exported branch and commit. The dispatch workflow must exist on the default branch. An unchanged export doesn't start a build. [Require validation before merge](branching-strategies.md#build-validation-and-pull-requests) separately.
 
-GitHub EXPORT explicitly dispatches BUILD with the exported branch and SHA. Repository-dispatch definitions must exist on the default branch. To build manually, select BUILD in **Actions > Run workflow** on GitHub or **Pipelines > BUILD > Run pipeline** in Azure DevOps, then select the intended branch.
+To build manually, select BUILD in **Actions > Run workflow** on GitHub or **Pipelines > BUILD > Run pipeline** in Azure DevOps, then select the intended branch.
 
 ### Artifact Layout
 
@@ -118,12 +118,14 @@ it contains public certificate hash material used to report federated identity c
 
 BUILD snapshots the shared repository into the artifact's `alm/` directory, excluding
 `.git`, files ignored by Git in a Git checkout, and top-level maintainer-only entries:
-`.devcontainer`, `.github`, `.gitignore`, `AGENTS.md`, `cli`, `CONTRIBUTING.md`,
-`README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`, `icon.png`, `logo.png`,
-`logo.svg`, `prepare-release.ps1`, `scripts`, `setup`, `setup-azdo.ps1`,
-`setup-github.ps1`, `tests` and `tools`. Linked or reparse paths fail instead of being
-followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared folders
-remain packaged.
+`.agents`, `.devcontainer`, `.github`, `.gitleaks.toml`, `.gitignore`, `AGENTS.md`,
+`cli`, `CONTRIBUTING.md`, `README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`,
+`icon.png`, `logo.png`, `logo.svg`, `prepare-release.ps1`, `scripts`, `setup`,
+`setup-azdo.ps1`, `setup-github.ps1`, `tests` and `tools`. It also omits the nested
+maintainer-only `pipelines/maintenance` folder, which holds upstream release tracking
+automation rather than deployment content. Linked or reparse paths fail instead of
+being followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared
+folders remain packaged.
 
 Put shared `[alm]` hook scripts and their supporting files outside the excluded
 paths, in a packaged folder such as `custom-hooks/`, or DEPLOY fails with "hook script
@@ -164,6 +166,10 @@ Repositories can also list warning IDs in `warningErrors` to make matching findi
 BUILD as errors; see
 [escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors).
 
+### Example: what to retain for build 184
+
+For the case service, record the source commit, release tag or pipeline run ID, solution versions and the dependency lock. Keep the package and the validation reports. If you used build 183 as the baseline, retain it too. A clean install and an upgrade from 183 test different paths. Don't promote a diagnostic artifact from a failed run. [Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
+
 ## BUILD validation
 
 BUILD validation has two optional parts: deploying the generated solution
@@ -201,6 +207,21 @@ connection and variable group as compile-time settings; commits on a branch
 without a mapping still build and publish artifacts but skip validation
 deployment. The validation environment is separate from each branch's
 `Dev-<branchname>` environment and from the environments in `DEPLOY-<branchname>`.
+
+An Azure DevOps **Build validation** branch policy runs the pipeline on the pull
+request's proposed merge (`refs/pull/<id>/merge`) rather than on the target
+branch's own commit. BUILD treats the pull request's target branch as the
+effective branch for that run, so the target branch's version line, validation
+mapping and baseline selector apply. A pull request into `main` therefore builds
+with `main`'s settings and version suffix even though the checked-out commit is
+the merge result. A pull request whose target branch has no validation mapping
+packs and publishes artifacts without deploying validation.
+
+A branch name in a validation map becomes part of an Azure Pipelines job
+identifier. Names may use letters, digits and standard branch punctuation such
+as `/`, `-` and `_`; setup rejects names containing spaces or non-ASCII
+characters because they cannot be escaped into a valid job identifier and would
+stop the pipeline from compiling.
 
 > [!CAUTION]
 > Choose a non-production target that is safe to update repeatedly. BUILD does not reset
@@ -351,8 +372,8 @@ the operation summary instead of changing the published artifact.
 
 The BUILD result is useful as a merge gate: a failed build or enabled solution check marks that branch's build as failed. ALM4Dataverse does not automatically add branch protection or PR policies. Configure those in your source-control platform if a PR must not merge until validation succeeds:
 
-- **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline.
-- **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The copied BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately.
+- **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline. The policy's pull-request runs use the target branch's version line and validation mapping, and BUILD deploys validation for the mapped target branch when the mapping includes it.
+- **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The generated BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately.
 
 ### Solution Check Report Outputs
 

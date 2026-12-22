@@ -19,6 +19,35 @@ function Get-SetupDeploymentHookStageName {
         })
 }
 
+function ConvertTo-SetupDeploymentHookDependencyList {
+    <#
+    .SYNOPSIS
+        Normalizes a named hook entry's raw dependsOn value for setup.
+    .DESCRIPTION
+        Named hook entries accept a string or an array. Setup reports an invalid
+        shape through the hook validation instead, so this helper only collects
+        usable names: trimmed, non-empty and unique without changing their case.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][AllowNull()]$Value)
+
+    if ($null -eq $Value) { return [string[]]@() }
+    if ($Value -is [string]) { $values = @($Value) }
+    elseif ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [System.Collections.IDictionary]) { $values = @($Value) }
+    else { return [string[]]@() }
+
+    $result = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $values) {
+        if ($item -isnot [string]) { continue }
+        $dependencyName = $item.Trim()
+        if ([string]::IsNullOrWhiteSpace($dependencyName)) { continue }
+        if ($seen.Add($dependencyName)) { $result.Add($dependencyName) }
+    }
+    return [string[]]$result.ToArray()
+}
+
 function ConvertTo-SetupDeploymentHookEntryDetail {
     <#
     .SYNOPSIS
@@ -102,12 +131,13 @@ function ConvertTo-SetupDeploymentHookEntryDetail {
         $unknownProperties = @($Entry.Keys | Where-Object { [string]$_ -notin @('name', 'script', 'dependsOn', 'skipWhenDataverseDisabled') })
         $name = if ($Entry.Contains('name')) { ([string]$Entry['name']).Trim() } else { '' }
         $script = if ($Entry.Contains('script') -and $Entry['script'] -is [string]) { ([string]$Entry['script']).Trim() } else { '' }
+        $dependencyList = @(ConvertTo-SetupDeploymentHookDependencyList -Value $(if ($Entry.Contains('dependsOn')) { $Entry['dependsOn'] } else { $null }))
         if ($unknownProperties.Count -gt 0) {
             return [pscustomobject]@{
                 Path                      = $script
                 Script                    = $script
                 Name                      = $name
-                DependsOn                 = @()
+                DependsOn                 = $dependencyList
                 Named                     = $true
                 SkipWhenDataverseDisabled = $false
                 Error                     = "Hook entry has unsupported properties: $($unknownProperties -join ', '). Supported properties: name, script, dependsOn, skipWhenDataverseDisabled."
@@ -118,7 +148,7 @@ function ConvertTo-SetupDeploymentHookEntryDetail {
                 Path                      = ''
                 Script                    = ''
                 Name                      = $name
-                DependsOn                 = @()
+                DependsOn                 = $dependencyList
                 Named                     = $true
                 SkipWhenDataverseDisabled = $false
                 Error                     = if ([string]::IsNullOrWhiteSpace($name)) { 'Hook entry must specify a non-empty script path.' } else { "Named hook entry '$name' must define a non-empty script path." }
@@ -131,7 +161,7 @@ function ConvertTo-SetupDeploymentHookEntryDetail {
                     Path                      = $script
                     Script                    = $script
                     Name                      = $name
-                    DependsOn                 = @()
+                    DependsOn                 = $dependencyList
                     Named                     = $true
                     SkipWhenDataverseDisabled = $false
                     Error                     = 'Hook entry skipWhenDataverseDisabled must be $true or $false.'
@@ -143,7 +173,7 @@ function ConvertTo-SetupDeploymentHookEntryDetail {
             Path                      = $script
             Script                    = $script
             Name                      = $name
-            DependsOn                 = @()
+            DependsOn                 = $dependencyList
             Named                     = $true
             SkipWhenDataverseDisabled = $skipWhenDataverseDisabled
             Error                     = ''

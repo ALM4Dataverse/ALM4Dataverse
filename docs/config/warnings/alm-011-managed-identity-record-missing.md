@@ -14,5 +14,7 @@ BUILD reads the configuration and unpacked solution XML files only. See
 [managed identities](../../usage/managed-identities.md) for the record and binding
 contract.
 
+**Verify the fix.** Compare the configured name with the identity in the selected branch's export. Re-export a missing component from development and inspect the diff before rebuilding.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

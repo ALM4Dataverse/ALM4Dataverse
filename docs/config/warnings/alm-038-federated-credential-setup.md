@@ -20,3 +20,5 @@ are stored in the repository, so BUILD marks the rule unassessed.
 See [GitHub federated credential setup](../github-secrets.md#entra-id-federated-credential-setup)
 and [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Compare issuer, subject and audience with the intended platform configuration. Verify sign-in from the intended job and confirm it selects the correct environment.

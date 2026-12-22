@@ -15,5 +15,7 @@ BUILD evaluates this from `alm-config.psd1` alone. See
 [environment value sources](../../usage/environment-value-sources.md#variables-sources)
 for the branch behavior and placeholders.
 
+**Verify the fix.** Compare the selected file on two branches. Confirm that changing the working branch cannot silently substitute development values for the intended release.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -1185,6 +1185,9 @@ $script:sharedRepositoryState = [ordered]@{
     BackupBranchCreatedDuringSetup = $false
     BackupBranchName = ''
     BackupSourceBranch = ''
+    AppliedUpdateRepositoryId = ''
+    AppliedUpdateReference = ''
+    AppliedUpdateStrategy = ''
 }
 [void](Set-AzDoSharedRepositoryState `
     -RepositoryState $script:sharedRepositoryState `
@@ -1227,6 +1230,16 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
+# Guided setup writes generated pipeline files that embed this tool's shared template
+# version. A pinned release that uses a different template version would reject those
+# files on their first run, so stop before generation instead of writing broken callers.
+if (-not $ApplyConfig -and -not $Dashboard) {
+    $templateVersionMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $script:setupVersionState
+    if ($templateVersionMismatch) {
+        throw $templateVersionMismatch
+    }
+}
+
 Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
     Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
@@ -1265,6 +1278,14 @@ $refreshSharedRepositoryUpdateState = {
         return
     }
 
+    # Keep facts from an update that Apply already completed when the selected repository
+    # and target reference still match; changing either one clears them for a fresh plan.
+    $selectedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')
+    [void](Update-AzDoSharedRepositoryAppliedUpdateState `
+        -RepositoryState $script:sharedRepositoryState `
+        -RepositoryId $selectedRepositoryId `
+        -Reference $sharedTemplateRef)
+
     $repositoryRemoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'remoteUrl')
     if ([string]::IsNullOrWhiteSpace($repositoryRemoteUrl)) {
         $script:sharedRepositoryState.UpdateKind = 'Error'
@@ -1292,7 +1313,6 @@ $refreshSharedRepositoryUpdateState = {
     $script:sharedRepositoryState.UpdateStatus = [string]$updateState.UpdateStatus
     $script:sharedRepositoryState.CanFastForward = [bool]$updateState.CanFastForward
     $script:sharedRepositoryState.IsAhead = [bool]$updateState.IsAhead
-    $script:sharedRepositoryState.VersionUpdatedDuringSetup = $false
     if ([bool]$updateState.PendingUpdate) {
         $allowedStrategies = switch ([string]$updateState.UpdateKind) {
             'Seed' { @('Seed', 'LeaveUnchanged') }
@@ -1485,6 +1505,13 @@ $initialSetupSteps += [pscustomobject]@{
                 -DocumentationRelativePath 'docs/setup/automated-setup.md' `
                 -DocumentationRef $ALM4DataverseRef
             $backupChoiceConfirmed = $true
+        }
+        if ($updateStrategy -notin @('None', 'LeaveUnchanged')) {
+            # A newly chosen plan replaces any earlier completed update, so the preview
+            # must show the new history change instead of a stale Already applied row.
+            [void](Update-AzDoSharedRepositoryAppliedUpdateState `
+                -RepositoryState $script:sharedRepositoryState `
+                -Clear)
         }
         $script:sharedRepositoryState.UpdateStrategy = $updateStrategy
         $script:sharedRepositoryState.CreateBackupBeforeUpdate = $createBackup
@@ -1761,7 +1788,7 @@ Show-SetupCompletionScreen `
     -SummaryValues ([ordered]@{
         'Azure DevOps project'   = $selectedProject.Name
         'Main repository'        = $mainRepo.Name
-        'Shared repository'      = $sharedRepoName
+        'Shared repository'      = $(if ([string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.Name)) { $sharedRepoName } else { [string]$script:sharedRepositoryState.Name })
         'Configured branches'    = [string]$branchStates.Count
         'Solution source branch' = $(if ([string]::IsNullOrWhiteSpace($solutionSourceBranch)) { '<none>' } else { $solutionSourceBranch })
         'Publish mode'           = (Get-AzDoPublishSummaryText -PublishResults $repoPublishResults)

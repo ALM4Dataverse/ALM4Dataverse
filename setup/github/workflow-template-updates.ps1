@@ -1188,7 +1188,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         $lines.Add('')
         $lines.Add("      - name: 'Upload environment analysis report'")
         $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
-        $lines.Add('        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2')
+        $lines.Add('        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2')
         $lines.Add('        with:')
         $lines.Add("          name: '$($target.ArtifactName)'")
         $lines.Add('          path: environment-analysis-report.json')
@@ -1294,13 +1294,13 @@ jobs:
       deployment: false
     steps:
       - name: Checkout application branch
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: `${{ inputs.branch }}
           path: self
 
       - name: Checkout ALM4Dataverse
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: $SharedWorkflowRepository
           ref: $SharedWorkflowRef
@@ -1325,7 +1325,7 @@ $secretsJsonBody
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: self/playwright-report
@@ -1334,7 +1334,7 @@ $secretsJsonBody
 
       - name: Upload Playwright results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-results
           path: self/playwright-results

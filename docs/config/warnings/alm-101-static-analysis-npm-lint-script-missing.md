@@ -16,6 +16,8 @@ Add a script such as `"lint": "eslint ."` to `package.json`, or adjust the confi
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-101` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Run the configured lint script directly. A matching script name alone doesn't prove that the script runs ESLint against your source.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

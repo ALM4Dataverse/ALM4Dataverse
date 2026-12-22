@@ -46,10 +46,13 @@ jobs:
       container: ${{ parameters.runner.container.image }}
     displayName: 'Build'
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
-    # The branch job runs only for its source branch. Branch names are escaped
-    # for an Azure Pipelines single-quoted runtime expression string.
+    # The branch job runs for its source branch, or for a pull-request
+    # validation run whose target branch is mapped. Azure Repos reports the
+    # target as refs/heads/<name> and GitHub reports a bare <name>, so both
+    # forms match. Branch names are escaped for single-quoted runtime
+    # expression strings.
     ${{ if ne(parameters.branchName, '') }}:
-      condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/${{ replace(parameters.branchName, '''', '''''') }}'))
+      condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/${{ replace(parameters.branchName, '''', '''''') }}'), and(eq(variables['Build.Reason'], 'PullRequest'), or(eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/${{ replace(parameters.branchName, '''', '''''') }}'), eq(variables['System.PullRequest.TargetBranch'], '${{ replace(parameters.branchName, '''', '''''') }}')))))
     ${{ if ne(parameters.selector, '') }}:
       dependsOn: ${{ parameters.selector }}
       condition: and(succeeded(), eq(dependencies.${{ parameters.selector }}.outputs['select.packOnly'], 'true'))
@@ -89,10 +92,15 @@ jobs:
     - pwsh: |
         $ErrorActionPreference = 'Stop'
         . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+        # A pull-request validation run checks out a merge ref, so its version
+        # and branch settings come from the pull request's target branch.
+        $branchName = Resolve-AlmBuildBranch `
+          -SourceBranch "$(Build.SourceBranch)" `
+          -TargetBranch "$(System.PullRequest.TargetBranch)"
         $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion `
           -Config $config `
-          -BranchName "$(Build.SourceBranch)" `
+          -BranchName $branchName `
           -RunNumber "$(Build.BuildId)" `
           -Provider azdo
         Write-Host "##vso[build.updatebuildnumber]$(Build.Repository.Name)-$($version.Version)"
@@ -265,10 +273,14 @@ jobs:
     - pwsh: |
         $ErrorActionPreference = 'Stop'
         . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+        # Keep metadata aligned with the version resolved for this run.
+        $branchName = Resolve-AlmBuildBranch `
+          -SourceBranch "$(Build.SourceBranch)" `
+          -TargetBranch "$(System.PullRequest.TargetBranch)"
         $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion `
           -Config $config `
-          -BranchName "$(Build.SourceBranch)" `
+          -BranchName $branchName `
           -RunNumber "$(Build.BuildId)" `
           -Provider azdo
         Write-AlmBuildVersionInfo `
@@ -312,6 +324,10 @@ jobs:
     - ${{ if ne(parameters.buildEnvironmentName, '') }}:
       - pwsh: |
           $ErrorActionPreference = 'Stop'
+          . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+          # The baseline selector lives under the target branch's settings for a
+          # pull-request validation run.
+          $branchName = Resolve-AlmBuildBranch -SourceBranch $env:ALM_BUILD_SOURCE_BRANCH -TargetBranch $env:ALM_BUILD_TARGET_BRANCH
           & "$(Pipeline.Workspace)/alm/pipelines/scripts/resolvebuildvalidationbaseline.ps1" `
             -ConfigPath "$(Build.ArtifactStagingDirectory)/alm-config.psd1" `
             -SourceDirectory "$(Pipeline.Workspace)/self" `
@@ -319,12 +335,14 @@ jobs:
             -Project "$(System.TeamProject)" `
             -DefinitionId "$(System.DefinitionId)" `
             -AccessToken $env:SYSTEM_ACCESSTOKEN `
-            -BranchName "$(Build.SourceBranch)"
+            -BranchName $branchName
         displayName: 'Resolve BUILD validation baseline'
         condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
         workingDirectory: '$(Pipeline.Workspace)/self'
         env:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          ALM_BUILD_SOURCE_BRANCH: $(Build.SourceBranch)
+          ALM_BUILD_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
 
       - task: DownloadPipelineArtifact@2
         displayName: 'Download BUILD validation baseline artifacts'

@@ -15,8 +15,14 @@ Describe 'Shared repository upstream repository names' {
         ConvertTo-SharedRepositoryUpstreamGitSource -RepositoryFullName 'contoso/upstream' | Should -Be 'https://github.com/contoso/upstream.git'
     }
 
+    It 'strips a .git suffix from the owner/repository shorthand' {
+        ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'contoso/upstream.git' | Should -Be 'contoso/upstream'
+        ConvertTo-SharedRepositoryUpstreamGitSource -RepositoryFullName 'contoso/upstream.git' | Should -Be 'https://github.com/contoso/upstream.git'
+    }
+
     It 'rejects values that are not GitHub repository names or URLs' {
         { ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'not a repository' } | Should -Throw '*owner/repository*'
+        { ConvertTo-SharedRepositoryUpstreamRepositoryName -Value 'contoso/.git' } | Should -Throw '*owner/repository*'
     }
 
     It 'ignores an invalid detected upstream and falls back to the prompt default' {
@@ -46,6 +52,12 @@ Describe 'Shared repository upstream releases' {
         (Compare-SharedRepositoryRelease -Left $beta10 -Right $beta2) | Should -BeGreaterThan 0
         (Compare-SharedRepositoryRelease -Left $stable -Right $beta2) | Should -BeLessThan 0
         New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'not-a-version' | Should -BeNullOrEmpty
+    }
+
+    It 'rejects version tags with numeric parts too large for a .NET version' {
+        ConvertTo-SharedRepositoryReleaseVersion -Tag 'v99999999999.1.1' | Should -BeNullOrEmpty
+        New-SharedRepositoryReleaseRecord -UpstreamRepository 'contoso/upstream' -Tag 'v99999999999.1.1' | Should -BeNullOrEmpty
+        (ConvertTo-SharedRepositoryReleaseVersion -Tag 'v2147483647.1.1').Version | Should -Be ([version]::new(2147483647, 1, 1, 0))
     }
 
     It 'lists releases after the current release with the latest stable first and prereleases included' {

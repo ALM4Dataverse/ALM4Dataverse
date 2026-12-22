@@ -17,6 +17,8 @@ The target Power Platform environment ID for repositories with
 accepts manual entry for it in the branch environment editor and stores it directly as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
+> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/connections-and-connection-references/) before supplying an ID. Create and authorize the target connection separately.
+
 ## Find And Edit Values
 
 Open **Choose branches and environments**. Each configured environment has an indented

@@ -71,6 +71,56 @@ Describe 'alm4d configuration helpers' {
             $shapeIssues.Count | Should -BeGreaterThan 3
         }
 
+        It 'validates deployment ordering, named hooks and data job parallelism' {
+            $valid = @{
+                hooks = @{
+                    afterPublish = @(@{ name = 'pages'; script = 'hooks/pages.ps1'; dependsOn = @('phase:customizationsPublished') })
+                    postExport = @('hooks/post.ps1')
+                }
+                data = @(@{ tableName = 'contoso_item'; name = 'items'; dependsOn = @('phase:postImport') })
+                modules = @(@{ type = 'bicep'; path = 'infra/main.bicep'; dependsOn = @('phase:preDeploy') })
+                sharepointpnp = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core'; dependsOn = @('data:items', 'phase:afterPublish') }) }
+                classicPowerPagesSites = @(@{ name = 'portal'; path = 'sites/portal'; dependsOn = @('sharepoint:core') })
+                cmrApps = @(@{ key = 'crm'; dependsOn = @('classicSite:portal') })
+                solutions = @(@{ name = 'Core'; codeSites = @(@{ path = 'sites/web'; dependsOn = @('cmrApp:crm') }) })
+                dataJobs = @{ maxParallel = 4 }
+            }
+            @(Test-Alm4dConfigData -Config $valid).Count | Should -Be 0
+
+            $selfDependency = @(Test-Alm4dConfigData -Config @{ data = @(@{ tableName = 'items'; dependsOn = @('items') }) })
+            @($selfDependency | Where-Object { $_.Severity -eq 'error' -and $_.Message -like '*must not depend on itself*' }).Count | Should -Be 1
+            $unknownReference = @(Test-Alm4dConfigData -Config @{ modules = @(@{ type = 'bicep'; path = 'infra/main.bicep'; dependsOn = @('data:missing') }) })
+            @($unknownReference | Where-Object { $_.Message -like '*names unknown deployment step*' }).Count | Should -Be 1
+            $cycle = @(Test-Alm4dConfigData -Config @{
+                    data = @(
+                        @{ tableName = 'first'; dependsOn = @('data:second') }
+                        @{ tableName = 'second'; dependsOn = @('data:first') }
+                    )
+                })
+            @($cycle | Where-Object { $_.Message -like '*cycle*' }).Count | Should -Be 1
+            $empty = @(Test-Alm4dConfigData -Config @{ classicPowerPagesSites = @(@{ name = 'portal'; path = 'sites/portal'; dependsOn = @('') }) })
+            @($empty | Where-Object { $_.Path -like 'classicPowerPagesSites*' -and $_.Severity -eq 'error' }).Count | Should -Be 1
+            $hookCycle = @(Test-Alm4dConfigData -Config @{
+                    hooks = @{ afterPublish = @(
+                            @{ name = 'first'; script = 'first.ps1'; dependsOn = @('hook:second') }
+                            @{ name = 'second'; script = 'second.ps1'; dependsOn = @('hook:first') }
+                        ) }
+                })
+            @($hookCycle | Where-Object { $_.Severity -eq 'error' }).Count | Should -BeGreaterThan 0
+
+            $unknownStage = @(Test-Alm4dConfigData -Config @{ hooks = @{ mysteryStage = @('scripts/hook.ps1') } })
+            @($unknownStage | Where-Object { $_.Severity -eq 'warning' -and $_.Path -eq 'hooks.mysteryStage' }).Count | Should -Be 1
+            $knownNewStages = @(Test-Alm4dConfigData -Config @{ hooks = @{ preImport = @('scripts/pre.ps1'); beforeData = @('scripts/data.ps1'); afterSharePoint = @() } })
+            @($knownNewStages | Where-Object { $_.Severity -eq 'warning' }).Count | Should -Be 0
+
+            foreach ($maxParallel in @(0, 9, 'two')) {
+                $dataJobs = @(Test-Alm4dConfigData -Config @{ dataJobs = @{ maxParallel = $maxParallel } })
+                @($dataJobs | Where-Object { $_.Path -eq 'dataJobs.maxParallel' -and $_.Severity -eq 'error' }).Count | Should -Be 1
+            }
+            $badDataJobs = @(Test-Alm4dConfigData -Config @{ dataJobs = @('maxParallel') })
+            @($badDataJobs | Where-Object { $_.Path -eq 'dataJobs' -and $_.Severity -eq 'error' }).Count | Should -Be 1
+        }
+
         It 'resolves declarative version profiles and capability classifications' {
             $catalog = Get-AlmVersionProfileCatalog
             $catalog.Keys | Should -Contain 'v1.26.1'
@@ -130,6 +180,7 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{ staticAnalysis = @{ exclude = @('legacy/*') } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'static-analysis' -Configuration @{}) | Should -BeFalse
             (Get-AlmCommandCapability -CommandName 'deployment-order show') | Should -Be 'deployment-order'
+            (Get-AlmCommandCapability -CommandName 'deployment-order plan') | Should -Be 'deployment-order'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'deployment-order') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'deployment-order') | Should -BeFalse
             (Get-AlmVersionProfileFeatureLabel -Capability 'deployment-order') | Should -Be 'deployment ordering'
@@ -174,7 +225,7 @@ Describe 'alm4d configuration helpers' {
             $oldChoices[-1].Action | Should -Be 'Keep'
             $floatingChoices = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'main'))
             $floatingChoices[0].Action | Should -Be 'KeepFloating'
-            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' }).Count | Should -BeGreaterThan 0
+            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' }).Count | Should -Be 0
             @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'mystery')) | Where-Object { $_.Action -eq 'Keep' } | Should -BeNullOrEmpty
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Match 'not supported by ALM4Dataverse v1.26.1.*v1.37.1'
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Be ''
@@ -314,6 +365,15 @@ Describe 'alm4d provider adapters in isolation' {
             Resolve-Alm4dProcessFilePath -FilePath 'az' | Should -Be 'C:\Tools\az.cmd'
             Resolve-Alm4dProcessFilePath -FilePath 'C:\Tools\az.cmd' | Should -Be 'C:\Tools\az.cmd'
             Resolve-Alm4dProcessFilePath -FilePath './az' | Should -Be './az'
+        }
+
+        It 'encodes Azure DevOps repository path segments without changing the URL shape' {
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'AzDo'; Organization = 'acme'; Project = 'ALM Project'; RepoName = 'Shared Repo' } |
+                Should -Be 'https://dev.azure.com/acme/ALM%20Project/_git/Shared%20Repo'
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'AzDo'; Organization = 'acme'; Project = 'Platform'; RepoName = 'app' } |
+                Should -Be 'https://dev.azure.com/acme/Platform/_git/app'
+            Get-Alm4dRepositoryUrl -Descriptor @{ Mode = 'GitHub'; Owner = 'acme'; RepoName = 'app' } |
+                Should -Be 'https://github.com/acme/app.git'
         }
 
         It 'creates pull requests for both providers' {

@@ -94,8 +94,9 @@ function Resolve-FixedBuildIdentifier {
 }
 
 function Find-SuccessfulBuildForCommit {
-    # Legacy pointers lack run identity. Inspect every page and reject multiple
-    # page matches rather than silently choosing a newer run for the deployed commit.
+    # Legacy pointers lack run identity. Inspect every match on every page and
+    # reject multiple matches rather than silently choosing one run for the
+    # deployed commit, including two matches returned by the same page.
     param([Parameter(Mandatory)][string]$CommitSha)
 
     $projectSegment = [System.Uri]::EscapeDataString($Project)
@@ -114,14 +115,17 @@ function Find-SuccessfulBuildForCommit {
         }
         $payload = $response.Content | ConvertFrom-Json
         $builds = @($payload.value)
-        $match = $builds | Where-Object {
+        # Collect every match on the page: a page can legitimately contain two
+        # successful runs for the same commit, and silently keeping one would
+        # deploy a different package than the pointer names.
+        $pageMatches = @($builds | Where-Object {
             [string]$_.definition.id -eq $DefinitionId -and
             [string]$_.status -eq 'completed' -and
             [string]$_.result -eq 'succeeded' -and
             [string]$_.sourceVersion -ieq $CommitSha
-        } | Select-Object -First 1
-        if ($match) {
-            $matchingBuildIds += [string]$match.id
+        })
+        foreach ($pageMatch in $pageMatches) {
+            $matchingBuildIds += [string]$pageMatch.id
         }
 
         $continuationToken = [string]$response.Headers['x-ms-continuationtoken']

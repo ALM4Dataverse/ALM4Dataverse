@@ -577,6 +577,63 @@ function Get-GitHubSharedRepositoryHistoryUpstreamTag {
     }
 }
 
+function Get-GitHubSharedWorkflowAccessPolicyPlanChange {
+    <#
+    .SYNOPSIS
+    Describes the Actions access-policy change that shared-repository setup performs or already performed.
+    .DESCRIPTION
+    Returns an action/Resource/Target/Details object for the private shared repository's
+    Actions access policy. Apply always checks the policy and changes it when required, so
+    setup previews and the application-resource plan must disclose the same write. Returns
+    nothing for the upstream repository, which is never modified, or when no repository is
+    selected. A token that could not verify the policy is reported as a review item instead
+    of being treated as a no-op.
+    .PARAMETER RepositoryState
+    State recorded by Update-GitHubSharedWorkflowRepositoryState.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState
+    )
+
+    if ([bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'IsUpstreamRepository')) {
+        return
+    }
+    $sharedRepository = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Repository')
+    if ([string]::IsNullOrWhiteSpace($sharedRepository)) {
+        return
+    }
+
+    $policyChecked = [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'ActionsAccessPolicyCheckedDuringSetup')
+    $policyChanged = [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'ActionsAccessPolicyChangedDuringSetup')
+    $accessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'ActionsAccessLevel')
+    if ($policyChanged) {
+        return [pscustomobject]@{
+            Action   = 'Already applied'
+            Resource = 'GitHub shared-workflow Actions access policy'
+            Target   = $sharedRepository
+            Details  = "Changed the private repository access level to '$accessLevel' during setup. This policy is already applied."
+        }
+    }
+    if ($policyChecked -and [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'ActionsAccessPolicyChangeRequired')) {
+        return [pscustomobject]@{
+            Action   = 'Update'
+            Resource = 'GitHub shared-workflow Actions access policy'
+            Target   = $sharedRepository
+            Details  = "Set the private repository access level to '$accessLevel' so its composite actions can be used by other repositories owned by the same account or organization."
+        }
+    }
+    if (-not $policyChecked) {
+        return [pscustomobject]@{
+            Action   = 'Review'
+            Resource = 'GitHub shared-workflow Actions access policy'
+            Target   = $sharedRepository
+            Details  = 'The current token could not verify the access policy. No change was made during setup.'
+        }
+    }
+}
+
 function Get-GitHubSharedWorkflowRepositoryUpdateSummary {
     <#
     .SYNOPSIS
@@ -880,6 +937,16 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     Request-SetupWizardBack
                 }
                 $branch = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
+                $accessPolicyChange = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState $state
+                $accessPolicyPlan = if ([bool]$state.IsUpstreamRepository) {
+                    'Not changed; the upstream repository is read-only.'
+                }
+                elseif ($accessPolicyChange) {
+                    "$($accessPolicyChange.Action): $($accessPolicyChange.Details)"
+                }
+                else {
+                    'No change required.'
+                }
                 Write-Section -Message 'Shared repository update assessment'
                 Show-KeyValueSummaryTable -Heading 'Shared repository assessment' -Values ([ordered]@{
                     'Shared repository'  = [string]$state.Repository
@@ -890,6 +957,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     'Target version'     = [string]$setup.TargetReference
                     'Assessment'         = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.TargetReference
                     'Status'             = [string]$state.UpdateStatus
+                    'Actions access policy' = $accessPolicyPlan
                 })
             }
             IsComplete = {
@@ -1015,6 +1083,16 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             }
         }
         else { 'No repository update required' }
+        $accessPolicyChange = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState $state
+        $accessPolicyPlan = if ([bool]$state.IsUpstreamRepository) {
+            'Not changed; the upstream repository is read-only.'
+        }
+        elseif ($accessPolicyChange) {
+            "$($accessPolicyChange.Action): $($accessPolicyChange.Details)"
+        }
+        else {
+            'No change required.'
+        }
         Write-Section -Message 'Preview shared repository update'
         Show-KeyValueSummaryTable -Heading 'Shared repository update plan' -Values ([ordered]@{
             'Shared repository'   = [string]$state.Repository
@@ -1025,6 +1103,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             'Assessment'          = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference
             'Strategy'            = $strategy
             'Backup branch'       = if ([bool]$state.CreateBackupBeforeUpdate) { 'Create before rewriting history' } else { 'None' }
+            'Actions access policy' = $accessPolicyPlan
             'Planned change'      = $planAction
         })
         return $true

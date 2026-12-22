@@ -1,22 +1,17 @@
 # Deploying
 
+Use DEPLOY to promote a successful build without rebuilding it. [Choose the exact run](#choose-a-build-and-target) or [check whether a retry is safe](#retry-redeploy-and-recovery).
+
 ```mermaid
 flowchart LR
-  A[Successful BUILD artifacts<br/>or GitHub Release assets] --> B[DEPLOY Pipeline]
-    B -- 1. When approved ---> C[Environment<br/>Env1]
-    B -- 2. When approved ---> E[Environment<br/>Env2]
-    D[<small>Environment settings: env1</small>] --> C
-    F[<small>Environment settings: env2</small>] --> E
-
-    style A fill:#e1f5fe
-    style C fill:#f3e5f5
-    style B fill:#fff3e0
-    style E fill:#f3e5f5
+    B[Selected successful BUILD] --> T[Test with target settings]
+    T --> V[Verify the result]
+    V --> G{Production decision}
+    G -->|Approved| P[Same build with production settings]
+    G -->|Rejected| H[Hold release]
 ```
 
-The `DEPLOY-<branchname>` workflow deploys a selected build to one or more
-environments using environment-specific settings. On GitHub Actions, the
-existing `build-run-name` selector accepts an exact Release tag, BUILD name, or
+On GitHub Actions, the `build-run-name` selector accepts an exact Release tag, BUILD name, or
 numeric BUILD run ID. The matching Release assets are preferred, with the BUILD
 Actions artifact as fallback.
 
@@ -31,6 +26,8 @@ the checks that happen in setup, BUILD, before deployment, and after deployment.
 > [!NOTE]
 > Build versions and Git tags retain their branch suffix; there is no separate
 > stable build promotion step.
+
+The diagram shows a release policy, not a promise that your platform enforces it. [Decide what approval must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approvals-and-promotion/) and check the actual rules on each target.
 
 ## Before You Deploy
 
@@ -100,17 +97,13 @@ stages run automatically. Gate-tag mode records prior success; it does not requi
 independent reviewer. Configure [GitHub deployment modes](../setup/github-manual-setup.md#deployment-configuration)
 and [platform plan restrictions](../setup/github-manual-setup.md#github-licence-limitations) deliberately.
 
-> [!IMPORTANT]
-> **Configure deployment targets.**
->
-> Each `DEPLOY-<branchname>.yml` pipeline/workflow is associated with a single branch and must be edited to add a list of environments to deploy to, in sequence.
->
-> **Azure DevOps**: Each environment requires a [service connection](../config/azdo-environment-service-connection.md) for auth and a [variable group](../config/azdo-environment-variable-group.md) for environment-specific values. Add the following variable group policies:
->
-> - **Exclusive lock** — ensures only one deployment at a time can touch the environment.
-> - **Approval** — requires approvers to sign off before deployment starts.
->
-> **GitHub Actions**: Each target requires [variables and secrets](../setup/github-variables.md). Secrets must be listed explicitly in each stage's `secrets-json` input. Required-reviewer availability depends on plan and visibility; private Pro/Team repositories do not have this rule. See [manual gate-tag promotion](../setup/github-manual-setup.md#manual-gate-tag-promotion) for the manual alternative.
+### Change the target list
+
+In guided setup, edit **Choose branches and environments**. Add targets in promotion order to the relevant branch. If editing `alm-config.psd1` directly, change `branches.<branch>.deploymentEnvironments`. Don't edit the generated stage list: regeneration can replace it.
+
+1. Provision identities, connections, permissions and target values. On Azure DevOps, verify the [service connection](../config/azdo-environment-service-connection.md), [variable group](../config/azdo-environment-variable-group.md), approval and exclusive lock. On GitHub, check [variables, secrets and protection](../setup/github-variables.md), including explicit secret mappings.
+2. Preview and apply through setup. For a committed configuration change, [regenerate with APPLY-CONFIG](../setup/apply-committed-config.md). This doesn't provision resources. On GitHub, follow the workflow replacement instructions if the built-in token couldn't write the files.
+3. Review and merge the generated changes. Compare the deployed branch, stages and external checks with the agreed order. Rehearse a refused approval. An exclusive lock serializes competing runs; it doesn't approve them or stop other writers.
 
 ## Monitor A Deployment
 
@@ -191,8 +184,10 @@ the default sequence and advanced overrides, and
    Terraform versions. A failed infrastructure deployment stops the release.
 7. **Stage and deploy solutions in dependency order.** `preDeploy` runs before staging.
    The default is a managed package, or an unmanaged package when the solution sets
-   `deployUnmanaged` or the operation is `IMPORT`. Deployment decides what to do for each
-   solution from the target state:
+   `deployUnmanaged` or the operation is `IMPORT`. The table describes ALM4Dataverse's
+   **managed deployment policy**, not a rule that Dataverse infers from the version
+   number. Check for a newer installed version before promotion; don't assume a downgrade
+   will work. [Unmanaged imports](#unmanaged-imports) have different cleanup rules.
 
    | Target state | Deployment action |
    | --- | --- |
@@ -248,6 +243,10 @@ the default sequence and advanced overrides, and
 > does not exist in that case. Plan a separate migration release if your migration requires
 > components that the upgrade removes. See [hook ordering](../config/alm-config.md#hooks).
 
+### Unmanaged imports
+
+For IMPORT and solutions deployed unmanaged, check `unmanagedCleanup` before running. `Remove` (default) unlinks missing components from the solution. `Delete` can also remove eligible unshared components from the environment. Review the planned changes, check `unmanaged-cleanup-report.json` and investigate failures before retrying. This isn't a general cleanup of unmanaged layers over managed solutions. See [solution options](../setup/solutions-and-solution-checker.md) and [IMPORT](importing-changes.md).
+
 ## Deployment Tags
 
 See the [Git tag catalog](../config/git-tags.md) for all tag namespaces and
@@ -283,7 +282,15 @@ the same build through the predecessor stages to record the new gates before pro
 it further, after checking that custom hooks are safe to repeat. Do not delete source
 build tags to work around the old naming collision.
 
+### Example: test passed but production timed out
+
+The case service ran build 183. The team selected 184, verified test and approved production. The runner timed out during import. The last successful production pointer still refers to 183. That tells you which deployment finished successfully, **not** which components are installed now.
+
+Keep the exact run ID, check [solution history and active operations](troubleshooting.md#solution-import-upgrade-or-process-activation) and inspect any [deployment receipt](deployment-assurance.md#receipts-and-recovery). If the client stopped before publishing a receipt, use server history and destination records. Don't start a second writer. Once the import finishes, check which hooks ran and whether the notification was delivered before choosing a retry. A later successful BUILD isn't a replacement for 184.
+
 ## Retry, Redeploy, And Recovery
+
+Use the [recovery decision guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/recovery/) to choose between retry, forward fix and restore.
 
 To retry, confirm the previous Dataverse operation has finished, resolve any pending
 upgrade/conflict, and rerun the failed Azure DevOps stage or GitHub job/workflow with

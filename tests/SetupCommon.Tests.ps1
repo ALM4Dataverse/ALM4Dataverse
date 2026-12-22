@@ -1477,6 +1477,78 @@ Describe 'Setup selector state transitions' {
         $settings['one'].codeApps | Should -Be @('code-apps/existing')
     }
 
+    It 'preserves code site entry objects and dependsOn across path edits' {
+        foreach ($siteName in @('sites/portal', 'sites/other', 'sites/renamed', 'sites/new')) {
+            $sitePath = Join-Path $TestDrive $siteName
+            New-Item -ItemType Directory -Path $sitePath -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $sitePath 'package.json') -Value '{}'
+            Set-Content -LiteralPath (Join-Path $sitePath 'package-lock.json') -Value '{}'
+            Set-Content -LiteralPath (Join-Path $sitePath 'powerpages.config.json') -Value '{}'
+        }
+        $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+        $codeSitesItem = { param($items) @($items | Where-Object { $_ -like 'Code site paths:*' })[0] }
+        $editCodeSitesItem = { param($items) @($items | Where-Object { $_ -like 'Add or edit code site paths:*' })[0] }
+        $editCodeSites = {
+            param($paths)
+            foreach ($answer in @($codeSitesItem, $editCodeSitesItem, 'Done')) { $script:menuAnswers.Enqueue($answer) }
+            $script:textAnswers.Enqueue($paths)
+        }
+        $settings = @{ one = @{
+                name      = 'one'
+                codeSites = @(
+                    @{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished') }
+                    'sites/other'
+                )
+            }
+        }
+
+        & $editCodeSites 'sites/portal, sites/other'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $settings['one'].codeSites[1] | Should -Be 'sites/other'
+
+        & $editCodeSites 'sites\portal\, sites/other'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+
+        $renameSettings = @{ one = @{
+                name      = 'one'
+                codeSites = @(@{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished') })
+            }
+        }
+        & $editCodeSites 'sites/renamed'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $renameSettings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $renameSettings['one'].codeSites.Count | Should -Be 1
+        $renameSettings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $renameSettings['one'].codeSites[0]['path'] | Should -Be 'sites/renamed'
+        $renameSettings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+
+        & $editCodeSites 'sites/renamed, sites/new'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $renameSettings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $renameSettings['one'].codeSites.Count | Should -Be 2
+        $renameSettings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $renameSettings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $renameSettings['one'].codeSites[1] | Should -Be 'sites/new'
+
+        & $editCodeSites 'sites/portal'
+        Invoke-SetupSolutionAdvancedSettings -Solution $solution -SolutionSettings $settings -RepositoryRoot $TestDrive -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $settings['one'].codeSites.Count | Should -Be 1
+        $settings['one'].codeSites[0] | Should -BeOfType [System.Collections.IDictionary]
+        $settings['one'].codeSites[0]['path'] | Should -Be 'sites/portal'
+        $settings['one'].codeSites[0]['dependsOn'] | Should -Be @('phase:customizationsPublished')
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+    }
+
     It 'clears an existing solution selection' {
         foreach ($answer in @('Clear list', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
@@ -8378,6 +8450,15 @@ Describe 'Setup data configuration' {
             ) } | Should -Not -Throw
     }
 
+    It 'rejects an explicit blank or non-string data job name' {
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = '' }) } |
+            Should -Throw "*'name' must be a non-empty string*"
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 5 }) } |
+            Should -Throw "*'name' must be a non-empty string*"
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = $null }) } |
+            Should -Not -Throw
+    }
+
     It 'serializes scriptblocks and round-trips them through the text editor' {
         $entries = @(
             @{
@@ -8538,6 +8619,98 @@ Describe 'Setup data configuration' {
         $result.idProperties | Should -Be @('emailaddress1')
         $result.onDelete | Should -Be 'deactivate'
         $result.dependsOn.Count | Should -Be 0
+    }
+
+    It 'accepts bare and qualified data job dependencies in the entry editor' {
+        $script:dependencyAnswers = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($answer in @('account', 'data:account')) { $script:dependencyAnswers.Enqueue($answer) }
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Depends on*') { return $script:dependencyAnswers.Dequeue() }
+            throw "Unexpected text prompt: $Prompt"
+        }
+
+        $bare = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+        $qualified = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $bare.Names | Should -Be @('account')
+        $qualified.Names | Should -Be @('data:account')
+    }
+
+    It 'rejects a bare dependency that is not another data job in the entry editor' {
+        $script:dependencyAnswers = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($answer in @('missing', '')) { $script:dependencyAnswers.Enqueue($answer) }
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Depends on*') { return $script:dependencyAnswers.Dequeue() }
+            throw "Unexpected text prompt: $Prompt"
+        }
+        Mock Write-Host {}
+
+        $result = Read-SetupDataDependency `
+            -EffectiveName 'people' `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Provided | Should -BeFalse
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like 'Unknown or self dependency: missing*'
+        }
+    }
+
+    It 'keeps a sibling dependency when the entry editor returns the entry' {
+        $script:dataMenuSelections.Enqueue(10) # Done
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('account') } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.dependsOn | Should -Be @('account')
+    }
+
+    It 'keeps a sibling dependency saved through the advanced text editor' {
+        $script:dataMenuSelections.Enqueue(9) # Advanced editing
+        $script:dataMenuSelections.Enqueue(10) # Done
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Advanced editing*') {
+                return "@{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('account') }"
+            }
+            return $DefaultValue
+        }
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people' } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.dependsOn | Should -Be @('account')
+    }
+
+    It 'rejects an unknown dependency when the entry editor validates with siblings' {
+        $script:dataMenuSelections.Enqueue(10) # Done
+        $script:dataMenuSelections.Enqueue($null) # Cancel after the validation error
+        Mock Write-Host {}
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact'; name = 'people'; path = 'data/people'; dependsOn = @('data:missing') } `
+            -OtherEntries @(@{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result | Should -BeNullOrEmpty
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like 'Fix the data entry before continuing: *unknown job*'
+        }
     }
 
     It 'moves a data entry to the top and bottom' {
@@ -9301,6 +9474,28 @@ Describe 'Setup deployment assets and hooks' {
         Set-Content -LiteralPath (Join-Path $script:assetRepoRoot 'scripts/pre.ps1') -Value 'param($Context)'
     }
 
+    It 'returns named hook dependencies from the entry detail without changing display fields' {
+        $arrayDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry @{
+            name      = 'seed'
+            script    = 'scripts/post.ps1'
+            dependsOn = @(' first ', 'first', 'hook:second')
+        }
+        $arrayDetail.Name | Should -Be 'seed'
+        $arrayDetail.Script | Should -Be 'scripts/post.ps1'
+        $arrayDetail.DependsOn | Should -Be @('first', 'hook:second')
+        $arrayDetail.Error | Should -BeNullOrEmpty
+
+        $stringDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry @{
+            name      = 'seed'
+            script    = 'scripts/post.ps1'
+            dependsOn = 'first'
+        }
+        $stringDetail.DependsOn | Should -Be @('first')
+
+        @((ConvertTo-SetupDeploymentHookEntryDetail -Entry 'scripts/post.ps1').DependsOn).Count | Should -Be 0
+        @((ConvertTo-SetupDeploymentHookEntryDetail -Entry @{ path = 'scripts/post.ps1' }).DependsOn).Count | Should -Be 0
+    }
+
     It 'loads assets and every configured hook stage, including unknown stages' {
         $config = @{
             assets = @('scripts')
@@ -9873,10 +10068,10 @@ Describe 'Setup runtime dependencies' {
             Set-Content -LiteralPath $Path -Value @'
 @{
     scriptDependencies = @{
-        'Rnwood.Dataverse.Data.PowerShell' = '4.1.0'
-        'Az.Accounts' = '5.5.0'
+        'Rnwood.Dataverse.Data.PowerShell' = '4.1.1'
+        'Az.Accounts' = '5.5.5'
     }
-    pacCliVersion = '2.16.1'
+    pacCliVersion = '2.17.1'
     nugetDependencies = @{
         DotLiquid = '2.3.260'
     }
@@ -9916,10 +10111,10 @@ Describe 'Setup runtime dependencies' {
 
     It 'reads shared versions and dependency maps' {
         $script:runtimeDefaults.IsAvailable | Should -BeTrue
-        $script:runtimeDefaults.PacCliVersion | Should -Be '2.16.1'
+        $script:runtimeDefaults.PacCliVersion | Should -Be '2.17.1'
         $script:runtimeDefaults.NodeVersion | Should -Be '26'
-        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '4.1.0'
-        $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
+        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '4.1.1'
+        $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.5'
         $script:runtimeDefaults.NuGetDependencies['DotLiquid'] | Should -Be '2.3.260'
     }
 
@@ -9963,8 +10158,8 @@ Describe 'Setup runtime dependencies' {
     It 'validates <Kind> selector <Value>' -ForEach @(
         @{ Kind = 'PacCliVersion'; Value = ''; Valid = $true }
         @{ Kind = 'PacCliVersion'; Value = 'prerelease'; Valid = $true }
-        @{ Kind = 'PacCliVersion'; Value = '2.16.1'; Valid = $true }
-        @{ Kind = 'PacCliVersion'; Value = '2.16.1-preview.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.17.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.17.1-preview.1'; Valid = $true }
         @{ Kind = 'PacCliVersion'; Value = '2.16'; Valid = $false }
         @{ Kind = 'PacCliVersion'; Value = 'latest'; Valid = $false }
         @{ Kind = 'NodeVersion'; Value = '26'; Valid = $true }
@@ -10005,7 +10200,7 @@ Describe 'Setup runtime dependencies' {
     }
 
     It 'accepts the shared minimum or a higher module version' {
-        foreach ($version in @('4.1.0', '4.2.0', '5.0.0-preview.1')) {
+        foreach ($version in @('4.1.1', '4.2.0', '5.0.0-preview.1')) {
             $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
                 scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = $version }
             }
@@ -10071,7 +10266,7 @@ Describe 'Setup runtime dependencies' {
     It 'summarizes shared and explicit dependency values' {
         $shared = Get-SetupRuntimeDependencyConfiguration -Config @{}
         Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $shared -Defaults $script:runtimeDefaults |
-            Should -Be 'Shared default (2.16.1)'
+            Should -Be 'Shared default (2.17.1)'
         Get-SetupRuntimeDependencyStepSummary -Item NodeVersion -Configuration $shared -Defaults $script:runtimeDefaults |
             Should -Be 'Shared default (26)'
         Get-SetupRuntimeDependencyStepSummary -Item ScriptDependencies -Configuration $shared -Defaults $script:runtimeDefaults |
@@ -10098,7 +10293,7 @@ Describe 'Setup runtime dependencies' {
 
     It 'copies a dependency configuration and detects every change' {
         $original = Get-SetupRuntimeDependencyConfiguration -Config @{
-            pacCliVersion = '2.16.1'
+            pacCliVersion = '2.17.1'
             nodeVersion = '26'
             scriptDependencies = [ordered]@{ 'A.Module' = '1.0.0'; 'B.Module' = '2.0.0' }
             nugetDependencies = @{ 'A.Package' = '3.0.0' }
@@ -10189,13 +10384,13 @@ Describe 'Setup runtime dependencies' {
     }
 
     It 'keeps the PAC CLI version when an exact version is invalid' {
-        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = '2.16.1' }
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = '2.17.1' }
         foreach ($answer in @('Set exact version', 'Back to advanced settings')) { $script:runtimeMenuAnswers.Enqueue($answer) }
         $script:runtimeTextAnswers.Enqueue('not-a-version')
 
         [void](Invoke-SetupRuntimeDependencyEditor -Item PacCliVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
 
-        $configuration.PacCliVersion | Should -Be '2.16.1'
+        $configuration.PacCliVersion | Should -Be '2.17.1'
         $script:runtimeMenuAnswers.Count | Should -Be 0
         $script:runtimeTextAnswers.Count | Should -Be 0
     }
@@ -10376,7 +10571,7 @@ Describe 'Setup runtime dependencies' {
 }
 '@ | Set-Content -LiteralPath $path -NoNewline
         $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
-        $configuration.PacCliVersion = '2.16.1'
+        $configuration.PacCliVersion = '2.17.1'
 
         Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
 
@@ -10384,7 +10579,7 @@ Describe 'Setup runtime dependencies' {
         $content | Should -Match '# pinned by the application team'
         $content | Should -Match "'A.Module' = '1.0.0'"
         $updated = Import-PowerShellDataFile -LiteralPath $path
-        $updated.pacCliVersion | Should -Be '2.16.1'
+        $updated.pacCliVersion | Should -Be '2.17.1'
         $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
     }
 
@@ -10451,7 +10646,7 @@ Describe 'Setup runtime dependencies' {
         $reloaded = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
         $reloaded.PacCliVersion | Should -BeNullOrEmpty
         Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $reloaded -Defaults $script:runtimeDefaults |
-            Should -Be 'Shared default (2.16.1)'
+            Should -Be 'Shared default (2.17.1)'
 
         $changedDefaultsPath = Join-Path $TestDrive 'changed-defaults.psd1'
         Set-Content -LiteralPath $changedDefaultsPath -Value "@{`n    pacCliVersion = '2.17.0'`n}" -NoNewline
@@ -10470,7 +10665,7 @@ Describe 'Setup runtime dependencies' {
             Should -Throw '*invalid value*'
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
 
-        $configuration.PacCliVersion = '2.16.1'
+        $configuration.PacCliVersion = '2.17.1'
         Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults -WhatIf |
             Should -BeFalse
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
@@ -10518,7 +10713,7 @@ Describe 'Setup runtime dependencies' {
         $path = Join-Path $TestDrive 'alm-config-conflict.psd1'
         Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
 
-        { Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ pacCliVersion = '2.16.1' } -RemoveSetting @('pacCliVersion') } |
+        { Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ pacCliVersion = '2.17.1' } -RemoveSetting @('pacCliVersion') } |
             Should -Throw '*cannot be written and removed*'
     }
 
@@ -10991,7 +11186,7 @@ Describe 'Configuration ownership reporting' {
                     customAppSetting             = 'keep'
                 })
             cmrCliVersion       = '1.2.0'
-            cmrNodeVersion      = '24.11.1'
+            cmrNodeVersion      = '24.24.0'
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
             branches            = @{
                 main = @{
@@ -11006,6 +11201,10 @@ Describe 'Configuration ownership reporting' {
                     name          = 'Core'
                     deployUnmanaged = $false
                     legacySetting = 'keep'
+                    codeSites     = @(
+                        @{ path = 'sites/portal'; dependsOn = @('phase:customizationsPublished'); mystery = 'keep' }
+                        'sites/second'
+                    )
                     mappings      = @(
                         @{ type = 'Folder'; source = 'web'; destination = 'WebResources'; customMapping = 'keep' }
                     )
@@ -11059,6 +11258,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].mystery').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].dependsOn').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'solutions[Core].codeSites[1].path').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].customIdentity').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.customComponent').Status | Should -Be 'Preserved'
         @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].name').Count | Should -Be 0
@@ -11699,7 +11901,7 @@ Describe 'Setup CMR configuration' {
         $configuration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.3'
-            cmrNodeVersion    = '24.11.1'
+            cmrNodeVersion    = '24.24.0'
             cmrApps           = @(
                 'contacts'
                 @{
@@ -11905,15 +12107,15 @@ Describe 'Setup CMR configuration' {
     It 'formats CMR versions and summaries and synchronizes edited settings' {
         Get-SetupCmrVersionDisplay -Value $null -Default '1.2.0' | Should -Be 'shared default (1.2.0)'
         Get-SetupCmrVersionDisplay -Value '' -Default '1.2.0' | Should -Be 'latest stable'
-        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.11.1' | Should -Be '24'
+        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.24.0' | Should -Be '24'
         Get-SetupCmrVersionDisplay -Value $null -Default '' | Should -Be 'not set'
-        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
-        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.11.1\)'
+        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
+        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.24.0\)'
 
         $configuration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.3'
-            cmrNodeVersion    = '24.11.1'
+            cmrNodeVersion    = '24.24.0'
             cmrApps           = @(@{
                     key               = 'contacts'
                     sourceNamePattern = '^Contacts$'
@@ -11936,12 +12138,12 @@ Describe 'Setup CMR configuration' {
         $settings.requiresDataverse | Should -BeFalse
         $settings.other | Should -Be 'keep'
         $settings.cmrCliVersion | Should -Be '1.2.3'
-        $settings.cmrNodeVersion | Should -Be '24.11.1'
+        $settings.cmrNodeVersion | Should -Be '24.24.0'
         @($settings.cmrApps).Count | Should -Be 1
 
         $messages = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host { param($Object); $messages.Add([string]$Object) }
-        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
         ($messages -join "`n") | Should -Match 'Requires Dataverse: No'
         ($messages -join "`n") | Should -Match 'App contacts \[artifact\] -> Contacts - \$\(ALM_ENVIRONMENT_NAME\) with 1 role assignment rule'
         Show-SetupCmrConfigurationTable -Configuration (Get-SetupCmrConfiguration -Config @{}) -Defaults $null
@@ -11951,26 +12153,26 @@ Describe 'Setup CMR configuration' {
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @(0, 1, 2, 4)) { $menuQueue.Enqueue($choice) }
         $textQueue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($text in @('1.2.3', '24.11.1')) { $textQueue.Enqueue($text) }
+        foreach ($text in @('1.2.3', '24.24.0')) { $textQueue.Enqueue($text) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
         Mock Read-TextWithDefault { $textQueue.Dequeue() }
         Mock Read-YesNo { $false }
 
         $result = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
-            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' }) `
+            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' }) `
             -HelpDocRelativePath 'docs/setup/cmr.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
         $result.Configuration.RequiresDataverse | Should -BeFalse
         $result.Configuration.CmrCliVersion | Should -Be '1.2.3'
-        $result.Configuration.CmrNodeVersion | Should -Be '24.11.1'
+        $result.Configuration.CmrNodeVersion | Should -Be '24.24.0'
         @($result.Issues).Count | Should -Be 0
     }
 
     It 'resets CMR runtime versions and returns unchanged when the editor is cancelled' {
-        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.11.1' }
+        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.24.0' }
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @(1, 2, 4)) { $menuQueue.Enqueue($choice) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
@@ -12138,7 +12340,7 @@ Describe 'Setup CMR configuration' {
         $configuration = [pscustomobject]@{
             RequiresDataverse = $true
             CmrCliVersion     = 'bad'
-            CmrNodeVersion    = '24.11.1'
+            CmrNodeVersion    = '24.24.0'
             Apps              = @()
         }
         $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
@@ -12568,5 +12770,78 @@ Describe 'Unmanaged cleanup solution settings' {
         $unsupported = @(Get-AlmUnsupportedConfigKey -Config $oldConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1'))
         @($unsupported | Where-Object { $_.Key -eq 'solutions.unmanagedCleanup' }).Count | Should -Be 1
         @(Get-AlmUnsupportedConfigKey -Config $oldConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
+    }
+}
+
+Describe 'BUILD validation environment map normalization' {
+    It 'normalizes a refs/heads branch key to the plain branch name' {
+        $map = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+            [pscustomobject]@{
+                BranchName                     = 'refs/heads/main'
+                BuildValidationEnabled         = $true
+                BuildValidationEnvironmentName = 'Build-main'
+            }
+        )
+
+        @($map.Keys) | Should -Be @('main')
+        $map['main'] | Should -Be 'Build-main'
+    }
+
+    It 'keeps ordinary branch punctuation that the shared template can escape' {
+        $map = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+            [pscustomobject]@{
+                BranchName                     = "feature/release-it's_1"
+                BuildValidationEnabled         = $true
+                BuildValidationEnvironmentName = 'Build-feature'
+            }
+        )
+
+        @($map.Keys) | Should -Be @("feature/release-it's_1")
+    }
+
+    It 'rejects a tag key because the map selects branches' {
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'refs/tags/v1.2.3'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-tag'
+                }
+            ) } | Should -Throw "*'refs/tags/v1.2.3' because it is a tag*"
+    }
+
+    It 'rejects a branch name that cannot become a CI job identifier' {
+        # Non-ASCII branch names survive Git but cannot be escaped into a valid
+        # job identifier, which would break compilation for every branch.
+        $nonAsciiCharacter = [char]0x00FC
+        $nonAsciiBranch = "feature/$($nonAsciiCharacter)ber"
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = $nonAsciiBranch
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-uber'
+                }
+            ) } | Should -Throw "*$nonAsciiBranch*'$nonAsciiCharacter'*CI job name*"
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'feature/new feature'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-space'
+                }
+            ) } | Should -Throw "*feature/new feature*CI job name*"
+    }
+
+    It 'rejects duplicate keys that normalize to the same branch' {
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'refs/heads/main'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-one'
+                }
+                [pscustomobject]@{
+                    BranchName                     = 'MAIN'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-two'
+                }
+            ) } | Should -Throw "*'MAIN' more than once*"
     }
 }

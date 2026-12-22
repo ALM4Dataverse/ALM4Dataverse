@@ -131,7 +131,32 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
-        Mock Invoke-SetupWizard {
+        # Pester 6.3 resolves the mocked command to the real command inside a mock
+        # body, so this recursive test double is a local function rather than a Mock.
+        function Invoke-SetupWizard {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Test double mirrors the wizard delegates and returns their pipeline output.')]
+            [CmdletBinding()]
+            param(
+                [string]$Title,
+                [array]$Steps,
+                [scriptblock]$PreviewAction,
+                [string]$PreviewActionName = 'Preview changes',
+                [scriptblock]$ApplyAction,
+                [string]$ApplyActionName = 'Apply changes',
+                [string]$CancelActionName,
+                [switch]$RequirePreview,
+                [scriptblock]$ConfirmApplyAction,
+                [scriptblock]$PreApplyAction,
+                [switch]$IsNewRepository,
+                [switch]$RequireSequentialSteps,
+                [switch]$ReturnToCaller,
+                [string]$HelpDocRelativePath,
+                [string]$HelpRef
+            )
+            $null = @($Title, $PreviewActionName, $ApplyActionName, $CancelActionName, $RequirePreview,
+                $ConfirmApplyAction, $PreApplyAction, $IsNewRepository, $RequireSequentialSteps,
+                $HelpDocRelativePath, $HelpRef)
+            $script:setupWizardCallCount++
             if ($ReturnToCaller) {
                 $script:nestedWizardSteps = @($Steps)
             }
@@ -374,6 +399,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $workingRoot 'scripts') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $workingRoot 'scripts/post.ps1') -Value 'param($Context)'
+        $script:setupWizardCallCount = 0
         $script:setupWizardSteps = @()
         $script:setupWizardStepByName = @{}
         $script:setupWizardStepSubItems = @{}
@@ -1418,7 +1444,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:reviewResourceChangeNote | Should -Match 'only modifies repository files'
         Should -Invoke Show-SetupChangeReview -Times 1 -Exactly -ParameterFilter { $PreviewOnly }
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
-        Should -Invoke Invoke-SetupWizard -Times 0 -Exactly
+        $script:setupWizardCallCount | Should -Be 0
         if ($Provider -eq 'GitHub') {
             Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
         }
@@ -2510,6 +2536,37 @@ Describe 'Provider setup artifact preview scopes' {
         $sharedRepositoryChange.Details | Should -Match 'Fast-forward'
         $sharedRepositoryChanges.Resource | Should -Contain 'GitHub shared-workflow Actions access policy'
         ($sharedRepositoryChanges | Where-Object { $_.Resource -eq 'GitHub Actions pull-request creation permission' }).Action | Should -Be 'Already applied'
+
+        $upstreamTargetChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $branchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $false `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false `
+                -SharedWorkflowTargetReference 'v1.53.0' `
+                -SharedWorkflowRepositoryState ([ordered]@{
+                    Repository = 'owner/shared'
+                    Reference = 'main'
+                    TargetReference = 'v1.53.0'
+                    UpdateKind = 'FastForward'
+                    PendingUpdate = $true
+                    UpdateStatus = "Fast-forward from 'v1.53.0' is available."
+                    UpdateStrategy = 'FastForward'
+                }))
+        $upstreamTargetChange = $upstreamTargetChanges | Where-Object { $_.Resource -eq 'Shared workflow repository history' }
+        $upstreamTargetChange.Target | Should -Be 'owner/shared@v1.53.0'
+        $upstreamTargetChange.Details | Should -Match 'v1\.53\.0'
+        $upstreamTargetChange.Details | Should -Not -Match "'main'"
+
+        # The application preview must pass the selected upstream target, not the shared
+        # copy's branch, which is what the state's Reference field holds.
+        $branchAwareTokens = $null
+        $branchAwareParseErrors = $null
+        $branchAwareAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup/github/branch-aware-setup.ps1'), [ref]$branchAwareTokens, [ref]$branchAwareParseErrors)
+        $branchAwareParseErrors | Should -BeNullOrEmpty
+        $branchAwareAst.Extent.Text | Should -Match 'SharedWorkflowTargetReference\s+\(\[string\]\$ALM4DataverseRef\)'
 
         $backupPlanChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates @() `

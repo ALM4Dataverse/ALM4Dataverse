@@ -18,6 +18,7 @@ function Initialize-BuildArtifactsFixture {
     $null = Get-PesterRealCommand -Name Test-Path
     $null = Get-PesterRealCommand -Name Get-Command
     $null = Get-PesterRealCommand -Name Copy-Item
+    $null = Get-PesterRealCommand -Name ForEach-Object
     $script:savedEnvironment = @{
         GITHUB_STEP_SUMMARY             = $env:GITHUB_STEP_SUMMARY
         TF_BUILD                        = $env:TF_BUILD

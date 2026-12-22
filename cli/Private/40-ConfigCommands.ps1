@@ -54,6 +54,76 @@ function Remove-Alm4dMapValue {
     }
 }
 
+function Get-Alm4dHookStageEntry {
+    <#
+    .SYNOPSIS
+        Normalizes one configured hook stage value into its entry list.
+    .DESCRIPTION
+        A stage may hold one script path string, one hashtable entry or an array of
+        either. Returning an array keeps add and update commands from treating a
+        single legacy entry as a scalar they cannot append to.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all entries configured for one hook stage.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return @() }
+    if ($Value -is [string] -or $Value -is [System.Collections.IDictionary]) { return @($Value) }
+    if ($Value -is [System.Collections.IEnumerable]) { return @($Value) }
+    return @($Value)
+}
+
+function Test-Alm4dNamedHookEntry {
+    <#
+    .SYNOPSIS
+        Reports whether a hook entry uses the named entry shape.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][object]$Entry)
+
+    return ($Entry -is [System.Collections.IDictionary] -and
+        ($Entry.Contains('name') -or $Entry.Contains('script') -or $Entry.Contains('dependsOn')))
+}
+
+function Get-Alm4dHookStageCatalog {
+    <#
+    .SYNOPSIS
+        Returns every hook stage the runtime knows, in operation-family order.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    $stages = [System.Collections.Generic.List[string]]::new()
+    foreach ($operation in @('Build', 'Export', 'Deployment', 'Verification')) {
+        foreach ($stage in @(Get-AlmHookStageOrder -Operation $operation)) {
+            if (-not $stages.Contains([string]$stage)) { $stages.Add([string]$stage) }
+        }
+    }
+    return [string[]]$stages.ToArray()
+}
+
+function Assert-Alm4dDeploymentOrderEdit {
+    <#
+    .SYNOPSIS
+        Rejects a configuration edit whose dependsOn values cannot be resolved.
+    .DESCRIPTION
+        Runs the runtime planner over the already-updated in-memory configuration so
+        an edit cannot write unknown references, self-dependencies or cycles. The
+        caller has not written the configuration yet, so throwing here discards the
+        intent.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $issues = @(Get-Alm4dDeploymentOrderIssue -Config $Config)
+    if ($issues.Count -eq 0) { return }
+    Stop-Alm4d -ExitCode 2 -Code 'invalid_dependency' -Message ([string]$issues[0].Message) `
+        -Hint "Use data:<name>, module:<path>, sharepoint:<name>, codeSite:<path>, classicSite:<name>, cmrApp:<key>, hook:<name>, solution:<name>, solution:*, phase:<name>, or a collection wildcard such as data:*."
+}
+
 function ConvertFrom-Alm4dJsonOption {
     param([AllowNull()][object]$Value, [Parameter(Mandatory)][string]$Name, [switch]$Array)
     if ($null -eq $Value) { return $null }
@@ -511,8 +581,12 @@ function Invoke-Alm4dConfigIntent {
                 if ($files.Count -eq 0) { Remove-Alm4dMapValue -Map $entry -Key 'configurationFiles' }
                 else { Set-Alm4dMapValue -Map $entry -Key 'configurationFiles' -Value @($files.ToArray()) }
             }
+            if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') {
+                Set-Alm4dMapValue -Map $entry -Key 'dependsOn' -Value @(Get-Alm4dIntentArray -Options $o -Name 'depends-on')
+            }
             if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
             Set-Alm4dConfigArray -Config $Config -Key 'cmrApps' -Value $list
+            if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
         }
         '^solution add$|^solution set$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'solutions')
@@ -541,6 +615,39 @@ function Invoke-Alm4dConfigIntent {
             if (Test-Alm4dIntentOption -Options $o -Name 'code-site') { $entry['codeSites'] = @(Get-Alm4dIntentArray -Options $o -Name 'code-site') }
             if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
             Set-Alm4dConfigArray -Config $Config -Key 'solutions' -Value $list
+        }
+        '^solution code-site add$|^solution code-site set$|^solution code-site remove$' {
+            $list = @(Get-Alm4dConfigArray -Config $Config -Key 'solutions')
+            $solutionName = [string]$p[0]
+            $solutionIndex = Find-Alm4dEntryIndex -Entries $list -Property 'name' -Value $solutionName
+            if ($solutionIndex -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'solution_not_found' -Message "Solution '$solutionName' is not configured." }
+            $solution = $list[$solutionIndex]
+            $codeSites = @(Get-Alm4dMapValue -Map $solution -Key 'codeSites' -Default @())
+            $path = ([string]$p[1]).Trim().Replace('\', '/').TrimEnd('/')
+            if ([string]::IsNullOrWhiteSpace($path)) { Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message 'A code site path is required.' }
+            $index = -1
+            for ($candidate = 0; $candidate -lt $codeSites.Count; $candidate++) {
+                $candidatePath = if ($codeSites[$candidate] -is [System.Collections.IDictionary]) { [string]$codeSites[$candidate]['path'] } else { [string]$codeSites[$candidate] }
+                if ($candidatePath.Trim().Replace('\', '/').TrimEnd('/') -ieq $path) { $index = $candidate; break }
+            }
+            if ($type -eq 'solution code-site add' -and $index -ge 0) { Stop-Alm4d -ExitCode 4 -Code 'code_site_exists' -Message "Code site '$path' is already configured for solution '$solutionName'." }
+            if ($type -ne 'solution code-site add' -and $index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'code_site_not_found' -Message "Code site '$path' is not configured for solution '$solutionName'." }
+            if ($type -eq 'solution code-site remove') {
+                $solution['codeSites'] = @($codeSites | Where-Object { $_ -ne $codeSites[$index] })
+            }
+            else {
+                $entry = if ($index -ge 0 -and $codeSites[$index] -is [System.Collections.IDictionary]) {
+                    $codeSites[$index]
+                }
+                else {
+                    [ordered]@{ path = $path }
+                }
+                $entry['path'] = $path
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { $entry['dependsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'depends-on') }
+                if ($index -ge 0) { $codeSites[$index] = $entry } else { $codeSites += $entry }
+                $solution['codeSites'] = @($codeSites)
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
+            }
         }
         '^solution remove$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'solutions')
@@ -662,8 +769,12 @@ function Invoke-Alm4dConfigIntent {
                 foreach ($pair in @(@('path', 'path'), @('website-id', 'websiteId'), @('model-version', 'modelVersion'))) {
                     if (Test-Alm4dIntentOption -Options $o -Name $pair[0]) { $entry[$pair[1]] = [string](Get-Alm4dIntentOption -Options $o -Name $pair[0]) }
                 }
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') {
+                    $entry['dependsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'depends-on')
+                }
                 if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
                 Set-Alm4dConfigArray -Config $Config -Key 'classicPowerPagesSites' -Value $list
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
             }
         }
         '^data convert-cmt$' {
@@ -706,6 +817,13 @@ function Invoke-Alm4dConfigIntent {
                 $warnings.Add("Skipped CMT schema tables already configured: $((@($skippedTables) | Sort-Object -Unique) -join ', ').")
             }
         }
+        '^data parallel set$' {
+            if (-not (Test-Alm4dIntentOption -Options $o -Name 'max-parallel')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'data parallel set requires --max-parallel 1-8.' }
+            $maxParallel = [int](Get-Alm4dIntentOption -Options $o -Name 'max-parallel')
+            if ($maxParallel -lt 1 -or $maxParallel -gt 8) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'dataJobs.maxParallel must be an integer between 1 and 8.' }
+            $dataJobs = Initialize-Alm4dConfigMap -Config $Config -Key 'dataJobs'
+            $dataJobs['maxParallel'] = $maxParallel
+        }
         '^data add$|^data set$|^data remove$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'data')
             $name = [string]$p[0]
@@ -719,7 +837,13 @@ function Invoke-Alm4dConfigIntent {
             else {
                 $table = [string](Get-Alm4dIntentOption -Options $o -Name 'table' -Default $(if ($name -match '^[a-z0-9]+_') { $name } else { '' }))
                 if ($type -eq 'data add' -and -not $table) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'Data add requires --table <logical table name>.' }
-                $entry = if ($index -ge 0) { $list[$index] } else { [ordered]@{ tableName = $table; name = $name } }
+                $entry = if ($index -ge 0) {
+                    # A legacy entry may be a bare table name string; promote it to a
+                    # hashtable before adding or replacing properties.
+                    if ($list[$index] -is [System.Collections.IDictionary]) { $list[$index] }
+                    else { [ordered]@{ tableName = [string]$list[$index] } }
+                }
+                else { [ordered]@{ tableName = $table; name = $name } }
                 if ($table) { $entry['tableName'] = $table }
                 $fieldMap = @{
                     'path' = 'path'; 'fetch-xml' = 'fetchXml'; 'depends-on' = 'dependsOn'; 'columns' = 'columns'; 'exclude-columns' = 'excludeColumns';
@@ -736,6 +860,7 @@ function Invoke-Alm4dConfigIntent {
                 }
                 if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
                 Set-Alm4dConfigArray -Config $Config -Key 'data' -Value $list
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
             }
         }
         '^asset add$|^asset remove$' {
@@ -753,14 +878,60 @@ function Invoke-Alm4dConfigIntent {
         }
         '^hook set$|^hook remove$' {
             $stage = [string]$p[0]
-            $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'postDeployVerification', 'dataMigrations')
-            if ($stage -notin $validStages) { Stop-Alm4d -ExitCode 2 -Code 'invalid_hook_stage' -Message "Unknown hook stage '$stage'." -Hint "Use one of: $($validStages -join ', ')." }
+            $validStages = @(Get-Alm4dHookStageCatalog)
+            if (-not (Get-AlmHookStageOperation -Stage $stage)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_hook_stage' -Message "Unknown hook stage '$stage'." -Hint "Use one of: $($validStages -join ', ')." }
             $hooks = Initialize-Alm4dConfigMap -Config $Config -Key 'hooks'
-            if ($type -eq 'hook remove') { Set-Alm4dMapValue -Map $hooks -Key $stage -Value @() }
+            $stageKey = @($hooks.Keys | Where-Object { [string]$_ -ieq $stage } | Select-Object -First 1)
+            if ($stageKey.Count -gt 0) { $stage = [string]$stageKey[0] }
+            $nameSpecified = Test-Alm4dIntentOption -Options $o -Name 'name'
+            $entryName = ([string](Get-Alm4dIntentOption -Options $o -Name 'name')).Trim()
+            if ($type -eq 'hook remove') {
+                if ($nameSpecified) {
+                    if ([string]::IsNullOrWhiteSpace($entryName)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'hook remove --name requires a non-empty entry name.' }
+                    $entries = @(Get-Alm4dHookStageEntry -Value (Get-Alm4dMapValue -Map $hooks -Key $stage -Default @()))
+                    $removed = @($entries | Where-Object { (Test-Alm4dNamedHookEntry -Entry $_) -and [string]$_['name'] -ieq $entryName })
+                    if ($removed.Count -eq 0) { Stop-Alm4d -ExitCode 4 -Code 'hook_entry_not_found' -Message "Hook entry '$entryName' is not configured for stage '$stage'." }
+                    Set-Alm4dMapValue -Map $hooks -Key $stage -Value @($entries | Where-Object { -not ((Test-Alm4dNamedHookEntry -Entry $_) -and [string]$_['name'] -ieq $entryName) })
+                }
+                else {
+                    Set-Alm4dMapValue -Map $hooks -Key $stage -Value @()
+                }
+            }
             else {
-                $scripts = @(Get-Alm4dIntentArray -Options $o -Name 'path')
-                if ($scripts.Count -eq 0) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'hook set requires at least one --path.' }
-                $hooks[$stage] = if ($scripts.Count -eq 1) { $scripts[0] } else { @($scripts) }
+                $scripts = @(Get-Alm4dIntentArray -Options $o -Name 'path' | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                if ($nameSpecified) {
+                    if ($entryName -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') {
+                        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Hook entry name '$entryName' must start with a letter or digit and contain only letters, digits, '_', '.' and '-'."
+                    }
+                    if ($scripts.Count -ne 1) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'hook set --name requires exactly one --path for the named entry.' }
+                    $entries = @(Get-Alm4dHookStageEntry -Value (Get-Alm4dMapValue -Map $hooks -Key $stage -Default @()))
+                    $entryIndex = -1
+                    for ($candidate = 0; $candidate -lt $entries.Count; $candidate++) {
+                        if ((Test-Alm4dNamedHookEntry -Entry $entries[$candidate]) -and [string]$entries[$candidate]['name'] -ieq $entryName) { $entryIndex = $candidate; break }
+                    }
+                    $entry = if ($entryIndex -ge 0) { $entries[$entryIndex] } else { [ordered]@{ name = $entryName } }
+                    $entry['name'] = $entryName
+                    $entry['script'] = $scripts[0]
+                    if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') {
+                        $entry['dependsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'depends-on')
+                    }
+                    if ($entryIndex -ge 0) { $entries[$entryIndex] = $entry } else { $entries += $entry }
+                    Set-Alm4dMapValue -Map $hooks -Key $stage -Value @($entries)
+                    # Adding a named entry changes the deployment plan, so resolve it
+                    # before the intent is staged or written.
+                    Assert-Alm4dDeploymentOrderEdit -Config $Config
+                }
+                else {
+                    if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') {
+                        Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'hook set --depends-on requires --name so the dependency belongs to one named step.'
+                    }
+                    if ($scripts.Count -eq 0) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'hook set requires at least one --path.' }
+                    $existing = @(Get-Alm4dHookStageEntry -Value (Get-Alm4dMapValue -Map $hooks -Key $stage -Default @()))
+                    if (@($existing | Where-Object { Test-Alm4dNamedHookEntry -Entry $_ }).Count -gt 0) {
+                        Stop-Alm4d -ExitCode 4 -Code 'named_hooks_present' -Message "Hook stage '$stage' contains named entries, so setting plain script paths would discard them." -Hint 'Add or update one named step with --name and --path, or remove the stage with hook remove before replacing every entry.'
+                    }
+                    Set-Alm4dMapValue -Map $hooks -Key $stage -Value $(if ($scripts.Count -eq 1) { $scripts[0] } else { @($scripts) })
+                }
             }
         }
         '^sharepoint add$|^sharepoint set$|^sharepoint remove$' {
@@ -781,8 +952,10 @@ function Invoke-Alm4dConfigIntent {
                 if (Test-Alm4dIntentOption -Options $o -Name 'path') { $entry['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'path') }
                 if (Test-Alm4dIntentOption -Options $o -Name 'site-url-env') { $entry['siteUrlEnvironmentVariable'] = [string](Get-Alm4dIntentOption -Options $o -Name 'site-url-env') }
                 if (Test-Alm4dIntentOption -Options $o -Name 'export') { $entry['export'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'export') }
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { $entry['dependsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'depends-on') }
                 if ($index -ge 0) { $sets[$index] = $entry } else { $sets += $entry }
                 $root['sets'] = @($sets)
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
             }
         }
         '^fabric add$|^fabric set$|^fabric remove$' {
@@ -857,8 +1030,10 @@ function Invoke-Alm4dConfigIntent {
                     try { $entry['parameters'] = (Get-Alm4dIntentOption -Options $o -Name 'parameters-json') | ConvertFrom-Json -AsHashtable -Depth 20 -ErrorAction Stop }
                     catch { Stop-Alm4d -ExitCode 2 -Code 'invalid_json' -Message "--parameters-json is not valid JSON: $($_.Exception.Message)" }
                 }
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { $entry['dependsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'depends-on') }
                 if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
                 Set-Alm4dConfigArray -Config $Config -Key 'modules' -Value $list
+                if (Test-Alm4dIntentOption -Options $o -Name 'depends-on') { Assert-Alm4dDeploymentOrderEdit -Config $Config }
             }
         }
         '^setting set$|^setting unset$' {
@@ -926,12 +1101,20 @@ function Invoke-Alm4dConfigIntent {
                 $map = Initialize-Alm4dConfigMap -Config $Config -Key 'export'
                 $map['parallel'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'export-parallel')
             }
-            if (Test-Alm4dIntentOption -Options $o -Name 'export-max-parallel') { (Initialize-Alm4dConfigMap -Config $Config -Key 'export')['maxParallel'] = [int](Get-Alm4dIntentOption -Options $o -Name 'export-max-parallel') }
+            if (Test-Alm4dIntentOption -Options $o -Name 'export-max-parallel') {
+                $exportMaxParallel = [int](Get-Alm4dIntentOption -Options $o -Name 'export-max-parallel')
+                if ($exportMaxParallel -lt 1 -or $exportMaxParallel -gt 8) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'export.maxParallel must be an integer between 1 and 8.' }
+                (Initialize-Alm4dConfigMap -Config $Config -Key 'export')['maxParallel'] = $exportMaxParallel
+            }
             if (Test-Alm4dIntentOption -Options $o -Name 'build-parallel') {
                 $map = Initialize-Alm4dConfigMap -Config $Config -Key 'build'
                 $map['parallel'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'build-parallel')
             }
-            if (Test-Alm4dIntentOption -Options $o -Name 'build-max-parallel') { (Initialize-Alm4dConfigMap -Config $Config -Key 'build')['maxParallel'] = [int](Get-Alm4dIntentOption -Options $o -Name 'build-max-parallel') }
+            if (Test-Alm4dIntentOption -Options $o -Name 'build-max-parallel') {
+                $buildMaxParallel = [int](Get-Alm4dIntentOption -Options $o -Name 'build-max-parallel')
+                if ($buildMaxParallel -lt 1 -or $buildMaxParallel -gt 8) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'build.maxParallel must be an integer between 1 and 8.' }
+                (Initialize-Alm4dConfigMap -Config $Config -Key 'build')['maxParallel'] = $buildMaxParallel
+            }
             if (Test-Alm4dIntentOption -Options $o -Name 'version-collision-guard') { (Initialize-Alm4dConfigMap -Config $Config -Key 'build')['versionCollisionGuard'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'version-collision-guard') }
             if (Test-Alm4dIntentOption -Options $o -Name 'import-timeout') { Set-Alm4dMapValue -Map $Config -Key 'importTimeoutSeconds' -Value ([int](Get-Alm4dIntentOption -Options $o -Name 'import-timeout')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'baseline') { (Initialize-Alm4dConfigMap -Config $Config -Key 'buildValidation')['baselineRelease'] = [string](Get-Alm4dIntentOption -Options $o -Name 'baseline') }
@@ -1445,6 +1628,66 @@ function Invoke-Alm4dConfigRead {
         $human = @($summary) + @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
         return New-Alm4dResult -Data $data -Human $human
     }
+    if ($command -eq 'deployment-order show') {
+        $phases = @(Get-AlmDeploymentPhaseOrder | ForEach-Object {
+                [ordered]@{
+                    name    = [string]$_.Name
+                    aliases = @($_.Aliases)
+                    runHook = [bool]$_.RunHook
+                    label   = [string]$_.Label
+                }
+            })
+        $rows = @($phases | ForEach-Object {
+                [ordered]@{ Phase = $_.name; Aliases = (@($_.aliases) -join ', '); RunsHook = $_.runHook; RunsAfter = $_.label }
+            })
+        return New-Alm4dResult -Data ([ordered]@{ phases = @($phases) }) -Human @(Format-Alm4dTable -Rows $rows -Properties 'Phase', 'Aliases', 'RunsHook', 'RunsAfter' -EmptyText 'No deployment phases are defined.')
+    }
+    if ($command -eq 'deployment-order plan') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        try {
+            $plan = Get-AlmDeploymentPlan -Config $target.Config
+        }
+        catch {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_deployment_order' -Message $_.Exception.Message -Hint "Fix the dependsOn references, then run 'alm4d config validate' to confirm the configuration is valid."
+        }
+        $rows = [System.Collections.Generic.List[object]]::new()
+        foreach ($phase in @($plan.Phases)) {
+            foreach ($item in @($plan.ItemsByPhase[$phase.Name])) {
+                $rows.Add([ordered]@{
+                        Phase    = [string]$phase.Name
+                        Step     = [string]$item.Label
+                        Type     = [string]$item.Kind
+                        RunsAt   = [string]$phase.Label
+                        WaitsFor = (@($item.DependsOn) -join ', ')
+                    })
+            }
+            foreach ($hook in @($plan.Hooks | Where-Object { $_.Slot -eq $phase.Name } | Sort-Object OrderIndex)) {
+                $rows.Add([ordered]@{
+                        Phase    = [string]$phase.Name
+                        Step     = [string]$hook.Label
+                        Type     = 'hook'
+                        RunsAt   = [string]$phase.Label
+                        WaitsFor = (@($hook.DependsOn) -join ', ')
+                    })
+            }
+        }
+        $data = [ordered]@{
+            phases = @($plan.Phases | ForEach-Object { [ordered]@{ name = [string]$_.Name; aliases = @($_.Aliases); label = [string]$_.Label } })
+            items  = @($plan.Items | ForEach-Object {
+                    [ordered]@{
+                        id = [string]$_.Id; kind = [string]$_.Kind; label = [string]$_.Label; phase = [string]$_.Slot
+                        dependsOn = @($_.DependsOn); default = (-not [bool]$_.HasExplicitDependencies)
+                    }
+                })
+            hooks  = @($plan.Hooks | ForEach-Object {
+                    [ordered]@{
+                        id = [string]$_.Id; name = [string]$_.Name; script = [string]$_.Script; stage = [string]$_.Stage
+                        phase = [string]$_.Slot; dependsOn = @($_.DependsOn)
+                    }
+                })
+        }
+        return New-Alm4dResult -Data $data -Human (@("Phases: $((@($plan.Phases | ForEach-Object { $_.Name })) -join ' -> ')") + @(Format-Alm4dTable -Rows $rows -Properties 'Phase', 'Step', 'Type', 'RunsAt', 'WaitsFor' -EmptyText 'The plan has no deployment steps.'))
+    }
     if ($command -eq 'config show') {
         $target = Get-Alm4dTargetForContext -Context $Context
         if (Test-Alm4dOption -Context $Context -Name 'effective') {
@@ -1464,7 +1707,9 @@ function Invoke-Alm4dConfigRead {
     }
     if ($command -eq 'config diff') {
         $target = Get-Alm4dTargetForContext -Context $Context
-        if (Test-Alm4dOption -Context $Context -Name 'change-set') {
+        # --change-set is a global selector, so it never lands in command options;
+        # reject it here instead of silently running a normal diff.
+        if ($Context.Global.ChangeSet -or (Test-Alm4dOption -Context $Context -Name 'change-set')) {
             Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message 'Use alm4d change-set plan <name> and alm4d plan diff instead.'
         }
         $newText = $target.ConfigText
@@ -1541,6 +1786,38 @@ function Invoke-Alm4dConfigRead {
         }
         $rows = @($mappings | ForEach-Object { [ordered]@{ solution = $solutionName; type = [string](Get-Alm4dMapValue -Map $_ -Key 'type'); source = [string](Get-Alm4dMapValue -Map $_ -Key 'source'); destination = [string](Get-Alm4dMapValue -Map $_ -Key 'destination') } })
         return New-Alm4dResult -Data @{ solution = $solutionName; mappings = @($mappings) } -Human @(Format-Alm4dTable -Rows $rows -Properties 'solution', 'type', 'source', 'destination' -EmptyText 'No mappings configured.')
+    }
+    if ($group -eq 'solution' -and $words.Count -gt 2 -and $words[1] -eq 'code-site') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $solutionName = if ($Context.Positionals.Count -gt 0) { [string]$Context.Positionals[0] } else { '' }
+        $solutions = @(Get-Alm4dConfigArray -Config $target.Config -Key 'solutions')
+        $index = Find-Alm4dEntryIndex -Entries $solutions -Property 'name' -Value $solutionName
+        if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'solution_not_found' -Message "Solution '$solutionName' is not configured." }
+        $codeSites = @(Get-Alm4dMapValue -Map $solutions[$index] -Key 'codeSites' -Default @())
+        if ($verb -eq 'show' -and $Context.Positionals.Count -gt 1) {
+            $wantedPath = ([string]$Context.Positionals[1]).Trim().Replace('\', '/').TrimEnd('/')
+            $codeSites = @($codeSites | Where-Object {
+                    $candidatePath = if ($_ -is [System.Collections.IDictionary]) { [string]$_['path'] } else { [string]$_ }
+                    $candidatePath.Trim().Replace('\', '/').TrimEnd('/') -ieq $wantedPath
+                })
+            if ($codeSites.Count -eq 0) { Stop-Alm4d -ExitCode 4 -Code 'code_site_not_found' -Message "Code site '$wantedPath' is not configured for solution '$solutionName'." }
+        }
+        $rows = @($codeSites | ForEach-Object {
+                if ($_ -is [System.Collections.IDictionary]) {
+                    [ordered]@{ Solution = $solutionName; Path = [string]$_['path']; DependsOn = (@(Get-Alm4dMapValue -Map $_ -Key 'dependsOn' -Default @()) -join ', ') }
+                }
+                else {
+                    [ordered]@{ Solution = $solutionName; Path = [string]$_; DependsOn = '' }
+                }
+            })
+        return New-Alm4dResult -Data @{ solution = $solutionName; codeSites = @($codeSites | ForEach-Object { ConvertTo-Alm4dJsonCompatible -Value $_ }) } -Human @(Format-Alm4dTable -Rows $rows -Properties 'Solution', 'Path', 'DependsOn' -EmptyText 'No code sites configured.')
+    }
+
+    if ($command -eq 'data parallel show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $settings = Get-Alm4dMapValue -Map $target.Config -Key 'dataJobs'
+        $maxParallel = if ($settings -is [System.Collections.IDictionary]) { Get-Alm4dMapValue -Map $settings -Key 'maxParallel' -Default 2 } else { 2 }
+        return New-Alm4dResult -Data ([ordered]@{ dataJobs = ConvertTo-Alm4dJsonCompatible -Value $settings; maxParallel = $maxParallel }) -Human @("Data jobs maxParallel: $maxParallel")
     }
 
     $target = Get-Alm4dTargetForContext -Context $Context
@@ -1632,24 +1909,46 @@ function Invoke-Alm4dConfigRead {
         }
         'hook' {
             $hooks = Get-Alm4dMapValue -Map $target.Config -Key 'hooks' -Default @{}
-            $getHookPath = { param($entry) if ($entry -is [System.Collections.IDictionary]) { [string]$entry['path'] } else { [string]$entry } }
+            $getHookScript = { param($entry) if ($entry -is [System.Collections.IDictionary]) { if ($entry.Contains('script')) { [string]$entry['script'] } else { [string]$entry['path'] } } else { [string]$entry } }
+            $getHookDetails = {
+                param($entry)
+                if ($entry -is [System.Collections.IDictionary]) {
+                    [ordered]@{
+                        name                      = [string](Get-Alm4dMapValue -Map $entry -Key 'name' -Default '')
+                        script                    = & $getHookScript $entry
+                        path                      = & $getHookScript $entry
+                        dependsOn                 = @(Get-Alm4dMapValue -Map $entry -Key 'dependsOn' -Default @())
+                        skipWhenDataverseDisabled = [bool](Get-Alm4dMapValue -Map $entry -Key 'skipWhenDataverseDisabled' -Default $false)
+                    }
+                }
+                else {
+                    [ordered]@{
+                        name = ''; script = [string]$entry; path = [string]$entry; dependsOn = @(); skipWhenDataverseDisabled = $false
+                    }
+                }
+            }
             if ($verb -eq 'show') {
                 $key = @($hooks.Keys | Where-Object { [string]$_ -ieq [string]$Context.Positionals[0] } | Select-Object -First 1)
                 if (-not $key) { Stop-Alm4d -ExitCode 4 -Code 'hook_not_found' -Message "Hook stage '$($Context.Positionals[0])' is not configured." }
+                $entries = @(Get-Alm4dHookStageEntry -Value $hooks[$key[0]] | ForEach-Object { & $getHookDetails $_ })
                 $data = @{
                     stage   = [string]$key[0]
-                    scripts = @($hooks[$key[0]] | ForEach-Object {
-                            if ($_ -is [System.Collections.IDictionary]) {
-                                [ordered]@{ path = [string]$_['path']; skipWhenDataverseDisabled = [bool]($_['skipWhenDataverseDisabled'] ?? $false) }
-                            }
-                            else { [string]$_ }
-                        })
+                    entries = @($entries)
+                    scripts = @($entries | ForEach-Object { $_.script })
                 }
+                $rows = @($entries | ForEach-Object { [ordered]@{ Name = $_.name; Script = $_.script; DependsOn = (@($_.dependsOn) -join ', ') } })
+                $human = @(Format-Alm4dTable -Rows $rows -Properties 'Name', 'Script', 'DependsOn' -EmptyText 'The hook stage has no entries.')
             }
             else {
-                $rows = @(foreach ($key in @($hooks.Keys | Sort-Object)) { [ordered]@{ Stage = [string]$key; Scripts = @($hooks[$key] | ForEach-Object { & $getHookPath $_ }) -join ', ' } })
+                $rows = @(foreach ($key in @($hooks.Keys | Sort-Object)) {
+                        $entries = @(Get-Alm4dHookStageEntry -Value $hooks[$key] | ForEach-Object { & $getHookDetails $_ })
+                        if ($entries.Count -eq 0) { [ordered]@{ Stage = [string]$key; Name = ''; Script = ''; DependsOn = '' } }
+                        foreach ($entry in $entries) {
+                            [ordered]@{ Stage = [string]$key; Name = $entry.name; Script = $entry.script; DependsOn = (@($entry.dependsOn) -join ', ') }
+                        }
+                    })
                 $data = @{ hooks = ConvertTo-Alm4dJsonCompatible -Value $hooks }
-                $properties = @('Stage', 'Scripts')
+                $properties = @('Stage', 'Name', 'Script', 'DependsOn')
             }
         }
         'sharepoint' {

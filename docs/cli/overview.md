@@ -52,7 +52,7 @@ instead: it reads the application's committed configuration, uses the shared CLI
 configured for the repository, and defaults to the application checkout as its local
 target. You can omit `--local` when running it from that checkout.
 
-Single changes apply immediately after the plan is computed and confirmed:
+Single changes apply after the plan is computed and confirmed. Pick **one** alternative below in a disposable application clone. Replace the path and development environment. For the multi-step example instead, skip this block.
 
 ```powershell
 $repo = 'C:\src\contoso-app'
@@ -74,12 +74,16 @@ applying the combined plan can happen in one command or in separate review steps
 ./cli/bin/alm4d.ps1 solution add ContosoCore --local $repo --change-set setup-test
 ./cli/bin/alm4d.ps1 environment add TEST --branch develop --order 1 --local $repo --change-set setup-test
 
-# Review the combined plan
-./cli/bin/alm4d.ps1 change-set plan setup-test
-
-# Apply the change set
-./cli/bin/alm4d.ps1 change-set apply setup-test --yes
+# Inspect the proposed changes before giving permission to write.
+$plan = ./cli/bin/alm4d.ps1 change-set plan setup-test --output json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $plan.data.status -ne 'ready') { throw 'Check plan blockers' }
+./cli/bin/alm4d.ps1 plan show $plan.data.planId
 ```
+
+After review, use `./cli/bin/alm4d.ps1 apply $plan.data.planId` and confirm the action.
+For unattended execution, [check each result and apply the reviewed ID](agents.md).
+Applying a change set **by name** can create a new plan. Don't use that shortcut when
+approval is tied to the plan you inspected.
 
 A change set cannot mix configuration intents with day-2 actions. A plan is refused
 when local files, configuration, or the remote branch change after planning. It becomes
@@ -180,7 +184,7 @@ groups are:
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
 | Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
-| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `static-analysis`, `warning`, `config` |
+| Configuration | `branch`, `environment`, `identity`, `value`, `value-source`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `fabric`, `playwright`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
@@ -193,7 +197,7 @@ and `context remove` save or remove a target, `change-set remove` discards stage
 change GitHub or Azure DevOps CLI sign-in sessions.
 
 Configuration commands use resource-group verbs consistently: `list`, `show`, `add`,
-`set`, `remove`, plus resource-specific verbs such as `solution move`, `hook set` and
+`set`, `remove`, plus resource-specific verbs such as `solution move`, `solution code-site add`, `hook set` and
 `environment set`. Component mappings are under the solution they belong to:
 
 ```powershell
@@ -209,6 +213,15 @@ Bicep and Terraform deployment modules use `infrastructure-module`:
 ./cli/bin/alm4d.ps1 infrastructure-module add infra/main.bicep --local $repo `
   --type bicep --scope-type resourceGroup --subscription-id AZURE_SUBSCRIPTION_ID `
   --resource-group AZURE_RESOURCE_GROUP --parameters-json '{"location":{"env":"AZURE_LOCATION","optional":true}}'
+```
+
+Review the resolved deployment order after adding `dependsOn` references, and set the
+declarative data job limit when entries can run independently:
+
+```powershell
+./cli/bin/alm4d.ps1 deployment-order show --local $repo
+./cli/bin/alm4d.ps1 deployment-order plan --local $repo
+./cli/bin/alm4d.ps1 data parallel set --max-parallel 4 --local $repo
 ```
 
 Use `alm4d config show`, `config validate`, `config explain <path>` and
@@ -229,7 +242,8 @@ These options and rules apply across command groups unless a group page says oth
   Options shown as switches take no value.
 - **Plans and change sets.** Mutating commands plan first and apply after confirmation.
   Pass `--change-set <name>` to stage several configuration or action intents for review
-  with `change-set plan` and `change-set apply`.
+  with `change-set plan`. Execute a reviewed ID with `apply <plan-id>`; `change-set apply`
+  can compute a replacement plan if the target changed.
 - **Version compatibility.** Commands on targets check the configured ALM4Dataverse
   version profile and reject unsupported versions or features with
   `version_profile_unsupported` or `feature_unsupported`. See
@@ -250,14 +264,15 @@ options returned by `alm4d schema --output json`.
 - **Repository:** [repo](repo.md), [platform commands](provider.md), [shared](shared.md),
   [publication](publication.md), [cloud](cloud.md)
 - **Configuration:** [branch](branch.md), [environment](environment.md),
-  [identity](identity.md), [value](value.md), [solution](solution.md),
+  [identity](identity.md), [value](value.md), [value-source](value-source.md),
+  [solution](solution.md),
   [solution-check](solution-check.md), [d365-app](d365-app.md),
   [classic-pages](classic-pages.md), [cmr](cmr.md), [data](data.md), [asset](asset.md),
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md), [playwright](playwright.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [workaround](workaround.md), [runtime](runtime.md),
-  [deployment](deployment.md), [assurance](assurance.md), [static-analysis](static-analysis.md),
-  [warning](warning.md), [config](config.md)
+  [deployment](deployment.md), [deployment order](deployment-order.md), [assurance](assurance.md),
+  [static-analysis](static-analysis.md), [warning](warning.md), [config](config.md)
 - **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),
   [result](result.md)
 - **Operations:** [generate](generate.md), [export](export.md), [build](build.md),
@@ -266,24 +281,23 @@ options returned by `alm4d schema --output json`.
 
 ## Change Sets, Plans And Results
 
-```powershell
-./cli/bin/alm4d.ps1 change-set list
-./cli/bin/alm4d.ps1 change-set show setup-test
-./cli/bin/alm4d.ps1 change-set plan setup-test
-./cli/bin/alm4d.ps1 change-set apply setup-test --yes
-./cli/bin/alm4d.ps1 change-set remove setup-test
-./cli/bin/alm4d.ps1 plan show pln_...
-./cli/bin/alm4d.ps1 plan diff pln_...
-./cli/bin/alm4d.ps1 plan export pln_... --file plan.json
-./cli/bin/alm4d.ps1 apply pln_... --yes
-./cli/bin/alm4d.ps1 result show res_...
-```
+| Goal | Command |
+| --- | --- |
+| Inspect staged intents | `change-set list` and `change-set show <name>` |
+| Compute a proposal | `change-set plan <name>` |
+| Review the exact target and writes | `plan show <plan-id>` and `plan diff <plan-id>` |
+| Export for another operator | `plan export <plan-id> --file plan.json` |
+| Execute the reviewed proposal | `apply <plan-id>` |
+| Investigate completion or partial work | `result show <result-id>` |
+| Discard an unwanted change set | `change-set remove <name>` |
+
+Replace names and IDs with the values returned by your CLI. For a worked example, see [the core workflow](#core-workflow).
 
 `change-set plan` computes a plan, or reuses the latest one while the change set and
 target snapshot are unchanged. `change-set apply` applies that valid plan and
 computes a new one when needed; a successful apply closes the change set name.
 `plan show`, `plan diff`, `plan export` and `plan import` inspect or move immutable
-plans. `apply <plan-id>` remains available for imported plans and explicit resume.
+plans. `apply <plan-id>` checks that specific plan and refuses stale input.
 Applying an imported local plan requires an explicit matching `--local <path>` or
 `--context <name>` target so a bundle cannot redirect writes to another directory.
 
@@ -300,20 +314,24 @@ or XDG state directory.
 
 ## Actions And Day-2 Operations
 
-A single day-2 action plans and applies immediately after confirmation, or stages
-inside a named change set when `--change-set` is supplied:
+A single action plans and applies immediately after confirmation, or stages
+inside a named change set when `--change-set` is supplied. Choose one example,
+not the entire block. Replace branch, target and run ID with values from your
+application. An EXPORT with changes already triggers BUILD.
 
 ```powershell
 ./cli/bin/alm4d.ps1 export request --branch develop --local $repo --yes
 ./cli/bin/alm4d.ps1 build request --branch develop --local $repo --yes
 ./cli/bin/alm4d.ps1 compare request --branch main --environment TEST --local $repo --yes
-./cli/bin/alm4d.ps1 deploy request --branch main --environment TEST --local $repo --yes
+# Replace 4217 with the numeric run ID from the successful BUILD you reviewed.
+./cli/bin/alm4d.ps1 deploy request --branch main --environment TEST --build 4217 --local $repo --yes
 
-# Stage several actions together
-./cli/bin/alm4d.ps1 export request --branch develop --change-set release-run --local $repo
-./cli/bin/alm4d.ps1 build request --branch develop --change-set release-run --local $repo
-./cli/bin/alm4d.ps1 change-set apply release-run --yes
+# Alternative: stage a deployment for review without dispatching it.
+./cli/bin/alm4d.ps1 deploy request --branch main --environment TEST --build 4217 --change-set release-run --local $repo
+./cli/bin/alm4d.ps1 change-set plan release-run
 ```
+
+Use the BUILD **run ID**, not the display version or the DEPLOY run ID. Azure DevOps requires a numeric ID. GitHub also accepts a release tag or exact BUILD name. Omitting `--build` on GitHub selects the latest successful build, which can change between stages. The examples above are independent requests; requesting a build doesn't wait for it to finish. See [deployment commands](deploy.md).
 
 Inspect runs and approvals with `run list`, `run show`, `run logs`, `run cancel`,
 `approval list`, `approval show`, `approval approve` and `approval reject`. Cancelling
@@ -325,14 +343,13 @@ separate PowerShell process; add `--console` for the terminal dashboard. `dashbo
 snapshot` returns the current branches, environments and recent runs as structured
 data for scripts and agents.
 
-Some work is still delegated to the existing setup scripts in this build. `generate
-request` and `shared history backup` create blocked plans with an explanation instead
-of changing generated workflow and pipeline files or shared repository history. Use the
-setup scripts or the `APPLY-CONFIG` pipeline or workflow for those operations. `shared create` creates a shared
-repository copy and seeds it from upstream; rebase, reset and backup plans remain
-blocked. `shared update` performs fast-forward updates of a configured shared
-repository copy from its upstream target; rebase, reset and backup plans remain blocked.
-`run watch` reports the current run state once rather than streaming updates.
+Check the action result as well as the command name:
+
+- `generate request` produces a blocked plan. Use [setup or APPLY-CONFIG](../setup/apply-committed-config.md) to regenerate application files.
+- `shared create` seeds a copy from upstream. `shared update` supports fast-forward only. Rebase, reset and `shared history backup` produce blocked plans. Use [shared repository setup](../setup/shared-repository-updates.md) for those decisions. APPLY-CONFIG doesn't update shared history.
+- [IMPORT](../usage/importing-changes.md) is available through the platform workflow or pipeline. Don't assume every workflow has a corresponding request command. Use `schema --json` to check your version.
+
+The `run watch` command reports the current run state once rather than streaming updates.
 
 ## Authentication And Secrets
 

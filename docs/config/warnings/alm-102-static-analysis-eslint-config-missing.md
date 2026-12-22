@@ -16,6 +16,8 @@ Create one of the accepted flat config files, normally `eslint.config.mjs`, besi
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-102` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Start ESLint from the same working directory used by the build. Check the resolved configuration for a representative source file.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

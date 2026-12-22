@@ -4,6 +4,8 @@ Group related configuration or day-2 action intents under one name, then plan an
 
 Configuration and action intents cannot be mixed in the same change set. A successful apply closes the name; start a new change set for further work.
 
+Use `change-set apply` only if automatic replanning is acceptable. To enforce review of a particular proposal, inspect the plan, retain its ID and [apply that ID](apply.md). A stale plan requires a new decision. See the [worked example](agents.md).
+
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |

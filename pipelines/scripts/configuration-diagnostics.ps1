@@ -500,6 +500,9 @@ function Merge-AlmSolutionComponentCandidate {
         Candidates with the same solution, kind and identity are merged into one
         record. Match tokens are unioned and ProvidedInSolution is retained from any
         source, while fields from the first provider remain authoritative.
+        ScriptWebResourceOnly is retained from any source as well, so ALM-001 keeps
+        deferring a script-only web-resource bundle to ALM-040 or ALM-041 whichever
+        source supplied the first candidate.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -521,6 +524,9 @@ function Merge-AlmSolutionComponentCandidate {
             if ($null -eq (Get-AlmDiagnosticPropertyValue -InputObject $copy -PropertyName 'ProvidedInSolution')) {
                 $copy | Add-Member -NotePropertyName ProvidedInSolution -NotePropertyValue ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ProvidedInSolution')) -Force
             }
+            if ($null -eq (Get-AlmDiagnosticPropertyValue -InputObject $copy -PropertyName 'ScriptWebResourceOnly')) {
+                $copy | Add-Member -NotePropertyName ScriptWebResourceOnly -NotePropertyValue ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ScriptWebResourceOnly')) -Force
+            }
             $merged.Add($copy)
             if (-not [string]::IsNullOrWhiteSpace($identity)) { $indexByKey[$key] = $copy }
             continue
@@ -537,6 +543,9 @@ function Merge-AlmSolutionComponentCandidate {
         $existing | Add-Member -NotePropertyName MatchTokens -NotePropertyValue ([string[]]$tokens.ToArray()) -Force
         if ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ProvidedInSolution')) {
             $existing | Add-Member -NotePropertyName ProvidedInSolution -NotePropertyValue $true -Force
+        }
+        if ([bool](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'ScriptWebResourceOnly')) {
+            $existing | Add-Member -NotePropertyName ScriptWebResourceOnly -NotePropertyValue $true -Force
         }
     }
 
@@ -2519,7 +2528,11 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $defaultBranch = [string](Get-AlmDiagnosticPropertyValue -InputObject $state -PropertyName 'DefaultBranch')
                 $states = @(Get-AlmDiagnosticPropertyValue -InputObject $state -PropertyName 'BranchStates' | Where-Object { $null -ne $_ })
                 $findings = [System.Collections.Generic.List[object]]::new()
-                if ($states.Count -le 1) {
+                # BranchStates are configured branch mappings, so a single mapped branch only
+                # means the default branch is the sole managed branch when that branch is the
+                # default. A develop-only layout leaves the protected default branch unmanaged.
+                $onlyManagedBranch = if ($states.Count -eq 1) { [string](Get-AlmDiagnosticPropertyValue -InputObject $states[0] -PropertyName 'BranchName') } else { '' }
+                if (-not [string]::IsNullOrWhiteSpace($defaultBranch) -and $onlyManagedBranch -ieq $defaultBranch) {
                     $message = 'Pull requests are required for ''{0}'', but setup only manages that branch. Exports and deployments commit directly to it, so they will be blocked. Add a second branch such as develop and keep ''{0}'' for releases.' -f $defaultBranch
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Branch configuration' -ComponentName $defaultBranch `
                                 -Message $message -Fix ('Add a second branch such as develop and use it for DEV and deployments while keeping {0} for releases.' -f $defaultBranch) -Source 'Environment'))
@@ -2676,7 +2689,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         @{ Code = 'ALM-108'; Title = 'Static analysis .NET analyzers disabled'; Fix = 'Remove EnableNETAnalyzers=false from the project or an ancestor Directory.Build.props, or set it to true.' }
         @{ Code = 'ALM-109'; Title = 'Static analysis .NET EnableNETAnalyzers missing'; Fix = 'Set EnableNETAnalyzers to true for .NET Framework, .NET Standard, or multi-target SDK-style projects.' }
         @{ Code = 'ALM-110'; Title = 'Static analysis .NET analysis mode insufficient'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault, or use an accepted compound AnalysisLevel.' }
-        @{ Code = 'ALM-111'; Title = 'Static analysis .NET analysis mode missing'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault, or set AnalysisLevel to a compound value ending in an accepted mode.' }
+        @{ Code = 'ALM-111'; Title = 'Static analysis .NET analysis mode missing'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault. An SDK-style project can also set AnalysisLevel to a compound value ending in an accepted mode; a legacy .NET Framework project must set AnalysisMode.' }
         @{ Code = 'ALM-112'; Title = 'Static analysis .NET analysis level insufficient'; Fix = 'Use a compound AnalysisLevel ending in Recommended, All, or AllEnabledByDefault, or set AnalysisMode directly.' }
         @{ Code = 'ALM-113'; Title = 'Static analysis legacy .NET analysis level missing'; Fix = 'Set EffectiveAnalysisLevel on the legacy .NET Framework project, for example to 9.' }
         @{ Code = 'ALM-114'; Title = 'Static analysis legacy .NET analyzer package missing'; Fix = 'Reference the legacy analyzer package through PackageReference, an Analyzer item, or packages.config.' }

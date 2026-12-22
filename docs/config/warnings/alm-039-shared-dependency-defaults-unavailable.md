@@ -18,5 +18,7 @@ repository diagnostics run: a missing or unreadable `alm-config-defaults.psd1` s
 BUILD at configuration loading as an error before this advisory warning can be printed.
 See [runtime dependency defaults](../alm-config.md) for the setting values they provide.
 
+**Verify the fix.** Check access to the pinned shared repository and reference. Reload setup and confirm the defaults come from that version before accepting dependency changes.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

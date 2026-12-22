@@ -1019,6 +1019,8 @@ function Get-GitHubSetupResourceChange {
         The plan contains resource names and settings only; credential values are omitted.
         When SharedWorkflowRepositoryState is supplied, its check result and selected
         update strategy are disclosed as the repository reconciliation that Apply performs.
+        SharedWorkflowTargetReference names the upstream release or ref that Apply reconciles
+        the shared copy to; it defaults to the state's TargetReference and then to Reference.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -1037,7 +1039,8 @@ function Get-GitHubSetupResourceChange {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$PlaywrightConfiguration,
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][bool]$IsNewRepository = $false,
-        [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState
+        [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState,
+        [Parameter()][AllowEmptyString()][string]$SharedWorkflowTargetReference = ''
     )
 
     $changes = [System.Collections.Generic.List[object]]::new()
@@ -1060,6 +1063,15 @@ function Get-GitHubSetupResourceChange {
     if ($SharedWorkflowRepositoryState) {
         $sharedRepository = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'Repository')
         $sharedReference = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'Reference')
+        $sharedTargetReference = if (-not [string]::IsNullOrWhiteSpace($SharedWorkflowTargetReference)) {
+            $SharedWorkflowTargetReference
+        }
+        else {
+            [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'TargetReference')
+        }
+        if ([string]::IsNullOrWhiteSpace($sharedTargetReference)) {
+            $sharedTargetReference = $sharedReference
+        }
         $updateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'UpdateStatus')
         $pendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'PendingUpdate')
         $updateKind = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'UpdateKind')
@@ -1075,15 +1087,15 @@ function Get-GitHubSetupResourceChange {
         }
         elseif ($pendingUpdate) {
             $strategyDetails = switch ($updateStrategy) {
-                'Seed' { [pscustomobject]@{ Action = 'Seed'; Details = "Seed the empty repository from '$sharedReference'." } }
-                'FastForward' { [pscustomobject]@{ Action = 'Fast-forward'; Details = "Fast-forward the shared repository to '$sharedReference'." } }
-                'Rebase' { [pscustomobject]@{ Action = 'Rebase'; Details = "Rebase the shared repository onto '$sharedReference'." } }
-                'Reset' { [pscustomobject]@{ Action = 'Reset'; Details = "Reset the shared repository to '$sharedReference' (force push)." } }
+                'Seed' { [pscustomobject]@{ Action = 'Seed'; Details = "Seed the empty repository from '$sharedTargetReference'." } }
+                'FastForward' { [pscustomobject]@{ Action = 'Fast-forward'; Details = "Fast-forward the shared repository to '$sharedTargetReference'." } }
+                'Rebase' { [pscustomobject]@{ Action = 'Rebase'; Details = "Rebase the shared repository onto '$sharedTargetReference'." } }
+                'Reset' { [pscustomobject]@{ Action = 'Reset'; Details = "Reset the shared repository to '$sharedTargetReference' (force push)." } }
                 'LeaveUnchanged' { $null }
                 'None' { $null }
                 default {
                     if ($updateKind -eq 'Align') {
-                        [pscustomobject]@{ Action = 'Review'; Details = "Reset to '$sharedReference' is required to align the repository. Choose an update strategy in the guided menu." }
+                        [pscustomobject]@{ Action = 'Review'; Details = "Reset to '$sharedTargetReference' is required to align the repository. Choose an update strategy in the guided menu." }
                     }
                     else {
                         [pscustomobject]@{ Action = 'Review'; Details = "$updateStatus Choose the update strategy in the guided menu." }
@@ -1094,7 +1106,7 @@ function Get-GitHubSetupResourceChange {
                 $changes.Add([pscustomobject]@{
                         Action   = $strategyDetails.Action
                         Resource = 'Shared workflow repository history'
-                        Target   = "$sharedRepository@$sharedReference"
+                        Target   = "$sharedRepository@$sharedTargetReference"
                         Details  = $strategyDetails.Details
                     })
                 if ($updateStrategy -in @('Rebase', 'Reset')) {
@@ -1119,41 +1131,9 @@ function Get-GitHubSetupResourceChange {
                     Details  = "Created during Apply from shared repository branch '$backupSourceBranch' before the history rewrite."
                 })
         }
-        if (
-            -not [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'IsUpstreamRepository') -and
-            -not [string]::IsNullOrWhiteSpace($sharedRepository)
-        ) {
-            $policyChecked = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyCheckedDuringSetup')
-            $policyChanged = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyChangedDuringSetup')
-            if ($policyChanged) {
-                $accessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessLevel')
-                $changes.Add([pscustomobject]@{
-                        Action   = 'Already applied'
-                        Resource = 'GitHub shared-workflow Actions access policy'
-                        Target   = $sharedRepository
-                        Details  = "Changed the private repository access level to '$accessLevel' during setup. This policy is already applied."
-                    })
-            }
-            elseif (
-                $policyChecked -and
-                [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyChangeRequired')
-            ) {
-                $accessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessLevel')
-                $changes.Add([pscustomobject]@{
-                        Action   = 'Update'
-                        Resource = 'GitHub shared-workflow Actions access policy'
-                        Target   = $sharedRepository
-                        Details  = "Set the private repository access level to '$accessLevel' so its composite actions can be used by other repositories owned by the same account or organization."
-                    })
-            }
-            elseif (-not $policyChecked) {
-                $changes.Add([pscustomobject]@{
-                        Action   = 'Review'
-                        Resource = 'GitHub shared-workflow Actions access policy'
-                        Target   = $sharedRepository
-                        Details  = 'The current token could not verify the access policy. No change was made during setup.'
-                    })
-            }
+        $accessPolicyChange = Get-GitHubSharedWorkflowAccessPolicyPlanChange -RepositoryState $SharedWorkflowRepositoryState
+        if ($accessPolicyChange) {
+            $changes.Add($accessPolicyChange)
         }
     }
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'

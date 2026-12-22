@@ -480,6 +480,33 @@ Describe 'Setup E2E engine' {
         }
     }
 
+    It 'filters a searchable menu whose highlight is scrolled out of the visible window' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @(
+                    'Review plan: 24 actions'
+                    '  Azure DevOps project > Create service connection'
+                    'Start typing to filter options'
+                )
+            }
+            else {
+                @('Start typing to filter options', '  ALM4Dataverse', '> Done reviewing')
+            }
+        }.GetNewClosure()
+        try {
+            Invoke-SetupE2eSequence -Session $session -Steps @(
+                @{ Action = 'Select'; Text = 'Done reviewing' }
+            )
+
+            @($session.Terminal.Sent) | Should -Be @('D', 'o', 'n', 'e', ' ', 'r', 'e', 'v', 'i', 'e', 'w', 'i', 'n', 'g', "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
     It 'waits for an unrelated prompt to close before navigating a menu' {
         $session = Initialize-SetupE2eTestSession
         $script:menuReads = 0

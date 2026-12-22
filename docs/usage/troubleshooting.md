@@ -12,6 +12,18 @@ For what each check covers and where it should have caught a problem, see
 fixes, and suppression rules, see
 [Configuration Warnings](../config/configuration-warnings.md).
 
+## Is it safe to try again?
+
+| Observation | Next decision |
+| --- | --- |
+| No GitHub deployment appeared | Check the [promotion mode](deploying.md#choose-a-build-and-target). Manual gate-tag mode waits for an operator even at the first stage. |
+| A release timed out | Hold further writes. Check the run summary and Dataverse solution history. A canceled job doesn't cancel a server-side import. |
+| A deployment failed verification | Read the [receipt](deployment-assurance.md#receipts-and-recovery) if available. The target may already have changed. Check hook effects and downstream records. |
+| COMPARE failed | Check whether the report identifies confirmed drift or whether the run itself failed. Environment Analysis is **PREVIEW**: results may be incomplete or incorrect. Don't infer that DEPLOY ran. |
+| The run succeeded but a user reports missing work | Compare the target version, owner and activation with the intended build. Check the destination for a delivery receipt before replaying anything. |
+
+For the case service, a failed attempt at 184 and a pointer to 183 can coexist with a successful import of 184. Reconcile each case closure against the test or production mailbox as appropriate. If there's already a message, don't send it again. [Decide when to restore service](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/governance-and-operations/) with the service owner.
+
 ## Setup Or Resource Authorization
 
 | Symptom | Check |

@@ -506,6 +506,38 @@ Describe 'Guided setup item dependencies and named hook steps' {
         @(Get-SetupDeploymentOrderTargetFromWizardState -WizardState (New-TestWizardState)).Count | Should -Be 0
     }
 
+    It 'rejects a bare hook name for a data job dependency and accepts the hook form' {
+        $state = New-TestWizardState -Overrides @{
+            RepositoryRoot = $script:tempRepo
+            DataEntries    = @(@{ tableName = 'items'; dependsOn = @('seed') })
+            AssetsAndHooks = [pscustomobject]@{
+                Assets = @('hooks')
+                Hooks  = [ordered]@{ preImport = @(@{ name = 'seed'; script = 'hooks/seed.ps1' }) }
+            }
+        }
+        $targets = @(Get-SetupDeploymentOrderTargetFromWizardState -WizardState $state)
+        $resolved = Get-SetupDeploymentOrderResolvedPlan -Targets $targets -AssetsAndHooks $state.AssetsAndHooks -Solutions @()
+        ($resolved.Issues | Where-Object { $_.Severity -eq 'Error' }).Message -join ' ' |
+            Should -Match "names a hook\. Use 'hook:seed'"
+
+        $state.DataEntries = @(@{ tableName = 'items'; dependsOn = @('hook:seed') })
+        $targets = @(Get-SetupDeploymentOrderTargetFromWizardState -WizardState $state)
+        $resolved = Get-SetupDeploymentOrderResolvedPlan -Targets $targets -AssetsAndHooks $state.AssetsAndHooks -Solutions @()
+        @($resolved.Issues | Where-Object { $_.Severity -eq 'Error' }).Count | Should -Be 0
+        ($resolved.ItemsByPhase['preImport'] | ForEach-Object Id) | Should -Contain 'data:items'
+    }
+
+    It 'rejects a blank explicit data job name that the runtime rejects' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'items'; name = '' }) } } |
+            Should -Throw '*name*non-empty string*'
+
+        $state = New-TestWizardState -Overrides @{ DataEntries = @(@{ tableName = 'items'; name = '' }) }
+        $targets = @(Get-SetupDeploymentOrderTargetFromWizardState -WizardState $state)
+        $targets[0].Id | Should -Be 'data:items'
+        $targets[0].EntryError | Should -Match "property 'name' must be a non-empty string"
+        (Get-SetupDeploymentOrderIssue -WizardState $state).Message -join ' ' | Should -Match "property 'name' must be a non-empty string"
+    }
+
     It 'builds effective plan rows, summaries and warnings with dependencies' {
         $state = New-TestWizardState -Overrides @{
             DataEntries = @(@{ tableName = 'items'; dependsOn = @('phase:solutionsStaged') })

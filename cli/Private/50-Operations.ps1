@@ -106,7 +106,7 @@ function Invoke-Alm4dAzDoApi {
     )
     $token = Get-Alm4dAzDoToken
     $headers = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes(":$token")); Accept = 'application/json' }
-    $prefix = if ($OrganizationLevel -or -not $Project) { "https://dev.azure.com/$Organization/_apis" } else { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis" }
+    $prefix = if ($OrganizationLevel -or -not $Project) { "https://dev.azure.com/$([uri]::EscapeDataString($Organization))/_apis" } else { "https://dev.azure.com/$([uri]::EscapeDataString($Organization))/$([uri]::EscapeDataString($Project))/_apis" }
     $uri = if ($Path.StartsWith('http')) { $Path } else { "$prefix/$($Path.TrimStart('/'))" }
     return Invoke-Alm4dHttpJson -Uri $uri -Method $Method -Headers $headers -Body $Body -Optional:$Optional
 }

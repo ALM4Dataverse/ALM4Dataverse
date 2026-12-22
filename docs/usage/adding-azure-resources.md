@@ -5,6 +5,8 @@ components that depend on them. ALM4Dataverse validates local modules during
 BUILD and deploys configured modules automatically during DEPLOY, before
 solution imports. For Dataverse components, see [Adding Dataverse components](adding-dataverse-components.md).
 
+> **Concepts first:** [Plan for partial deployment](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/adjacent/azure-infrastructure/). An Azure write can survive a failed solution import.
+
 ## Plan and develop
 
 Choose the Azure subscription, deployment scope, resource group and permissions

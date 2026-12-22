@@ -12,5 +12,7 @@ with valid JSON, or repair the checked-in `ms.config.json` if it was edited manu
 The condition is evaluated from checked-in repository files; no network connection is
 needed. See [Copilot Managed Runtime apps](../../usage/copilot-managed-runtime-apps.md) for the source layout.
 
+**Verify the fix.** Parse the file as JSON and check for merge markers. Compare with a fresh source export before retrying BUILD.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

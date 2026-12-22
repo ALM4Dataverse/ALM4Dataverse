@@ -14,7 +14,9 @@ Setup compares the shared repository with the version of setup you are running.
   setup anchors a newly created Azure Repos repository from the selected template source
   automatically.
 - An existing repository that **already matches or is ahead** of the setup version needs
-  no update.
+  no update. Setup checks again during **Apply**: when the repository is now up to date or
+  ahead, a selected **Reset** does not rewrite history, so no shared-repository commits are
+  discarded and no backup branch is created.
 - An existing empty repository is seeded from the selected version during Apply.
 - An existing repository that **differs** needs an update strategy. You can retry a failed
   check.
@@ -48,8 +50,12 @@ Setup then reads the upstream's published GitHub releases:
 
 You can skip the prompts with `-UpstreamRepository` and `-UpstreamRef`; for example
 `.\setup-github.ps1 -SharedRepositoryOnly -UpstreamRepository contoso/shared-upstream -UpstreamRef v1.37.0`.
-`-UpstreamRef` can name any branch, tag or commit. The completion and preview screens
-show the selected upstream repository, current release and target version.
+`-UpstreamRef` can name any branch, tag or commit; a full 40-character commit SHA works
+even when the upstream server does not advertise it as a ref. Setup compares annotated
+release tags by the commit they point to, so a shared copy at the same commit is reported
+as up to date. `-UpstreamRepository` accepts an `owner/repository` name, the same name
+with a `.git` suffix, or a github.com URL. The completion and preview screens show the
+selected upstream repository, current release and target version.
 
 If the upstream is private, setup first tries the current GitHub login or
 `UPSTREAM_READ_TOKEN`. If it still cannot read the releases, it follows the same GitHub
@@ -93,6 +99,17 @@ GitHub and Azure DevOps follow the same lifecycle for an existing shared reposit
    rewriting history.
 5. Cancelling setup or reviewing **Preview** without applying leaves an existing shared
    repository unchanged.
+
+Preview names the upstream release or reference that Apply will reconcile the copy to,
+such as `v1.53.0`, rather than the copy's own branch such as `main`. It also lists the
+Actions access-policy check or update that Apply performs on a private GitHub shared
+repository, or reports that the signed-in account could not verify the policy.
+
+If Apply updates the shared repository or creates its backup branch and then fails before
+finishing, setup keeps those completed facts when you return to the menu: the history and
+backup rows stay **Already applied**, and retrying does not create a second backup. Select a
+different shared repository or target version to clear the recorded result and assess the
+new choice.
 
 Creating a new shared repository and its initial seed happen during selection before
 Preview on both platforms, except in

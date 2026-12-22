@@ -41,6 +41,11 @@ matching finding should stop BUILD rather than remain an accepted warning.
 
 ## Warning Catalogue
 
+Open the ID for the symptom, correction and a check you can perform afterwards.
+Rerun the check in the **Assessed by** column. BUILD can't prove that a live-only
+finding is fixed. If you keep a warning, record who owns the decision and when to
+review it. A suppression hides a finding; it doesn't repair the target.
+
 | ID | Summary | Assessed by | Details |
 | --- | --- | --- | --- |
 | ALM-001 | A solution component is not represented by the configured source mapping or project path. | BUILD and setup | [Unmapped solution component](warnings/alm-001-unmapped-solution-component.md) |
@@ -95,7 +100,7 @@ matching finding should stop BUILD rather than remain an accepted warning.
 | ALM-108 | A .NET project explicitly disables .NET analyzers. | BUILD | [Static analysis .NET analyzers disabled](warnings/alm-108-static-analysis-dotnet-analyzers-disabled.md) |
 | ALM-109 | A .NET project targets an older framework without enabling analyzers. | BUILD | [Static analysis .NET EnableNETAnalyzers missing](warnings/alm-109-static-analysis-dotnet-enable-analyzers-missing.md) |
 | ALM-110 | A .NET project uses an analysis mode outside the accepted baseline. | BUILD | [Static analysis .NET analysis mode insufficient](warnings/alm-110-static-analysis-dotnet-analysis-mode-insufficient.md) |
-| ALM-111 | A .NET project does not set an analysis mode or accepted analysis level. | BUILD | [Static analysis .NET analysis mode missing](warnings/alm-111-static-analysis-dotnet-analysis-mode-missing.md) |
+| ALM-111 | A .NET project does not set an accepted analysis mode. | BUILD | [Static analysis .NET analysis mode missing](warnings/alm-111-static-analysis-dotnet-analysis-mode-missing.md) |
 | ALM-112 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
 | ALM-113 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
 | ALM-114 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |

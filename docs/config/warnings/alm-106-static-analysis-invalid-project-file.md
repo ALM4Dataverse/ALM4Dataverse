@@ -16,6 +16,8 @@ Fix the malformed MSBuild XML in the project file, or remove the file if it is n
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-106` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Load the project with the same SDK used by the build. Repair malformed XML before deciding whether the analyzer is missing.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

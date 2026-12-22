@@ -21,6 +21,8 @@ The `IMPORT` pipeline for each repo is used:
 > It packs the selected source and imports unmanaged solutions. Use [DEPLOY](deploying.md)
 > to promote a previously built package without rebuilding it.
 
+> **Concepts first:** [Resolve concurrent changes in source](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/repository-structure/) before synchronizing a development environment.
+
 ## Before You Import
 
 1. EXPORT any uncommitted maker work first. IMPORT is not a merge of target-only changes with source control.

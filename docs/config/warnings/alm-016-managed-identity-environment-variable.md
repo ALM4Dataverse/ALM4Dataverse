@@ -23,3 +23,5 @@ the stored values.
 See [managed identities](../../usage/managed-identities.md) for per-environment setup and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Check the variable in the affected environment, not only in development. Validate that the resolved application or tenant matches that target without printing the value.

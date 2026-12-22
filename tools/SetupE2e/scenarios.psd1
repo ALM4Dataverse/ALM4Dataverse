@@ -17,7 +17,8 @@
     # service connections and variable groups and reuses the signed-in account.
     'azdo-new-repository' = @{
         Provider    = 'azdo'
-        Description = 'Creates a new application repository with main+develop environments, TestSolution1, and direct publication.'
+        Description    = 'Creates a new application repository with main+develop environments, TestSolution1, and direct publication.'
+        SetupArguments = @('-ALM4DataverseRef', 'main')
         Steps       = @(
             @{ Action = 'Wait'; Text = 'Set up a new application repository' }
             @{ Action = 'Select'; Text = 'Set up a new application repository' }
@@ -32,13 +33,19 @@
             @{ Action = 'Wait'; Text = 'Enter the name for the new main repository' }
             @{ Action = 'Type'; Text = '{{azdo.applicationRepositoryName}}' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Create Azure Repos repository'; Keys = 'y{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'Use ALM4Dataverse AzDO extension' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = 'Select the shared repository' }
             @{ Action = 'Select'; Text = 'Use existing repository: {{azdo.sharedRepositoryName}}' }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'Wait'; Text = 'Choose the ALM4Dataverse version for this repository'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = "Keep following branch 'main'" }
+            @{ Action = 'Assert'; Text = 'template version 14'; TimeoutSeconds = 10 }
+            @{ Action = 'Assert'; Text = 'cannot generate a fixed release'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
+            @{ Action = 'Assert'; Text = 'no update is required'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Choose a branching strategy' }
             @{ Action = 'Select'; Text = 'main + develop' }
@@ -63,6 +70,7 @@
             @{ Action = 'Select'; Text = 'Create new App Registration' }
             @{ Action = 'Wait'; Text = 'Select authentication type for the new service connection' }
             @{ Action = 'Select'; Text = 'Workload Identity Federation' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Create Entra app registration'; Keys = 'y{ENTER}'; TimeoutSeconds = 15 }
             @{ Action = 'Wait'; Text = 'Credentials - WIF' }
             @{ Action = 'Select'; Text = 'Service account' }
             @{ Action = 'Wait'; Text = "Select Dataverse Service Account for 'PROD'" }
@@ -70,10 +78,15 @@
             @{ Action = 'Wait'; Text = 'Service Account UPN' }
             @{ Action = 'Type'; Text = '{{serviceAccount}}' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Select'; Text = 'Service account business unit' }
+            @{ Action = 'Wait'; Text = 'Select the service account business unit'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'Done - Ready' }
             @{ Action = 'Select'; Text = 'Done - Ready' }
             @{ Action = 'Wait'; Text = "Target Deployment Environments for branch 'main'" }
             @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = "Configure DEV environment for branch 'develop' menu" }
             @{ Action = 'Select'; Text = 'Enable DEV environment - Not enabled' }
             @{ Action = 'Wait'; Text = 'Enable DEV environment (recommended)' }
@@ -88,6 +101,7 @@
             @{ Action = 'Select'; Text = 'Create new App Registration' }
             @{ Action = 'Wait'; Text = 'Select authentication type for the new service connection' }
             @{ Action = 'Select'; Text = 'Workload Identity Federation' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Create Entra app registration'; Keys = 'y{ENTER}'; TimeoutSeconds = 15 }
             @{ Action = 'Wait'; Text = 'Credentials - WIF' }
             @{ Action = 'Select'; Text = 'Service account' }
             @{ Action = 'Wait'; Text = "Select Dataverse Service Account for 'Dev-develop'" }
@@ -95,6 +109,10 @@
             @{ Action = 'Wait'; Text = 'Service Account UPN' }
             @{ Action = 'Type'; Text = '{{serviceAccount}}' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Select'; Text = 'Service account business unit' }
+            @{ Action = 'Wait'; Text = 'Select the service account business unit'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'Done - Ready' }
             @{ Action = 'Select'; Text = 'Done - Ready' }
             @{ Action = 'Wait'; Text = "Target Deployment Environments for branch 'develop'" }
@@ -114,6 +132,7 @@
             @{ Action = 'Select'; Text = 'Create new App Registration' }
             @{ Action = 'Wait'; Text = 'Select authentication type for the new service connection' }
             @{ Action = 'Select'; Text = 'Workload Identity Federation' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Create Entra app registration'; Keys = 'y{ENTER}'; TimeoutSeconds = 15 }
             @{ Action = 'Wait'; Text = 'Credentials - WIF' }
             @{ Action = 'Select'; Text = 'Service account' }
             @{ Action = 'Wait'; Text = "Select Dataverse Service Account for 'TEST'" }
@@ -121,38 +140,43 @@
             @{ Action = 'Wait'; Text = 'Service Account UPN' }
             @{ Action = 'Type'; Text = '{{serviceAccount}}' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Select'; Text = 'Service account business unit' }
+            @{ Action = 'Wait'; Text = 'Select the service account business unit'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'Done - Ready' }
             @{ Action = 'Select'; Text = 'Done - Ready' }
             @{ Action = 'Wait'; Text = "Target Deployment Environments for branch 'develop'" }
             @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = "Enable Dataverse deployment validation during BUILD for branch 'main'" }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = "Enable Dataverse deployment validation during BUILD for branch 'main'"; TimeoutSeconds = 60 }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = "Enable Dataverse deployment validation during BUILD for branch 'develop'" }
+            @{ Action = 'Wait'; Text = "Enable Dataverse deployment validation during BUILD for branch 'develop'"; TimeoutSeconds = 60 }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Configure deployment branch mappings' }
+            @{ Action = 'Wait'; Text = 'Configure branches and environments'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Configure solutions' }
-            @{ Action = 'Wait'; Text = 'Select your DEV environment' }
-            @{ Action = 'Select'; Text = 'Use existing environment: {{dataverse.dev.name}}' }
-            @{ Action = 'Wait'; Text = 'No solutions selected yet'; TimeoutSeconds = 300 }
+            @{ Action = 'Wait'; Text = 'Configure solution order'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Add a solution' }
             @{ Action = 'Wait'; Text = 'Select a solution to add' }
             @{ Action = 'Select'; Text = '{{solutionName}}' }
-            @{ Action = 'Wait'; Text = 'Selected solutions' }
+            @{ Action = 'Wait'; Text = 'Configure solution order'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'AnswerIfPresent'; Text = 'scheduled COMPARE runs'; Keys = 'n{ENTER}'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Choose publication method' }
             @{ Action = 'Wait'; Text = 'Which branch should receive the Azure DevOps changes' }
             @{ Action = 'Select'; Text = "Commit to 'develop'" }
             @{ Action = 'Wait'; Text = 'How should the Azure DevOps changes for branch' }
             @{ Action = 'Select'; Text = "Commit directly to 'develop'" }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Preview changes' }
-            @{ Action = 'Wait'; Text = 'Preview setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Wait'; Text = 'Review Dataverse environment configuration'; TimeoutSeconds = 1200 }
             @{ Action = 'Capture'; Label = 'preview-changes' }
             @{ Action = 'Select'; Text = 'Done reviewing' }
-            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+            @{ Action = 'Wait'; Text = 'Apply changes'; TimeoutSeconds = 300 }
             @{ Action = 'Capture'; Label = 'ready-to-apply' }
             @{ Action = 'Select'; Text = 'Apply changes' }
             @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
@@ -602,9 +626,9 @@
             # The invalid attempt returns to the editor menu without changing the value.
             @{ Action = 'Select'; Text = 'Set exact version' }
             @{ Action = 'Wait'; Text = 'Exact PAC CLI version'; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = '2.16.1' }
+            @{ Action = 'Type'; Text = '2.17.1' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'PAC CLI version (current: 2.16.1'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'PAC CLI version (current: 2.17.1'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Back to advanced settings' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 
@@ -627,9 +651,9 @@
             @{ Action = 'Type'; Text = 'Az.Accounts' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = "Version for module 'Az.Accounts'"; TimeoutSeconds = 30 }
-            @{ Action = 'Type'; Text = '5.5.0' }
+            @{ Action = 'Type'; Text = '5.5.5' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Az.Accounts=5.5.0'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'Az.Accounts=5.5.5'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Back to advanced settings' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 30 }
 

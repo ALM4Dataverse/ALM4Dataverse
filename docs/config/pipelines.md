@@ -2,7 +2,7 @@
 
 Use this reference when customizing workflows or pipelines that use the shared
 automation. For ordinary operation, follow
-the [usage guides](../../README.md#documentation). Solution and hook settings are in
+the [usage guides](../start-here.md#run-and-improve-releases). Solution and hook settings are in
 the [ALM configuration reference](alm-config.md).
 
 ## GitHub Composite Actions
@@ -110,7 +110,7 @@ Source: [deploy action](../../.github/actions/deploy/action.yml).
 | --- | --- | --- | --- |
 | `environment-name` | Yes | None | Target credential/value environment and deployment identity. |
 | `previous-environment-name` | No | `''` | Predecessor environment for manual promotion's same-build gate. Empty means first stage. |
-| `promotion-mode` | No | `manual-gate-tag` | `manual-gate-tag` or `environment-approval`. The copied DEPLOY workflow explicitly selects `environment-approval`. |
+| `promotion-mode` | No | `manual-gate-tag` | `manual-gate-tag` or `environment-approval`. Generated DEPLOY workflows use `GitHubDeploymentPromotionMode`. Check the selected mode and the actual environment rules. |
 | `trigger-branch` | No | `''` | Branch owned by this deployment workflow. Set it explicitly on every stage. |
 | `github-context-json` | Yes | None | Pass `${{ toJSON(github) }}` unchanged. |
 | `caller-inputs-json` | Yes | None | Pass `${{ toJSON(inputs) }}` unchanged. |
@@ -331,7 +331,7 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | Template | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | [build](../../pipelines/templates/build.yml) | `buildEnvironmentName` | String | `''` | Fallback validation service connection and `Environment-<name>` variable group used only when `buildValidationEnvironments` is empty. When set and the map is empty, every branch validates against it and the service connection is compiled as a literal pipeline input. Ignored when a branch mapping is configured. |
-| build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names. The template generates one build job per entry; each job is selected at runtime by comparing `refs/heads/<branch>` with the run's source branch, and its `Environment-<name>` variable group and `PowerPlatformSPN` service-connection input are compile-time literals for that entry. A non-empty map is authoritative: a branch without an entry does not deploy validation but still packs, publishes and tags artifacts. Branch keys should be unique ignoring case because Azure Pipelines runtime expressions compare strings case-insensitively. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
+| build | `buildValidationEnvironments` | Object map | `{}` | Maps application branch names to validation service connection names. The template generates one build job per entry; each job is selected at runtime by comparing `refs/heads/<branch>` with the run's source branch, or with the pull request's target branch (accepting `refs/heads/<branch>` or a bare `<branch>` name) when a branch policy validates a pull request. Each job's `Environment-<name>` variable group and `PowerPlatformSPN` service-connection input are compile-time literals for that entry. A non-empty map is authoritative: a branch without an entry does not deploy validation but still packs, publishes and tags artifacts. Keys are plain branch names; setup normalizes a `refs/heads/` prefix (and rejects tag refs) and rejects any name that cannot become a valid Azure Pipelines job identifier, such as a name containing spaces or non-ASCII characters. Branch keys should be unique ignoring case because Azure Pipelines runtime expressions compare strings case-insensitively. Setup generates this map from `branches.<branch>.buildValidation.environmentName`. |
 | build | `useAlm4DataverseExtension` | Boolean | `true` | Use the ALM4Dataverse connection-variable task. |
 | build | `requiresDataverse` | Boolean | `true` | When `false`, BUILD resolves the validation target from `POWER_PLATFORM_ENVIRONMENT_ID` and `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET` in the variable group instead of a service connection and skips PAC installation. Setup generates `false` for Dataverse-independent repositories. |
 | build | `timeoutInMinutes` | Number | `360` | BUILD job timeout in minutes. |

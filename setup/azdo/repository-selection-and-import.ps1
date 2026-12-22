@@ -119,7 +119,9 @@ function Get-AzDoSharedRepositorySyncState {
     CanFastForward and IsAhead; both flags are false for equal or divergent histories.
     .NOTES
     WorkRoot must be suitable for git clone. Branch refs resolve to upstream tracking
-    refs, tags to the advertised SHA. The caller owns clone cleanup; preference state is restored.
+    refs, and tags or commit SHAs resolve to the commit they name, including annotated
+    tags whose advertised object is the tag itself. The caller owns clone cleanup;
+    preference state is restored.
     #>
     [CmdletBinding()]
     param(
@@ -147,33 +149,38 @@ function Get-AzDoSharedRepositorySyncState {
         & git @upstreamAuthArguments -C $WorkRoot fetch upstream | Out-Null
 
         & git @upstreamAuthArguments -C $WorkRoot ls-remote --exit-code upstream $Reference | Out-Null
-        if ($LASTEXITCODE -eq 2) {
-            throw "Could not resolve reference '$Reference' from upstream repository."
-        }
-        if ($LASTEXITCODE -ne 0) {
-            throw "Git ls-remote failed with exit code $LASTEXITCODE"
+        $lsRemoteExitCode = $LASTEXITCODE
+        if ($lsRemoteExitCode -notin @(0, 2)) {
+            throw "Git ls-remote failed with exit code $lsRemoteExitCode"
         }
 
-        $lsRemoteOutput = (& git @upstreamAuthArguments -C $WorkRoot ls-remote upstream $Reference | Select-Object -First 1)
-        if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
-            $commitSha = $Matches[1]
-            $fullRef = $Matches[2]
-            if ($fullRef -match '^refs/heads/(.+)$') {
-                $targetRef = "upstream/$($Matches[1])"
+        $targetRef = $Reference
+        if ($lsRemoteExitCode -eq 0) {
+            $lsRemoteOutput = (& git @upstreamAuthArguments -C $WorkRoot ls-remote upstream $Reference | Select-Object -First 1)
+            if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
+                $commitSha = $Matches[1]
+                $fullRef = $Matches[2]
+                if ($fullRef -match '^refs/heads/(.+)$') {
+                    $targetRef = "upstream/$($Matches[1])"
+                }
+                elseif ($fullRef -match '^refs/tags/') {
+                    $targetRef = $commitSha
+                }
+                else {
+                    $targetRef = $Reference
+                }
             }
-            elseif ($fullRef -match '^refs/tags/') {
-                $targetRef = $commitSha
-            }
-            else {
-                $targetRef = $Reference
-            }
-        }
-        else {
-            $targetRef = $Reference
         }
 
         $localHash = (& git -C $WorkRoot rev-parse HEAD).Trim()
-        $upstreamHash = (& git -C $WorkRoot rev-parse $targetRef).Trim()
+        # Peel the resolved ref so an annotated tag object and a branch tip compare as
+        # commits. A commit SHA is not advertised by ls-remote; the fetch above already
+        # brought it, so the same local lookup resolves it.
+        $upstreamHash = (& git -C $WorkRoot rev-parse --verify --quiet "$targetRef^{commit}" 2>$null | Select-Object -First 1)
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upstreamHash)) {
+            throw "Could not resolve reference '$Reference' from upstream repository."
+        }
+        $upstreamHash = ([string]$upstreamHash).Trim()
 
         $canFastForward = $false
         $isAhead = $false
@@ -215,7 +222,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
     .PARAMETER UpstreamGitSource
     Git source containing the ALM4Dataverse template ref.
     .PARAMETER Reference
-    Branch or tag to seed into the shared repository.
+    Branch, tag or commit to seed into the shared repository.
     .PARAMETER AccessToken
     Bearer token used to push to RepositoryRemoteUrl.
     #>
@@ -275,29 +282,32 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 if ($LASTEXITCODE -ne 0) { throw "Git fetch failed with exit code $LASTEXITCODE" }
 
                 & git @upstreamAuthArguments ls-remote --exit-code origin $Reference | Out-Null
-                if ($LASTEXITCODE -eq 2) {
-                    throw "Could not resolve reference '$Reference' from upstream repository."
-                }
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Git ls-remote failed with exit code $LASTEXITCODE"
+                $lsRemoteExitCode = $LASTEXITCODE
+                if ($lsRemoteExitCode -notin @(0, 2)) {
+                    throw "Git ls-remote failed with exit code $lsRemoteExitCode"
                 }
 
-                $lsRemoteOutput = (& git @upstreamAuthArguments ls-remote origin $Reference | Select-Object -First 1)
-                if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
-                    $commitSha = $Matches[1]
-                    $fullRef = $Matches[2]
-                    if ($fullRef -match '^refs/heads/(.+)$') {
-                        $targetRef = "origin/$($Matches[1])"
-                    }
-                    elseif ($fullRef -match '^refs/tags/') {
-                        $targetRef = $commitSha
-                    }
-                    else {
-                        $targetRef = $Reference
+                # A commit SHA is not advertised by ls-remote, and the fetch above already
+                # brought it, so the reference itself is checked out when nothing matched.
+                $targetRef = $Reference
+                if ($lsRemoteExitCode -eq 0) {
+                    $lsRemoteOutput = (& git @upstreamAuthArguments ls-remote origin $Reference | Select-Object -First 1)
+                    if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
+                        $commitSha = $Matches[1]
+                        $fullRef = $Matches[2]
+                        if ($fullRef -match '^refs/heads/(.+)$') {
+                            $targetRef = "origin/$($Matches[1])"
+                        }
+                        elseif ($fullRef -match '^refs/tags/') {
+                            $targetRef = $commitSha
+                        }
                     }
                 }
                 else {
-                    $targetRef = $Reference
+                    $fetchedReferenceCommit = (& git rev-parse --verify --quiet "$targetRef^{commit}" 2>$null | Select-Object -First 1)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($fetchedReferenceCommit)) {
+                        throw "Could not resolve reference '$Reference' from upstream repository."
+                    }
                 }
 
                 if ($null -ne $selectedSourceCommit) {
@@ -347,7 +357,7 @@ function Get-AzDoSharedRepositoryUpdateState {
     .PARAMETER UpstreamGitSource
     Git source containing the ALM4Dataverse template ref.
     .PARAMETER Reference
-    Branch or tag to compare with.
+    Branch, tag or commit to compare with.
     .PARAMETER AccessToken
     Bearer token used to clone the shared repository.
     .PARAMETER ContinueOnError
@@ -450,6 +460,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     if ([bool]$SyncState.CanFastForward) {
@@ -461,6 +474,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $false
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     if ([bool]$SyncState.IsAhead) {
@@ -472,6 +488,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
             IsAhead                         = $true
             MatchesCanonicalUpstreamDefault = $false
             Changed                         = $false
+            BackupBranchCreated             = $false
+            BackupBranchName                = ''
+            BackupSourceBranch              = ''
         }
     }
     return [pscustomobject]@{
@@ -482,6 +501,9 @@ function ConvertTo-AzDoSharedRepositoryUpdateState {
         IsAhead                         = $false
         MatchesCanonicalUpstreamDefault = $false
         Changed                         = $false
+        BackupBranchCreated             = $false
+        BackupBranchName                = ''
+        BackupSourceBranch              = ''
     }
 }
 
@@ -492,7 +514,9 @@ function Invoke-AzDoSharedRepositorySync {
     .DESCRIPTION
     An empty repository is seeded from Reference. A non-empty repository is cloned and
     compared; FastForward, Rebase, Reset and LeaveUnchanged update the remote without
-    prompts. PromptForStrategy reproduces the interactive flow used by direct
+    prompts. A Reset selected earlier is a no-op when re-assessment finds the repository
+    already up to date or ahead, so no history is discarded. PromptForStrategy reproduces
+    the interactive flow used by direct
     Initialize-AzDoProjectAndRepository callers. Temporary clones are removed before returning.
     .PARAMETER ProjectName
     Project containing the shared repository.
@@ -788,7 +812,10 @@ function Invoke-AzDoSharedRepositorySync {
                     } | Out-Null
                 }
                 'Reset' {
-                    if ($result.UpdateKind -eq 'UpToDate') {
+                    # Re-assessment during Apply can find the repository up to date or ahead
+                    # of the selected ref. Reset must not force-push in that case, because
+                    # it would discard shared-repository commits and report an unneeded change.
+                    if ($result.UpdateKind -in @('UpToDate', 'Ahead')) {
                         return $result
                     }
 
@@ -871,6 +898,61 @@ function Confirm-AzDoSharedRepositoryBackup {
             -PromptGuidanceDocRelativePath $DocumentationRelativePath `
             -PromptGuidanceRef $DocumentationRef `
             -DefaultNo)
+}
+
+function Update-AzDoSharedRepositoryAppliedUpdateState {
+    <#
+    .SYNOPSIS
+    Keeps or clears the shared repository update facts that a completed Apply cannot undo.
+    .DESCRIPTION
+    A shared repository version update and its backup branch become irreversible once the
+    push succeeds. A later failure or menu refresh must keep those facts visible when the
+    selected repository and target reference still match the completed update. Selecting
+    another repository or reference clears them so the next assessment and preview cannot
+    reuse a stale result or create a second backup for the old target.
+    .PARAMETER RepositoryState
+    Mutable shared repository state from full setup.
+    .PARAMETER RepositoryId
+    Currently selected Azure Repos repository ID.
+    .PARAMETER Reference
+    Currently selected target template reference.
+    .PARAMETER Clear
+    Clears the recorded facts even when the repository and reference still match, used when
+    the user chooses a new update plan for the same target.
+    .OUTPUTS
+    System.Boolean true when the recorded facts were preserved.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates in-memory setup state only; it does not change system state.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter()][AllowEmptyString()][string]$RepositoryId = '',
+        [Parameter()][AllowEmptyString()][string]$Reference = '',
+        [Parameter()][switch]$Clear
+    )
+
+    $appliedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'AppliedUpdateRepositoryId')
+    $appliedReference = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'AppliedUpdateReference')
+    $preserve = (
+        -not $Clear -and
+        -not [string]::IsNullOrWhiteSpace($appliedRepositoryId) -and
+        -not [string]::IsNullOrWhiteSpace($Reference) -and
+        $appliedRepositoryId -eq $RepositoryId -and
+        $appliedReference -eq $Reference
+    )
+
+    if (-not $preserve) {
+        $RepositoryState.VersionUpdatedDuringSetup = $false
+        $RepositoryState.BackupBranchCreatedDuringSetup = $false
+        $RepositoryState.BackupBranchName = ''
+        $RepositoryState.BackupSourceBranch = ''
+        $RepositoryState.AppliedUpdateRepositoryId = ''
+        $RepositoryState.AppliedUpdateReference = ''
+        $RepositoryState.AppliedUpdateStrategy = ''
+    }
+
+    return $preserve
 }
 
 function Invoke-AzDoSharedRepositorySetupUpdate {
@@ -1057,6 +1139,9 @@ function Invoke-AzDoSharedRepositorySetupUpdate {
     $RepositoryState.BackupBranchCreatedDuringSetup = $backupBranchCreated
     $RepositoryState.BackupBranchName = $backupBranchName
     $RepositoryState.BackupSourceBranch = $backupSourceBranch
+    $RepositoryState.AppliedUpdateRepositoryId = $repositoryId
+    $RepositoryState.AppliedUpdateReference = $Reference
+    $RepositoryState.AppliedUpdateStrategy = $strategy
 
     return [pscustomobject]@{
         UpdateKind             = [string]$RepositoryState.UpdateKind
@@ -1139,8 +1224,7 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
 
     $stateKeysToRestore = @(
         'UpdateKind', 'UpdateStatus', 'PendingUpdate', 'CanFastForward', 'IsAhead',
-        'UpdateStrategy', 'Changed', 'VersionUpdatedDuringSetup',
-        'BackupBranchCreatedDuringSetup', 'BackupBranchName', 'BackupSourceBranch'
+        'UpdateStrategy', 'Changed'
     )
     $previousStateValues = @{}
     foreach ($stateKey in $stateKeysToRestore) {
@@ -1178,7 +1262,9 @@ function Invoke-AzDoSharedRepositorySetupPreApply {
         catch {
             # The remote update may already have run. Keep the pre-update plan state
             # so a retry re-assesses and refreshes the template source instead of
-            # publishing from the stale clone.
+            # publishing from the stale clone. Do not restore the applied-update and
+            # backup facts: those writes already happened and stay visible so a retry
+            # does not repeat them.
             foreach ($stateKey in $stateKeysToRestore) {
                 $RepositoryState[$stateKey] = $previousStateValues[$stateKey]
             }

@@ -221,7 +221,7 @@ Describe 'Azure DevOps Git bootstrap' {
 
         $gitBinDirectory | Should -Be $expectedGitBinDirectory
         $script:gitDownloadUri | Should -Be $script:portableGitInfo.Url
-        $script:gitDownloadUri | Should -Match '/releases/download/v2\.52\.0\.windows\.1/'
+        $script:gitDownloadUri | Should -Match '/releases/download/v2\.56\.1\.windows\.2/'
         Test-Path (Join-Path $destination 'PortableGit.exe') | Should -BeFalse
         (Get-Content -LiteralPath (Join-Path (Join-Path $destination 'Git') '.alm4dataverse-version') -Raw) | Should -Be $script:portableGitInfo.Version
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly
@@ -2363,7 +2363,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '13'"
+        $content | Should -Match "shared-template-version: '14'"
         $content | Should -Match 'ALM4Dataverse BUILD branch=\{0\} sha=\{1\}'
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
@@ -2648,7 +2648,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'ALM_TEST_MAKER_PASSWORD'
         $content | Should -Match 'ALM_TEST_APPROVER_TOTP_SECRET'
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "shared-template-version: '13'"
+        $content | Should -Match "shared-template-version: '14'"
 
         Update-TestWorkflowInRepoClone `
             -RepoRoot $workingRoot `
@@ -3586,7 +3586,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '13'"
+        $content | Should -Match "sharedTemplateVersion: '14'"
         $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree `
@@ -3605,7 +3605,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
         $deployContent | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
-        $deployContent | Should -Match "sharedTemplateVersion: '13'"
+        $deployContent | Should -Match "sharedTemplateVersion: '14'"
         $deployContent | Should -Match "environmentName: QA[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
@@ -3738,7 +3738,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match 'group: Environment-Dev-\$\{\{ parameters.branch \}\}'
         $content | Should -Match "testSecretVariables:[\s\S]*- ALM_TEST_MAKER_PASSWORD"
         $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
-        $content | Should -Match "sharedTemplateVersion: '13'"
+        $content | Should -Match "sharedTemplateVersion: '14'"
 
         Update-AzDoTestPipelineInWorkingTree `
             -RepoRoot $workingRoot `
@@ -3747,6 +3747,30 @@ Describe 'Generated Azure DevOps pipeline files' {
             -Playwright ([ordered]@{ enabled = $false }) `
             -DefaultBranch main
         Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'validates escaped branch-mapped BUILD job identifiers with the schema validator' {
+        # Each map key becomes part of an Azure Pipelines job identifier, so the
+        # generated caller must stay valid YAML for branch names with punctuation.
+        $branchMap = [ordered]@{
+            main                 = 'Build-main'
+            'release/it''s-1.0'  = 'Build-release'
+            'feature/new_ui'     = 'Build-feature'
+        }
+        Update-AzDoBuildPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef stable `
+            -BuildEnvironmentName '' `
+            -UseAlm4DataverseExtension $true `
+            -BuildValidationEnvironments $branchMap | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/BUILD.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Match 'buildValidationEnvironments:'
+        $content | Should -Match ([regex]::Escape("release/it's-1.0"))
     }
 
     It 'formats Azure shared refs as branches, tags or commit SHAs' {
@@ -3811,7 +3835,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
         $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
-        $content | Should -Match "sharedTemplateVersion: '13'"
+        $content | Should -Match "sharedTemplateVersion: '14'"
         $content | Should -Match "environmentName: 'TEST'[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
@@ -3821,7 +3845,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '13'"
+            "        sharedTemplateVersion: '14'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
             $quotedBranchParameters,
@@ -3832,7 +3856,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             '        requiresDataverse: true'
-            "        sharedTemplateVersion: '13'"
+            "        sharedTemplateVersion: '14'"
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(
             $testParameters,
@@ -3924,8 +3948,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        targetBranch: 'main'",
             "        targetBranch: 'Main'"
         ).Replace(
-            "        sharedTemplateVersion: '13'",
-            "        sharedTemplateVersion: '13'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+            "        sharedTemplateVersion: '14'",
+            "        sharedTemplateVersion: '14'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
         )
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
 

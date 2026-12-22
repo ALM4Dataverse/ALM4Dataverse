@@ -526,10 +526,17 @@ function ConvertFrom-SetupDataText {
         The text is a PowerShell data expression for the complete data array. It is
         placed in a temporary PSD1 so Import-PowerShellDataFile enforces the same
         restrictions as alm-config.psd1. The result is structurally validated.
+    .PARAMETER OtherEntries
+        Entries outside the expression that its dependsOn values may name. The entry
+        editor passes the other configured jobs so an edited entry can keep a sibling
+        dependency; the full data-array editor leaves this empty.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @()
+    )
 
     if ([string]::IsNullOrWhiteSpace($Text)) {
         throw 'Enter a PowerShell data expression for the data array.'
@@ -537,7 +544,7 @@ function ConvertFrom-SetupDataText {
     $content = "@{`n    data = $Text`n}`n"
     $configuration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $content
     $entries = ConvertTo-SetupDataEntryArray -Data $configuration['data']
-    Test-SetupDataEntry -Entries $entries
+    Test-SetupDataEntry -Entries (@($OtherEntries) + @($entries))
     return $entries
 }
 
@@ -576,6 +583,12 @@ function Test-SetupDataEntry {
         }
 
         $name = Get-SetupDataJobName -Entry $entry
+        if ($entry.Contains('name') -and $null -ne $entry['name'] -and
+            ($entry['name'] -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$entry['name']))) {
+            # Get-AlmDataEntry rejects an explicit blank or non-string name instead
+            # of falling back to tableName; block it before setup writes the entry.
+            throw "Data entry '$tableName' property 'name' must be a non-empty string."
+        }
         if ([string]::IsNullOrWhiteSpace($name)) {
             throw 'Each data entry needs a dependency name or tableName.'
         }
@@ -1657,6 +1670,7 @@ function Read-SetupDataFetchXml {
 function Read-SetupDataEntryText {
     param(
         $Entry,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @(),
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef
     )
@@ -1675,7 +1689,7 @@ function Read-SetupDataEntryText {
     if ([string]::IsNullOrWhiteSpace($text)) {
         return $null
     }
-    $replacementEntries = @(ConvertFrom-SetupDataText -Text "@($text)")
+    $replacementEntries = @(ConvertFrom-SetupDataText -Text "@($text)" -OtherEntries $OtherEntries)
     if ($replacementEntries.Count -ne 1) {
         throw 'Enter exactly one hashtable entry.'
     }
@@ -1914,8 +1928,12 @@ function Read-SetupDataDependency {
         }
         $dependencies = @($dependsOnText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $unknown = @($dependencies | Where-Object {
-                if ($_ -match '^(?i)(phase|solution|module|data|sharepoint|codeSite|classicSite|cmrApp|hook):') { return $false }
-                $_ -ieq $EffectiveName -or @($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $_ }).Count -eq 0
+                # Keep the candidate dependency in its own variable: $_ changes
+                # inside the nested Where-Object and cannot name the entry.
+                $dependencyName = $_
+                if ($dependencyName -match '^(?i)(phase|solution|module|data|sharepoint|codeSite|classicSite|cmrApp|hook):') { return $false }
+                if ($dependencyName -ieq $EffectiveName) { return $true }
+                $null -eq ($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $dependencyName } | Select-Object -First 1)
             })
         if ($unknown.Count -gt 0) {
             Write-Host "Unknown or self dependency: $($unknown -join ', '). Enter another data entry name or a qualified step reference such as phase:solutionsStaged." -ForegroundColor Yellow
@@ -2387,6 +2405,19 @@ function Read-SetupDataEntry {
     )
 
     $entry = if ($null -ne $ExistingEntry) { Copy-SetupDataValue -Value $ExistingEntry } else { @{} }
+    # dependsOn may name another data job, so the editor validates the entry with
+    # its siblings. A caller that also passes the original entry must not make it
+    # look duplicated; compare by reference before adding the current entry.
+    $siblingEntries = @(
+        foreach ($otherEntry in @($OtherEntries)) {
+            if ([object]::ReferenceEquals($otherEntry, $ExistingEntry)) { continue }
+            $otherEntry
+        }
+    )
+    $getValidationEntries = {
+        param($CurrentEntry)
+        @($siblingEntries | Where-Object { -not [object]::ReferenceEquals($_, $CurrentEntry) }) + @($CurrentEntry)
+    }
     $isNewEntry = $null -eq $ExistingEntry
     if ($isNewEntry -and [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'tableName')) -and
         [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml'))) {
@@ -2573,9 +2604,9 @@ function Read-SetupDataEntry {
             }
             'Advanced' {
                 try {
-                    $replacement = Read-SetupDataEntryText -Entry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                    $replacement = Read-SetupDataEntryText -Entry $entry -OtherEntries $siblingEntries -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                     if ($null -eq $replacement) { continue }
-                    Test-SetupDataEntry -Entries @($replacement)
+                    Test-SetupDataEntry -Entries (& $getValidationEntries $replacement)
                     $replacementFetchXml = [string](Get-SetupDataValue -Entry $replacement -Name 'fetchXml')
                     if (-not [string]::IsNullOrWhiteSpace($replacementFetchXml) -and $null -ne $ValidateFetchXml) {
                         try {
@@ -2609,7 +2640,7 @@ function Read-SetupDataEntry {
             }
             'Done' {
                 try {
-                    Test-SetupDataEntry -Entries @($entry)
+                    Test-SetupDataEntry -Entries (& $getValidationEntries $entry)
                     return $entry
                 }
                 catch {
@@ -3191,10 +3222,12 @@ function Invoke-SetupDataConfigurationEditor {
                         -HelpRef $HelpRef
                 }
                 if ($null -eq $entryIndex) { continue }
+                $otherEntries = @($current | Where-Object { $_ -ne $current[$entryIndex] })
                 while ($true) {
                     try {
                         $replacement = Read-SetupDataEntryText `
                             -Entry $current[$entryIndex] `
+                            -OtherEntries $otherEntries `
                             -HelpDocRelativePath $HelpDocRelativePath `
                             -HelpRef $HelpRef
                     }
