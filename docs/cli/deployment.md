@@ -2,6 +2,10 @@
 
 Show or set deployment strategy and credential storage options for the configured platform.
 
+Deployment ordering itself is configured through `dependsOn` on deployment items and
+named hook steps. Use [deployment order commands](deployment-order.md) to review the
+resolved phase order and waits.
+
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |

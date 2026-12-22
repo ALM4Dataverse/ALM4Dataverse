@@ -4,11 +4,18 @@ Manage solution processing order, deployment options and component mappings unde
 
 Component mappings belong to their parent solution. Use `solution mapping add` with either package file/folder mappings or build commands.
 
+Code sites also belong to their parent solution. Use `solution code-site add`, `solution code-site set` and `solution code-site remove` to manage their paths and deployment dependencies. `--depends-on` accepts the same references as deployment items, for example `cmrApp:<key>`, `phase:<name>`, `data:<name>` or `data:*`.
+
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `alm4d solution add` | Configuration | Required | Not required | Yes | Add a solution to process. |
+| `alm4d solution code-site add` | Configuration | Required | Not required | Yes | Add a code site to a solution. |
+| `alm4d solution code-site list` | Read | Required | Not required | No | List code sites for a solution. |
+| `alm4d solution code-site remove` | Configuration | Required | Not required | Yes | Remove a code site from a solution. |
+| `alm4d solution code-site set` | Configuration | Required | Not required | Yes | Update a code site dependency. |
+| `alm4d solution code-site show` | Read | Required | Not required | No | Show a code site for a solution. |
 | `alm4d solution list` | Read | Required | Not required | No | List solutions in order. |
 | `alm4d solution mapping add` | Configuration | Required | Not required | Yes | Add a component mapping to a solution. |
 | `alm4d solution mapping list` | Read | Required | Not required | No | List mappings for a solution. |
@@ -25,6 +32,11 @@ Component mappings belong to their parent solution. Use `solution mapping add` w
 | Command | Positional arguments | Options |
 | --- | --- | --- |
 | `alm4d solution add` | `<name>` (required): Dataverse solution unique name. | `--unmanaged <on\|off>`: set `deployUnmanaged`. `--unmanaged-cleanup <Remove\|Delete>`: set stale unmanaged component cleanup mode. `--service-account-key <key>`: set `serviceAccountUpnConfigKey`. `--publish-method <solution\|pac>`: set `codeAppPublishMethod`. `--check <on\|off>`: enable or disable per-solution Solution Checker. `--code-app <path>` (repeatable): code app project paths. `--code-site <path>` (repeatable): code site project paths. `--folder <path>`: source folder option listed by the schema; solution source remains under `solutions/<name>`. |
+| `alm4d solution code-site add` | `<solution-name>` and `<path>` (required): configured solution and repository-relative code site path. | `--depends-on <reference>` (repeatable): deployment steps or phases the code site waits for. |
+| `alm4d solution code-site list` | `<solution-name>` (required): configured solution name. | none |
+| `alm4d solution code-site remove` | `<solution-name>` and `<path>` (required): configured solution and code site path to remove. | none |
+| `alm4d solution code-site set` | `<solution-name>` and `<path>` (required): configured solution and code site path to update. | `--depends-on <reference>` (repeatable): replace the code site dependency list. |
+| `alm4d solution code-site show` | `<solution-name>` and `<path>` (required): configured solution and code site path to show. | none |
 | `alm4d solution list` | none | none |
 | `alm4d solution mapping add` | `<solution-name>` (required): configured solution name. | `--type <Folder\|FileToFile\|FileToPath>` (required), `--source <path>` (required) and `--destination <path>` (required): mapping rule. Optional build command: `--build-executable <executable>`, `--build-arguments <arg>` (repeatable), `--build-name <label>`, `--build-working-directory <path>`, `--build-parallel <on\|off>`. |
 | `alm4d solution mapping list` | `<solution-name>` (required): configured solution name. | none |

@@ -23,6 +23,7 @@ $Extra
 }
 "@
         if ($Extra -match 'branches\s*=') { $config = $config -replace '(?m)^\s*branches = @\{\}\r?\n', '' }
+        if ($Extra -match 'solutions\s*=') { $config = $config -replace '(?m)^\s*solutions = @\(\)\r?\n', '' }
         [System.IO.File]::WriteAllText((Join-Path $path 'alm-config.psd1'), $config)
         & git -C $path init --quiet | Out-Null
         & git -C $path config user.name 'Fixture'
@@ -728,6 +729,162 @@ Describe 'alm4d configuration workflow' {
         $import.ExitCode | Should -Be 2
         $import.Envelope.errors[0].code | Should -Be 'invalid_state_id'
         Test-Path -LiteralPath (Join-Path $TestDrive 'escaped-plan.json') | Should -BeFalse
+    }
+
+    It 'manages named hook entries and resolves the deployment order' {
+        $repo = New-CliTestRepository
+        $first = Invoke-CliTest -Arguments @('hook', 'set', 'afterPublish', '--name', 'pages', '--path', 'hooks/pages.ps1', '--depends-on', 'phase:customizationsPublished', '--yes') -TargetPath $repo
+        $first.ExitCode | Should -Be 0 -Because $(if ($first.Envelope.errors) { $first.Envelope.errors[0].message } else { 'no error' })
+        $second = Invoke-CliTest -Arguments @('hook', 'set', 'afterPublish', '--name', 'second', '--path', 'hooks/second.ps1', '--depends-on', 'hook:pages', '--yes') -TargetPath $repo
+        $second.ExitCode | Should -Be 0 -Because $(if ($second.Envelope.errors) { $second.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        @($config.hooks.afterPublish).Count | Should -Be 2
+        ($config.hooks.afterPublish | Where-Object { $_.name -eq 'pages' }).dependsOn | Should -Contain 'phase:customizationsPublished'
+
+        $show = Invoke-CliTest -Arguments @('hook', 'show', 'afterPublish') -TargetPath $repo
+        $show.ExitCode | Should -Be 0
+        @($show.Data.entries).Count | Should -Be 2
+        @($show.Data.entries | Where-Object { $_.name -eq 'second' })[0].script | Should -Be 'hooks/second.ps1'
+        @($show.Data.entries | Where-Object { $_.name -eq 'second' })[0].dependsOn | Should -Contain 'hook:pages'
+        $list = Invoke-CliTest -Arguments @('hook', 'list') -TargetPath $repo
+        $list.ExitCode | Should -Be 0
+        @($list.Data.hooks.afterPublish).Count | Should -Be 2
+
+        $legacy = Invoke-CliTest -Arguments @('hook', 'set', 'afterPublish', '--path', 'hooks/plain.ps1', '--yes') -TargetPath $repo
+        $legacy.ExitCode | Should -Be 4
+        $legacy.Envelope.errors[0].code | Should -Be 'named_hooks_present'
+
+        $remove = Invoke-CliTest -Arguments @('hook', 'remove', 'afterPublish', '--name', 'pages', '--yes') -TargetPath $repo
+        $remove.ExitCode | Should -Be 0
+        $remove.Data.status | Should -Be 'blocked'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).hooks.afterPublish.Count | Should -Be 2
+        $remove = Invoke-CliTest -Arguments @('hook', 'remove', 'afterPublish', '--name', 'second', '--yes') -TargetPath $repo
+        $remove.ExitCode | Should -Be 0 -Because $(if ($remove.Envelope.errors) { $remove.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        @($config.hooks.afterPublish).Count | Should -Be 1
+        $config.hooks.afterPublish[0].name | Should -Be 'pages'
+
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+
+        $phases = Invoke-CliTest -Arguments @('deployment-order', 'show') -TargetPath $repo
+        $phases.ExitCode | Should -Be 0
+        @($phases.Data.phases | ForEach-Object { $_.name }) | Should -Contain 'preImport'
+        @($phases.Data.phases | ForEach-Object { $_.name }) | Should -Contain 'afterPublish'
+        @($phases.Data.phases | ForEach-Object { $_.name }) | Should -Contain 'beforeData'
+        @($phases.Data.phases | ForEach-Object { $_.name }) | Should -Contain 'afterSharePoint'
+
+        $plan = Invoke-CliTest -Arguments @('deployment-order', 'plan') -TargetPath $repo
+        $plan.ExitCode | Should -Be 0 -Because $(if ($plan.Envelope.errors) { $plan.Envelope.errors[0].message } else { 'no error' })
+        @($plan.Data.hooks | Where-Object { $_.name -eq 'pages' })[0].phase | Should -Be 'afterPublish'
+    }
+
+    It 'accepts new hook stages and reports them in config validation' {
+        $repo = New-CliTestRepository
+        $set = Invoke-CliTest -Arguments @('hook', 'set', 'preSolutionImport', '--name', 'before-import', '--path', 'hooks/pre.ps1', '--depends-on', 'phase:preImport', '--yes') -TargetPath $repo
+        $set.ExitCode | Should -Be 0 -Because $(if ($set.Envelope.errors) { $set.Envelope.errors[0].message } else { 'no error' })
+        $unnamedDependency = Invoke-CliTest -Arguments @('hook', 'set', 'afterPublish', '--path', 'hooks/plain.ps1', '--depends-on', 'phase:postImport', '--yes') -TargetPath $repo
+        $unnamedDependency.ExitCode | Should -Be 2
+        $unnamedDependency.Envelope.errors[0].code | Should -Be 'missing_option'
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+        @($validate.Data.issues | Where-Object { $_.Path -like 'hooks.*' }).Count | Should -Be 0
+    }
+
+    It 'edits shorthand data entries and validates dependsOn references' {
+        $extra = @'
+    data = @('contoso_item')
+    solutions = @(@{ name = 'Core'; codeSites = @('sites/web') })
+    sharepointpnp = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core' }) }
+    modules = @(@{ type = 'bicep'; path = 'infra/main.bicep' })
+    classicPowerPagesSites = @(@{ name = 'portal'; path = 'sites/portal' })
+    cmrApps = @(@{ key = 'crm' })
+'@
+        $repo = New-CliTestRepository -Extra $extra
+        $dataSet = Invoke-CliTest -Arguments @('data', 'set', 'contoso_item', '--path', 'data/items', '--yes') -TargetPath $repo
+        $dataSet.ExitCode | Should -Be 0 -Because $(if ($dataSet.Envelope.errors) { $dataSet.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.data[0].tableName | Should -Be 'contoso_item'
+        $config.data[0].path | Should -Be 'data/items'
+
+        $sharePoint = Invoke-CliTest -Arguments @('sharepoint', 'set', 'core', '--depends-on', 'data:contoso_item', '--yes') -TargetPath $repo
+        $sharePoint.ExitCode | Should -Be 0 -Because $(if ($sharePoint.Envelope.errors) { $sharePoint.Envelope.errors[0].message } else { 'no error' })
+        $module = Invoke-CliTest -Arguments @('infrastructure-module', 'set', 'infra/main.bicep', '--depends-on', 'sharepoint:core', '--yes') -TargetPath $repo
+        $module.ExitCode | Should -Be 0 -Because $(if ($module.Envelope.errors) { $module.Envelope.errors[0].message } else { 'no error' })
+        $classic = Invoke-CliTest -Arguments @('classic-pages', 'set', 'portal', '--depends-on', 'module:infra/main.bicep', '--yes') -TargetPath $repo
+        $classic.ExitCode | Should -Be 0 -Because $(if ($classic.Envelope.errors) { $classic.Envelope.errors[0].message } else { 'no error' })
+        $cmr = Invoke-CliTest -Arguments @('cmr', 'set', 'crm', '--depends-on', 'classicSite:portal', '--yes') -TargetPath $repo
+        $cmr.ExitCode | Should -Be 0 -Because $(if ($cmr.Envelope.errors) { $cmr.Envelope.errors[0].message } else { 'no error' })
+        $codeSite = Invoke-CliTest -Arguments @('solution', 'code-site', 'set', 'Core', 'sites/web', '--depends-on', 'cmrApp:crm', '--yes') -TargetPath $repo
+        $codeSite.ExitCode | Should -Be 0 -Because $(if ($codeSite.Envelope.errors) { $codeSite.Envelope.errors[0].message } else { 'no error' })
+
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.sharepointpnp.sets[0].dependsOn | Should -Contain 'data:contoso_item'
+        $config.modules[0].dependsOn | Should -Contain 'sharepoint:core'
+        $config.classicPowerPagesSites[0].dependsOn | Should -Contain 'module:infra/main.bicep'
+        $config.cmrApps[0].dependsOn | Should -Contain 'classicSite:portal'
+        $config.solutions[0].codeSites[0].dependsOn | Should -Contain 'cmrApp:crm'
+
+        $showCodeSites = Invoke-CliTest -Arguments @('solution', 'code-site', 'show', 'Core', 'sites/web') -TargetPath $repo
+        $showCodeSites.ExitCode | Should -Be 0
+        $showCodeSites.Data.codeSites[0].path | Should -Be 'sites/web'
+        $showCodeSites.Data.codeSites[0].dependsOn | Should -Contain 'cmrApp:crm'
+
+        foreach ($command in @(
+                @('sharepoint', 'set', 'core', '--depends-on', 'nope'),
+                @('infrastructure-module', 'set', 'infra/main.bicep', '--depends-on', 'nope'),
+                @('classic-pages', 'set', 'portal', '--depends-on', 'nope'),
+                @('cmr', 'set', 'crm', '--depends-on', 'nope'),
+                @('data', 'set', 'contoso_item', '--depends-on', 'nope'),
+                @('solution', 'code-site', 'set', 'Core', 'sites/web', '--depends-on', 'nope')
+            )) {
+            $invalid = Invoke-CliTest -Arguments ($command + @('--yes')) -TargetPath $repo
+            $invalid.ExitCode | Should -Be 2
+            $invalid.Envelope.errors[0].code | Should -Be 'invalid_dependency'
+        }
+        $self = Invoke-CliTest -Arguments @('data', 'set', 'contoso_item', '--depends-on', 'data:contoso_item', '--yes') -TargetPath $repo
+        $self.ExitCode | Should -Be 2
+        $self.Envelope.errors[0].code | Should -Be 'invalid_dependency'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).cmrApps[0].dependsOn | Should -Contain 'classicSite:portal'
+
+        $codeSiteAdd = Invoke-CliTest -Arguments @('solution', 'code-site', 'add', 'Core', 'sites/other', '--depends-on', 'codeSite:sites/web', '--yes') -TargetPath $repo
+        $codeSiteAdd.ExitCode | Should -Be 0 -Because $(if ($codeSiteAdd.Envelope.errors) { $codeSiteAdd.Envelope.errors[0].message } else { 'no error' })
+        $codeSiteRemove = Invoke-CliTest -Arguments @('solution', 'code-site', 'remove', 'Core', 'sites/other', '--yes') -TargetPath $repo
+        $codeSiteRemove.ExitCode | Should -Be 0 -Because $(if ($codeSiteRemove.Envelope.errors) { $codeSiteRemove.Envelope.errors[0].message } else { 'no error' })
+
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+    }
+
+    It 'bounds parallelism settings and rejects config diff change-set selection' {
+        $repo = New-CliTestRepository
+        $badData = Invoke-CliTest -Arguments @('data', 'parallel', 'set', '--max-parallel', '9', '--yes') -TargetPath $repo
+        $badData.ExitCode | Should -Be 2
+        $badData.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $goodData = Invoke-CliTest -Arguments @('data', 'parallel', 'set', '--max-parallel', '5', '--yes') -TargetPath $repo
+        $goodData.ExitCode | Should -Be 0 -Because $(if ($goodData.Envelope.errors) { $goodData.Envelope.errors[0].message } else { 'no error' })
+        $showData = Invoke-CliTest -Arguments @('data', 'parallel', 'show') -TargetPath $repo
+        $showData.ExitCode | Should -Be 0
+        $showData.Data.maxParallel | Should -Be 5
+
+        $badExport = Invoke-CliTest -Arguments @('tuning', 'set', '--export-max-parallel', '9', '--yes') -TargetPath $repo
+        $badExport.ExitCode | Should -Be 2
+        $badExport.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $badBuild = Invoke-CliTest -Arguments @('tuning', 'set', '--build-max-parallel', '0', '--yes') -TargetPath $repo
+        $badBuild.ExitCode | Should -Be 2
+        $badBuild.Envelope.errors[0].code | Should -Be 'invalid_value'
+
+        $diff = Invoke-CliTest -Arguments @('config', 'diff', '--change-set', 'check') -TargetPath $repo
+        $diff.ExitCode | Should -Be 2
+        $diff.Envelope.errors[0].code | Should -Be 'invalid_option'
+
+        $invalidRepo = New-CliTestRepository -Extra "    data = @(@{ tableName = 'contoso_item'; name = 'items'; dependsOn = @('data:missing') })"
+        $invalidPlan = Invoke-CliTest -Arguments @('deployment-order', 'plan') -TargetPath $invalidRepo
+        $invalidPlan.ExitCode | Should -Be 2
+        $invalidPlan.Envelope.errors[0].code | Should -Be 'invalid_deployment_order'
     }
 }
 

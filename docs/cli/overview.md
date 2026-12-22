@@ -180,7 +180,7 @@ groups are:
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
 | Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
-| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `static-analysis`, `warning`, `config` |
+| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
@@ -193,7 +193,7 @@ and `context remove` save or remove a target, `change-set remove` discards stage
 change GitHub or Azure DevOps CLI sign-in sessions.
 
 Configuration commands use resource-group verbs consistently: `list`, `show`, `add`,
-`set`, `remove`, plus resource-specific verbs such as `solution move`, `hook set` and
+`set`, `remove`, plus resource-specific verbs such as `solution move`, `solution code-site add`, `hook set` and
 `environment set`. Component mappings are under the solution they belong to:
 
 ```powershell
@@ -209,6 +209,15 @@ Bicep and Terraform deployment modules use `infrastructure-module`:
 ./cli/bin/alm4d.ps1 infrastructure-module add infra/main.bicep --local $repo `
   --type bicep --scope-type resourceGroup --subscription-id AZURE_SUBSCRIPTION_ID `
   --resource-group AZURE_RESOURCE_GROUP --parameters-json '{"location":{"env":"AZURE_LOCATION","optional":true}}'
+```
+
+Review the resolved deployment order after adding `dependsOn` references, and set the
+declarative data job limit when entries can run independently:
+
+```powershell
+./cli/bin/alm4d.ps1 deployment-order show --local $repo
+./cli/bin/alm4d.ps1 deployment-order plan --local $repo
+./cli/bin/alm4d.ps1 data parallel set --max-parallel 4 --local $repo
 ```
 
 Use `alm4d config show`, `config validate`, `config explain <path>` and
@@ -256,8 +265,8 @@ options returned by `alm4d schema --output json`.
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md), [playwright](playwright.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [workaround](workaround.md), [runtime](runtime.md),
-  [deployment](deployment.md), [assurance](assurance.md), [static-analysis](static-analysis.md),
-  [warning](warning.md), [config](config.md)
+  [deployment](deployment.md), [deployment order](deployment-order.md), [assurance](assurance.md),
+  [static-analysis](static-analysis.md), [warning](warning.md), [config](config.md)
 - **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),
   [result](result.md)
 - **Operations:** [generate](generate.md), [export](export.md), [build](build.md),

@@ -2065,7 +2065,8 @@ item IDs do not schedule EXPORT jobs; EXPORT waits only for configured data entr
   references). Independent entries can run concurrently up to `dataJobs.maxParallel`
   (1 to 8; default 2). `maxParallel = 1` forces sequential execution. Guided setup edits
   this value under the data step's **Advanced settings** subitem and preserves other
-  `dataJobs` keys.
+  `dataJobs` keys; `alm4d data parallel set --max-parallel <1-8>` does the same from the
+  CLI.
 - Deletion inverts the graph: an entry is processed only after every entry that depends
   on it. The default chain therefore deletes in reverse listed order.
 - Entries with a custom `onDelete` scriptblock disable parallel execution for the
