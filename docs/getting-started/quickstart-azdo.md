@@ -49,6 +49,11 @@ prerequisites and steps are in
 New to the vocabulary? The [glossary](../concepts/glossary.md) explains the terms used
 below.
 
+> [!IMPORTANT]
+> For this exercise, use development and test only. Some creation prompts take
+> effect before Preview and survive cancellation. Check [what changes immediately](../setup/automated-setup.md#before-you-start)
+> before confirming. Verify which roles the deployment identity will receive.
+
 ## 1. Run Setup
 
 On Windows, install
@@ -96,13 +101,17 @@ now; you can enable it later (see
 lists what it changed. If it opened pull requests, review and complete them before
 continuing.
 
+Check that the generated files have reached the intended branch. Save and publish your maker changes. Coordinate with anyone else using development: EXPORT captures all configured solutions.
+
 ## 2. Export Your Solutions
+
+This exercise uses a writable `main`. EXPORT pushes directly, without a pull request.
+If `main` already requires review, use [the integration branch pattern](../usage/branching-strategies.md#main-and-develop) instead. Export to `develop`, review the diff and merge into `main` before following the deployment steps. Don't disable branch protection.
 
 In your project, open **Pipelines**, select **EXPORT**, choose **Run pipeline** on
 `main` and enter a commit message such as `Initial export`.
 
-EXPORT copies the solutions from development into `solutions/` and commits them. Look at
-that commit: it is now the source of truth for your application. See
+EXPORT copies the solutions from development into `solutions/` and commits them. Inspect the commit and check the solution changes. If nothing changed, there may be no new build. See
 [exporting changes](../usage/exporting-changes.md).
 
 ## 3. Check The Build
@@ -116,7 +125,7 @@ If BUILD fails, open the failing step and look it up in
 
 ## 4. Deploy To Test
 
-A successful BUILD on `main` triggers **DEPLOY-main**. Each deployment stage waits for
+With the default resource trigger, a successful BUILD on `main` starts **DEPLOY-main**. Each deployment stage waits for
 approval from the `<environment> deployment approvers` team that setup created, which
 initially contains only you. Approve the stage, then open the application in your test
 environment and check that it works.
@@ -124,16 +133,23 @@ environment and check that it works.
 To deploy a different build, run DEPLOY-main manually and pick the build under
 **Resources**; see [deploying](../usage/deploying.md).
 
+Record the deployed build and solution version. As a test user, complete one business task, such as closing a case. Confirm that the notification reaches the **test** mailbox exactly once. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
+
 ## 5. Add Production
+
+First decide [who must review changes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branches-and-reviews/).
+If approval must precede entry to `main`, move routine exports to an integration branch,
+protect `main` and rehearse a reviewed merge. Require checks on the intended commit.
+Keep control of the release rules separate from production approval. Prove a rejected
+approval stops a test deployment before relying on that control in production.
 
 When test deployments are working:
 
 1. [Re-run setup for your existing repository](../setup/automated-setup.md#re-running-setup)
    and add your production environment. Use a separate application
    identity for production.
-2. Add the people who approve production releases to the production approvers team.
-3. Promote the build you tested: approve its production stage, or run DEPLOY-main
-   manually with that build selected.
+2. Check the approval and exclusive lock on the production `Environment-<name>` variable group. Replace the initial approver membership with the agreed production approvers and check the rules for self-approval.
+3. For an existing run that already includes production, review its build identity before approving. If production was added later, run the regenerated **DEPLOY-main** manually and select the exact tested BUILD run under **Resources**. Confirm the selected package is still eligible for the new target.
 
 ## Next Steps
 

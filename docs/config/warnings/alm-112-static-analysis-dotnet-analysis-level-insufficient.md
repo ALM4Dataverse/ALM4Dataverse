@@ -16,6 +16,8 @@ Change `AnalysisLevel` to a compound value ending in `-Recommended`, `-All`, or 
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-112` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Compare the effective analysis level with the required level for the selected SDK. Rebuild and inspect newly enabled findings.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

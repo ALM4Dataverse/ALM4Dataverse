@@ -63,7 +63,7 @@ Select **PAC CLI version** to set an exact version, use the latest stable releas
 value), use the latest prerelease, or reset to the shared default.
 
 An exact version must be a three-part numeric version with an optional prerelease suffix,
-for example `2.16.1` or `2.16.1-preview.1`. Ranges and wildcards are rejected.
+for example `2.17.1` or `2.17.1-preview.1`. Ranges and wildcards are rejected.
 
 ## Node.js version
 

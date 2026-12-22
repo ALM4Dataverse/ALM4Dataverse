@@ -13,5 +13,7 @@ record is stale, remove it from the DEV solution and export again.
 BUILD reads the configuration and unpacked solution XML files only. See
 [managed identities](../../usage/managed-identities.md) for the configuration shape.
 
+**Verify the fix.** A second identity can appear after a component is added. Compare every exported record with the solution configuration and verify the new mapping in a test deployment.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -17,6 +17,8 @@ BUILD reads the configuration and checked-in solution files without connecting t
 Dataverse. Setup uses the same rule and also includes these files in its component
 mapping candidates.
 
+**Verify the fix.** Check that the packaged HTML and its referenced scripts refer to the same build. Open the resource in a fresh test session.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings). To fail the
 build instead, add `ALM-041` to `warningErrors` as described in

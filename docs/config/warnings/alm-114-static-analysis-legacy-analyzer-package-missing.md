@@ -16,6 +16,8 @@ Add the `Microsoft.CodeAnalysis.NetAnalyzers` analyzer package reference to the 
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-114` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Restore the legacy project's packages and confirm the compiler loads the analyzer from the expected location. Recheck after clearing local build output.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

@@ -51,7 +51,7 @@ $script:CaptureConsolePreflightRows = 300
 $script:CaptureConsoleHeightMarginRows = 5
 $script:CaptureScreenshotRelativePath = 'docs/setup/screenshots'
 $script:CaptureConsoleScreenshotRelativePath = 'docs/setup/screenshots/console'
-$script:CaptureWebPlaywrightVersion = '1.56.1'
+$script:CaptureWebPlaywrightVersion = '1.66.1'
 $script:CaptureWebDriverFileName = 'SetupCaptureWebDriver.cjs'
 $script:CaptureWebViewportWidth = 1120
 $script:CaptureWebViewportHeight = 720
@@ -113,18 +113,18 @@ function Get-CapturePackageSpecification {
     $platformName = Get-CapturePlatformName -Platform $Platform
     $packages = [System.Collections.Generic.List[object]]::new()
     foreach ($package in @(
-        @{ Id = 'Avalonia'; Version = '12.1.2' },
-        @{ Id = 'Avalonia.Fonts.Inter'; Version = '12.1.2' },
-        @{ Id = 'Avalonia.HarfBuzz'; Version = '12.1.2' },
-        @{ Id = 'Avalonia.Headless'; Version = '12.1.2' },
-        @{ Id = 'Avalonia.Remote.Protocol'; Version = '12.1.2' },
-        @{ Id = 'Avalonia.Skia'; Version = '12.1.2' },
+        @{ Id = 'Avalonia'; Version = '12.2.2' },
+        @{ Id = 'Avalonia.Fonts.Inter'; Version = '12.2.2' },
+        @{ Id = 'Avalonia.HarfBuzz'; Version = '12.2.2' },
+        @{ Id = 'Avalonia.Headless'; Version = '12.2.2' },
+        @{ Id = 'Avalonia.Remote.Protocol'; Version = '12.2.2' },
+        @{ Id = 'Avalonia.Skia'; Version = '12.2.2' },
         @{ Id = 'HarfBuzzSharp'; Version = '8.3.1.3' },
-        @{ Id = 'MicroCom.Runtime'; Version = '0.11.6' },
+        @{ Id = 'MicroCom.Runtime'; Version = '0.11.7' },
         @{ Id = 'SkiaSharp'; Version = '3.119.4' },
-        @{ Id = 'Terminal.Avalonia'; Version = '0.4.5' },
-        @{ Id = 'Terminal.Emulation'; Version = '0.4.5' },
-        @{ Id = 'Terminal.Pty'; Version = '0.4.5' }
+        @{ Id = 'Terminal.Avalonia'; Version = '0.4.7' },
+        @{ Id = 'Terminal.Emulation'; Version = '0.4.7' },
+        @{ Id = 'Terminal.Pty'; Version = '0.4.7' }
     )) {
         $packages.Add([pscustomobject]@{
             Id      = $package.Id
@@ -4756,7 +4756,7 @@ switch ($scene) {
         $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.0'
-            cmrNodeVersion    = '24.11.1'
+            cmrNodeVersion    = '24.24.0'
             cmrApps           = @(
                 @{
                     key                          = 'contoso-portal'
@@ -4788,7 +4788,7 @@ switch ($scene) {
         }
         $script:captureCmrDefaults = [pscustomobject]@{
             CmrCliVersion  = '1.2.0'
-            CmrNodeVersion = '24.11.1'
+            CmrNodeVersion = '24.24.0'
         }
     }
     { $_ -in @('fabric-step', 'fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
@@ -5359,7 +5359,7 @@ IsOptional = $true
             }
             [pscustomobject]@{
                 Name = 'PAC CLI version'
-                Summary = 'Shared default (2.16.1)'
+                Summary = 'Shared default (2.17.1)'
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -5513,7 +5513,7 @@ IsOptional = $true
             }
             [pscustomobject]@{
                 Name = 'PAC CLI version'
-                Summary = 'Shared default (2.16.1)'
+                Summary = 'Shared default (2.17.1)'
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -5653,11 +5653,11 @@ IsOptional = $true
     { $_ -in @('runtime-dependency-pac-cli', 'runtime-dependency-node', 'runtime-dependency-modules', 'runtime-dependency-nuget') } {
         $captureDependencyDefaults = [pscustomobject]@{
             IsAvailable        = $true
-            PacCliVersion      = '2.16.1'
+            PacCliVersion      = '2.17.1'
             NodeVersion        = '26'
             ScriptDependencies = [ordered]@{
-                'Rnwood.Dataverse.Data.PowerShell' = '3.5.5'
-                'Az.Accounts'                      = '5.5.0'
+                'Rnwood.Dataverse.Data.PowerShell' = '4.1.1'
+                'Az.Accounts'                      = '5.5.5'
             }
             NuGetDependencies  = [ordered]@{ DotLiquid = '2.3.260' }
         }
@@ -7384,7 +7384,7 @@ function Install-CaptureWebRuntime {
             )
         }
 
-        Write-Output "Installing Playwright $($script:CaptureWebPlaywrightVersion) for browser screenshots..."
+        Write-Host "Installing Playwright $($script:CaptureWebPlaywrightVersion) for browser screenshots..."
         Invoke-CaptureProcess `
             -ExecutablePath $npmExecutable `
             -Arguments @('install', '--no-audit', '--no-fund', '--silent', "playwright@$($script:CaptureWebPlaywrightVersion)") `
@@ -7399,7 +7399,7 @@ function Install-CaptureWebRuntime {
         -WorkingDirectory $packageDirectory `
         -Operation 'Playwright browser discovery'
     if (-not (Test-Path -LiteralPath $executablePath.Trim() -PathType Leaf)) {
-        Write-Output 'Downloading the pinned Playwright Chromium build for browser screenshots...'
+        Write-Host 'Downloading the pinned Playwright Chromium build for browser screenshots...'
         $escapedCliPath = (Join-Path $packageDirectory 'node_modules/playwright/cli.js')
         Invoke-CaptureProcess `
             -ExecutablePath $nodeExecutable `
@@ -7851,7 +7851,7 @@ function Install-CaptureRuntimeAsset {
     if ($platformName -eq 'Windows') {
         $ptyPackageDirectory = Get-NuGetPackageDirectory `
             -Id 'Terminal.Pty' `
-            -Version '0.4.5' `
+            -Version '0.4.7' `
             -PackageCacheRoot $packageCacheRoot `
             -GlobalPackageRoot $GlobalPackageRoot
         $conPtySourceDirectory = Join-Path $ptyPackageDirectory (Join-Path 'buildTransitive/conpty' $architectureName)

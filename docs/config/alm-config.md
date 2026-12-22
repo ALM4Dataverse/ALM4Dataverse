@@ -1,6 +1,6 @@
 # ALM Configuration (alm-config.psd1)
 
-The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Credentials and target-specific values belong in your CI platform's environment configuration, not in this file.
+The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Keep credentials out of this file. Reference [target value sources](../usage/environment-value-sources.md) for each environment.
 
 > [!TIP]
 > **Edit with setup, not by hand.** The easiest way to change this file is to run
@@ -12,6 +12,44 @@ The `alm-config.psd1` file in your application repository configures both Azure 
 > and cautions, and [Apply a Committed Configuration](../setup/apply-committed-config.md)
 > to regenerate files from configuration you already committed with
 > `./alm4d.ps1 setup --apply-config` (add `--preview` to review the changes first).
+
+## Find a setting
+
+Start with the editor for the task. The setting link takes you to its behavior, allowed values and defaults. The command links show what you can automate. From an application checkout use `./alm4d.ps1 config show --effective` to inspect merged settings and `./alm4d.ps1 version status` to check the selected release. The template, shared defaults and values saved by setup can differ.
+
+| Task and editor | Key or source | CLI group | What to check |
+| --- | --- | --- | --- |
+| [Shared repository](../setup/shared-repository-updates.md) | [`repository`, `ref`](#setup-metadata-and-branch-environments) | [shared](../cli/shared.md), [version](../cli/version.md) | Verify the application pin after updating a copy. |
+| [Choose branches and environments](../setup/automated-setup.md#2-configure-branches-and-environments) | [`branches`](#setup-metadata-and-branch-environments) | [branch](../cli/branch.md), [environment](../cli/environment.md) | Confirm where EXPORT writes and DEPLOY promotes. See ALM-034. |
+| [Deployment strategy](github-secrets.md#approach-comparison) | [`GitHubDeploymentPromotionMode`](#settings-at-a-glance) | [deployment](../cli/deployment.md) | Check actual reviewers separately from stage ordering. |
+| [Authentication](../setup/authentication-options.md) | [Target credentials and roles](../concepts/responsibilities.md#access-and-approval) | [identity](../cli/identity.md) | Validate deployment and process-owner access separately. See ALM-035 to ALM-038. |
+| [Environment values](../setup/dataverse-runtime-values.md) | [Target variables or secrets](../usage/environment-value-sources.md) | [value](../cli/value.md), [value-source](../cli/value-source.md) | Resolve connection IDs and environment variables before import. See ALM-030 to ALM-033. |
+| [Organization settings](../setup/configuration-settings.md) | [`organizationSettings` and related maps](#organization-and-power-platform-settings) | [setting](../cli/setting.md) | Check whether the change runs before or after deployment. |
+| [Solutions](../setup/solutions-and-solution-checker.md) | [`solutions`](#solutions) | [solution](../cli/solution.md) | Check the order, package type and unmanaged cleanup mode. |
+| [Component mappings](../setup/component-mappings.md) | [`mappings`, `codeApps`, `codeSites`](#guided-component-mappings) | [solution mapping](../cli/solution.md) | Inspect packaged output. See ALM-001, ALM-040 and ALM-041. |
+| [Plug-in managed identities](../usage/managed-identities.md) | [`managedIdentities`](#solutions) | [solution options](../cli/solution.md) | Verify binding and federation after import. See ALM-005 to ALM-016. |
+| [Solution Checker](../setup/solutions-and-solution-checker.md) | [`solutionCheck`](#solution-check-pac-solution-check) | [solution-check](../cli/solution-check.md) | Check the optional package analysis result and severity threshold. |
+| [Build validation](../usage/building-releases.md#build-validation) | [Branch `buildValidation`](#build-validation-baseline) | [branch](../cli/branch.md) | Confirm the validation target and retained baseline before BUILD writes. |
+| [Static analysis](../setup/static-analysis.md) | [`staticAnalysis.ecosystems`](#recommended-static-analysis) | [static-analysis](../cli/static-analysis.md) | BUILD checks declarations. Run the analyzers in your project. See ALM-100 to ALM-114. |
+| [Warnings](../setup/advanced-settings.md#warning-suppressions-and-error-level-warnings) | [`warningSuppressions`, `warningErrors`](configuration-warnings.md) | [warning](../cli/warning.md) | Errors override suppressions. Review the ID and scope. |
+| [Browser tests](../setup/playwright-tests.md) | [`playwright`](#playwright-ui-tests) | [playwright](../cli/playwright.md) | Check selected accounts, targets and stages. See ALM-020 to ALM-026. |
+| [Deployment assurance (PREVIEW)](../setup/deployment-assurance.md) | [`deploymentAssurance`](#deployment-assurance) | [assurance](../cli/assurance.md) | Preflight, verification and backup are separate opt-ins. |
+| [Configuration data](../setup/data-configuration.md) | [`data`, `dataJobs`](#configuration-data) | [data](../cli/data.md) | Verify keys, dependencies and removal behavior. |
+| [Assets and hooks](../setup/assets-and-hooks.md) | [`assets`](#assets), [`hooks`](#hooks) | [asset](../cli/asset.md), [hook](../cli/hook.md) | Include the script in the build. Check retry behavior. |
+| [Deployment order](../setup/deployment-ordering.md) | [`dependsOn`](#deployment-dependencies) | [Inspect configuration](../cli/config.md) | Check the effective plan in setup. A deployment strategy is not an item dependency. |
+| [Security assignments](../setup/security-assignments.md) | [`securityAssignments`](#security-assignments) | [Inspect configuration](../cli/config.md) | Verify principals and removals after deployment. See ALM-027 to ALM-029. |
+| [Dynamics 365 apps](../setup/d365-apps.md) | [`d365Apps`](#dynamics-365-apps) | [d365-app](../cli/d365-app.md) | Check required versions and installation time. |
+| [Power Pages](../setup/classic-power-pages.md) | [`classicPowerPagesSites`](#classic-power-pages-sites) or [solution code sites](#power-pages-code-sites) | [classic-pages](../cli/classic-pages.md), [solution](../cli/solution.md) | Identify the site model before choosing an upload route. |
+| [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps), [`requiresDataverse`](#dataverse-requirement) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
+| [Azure resources](../setup/infrastructure-modules.md) | [`modules`](#bicep-and-terraform-modules) | [infrastructure-module](../cli/infrastructure-module.md) | Verify scope and Terraform state before automatic apply. |
+| [SharePoint](../setup/sharepoint-pnp.md) | [`sharepointpnp`](#sharepoint-pnp-template-sets) | [sharepoint](../cli/sharepoint.md) | Confirm the site grant and which content can change. |
+| [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
+| [Runners](../setup/advanced-settings.md#job-runners) and [dependencies](../setup/runtime-dependencies.md) | [`runner`](#job-runners), [tool versions](#runtime-and-dependency-versions) | [runner](../cli/runner.md), [runtime](../cli/runtime.md) | Check resolved versions, time limits and ALM-003 or ALM-039. |
+| [Build and export tuning](../setup/build-export-tuning.md) | [`build`, `export`, `buildVersion`](#settings-at-a-glance) | [tuning](../cli/tuning.md) | Check parallelism and version rules before changing them. |
+| [Build workarounds](../setup/build-export-tuning.md#build-concurrency-workarounds-and-version-collision-guard) | [`workarounds`](#workarounds) | [workaround](../cli/workaround.md) | Confirm the PAC CLI issue and compare the workaround's effect before changing it. |
+| [Cloud selection](../setup/platform-limitations.md) | [`cloud`](#cloud-selection) | [cloud](../cli/cloud.md) | Check endpoint selection and tested support separately. |
+
+For a finding, use the [warning catalog](configuration-warnings.md#warning-catalogue). To change generated files after editing the configuration directly, [apply the committed change](../setup/apply-committed-config.md).
 
 ## Location
 
@@ -159,20 +197,20 @@ modules = @(
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
-| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.0'`. |
+| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.5'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.1'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
-| `pacCliVersion` | String | `'2.16.1'`. |
+| `pacCliVersion` | String | `'2.17.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
-| `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
-| `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
-| `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
+| `azureCliVersion` | String | `'2.94.1'`; exact Azure CLI version required by infrastructure tooling. |
+| `bicepCliVersion` | String | `'0.50.24'`; exact Bicep CLI version required by infrastructure tooling. |
+| `terraformCliVersion` | String | `'1.17.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
 | `requiresDataverse` | Boolean | `$true`; set to `$false` for repositories whose Power Platform environments do not include Dataverse. See [Dataverse requirement](#dataverse-requirement). |
 | `dataverseDependentModules` | Array of setting names | Shared default only; lists the configuration modules rejected when `requiresDataverse` is `$false`. See [Dataverse requirement](#dataverse-requirement). |
 | `dataverseDependentPowerShellModules` | Array of module names | Shared default only; lists the `scriptDependencies` modules skipped when `requiresDataverse` is `$false`. See [PowerShell modules](../setup/runtime-dependencies.md#powershell-modules). |
 | `cmrApps` | Array of app keys or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
-| `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
+| `cmrNodeVersion` | Major or exact version string | `'24.24.0'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 | `fabricCliVersion` | String | `'1.9.0'`; exact Fabric CLI (`ms-fabric-cli`) version, `''` for latest stable, or `'prerelease'`. Exact pins are recommended. |
 | `fabric` | Hashtable | `@{ workspaces = @() }`; workspace-scoped Power BI and Fabric items. See [Power BI and Fabric workspaces](#power-bi-and-fabric-workspaces). |
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation, and for bounded parallel export, hook, operation-budget and configuration-data worker waits. |
@@ -1181,7 +1219,7 @@ exists, so set it before the first run when that tenant belongs to another cloud
 
 Cloud-aware Dataverse environment discovery needs `Rnwood.Dataverse.Data.PowerShell`
 `4.1.0` or later, which supports the `Get-DataverseEnvironment -DiscoveryServiceUrl`
-parameter. The shared defaults pin `4.1.0`; the public cloud keeps working with earlier
+parameter. The shared defaults pin `4.1.1`; the public cloud keeps working with earlier
 versions.
 
 ### Copilot Managed Runtime Apps
@@ -1663,7 +1701,6 @@ the next upload to that environment: PAC updates the active site by name, but re
 uploads before activation can create additional inactive sites. This also applies when
 BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
 [activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
-
 
 ### Export Processing
 
@@ -2846,14 +2883,14 @@ its package identifier.
 The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). The installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` (rather than an npm package) and installs it automatically using the configured version.
 
 ```powershell
-pacCliVersion = '2.16.1'
+pacCliVersion = '2.17.1'
 ```
 
 **Version Specifications:**
 
 - Empty string (`''`): Installs the latest stable version
 - `'prerelease'`: Installs the latest prerelease version
-- Specific version (for example `'2.16.1'`): Installs that exact version
+- Specific version (for example `'2.17.1'`): Installs that exact version
 
 For reproducible builds/deployments, pin an explicit version.
 
@@ -2861,7 +2898,7 @@ The selector is chosen in this order:
 
 1. Start with `pacCliVersion` from the application configuration merged with
    [the shared defaults](../../alm-config-defaults.psd1). The default is
-   `'2.16.1'`.
+   `'2.17.1'`.
 2. During BUILD, the dependency installer installs or updates
    `Microsoft.PowerApps.CLI.Tool` using that selector. An empty value means the
    latest stable release, `'prerelease'` means the latest prerelease, and an

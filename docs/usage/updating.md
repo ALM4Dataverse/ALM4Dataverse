@@ -3,6 +3,15 @@
 Treat shared automation as a versioned dependency. Test updates with representative
 solutions, data hooks, and authentication before rolling them out across applications.
 
+Start with [what's pinned now](#find-the-shared-repository-and-version). Then decide what the next run needs:
+
+1. **Refresh the shared copy?** If you maintain a fork or Azure Repos copy, [bring the required version into it](#keep-a-shared-copy-up-to-date). A pinned application hasn't moved yet.
+2. **Move this application?** [Change its reference](#update-an-application) and check the [upgrade notes](upgrade-notes.md) for each version crossed.
+3. **Regenerate files?** Review the generated workflow or pipeline diff. A stale template version can stop a run even when the application source hasn't changed.
+4. **Rebuild?** A new pin doesn't rewrite an old package. If a required runtime helper is absent, build and qualify a new release rather than replacing files in the approved package.
+
+Pilot on one application, verify the selected version in a run, then [roll the change out across repositories](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/scaling-across-repositories/).
+
 Two choices control how your applications receive shared updates:
 
 - **Where the shared automation lives** determines who can change it and how an update

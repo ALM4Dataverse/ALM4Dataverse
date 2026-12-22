@@ -221,7 +221,7 @@ Describe 'Azure DevOps Git bootstrap' {
 
         $gitBinDirectory | Should -Be $expectedGitBinDirectory
         $script:gitDownloadUri | Should -Be $script:portableGitInfo.Url
-        $script:gitDownloadUri | Should -Match '/releases/download/v2\.52\.0\.windows\.1/'
+        $script:gitDownloadUri | Should -Match '/releases/download/v2\.56\.1\.windows\.2/'
         Test-Path (Join-Path $destination 'PortableGit.exe') | Should -BeFalse
         (Get-Content -LiteralPath (Join-Path (Join-Path $destination 'Git') '.alm4dataverse-version') -Raw) | Should -Be $script:portableGitInfo.Version
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly

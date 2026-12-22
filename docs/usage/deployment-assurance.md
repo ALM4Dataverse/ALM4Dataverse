@@ -68,6 +68,8 @@ separate operation with its own permissions and consequences, and deployment
 tags alone cannot restore data. Review the target's backup retention, cost and
 restore prerequisites before opting an environment in.
 
+For example, suppose production still points to build 183 after a failed attempt to deploy 184. Open 184's receipt and check whether changes were applied. A preflight rejection and a verification failure need different responses. For a verification failure, inspect the imported solution and external effects before any retry. If the runner stopped before writing evidence, check the target directly. See [recovery decisions](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/recovery/).
+
 ## Verification hooks
 
 Register verification scripts in `hooks.postDeployVerification`: Hooks run after built-in checks and the mandatory managed-identity

@@ -2,7 +2,7 @@
 
 Use this reference when customizing workflows or pipelines that use the shared
 automation. For ordinary operation, follow
-the [usage guides](../../README.md#documentation). Solution and hook settings are in
+the [usage guides](../start-here.md#run-and-improve-releases). Solution and hook settings are in
 the [ALM configuration reference](alm-config.md).
 
 ## GitHub Composite Actions
@@ -110,7 +110,7 @@ Source: [deploy action](../../.github/actions/deploy/action.yml).
 | --- | --- | --- | --- |
 | `environment-name` | Yes | None | Target credential/value environment and deployment identity. |
 | `previous-environment-name` | No | `''` | Predecessor environment for manual promotion's same-build gate. Empty means first stage. |
-| `promotion-mode` | No | `manual-gate-tag` | `manual-gate-tag` or `environment-approval`. The copied DEPLOY workflow explicitly selects `environment-approval`. |
+| `promotion-mode` | No | `manual-gate-tag` | `manual-gate-tag` or `environment-approval`. Generated DEPLOY workflows use `GitHubDeploymentPromotionMode`. Check the selected mode and the actual environment rules. |
 | `trigger-branch` | No | `''` | Branch owned by this deployment workflow. Set it explicitly on every stage. |
 | `github-context-json` | Yes | None | Pass `${{ toJSON(github) }}` unchanged. |
 | `caller-inputs-json` | Yes | None | Pass `${{ toJSON(inputs) }}` unchanged. |

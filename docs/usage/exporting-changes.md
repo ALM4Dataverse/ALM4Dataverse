@@ -13,6 +13,8 @@ flowchart LR
 The `EXPORT` workflow or pipeline copies your configured solutions and any selected data
 from the development environment into your repository.
 
+> **Concepts first:** [Agree which copy is authoritative](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/source-of-truth/) before exporting over files another contributor is editing.
+
 ## Before You Export
 
 - Save and publish the intended maker changes, and confirm the configured solutions contain all required components.

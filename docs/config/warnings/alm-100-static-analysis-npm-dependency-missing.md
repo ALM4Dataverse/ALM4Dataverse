@@ -16,6 +16,8 @@ Add the missing packages to `devDependencies` in the project `package.json` or t
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-100` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Restore from the committed lockfile in a clean checkout. Verify the expected package is installed, then run the project's lint command.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

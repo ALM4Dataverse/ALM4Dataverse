@@ -119,6 +119,22 @@ files. See [local checks](docs/maintainers.md#local-checks) and
 
 ## Documentation
 
+Before changing a user-visible capability, follow [the documentation release review](docs/maintainers.md#documentation-release-review).
+Keep the README focused on fit, first deployment and operating an existing installation.
+Use [Start Here](docs/start-here.md) for the task map and [Find a setting](docs/config/alm-config.md#find-a-setting)
+for the editor, key, CLI command, default and warning links. Update both when a task changes.
+Keep [the guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
+responsible for decisions and trade-offs. Link from the product task to the relevant
+chapter and verify the chapter sends readers back to the exact operation. Check the
+released implementation, not a proposal or an unmerged branch. An external coding
+agent runs the CLI with its own access; don't attribute its controls to the product.
+
+For changes to a default or generated behavior, check the quickstarts, manual setup,
+CLI example, troubleshooting advice, diagrams and version support together. Test the
+outcome when the control fails or is disabled. Include the release, evidence and
+companion guide or docs-site changes in the PR. Keep a verification step on each
+warning page. A passing Markdown check does not establish that a command is supported.
+
 Write all documentation in clear, friendly language for its intended reader. Explain
 necessary technical terms on first use and prefer familiar words to internal jargon.
 Keep guides task-focused and put exhaustive detail in the `docs/config` references;

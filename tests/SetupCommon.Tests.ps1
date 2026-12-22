@@ -9873,10 +9873,10 @@ Describe 'Setup runtime dependencies' {
             Set-Content -LiteralPath $Path -Value @'
 @{
     scriptDependencies = @{
-        'Rnwood.Dataverse.Data.PowerShell' = '4.1.0'
-        'Az.Accounts' = '5.5.0'
+        'Rnwood.Dataverse.Data.PowerShell' = '4.1.1'
+        'Az.Accounts' = '5.5.5'
     }
-    pacCliVersion = '2.16.1'
+    pacCliVersion = '2.17.1'
     nugetDependencies = @{
         DotLiquid = '2.3.260'
     }
@@ -9916,10 +9916,10 @@ Describe 'Setup runtime dependencies' {
 
     It 'reads shared versions and dependency maps' {
         $script:runtimeDefaults.IsAvailable | Should -BeTrue
-        $script:runtimeDefaults.PacCliVersion | Should -Be '2.16.1'
+        $script:runtimeDefaults.PacCliVersion | Should -Be '2.17.1'
         $script:runtimeDefaults.NodeVersion | Should -Be '26'
-        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '4.1.0'
-        $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
+        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '4.1.1'
+        $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.5'
         $script:runtimeDefaults.NuGetDependencies['DotLiquid'] | Should -Be '2.3.260'
     }
 
@@ -9963,8 +9963,8 @@ Describe 'Setup runtime dependencies' {
     It 'validates <Kind> selector <Value>' -ForEach @(
         @{ Kind = 'PacCliVersion'; Value = ''; Valid = $true }
         @{ Kind = 'PacCliVersion'; Value = 'prerelease'; Valid = $true }
-        @{ Kind = 'PacCliVersion'; Value = '2.16.1'; Valid = $true }
-        @{ Kind = 'PacCliVersion'; Value = '2.16.1-preview.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.17.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.17.1-preview.1'; Valid = $true }
         @{ Kind = 'PacCliVersion'; Value = '2.16'; Valid = $false }
         @{ Kind = 'PacCliVersion'; Value = 'latest'; Valid = $false }
         @{ Kind = 'NodeVersion'; Value = '26'; Valid = $true }
@@ -10005,7 +10005,7 @@ Describe 'Setup runtime dependencies' {
     }
 
     It 'accepts the shared minimum or a higher module version' {
-        foreach ($version in @('4.1.0', '4.2.0', '5.0.0-preview.1')) {
+        foreach ($version in @('4.1.1', '4.2.0', '5.0.0-preview.1')) {
             $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
                 scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = $version }
             }
@@ -10071,7 +10071,7 @@ Describe 'Setup runtime dependencies' {
     It 'summarizes shared and explicit dependency values' {
         $shared = Get-SetupRuntimeDependencyConfiguration -Config @{}
         Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $shared -Defaults $script:runtimeDefaults |
-            Should -Be 'Shared default (2.16.1)'
+            Should -Be 'Shared default (2.17.1)'
         Get-SetupRuntimeDependencyStepSummary -Item NodeVersion -Configuration $shared -Defaults $script:runtimeDefaults |
             Should -Be 'Shared default (26)'
         Get-SetupRuntimeDependencyStepSummary -Item ScriptDependencies -Configuration $shared -Defaults $script:runtimeDefaults |
@@ -10098,7 +10098,7 @@ Describe 'Setup runtime dependencies' {
 
     It 'copies a dependency configuration and detects every change' {
         $original = Get-SetupRuntimeDependencyConfiguration -Config @{
-            pacCliVersion = '2.16.1'
+            pacCliVersion = '2.17.1'
             nodeVersion = '26'
             scriptDependencies = [ordered]@{ 'A.Module' = '1.0.0'; 'B.Module' = '2.0.0' }
             nugetDependencies = @{ 'A.Package' = '3.0.0' }
@@ -10189,13 +10189,13 @@ Describe 'Setup runtime dependencies' {
     }
 
     It 'keeps the PAC CLI version when an exact version is invalid' {
-        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = '2.16.1' }
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = '2.17.1' }
         foreach ($answer in @('Set exact version', 'Back to advanced settings')) { $script:runtimeMenuAnswers.Enqueue($answer) }
         $script:runtimeTextAnswers.Enqueue('not-a-version')
 
         [void](Invoke-SetupRuntimeDependencyEditor -Item PacCliVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
 
-        $configuration.PacCliVersion | Should -Be '2.16.1'
+        $configuration.PacCliVersion | Should -Be '2.17.1'
         $script:runtimeMenuAnswers.Count | Should -Be 0
         $script:runtimeTextAnswers.Count | Should -Be 0
     }
@@ -10376,7 +10376,7 @@ Describe 'Setup runtime dependencies' {
 }
 '@ | Set-Content -LiteralPath $path -NoNewline
         $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
-        $configuration.PacCliVersion = '2.16.1'
+        $configuration.PacCliVersion = '2.17.1'
 
         Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
 
@@ -10384,7 +10384,7 @@ Describe 'Setup runtime dependencies' {
         $content | Should -Match '# pinned by the application team'
         $content | Should -Match "'A.Module' = '1.0.0'"
         $updated = Import-PowerShellDataFile -LiteralPath $path
-        $updated.pacCliVersion | Should -Be '2.16.1'
+        $updated.pacCliVersion | Should -Be '2.17.1'
         $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
     }
 
@@ -10451,7 +10451,7 @@ Describe 'Setup runtime dependencies' {
         $reloaded = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
         $reloaded.PacCliVersion | Should -BeNullOrEmpty
         Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $reloaded -Defaults $script:runtimeDefaults |
-            Should -Be 'Shared default (2.16.1)'
+            Should -Be 'Shared default (2.17.1)'
 
         $changedDefaultsPath = Join-Path $TestDrive 'changed-defaults.psd1'
         Set-Content -LiteralPath $changedDefaultsPath -Value "@{`n    pacCliVersion = '2.17.0'`n}" -NoNewline
@@ -10470,7 +10470,7 @@ Describe 'Setup runtime dependencies' {
             Should -Throw '*invalid value*'
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
 
-        $configuration.PacCliVersion = '2.16.1'
+        $configuration.PacCliVersion = '2.17.1'
         Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults -WhatIf |
             Should -BeFalse
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
@@ -10518,7 +10518,7 @@ Describe 'Setup runtime dependencies' {
         $path = Join-Path $TestDrive 'alm-config-conflict.psd1'
         Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
 
-        { Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ pacCliVersion = '2.16.1' } -RemoveSetting @('pacCliVersion') } |
+        { Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ pacCliVersion = '2.17.1' } -RemoveSetting @('pacCliVersion') } |
             Should -Throw '*cannot be written and removed*'
     }
 
@@ -10991,7 +10991,7 @@ Describe 'Configuration ownership reporting' {
                     customAppSetting             = 'keep'
                 })
             cmrCliVersion       = '1.2.0'
-            cmrNodeVersion      = '24.11.1'
+            cmrNodeVersion      = '24.24.0'
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
             branches            = @{
                 main = @{
@@ -11699,7 +11699,7 @@ Describe 'Setup CMR configuration' {
         $configuration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.3'
-            cmrNodeVersion    = '24.11.1'
+            cmrNodeVersion    = '24.24.0'
             cmrApps           = @(
                 'contacts'
                 @{
@@ -11905,15 +11905,15 @@ Describe 'Setup CMR configuration' {
     It 'formats CMR versions and summaries and synchronizes edited settings' {
         Get-SetupCmrVersionDisplay -Value $null -Default '1.2.0' | Should -Be 'shared default (1.2.0)'
         Get-SetupCmrVersionDisplay -Value '' -Default '1.2.0' | Should -Be 'latest stable'
-        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.11.1' | Should -Be '24'
+        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.24.0' | Should -Be '24'
         Get-SetupCmrVersionDisplay -Value $null -Default '' | Should -Be 'not set'
-        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
-        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.11.1\)'
+        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
+        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.24.0\)'
 
         $configuration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.3'
-            cmrNodeVersion    = '24.11.1'
+            cmrNodeVersion    = '24.24.0'
             cmrApps           = @(@{
                     key               = 'contacts'
                     sourceNamePattern = '^Contacts$'
@@ -11936,12 +11936,12 @@ Describe 'Setup CMR configuration' {
         $settings.requiresDataverse | Should -BeFalse
         $settings.other | Should -Be 'keep'
         $settings.cmrCliVersion | Should -Be '1.2.3'
-        $settings.cmrNodeVersion | Should -Be '24.11.1'
+        $settings.cmrNodeVersion | Should -Be '24.24.0'
         @($settings.cmrApps).Count | Should -Be 1
 
         $messages = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host { param($Object); $messages.Add([string]$Object) }
-        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
         ($messages -join "`n") | Should -Match 'Requires Dataverse: No'
         ($messages -join "`n") | Should -Match 'App contacts \[artifact\] -> Contacts - \$\(ALM_ENVIRONMENT_NAME\) with 1 role assignment rule'
         Show-SetupCmrConfigurationTable -Configuration (Get-SetupCmrConfiguration -Config @{}) -Defaults $null
@@ -11951,26 +11951,26 @@ Describe 'Setup CMR configuration' {
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @(0, 1, 2, 4)) { $menuQueue.Enqueue($choice) }
         $textQueue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($text in @('1.2.3', '24.11.1')) { $textQueue.Enqueue($text) }
+        foreach ($text in @('1.2.3', '24.24.0')) { $textQueue.Enqueue($text) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
         Mock Read-TextWithDefault { $textQueue.Dequeue() }
         Mock Read-YesNo { $false }
 
         $result = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
-            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' }) `
+            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' }) `
             -HelpDocRelativePath 'docs/setup/cmr.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
         $result.Configuration.RequiresDataverse | Should -BeFalse
         $result.Configuration.CmrCliVersion | Should -Be '1.2.3'
-        $result.Configuration.CmrNodeVersion | Should -Be '24.11.1'
+        $result.Configuration.CmrNodeVersion | Should -Be '24.24.0'
         @($result.Issues).Count | Should -Be 0
     }
 
     It 'resets CMR runtime versions and returns unchanged when the editor is cancelled' {
-        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.11.1' }
+        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.24.0' }
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @(1, 2, 4)) { $menuQueue.Enqueue($choice) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
@@ -12138,7 +12138,7 @@ Describe 'Setup CMR configuration' {
         $configuration = [pscustomobject]@{
             RequiresDataverse = $true
             CmrCliVersion     = 'bad'
-            CmrNodeVersion    = '24.11.1'
+            CmrNodeVersion    = '24.24.0'
             Apps              = @()
         }
         $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'

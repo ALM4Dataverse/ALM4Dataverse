@@ -15,5 +15,7 @@ BUILD reads the configuration and unpacked solution XML files only. See
 [managed identities](../../usage/managed-identities.md) for the full configuration
 contract.
 
+**Verify the fix.** Compare the identity records in the last export with the solution entry. Each expected record needs a matching declaration. Rerun BUILD after committing the change.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

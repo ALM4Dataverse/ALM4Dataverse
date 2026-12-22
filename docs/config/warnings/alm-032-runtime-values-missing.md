@@ -21,3 +21,5 @@ marks the rule unassessed.
 See [Dataverse runtime values](../../setup/dataverse-runtime-values.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Test one missing connection reference and one required variable in the affected target. Confirm both resolve before import without logging their values.
