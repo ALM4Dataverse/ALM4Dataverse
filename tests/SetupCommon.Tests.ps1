@@ -12570,3 +12570,76 @@ Describe 'Unmanaged cleanup solution settings' {
         @(Get-AlmUnsupportedConfigKey -Config $oldConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
     }
 }
+
+Describe 'BUILD validation environment map normalization' {
+    It 'normalizes a refs/heads branch key to the plain branch name' {
+        $map = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+            [pscustomobject]@{
+                BranchName                     = 'refs/heads/main'
+                BuildValidationEnabled         = $true
+                BuildValidationEnvironmentName = 'Build-main'
+            }
+        )
+
+        @($map.Keys) | Should -Be @('main')
+        $map['main'] | Should -Be 'Build-main'
+    }
+
+    It 'keeps ordinary branch punctuation that the shared template can escape' {
+        $map = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+            [pscustomobject]@{
+                BranchName                     = "feature/release-it's_1"
+                BuildValidationEnabled         = $true
+                BuildValidationEnvironmentName = 'Build-feature'
+            }
+        )
+
+        @($map.Keys) | Should -Be @("feature/release-it's_1")
+    }
+
+    It 'rejects a tag key because the map selects branches' {
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'refs/tags/v1.2.3'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-tag'
+                }
+            ) } | Should -Throw "*'refs/tags/v1.2.3' because it is a tag*"
+    }
+
+    It 'rejects a branch name that cannot become a CI job identifier' {
+        # Non-ASCII branch names survive Git but cannot be escaped into a valid
+        # job identifier, which would break compilation for every branch.
+        $nonAsciiCharacter = [char]0x00FC
+        $nonAsciiBranch = "feature/$($nonAsciiCharacter)ber"
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = $nonAsciiBranch
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-uber'
+                }
+            ) } | Should -Throw "*$nonAsciiBranch*'$nonAsciiCharacter'*CI job name*"
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'feature/new feature'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-space'
+                }
+            ) } | Should -Throw "*feature/new feature*CI job name*"
+    }
+
+    It 'rejects duplicate keys that normalize to the same branch' {
+        { Get-AlmSetupBuildValidationEnvironmentMap -BranchStates @(
+                [pscustomobject]@{
+                    BranchName                     = 'refs/heads/main'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-one'
+                }
+                [pscustomobject]@{
+                    BranchName                     = 'MAIN'
+                    BuildValidationEnabled         = $true
+                    BuildValidationEnvironmentName = 'Build-two'
+                }
+            ) } | Should -Throw "*'MAIN' more than once*"
+    }
+}

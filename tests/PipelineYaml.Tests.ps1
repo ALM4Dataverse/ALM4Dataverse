@@ -16,6 +16,50 @@ BeforeAll {
     )
     $script:buildTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/build.yml') -Raw
     $script:buildJobTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/jobs/build.yml') -Raw
+
+    # Evaluate the Azure Pipelines runtime conditions the template emits so
+    # pull-request target-branch selection is tested as behavior, not text. Only
+    # and/or/eq/succeeded and variables[...] are used by these conditions.
+    if (-not ('AlmAzureConditionTestEvaluator' -as [type])) {
+        Add-Type -TypeDefinition @'
+public static class AlmAzureConditionTestEvaluator
+{
+    public static bool Eq(object left, object right)
+    {
+        return string.Equals((string)left, (string)right, System.StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool And(params bool[] values)
+    {
+        foreach (var value in values) { if (!value) { return false; } }
+        return true;
+    }
+
+    public static bool Or(params bool[] values)
+    {
+        foreach (var value in values) { if (value) { return true; } }
+        return false;
+    }
+}
+'@
+    }
+
+    function Test-AzureCondition {
+        param(
+            [Parameter(Mandatory)][string]$Condition,
+            [Parameter(Mandatory)][hashtable]$Variables
+        )
+
+        $expression = $Condition.Replace('and(', '[AlmAzureConditionTestEvaluator]::And(').
+            Replace('or(', '[AlmAzureConditionTestEvaluator]::Or(').
+            Replace('eq(', '[AlmAzureConditionTestEvaluator]::Eq(').
+            Replace('succeeded()', '$true')
+        foreach ($variableName in $Variables.Keys) {
+            $value = ([string]$Variables[$variableName]).Replace("'", "''")
+            $expression = $expression.Replace("variables['$variableName']", "'$value'")
+        }
+        return [bool](& ([scriptblock]::Create($expression)))
+    }
 }
 
 Describe 'Workflow and pipeline YAML validation' {
@@ -288,11 +332,12 @@ Describe 'Workflow and pipeline YAML validation' {
         # Each mapped job has a runtime branch condition comparing the full ref.
         $jobTemplate | Should -Match "(?m)^    \$\{\{ if ne\(parameters\.branchName, ''\) \}\}:\r?$"
         $quote = "'"
-        $expectedBranchCondition = "condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/`${{ replace(parameters.branchName, $($quote * 4), $($quote * 6)) }}'))"
-        $jobTemplate | Should -Match ([regex]::Escape($expectedBranchCondition))
+        $branchExpression = "`${{ replace(parameters.branchName, $($quote * 4), $($quote * 6)) }}"
+        $expectedConditionValue = "and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/$branchExpression'), and(eq(variables['Build.Reason'], 'PullRequest'), or(eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/$branchExpression'), eq(variables['System.PullRequest.TargetBranch'], '$branchExpression')))))"
+        $jobTemplate | Should -Match ([regex]::Escape("condition: $expectedConditionValue"))
         $parsedJobTemplate = $jobTemplate | ConvertFrom-Yaml
         $job = @($parsedJobTemplate.jobs)[0]
-        $job["`${{ if ne(parameters.branchName, '') }}"]['condition'] | Should -Be ($expectedBranchCondition.Substring('condition: '.Length))
+        $job["`${{ if ne(parameters.branchName, '') }}"]['condition'] | Should -Be $expectedConditionValue
 
         # Branch names containing a single quote stay valid YAML and double the
         # quote in the Azure Pipelines runtime expression literal.
@@ -323,19 +368,31 @@ Describe 'Workflow and pipeline YAML validation' {
         $selectorStep = @($selectorJob.steps | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['name'] -eq 'select' })[0]
         $selectorStep | Should -Not -BeNullOrEmpty
         $selectorStep.env['ALM_BUILD_VALIDATION_ENVIRONMENTS'] | Should -Be '${{ convertToJson(parameters.buildValidationEnvironments) }}'
+        $selectorStep.env['ALM_BUILD_SOURCE_BRANCH'] | Should -Be '$(Build.SourceBranch)'
+        $selectorStep.env['ALM_BUILD_TARGET_BRANCH'] | Should -Be '$(System.PullRequest.TargetBranch)'
 
         $savedMap = $env:ALM_BUILD_VALIDATION_ENVIRONMENTS
         $savedBranch = $env:ALM_BUILD_SOURCE_BRANCH
+        $savedTarget = $env:ALM_BUILD_TARGET_BRANCH
         try {
             $env:ALM_BUILD_VALIDATION_ENVIRONMENTS = '{"main":"Build-main","release/1.0":"Build-release","feature/it''s":"Build-feature"}'
             foreach ($case in @(
-                    @{ Branch = 'refs/heads/main'; PackOnly = 'false' }
-                    @{ Branch = 'refs/heads/release/1.0'; PackOnly = 'false' }
-                    @{ Branch = "refs/heads/feature/it's"; PackOnly = 'false' }
-                    @{ Branch = 'refs/heads/feature/other'; PackOnly = 'true' }
-                    @{ Branch = 'refs/tags/v1.0.0'; PackOnly = 'true' }
+                    @{ Branch = 'refs/heads/main'; Target = ''; PackOnly = 'false' }
+                    @{ Branch = 'refs/heads/release/1.0'; Target = ''; PackOnly = 'false' }
+                    @{ Branch = "refs/heads/feature/it's"; Target = ''; PackOnly = 'false' }
+                    @{ Branch = 'refs/heads/feature/other'; Target = ''; PackOnly = 'true' }
+                    @{ Branch = 'refs/tags/v1.0.0'; Target = ''; PackOnly = 'true' }
+                    # Pull-request merge refs match the mapped target branch,
+                    # which Azure Repos reports as a ref and GitHub as a bare name.
+                    @{ Branch = 'refs/pull/42/merge'; Target = 'refs/heads/main'; PackOnly = 'false' }
+                    @{ Branch = 'refs/pull/43/merge'; Target = 'main'; PackOnly = 'false' }
+                    @{ Branch = "refs/pull/44/merge"; Target = "refs/heads/feature/it's"; PackOnly = 'false' }
+                    @{ Branch = 'refs/pull/45/merge'; Target = 'refs/heads/feature/other'; PackOnly = 'true' }
+                    # An unresolved macro is not a target branch for the run.
+                    @{ Branch = 'refs/pull/46/merge'; Target = '$(System.PullRequest.TargetBranch)'; PackOnly = 'true' }
                 )) {
                 $env:ALM_BUILD_SOURCE_BRANCH = $case.Branch
+                $env:ALM_BUILD_TARGET_BRANCH = $case.Target
                 $selectorOutput = & ([scriptblock]::Create($selectorStep.pwsh)) 6>&1 | Out-String
                 $selectorOutput | Should -Match "task\.setvariable variable=packOnly;isOutput=true\]$($case.PackOnly)"
             }
@@ -343,6 +400,7 @@ Describe 'Workflow and pipeline YAML validation' {
         finally {
             $env:ALM_BUILD_VALIDATION_ENVIRONMENTS = $savedMap
             $env:ALM_BUILD_SOURCE_BRANCH = $savedBranch
+            $env:ALM_BUILD_TARGET_BRANCH = $savedTarget
         }
 
         # The pack-only job waits for the selector's packOnly output, and the
@@ -374,6 +432,55 @@ Describe 'Workflow and pipeline YAML validation' {
         $sampleJobNames | Select-Object -Unique | Should -HaveCount $sampleJobNames.Count
         $sampleJobNames | Should -Not -Contain 'BuildJob_PackOnly_branch'
         $buildTemplate | Should -Not -Match 'name: BuildJob_PackOnly_\$'
+    }
+
+    It 'runs a mapped branch job for a pull-request target branch' {
+        $parsedJobTemplate = $script:buildJobTemplate | ConvertFrom-Yaml
+        $job = @($parsedJobTemplate.jobs)[0]
+        $conditionText = [string]$job["`${{ if ne(parameters.branchName, '') }}"]['condition']
+        $branchExpression = "`${{ replace(parameters.branchName, '''', '''''') }}"
+
+        $mainCondition = $conditionText.Replace($branchExpression, 'main')
+
+        # Azure Repos reports the target as a full ref; GitHub reports a bare name.
+        Test-AzureCondition -Condition $mainCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/pull/42/merge'
+            'Build.Reason'                   = 'PullRequest'
+            'System.PullRequest.TargetBranch' = 'refs/heads/main'
+        } | Should -BeTrue
+        Test-AzureCondition -Condition $mainCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/pull/42/merge'
+            'Build.Reason'                   = 'PullRequest'
+            'System.PullRequest.TargetBranch' = 'main'
+        } | Should -BeTrue
+
+        # A pull request into another branch still runs only that branch's job.
+        Test-AzureCondition -Condition $mainCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/pull/42/merge'
+            'Build.Reason'                   = 'PullRequest'
+            'System.PullRequest.TargetBranch' = 'refs/heads/develop'
+        } | Should -BeFalse
+
+        # Regular branch pushes keep selecting their own branch.
+        Test-AzureCondition -Condition $mainCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/heads/main'
+            'Build.Reason'                   = 'IndividualCI'
+            'System.PullRequest.TargetBranch' = '$(System.PullRequest.TargetBranch)'
+        } | Should -BeTrue
+        Test-AzureCondition -Condition $mainCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/heads/develop'
+            'Build.Reason'                   = 'IndividualCI'
+            'System.PullRequest.TargetBranch' = '$(System.PullRequest.TargetBranch)'
+        } | Should -BeFalse
+
+        # A quote in a branch name is doubled by the template expression, and the
+        # runtime expression still compares it as one string literal.
+        $specialCondition = $conditionText.Replace($branchExpression, "release/it''s")
+        Test-AzureCondition -Condition $specialCondition -Variables @{
+            'Build.SourceBranch'             = 'refs/pull/42/merge'
+            'Build.Reason'                   = 'PullRequest'
+            'System.PullRequest.TargetBranch' = "refs/heads/release/it's"
+        } | Should -BeTrue
     }
 
     It 'signs in to Az PowerShell from the selected Azure DevOps service connection before DEPLOY' {

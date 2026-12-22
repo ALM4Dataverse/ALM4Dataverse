@@ -431,7 +431,11 @@ function Get-AlmSetupBuildValidationEnvironmentMap {
         Builds a branch-to-environment map for generated BUILD callers.
     .DESCRIPTION
         Includes only enabled branches and throws when an enabled branch lacks a
-        branch name or validation environment.
+        branch name or validation environment. Keys are normalized to plain branch
+        names: a refs/heads/ key is stripped, while tag and other ref keys are
+        rejected because the map selects branch runs at runtime. Keys that cannot
+        become an Azure Pipelines job identifier are rejected here, so setup never
+        generates a pipeline that fails to compile for every branch.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -439,7 +443,14 @@ function Get-AlmSetupBuildValidationEnvironmentMap {
         [Parameter(Mandatory)][array]$BranchStates
     )
 
+    # The shared template maps these printable branch punctuation characters to
+    # safe identifier fragments. Azure Pipelines job identifiers allow only
+    # letters, digits, '-' and '_', so any other character (including non-ASCII
+    # branch names, which the template cannot escape) would break compilation.
+    $escapedBranchCharacters = 'A-Za-z0-9_!"#$%&''()*+,\-./:;<=>?@\[\]\\^`{|}~'
+
     $environments = [ordered]@{}
+    $seenBranchNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($branchState in $BranchStates) {
         if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationEnabled')) {
             continue
@@ -451,8 +462,31 @@ function Get-AlmSetupBuildValidationEnvironmentMap {
         if ([string]::IsNullOrWhiteSpace($environmentName)) {
             $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationEnvironmentName')
         }
+
+        # Accept a ref-form branch key, which older setup state and hand-edited
+        # configuration can contain, but never treat a tag or other ref as a branch.
+        $branchName = $branchName.Trim()
+        if ($branchName -match '^refs/heads/(?<name>.+)$') {
+            $branchName = $Matches.name
+        }
+        elseif ($branchName -match '^refs/tags/') {
+            throw "BUILD validation cannot map '$branchName' because it is a tag, not a branch. Use the branch name without a ref prefix."
+        }
+        elseif ($branchName -match '^refs/') {
+            throw "BUILD validation cannot map '$branchName' because it is not a refs/heads branch. Use the branch name without a ref prefix."
+        }
+
         if ([string]::IsNullOrWhiteSpace($branchName) -or [string]::IsNullOrWhiteSpace($environmentName)) {
             throw 'Enabled BUILD validation state must include a branch name and environment name.'
+        }
+
+        if ($branchName -notmatch "^[$escapedBranchCharacters]+$") {
+            $invalidCharacter = [regex]::Match($branchName, "[^$escapedBranchCharacters]").Value
+            throw "BUILD validation cannot map branch '$branchName' because '$invalidCharacter' cannot be used in a generated CI job name. Rename the branch using letters, digits and standard branch punctuation such as '/', '-' or '_'."
+        }
+
+        if (-not $seenBranchNames.Add($branchName)) {
+            throw "BUILD validation maps branch '$branchName' more than once. Remove the duplicate branch entry, including any refs/heads/ prefix that resolves to the same name."
         }
 
         $environments[$branchName] = $environmentName

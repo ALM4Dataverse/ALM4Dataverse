@@ -411,7 +411,11 @@ GitHub Actions workflow and Azure DevOps pipeline files. GitHub and Azure DevOps
 application repository. For GitHub it is an `owner/repository` name; for Azure
 DevOps it is the shared repository name. `ref` is the shared source branch/ref.
 The exact branch names under `branches` identify application branches and must
-match the branches used by the platform.
+match the branches used by the platform. Use plain branch names such as `main`
+or `feature/customer-import`, without a `refs/heads/` prefix. On Azure DevOps,
+a branch that configures `buildValidation.environmentName` becomes part of a
+pipeline job identifier, so its name may use letters, digits and standard branch
+punctuation such as `/`, `-` and `_`, but not spaces or non-ASCII characters.
 
 Each `branches.<branch>` entry can set:
 

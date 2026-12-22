@@ -16,6 +16,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($ActualVersion -ne '13') {
-    throw "ALM4D_OUTDATED_WORKFLOW: This workflow was generated for shared template version '$ActualVersion', but the ALM4Dataverse actions it references require version '13'. Treat this as an upgrade signal: when the repository follows a branch, run APPLY-CONFIG (or setup-github.ps1 -ApplyConfig with the latest tooling) to regenerate this file; when it uses a fixed version, upgrade or pin the shared version first. Do not edit it by hand."
+if ($ActualVersion -ne '14') {
+    throw "ALM4D_OUTDATED_WORKFLOW: This workflow was generated for shared template version '$ActualVersion', but the ALM4Dataverse actions it references require version '14'. Treat this as an upgrade signal: when the repository follows a branch, run APPLY-CONFIG (or setup-github.ps1 -ApplyConfig with the latest tooling) to regenerate this file; when it uses a fixed version, upgrade or pin the shared version first. Do not edit it by hand."
 }

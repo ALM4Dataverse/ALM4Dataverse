@@ -1999,3 +1999,55 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         @($entries | Where-Object { $_.name -eq 'Build' -and $_.status -eq 'Failed' }).Count | Should -Be 1
     }
 }
+
+Describe 'BUILD branch resolution for pull-request validation' {
+    BeforeAll {
+        $script:pullRequestVersionConfig = @{
+            buildVersion = @{
+                default = '1.0'
+                branches = @{
+                    main = '2.5'
+                }
+            }
+        }
+    }
+
+    It 'resolves a pull-request merge ref through its target branch' {
+        $branchName = Resolve-AlmBuildBranch -SourceBranch 'refs/pull/42/merge' -TargetBranch 'refs/heads/main'
+        $branchName | Should -Be 'refs/heads/main'
+
+        # Version, tag and branch identity come from the target branch line.
+        $version = Resolve-AlmBuildVersion -Config $script:pullRequestVersionConfig -BranchName $branchName -RunNumber 42 -Provider azdo
+        $version.Version | Should -Be '2.5.42-main'
+        $version.TagName | Should -Be 'v2.5.42-main'
+        $version.BranchName | Should -Be 'main'
+    }
+
+    It 'normalizes a bare GitHub target branch name' {
+        Resolve-AlmBuildBranch -SourceBranch 'refs/pull/7/merge' -TargetBranch 'release/1.0' |
+            Should -Be 'refs/heads/release/1.0'
+        Resolve-AlmBuildBranch -SourceBranch 'refs/pull/7/merge' -TargetBranch 'main' |
+            Should -Be 'refs/heads/main'
+    }
+
+    It 'leaves branch and tag source refs unchanged' {
+        Resolve-AlmBuildBranch -SourceBranch 'refs/heads/develop' -TargetBranch 'refs/heads/main' |
+            Should -Be 'refs/heads/develop'
+        Resolve-AlmBuildBranch -SourceBranch 'refs/tags/v1.2.3' |
+            Should -Be 'refs/tags/v1.2.3'
+
+        # Tag runs keep their existing, action-specific versioning diagnostic.
+        $tagBranch = Resolve-AlmBuildBranch -SourceBranch 'refs/tags/v1.2.3'
+        { Resolve-AlmBuildVersion -Config $script:pullRequestVersionConfig -BranchName $tagBranch -RunNumber 3 -Provider azdo } |
+            Should -Throw '*requires a branch ref*'
+    }
+
+    It 'explains a pull-request run without a usable target branch' {
+        { Resolve-AlmBuildBranch -SourceBranch 'refs/pull/42/merge' } |
+            Should -Throw "*'refs/pull/42/merge' has no target branch*System.PullRequest.TargetBranch*"
+        { Resolve-AlmBuildBranch -SourceBranch 'refs/pull/42/merge' -TargetBranch '$(System.PullRequest.TargetBranch)' } |
+            Should -Throw '*System.PullRequest.TargetBranch*'
+        { Resolve-AlmBuildBranch -SourceBranch 'refs/pull/42/merge' -TargetBranch 'refs/tags/v1.2.3' } |
+            Should -Throw "*not a refs/heads branch*"
+    }
+}

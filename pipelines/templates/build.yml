@@ -83,11 +83,33 @@ stages:
           - pwsh: |
               $ErrorActionPreference = 'Stop'
               $environments = ConvertFrom-Json -InputObject $env:ALM_BUILD_VALIDATION_ENVIRONMENTS -AsHashtable
-              $sourceBranch = $env:ALM_BUILD_SOURCE_BRANCH
+              # A pull-request validation run checks out a merge ref, so the
+              # mapped target branch decides whether this run validates. Azure
+              # Repos reports refs/heads/<name> and GitHub a bare <name>; both
+              # normalize to the full ref that the branch job conditions use.
+              # Empty and unresolved macro values are not candidates.
+              $candidateBranches = [System.Collections.Generic.List[string]]::new()
+              foreach ($value in @($env:ALM_BUILD_SOURCE_BRANCH, $env:ALM_BUILD_TARGET_BRANCH)) {
+                if ([string]::IsNullOrWhiteSpace($value) -or $value -match '^\$\(.+\)$') {
+                  continue
+                }
+                $candidate = $value.Trim()
+                if ($candidate -match '^refs/heads/(?<name>.+)$') {
+                  $candidateBranches.Add("refs/heads/$($Matches.name)")
+                }
+                elseif ($candidate -notmatch '^refs/') {
+                  $candidateBranches.Add("refs/heads/$candidate")
+                }
+              }
               $matched = $false
               foreach ($branchName in @($environments.Keys)) {
-                if ([string]::Equals("refs/heads/$branchName", $sourceBranch, [System.StringComparison]::OrdinalIgnoreCase)) {
-                  $matched = $true
+                foreach ($candidate in $candidateBranches) {
+                  if ($candidate -ieq "refs/heads/$branchName") {
+                    $matched = $true
+                    break
+                  }
+                }
+                if ($matched) {
                   break
                 }
               }
@@ -97,6 +119,7 @@ stages:
             env:
               ALM_BUILD_VALIDATION_ENVIRONMENTS: ${{ convertToJson(parameters.buildValidationEnvironments) }}
               ALM_BUILD_SOURCE_BRANCH: $(Build.SourceBranch)
+              ALM_BUILD_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
         - ${{ each branch in parameters.buildValidationEnvironments }}:
           - template: jobs/build.yml
             parameters:

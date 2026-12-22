@@ -113,6 +113,20 @@ Describe 'Azure DevOps BUILD baseline selection' {
         Should -Invoke Invoke-WebRequest -Times 2 -Exactly
     }
 
+    It 'rejects two matching legacy-pointer builds on the same response page' {
+        Mock git { $global:LASTEXITCODE = 0; 'commit' } -ParameterFilter { $Verb -eq 'cat-file' }
+        Mock Invoke-WebRequest {
+            $builds = @(
+                @{ id = 123; definition = @{ id = 7 }; status = 'completed'; result = 'succeeded'; sourceVersion = ('a' * 40) }
+                @{ id = 124; definition = @{ id = 7 }; status = 'completed'; result = 'succeeded'; sourceVersion = ('a' * 40) }
+            )
+            @{ StatusCode = 200; Content = (@{ value = $builds } | ConvertTo-Json -Depth 5); Headers = @{} }
+        }
+        { Invoke-BaselineFixture -Selector '@TEST' } |
+            Should -Throw "*Multiple successful BUILD runs match legacy deployment pointer commit*"
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+    }
+
     It 'propagates legacy pointer API failures' {
         Mock git { $global:LASTEXITCODE = 0; 'commit' } -ParameterFilter { $Verb -eq 'cat-file' }
         Mock Invoke-WebRequest { @{ StatusCode = 403; Content = 'Forbidden'; Headers = @{} } }
