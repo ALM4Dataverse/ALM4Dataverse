@@ -17,6 +17,8 @@ BUILD reads the configuration and checked-in solution files without connecting t
 Dataverse. Setup uses the same rule and also includes these files in its component
 mapping candidates.
 
+**Verify the fix.** Build the JavaScript bundle from a clean checkout. Compare the packaged web resource with the output, then inspect the script loaded by the form.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings). To fail the
 build instead, add `ALM-040` to `warningErrors` as described in

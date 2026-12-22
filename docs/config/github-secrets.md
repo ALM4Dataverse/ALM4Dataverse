@@ -553,7 +553,7 @@ under [Secrets](#secrets).
 ### WIF subject for repository-variable setups
 
 Repository variables do not remove the shipped workflows' use of GitHub environments.
-The copied workflows still run in a GitHub environment context for OIDC subjects and
+The generated workflows still run in a GitHub environment context for OIDC subjects and
 environment protection:
 
 - `EXPORT.yml` / `IMPORT.yml`: default environment is `Dev-{branch}`
@@ -683,7 +683,7 @@ It omits the values from the report. Solution-package defaults are not used as
 substitutes for target-specific runtime values.
 
 `WORKFLOW_DISPATCH_TOKEN` is the runtime name for the optional EXPORT dispatch token.
-The copied EXPORT mapping also accepts the stored secret name `GH_WORKFLOW_TOKEN` as
+The generated EXPORT mapping also accepts the stored secret name `GH_WORKFLOW_TOKEN` as
 a legacy alias.
 
 > [!NOTE]

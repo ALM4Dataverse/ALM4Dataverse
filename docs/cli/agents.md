@@ -1,5 +1,7 @@
 # Using the ALM4Dataverse CLI from agents
 
+Give the external coding agent the application's `AGENTS.md` and only the credentials it needs for this task. An agent running shell commands can use the permissions of that shell. The instructions file does not restrict access. Keep production approval separate.
+
 `alm4d` is designed for tools that cannot answer prompts or interpret colored tables.
 This guide describes the stable automation contract. See the [CLI overview](overview.md)
 for the task-oriented guide, or open the matching page from the
@@ -62,29 +64,38 @@ target and intent kind: configuration and action intents cannot be mixed.
    returns the same plan while the change set and target snapshot are unchanged.
 3. If status is `blocked`, fix the cause in a new change set and plan again. Do not
    call apply.
-4. Review with `plan show` or `plan diff`, then run
-   `change-set apply <name> --yes --output json`. It reuses the valid plan, or
-   computes a new one when the change set or target changed. A successful apply
-   closes the change set name.
+4. Review `plan show` and `plan diff` for that ID. Check the resolved target, files, actions and warnings. A `ready` status means the CLI can proceed, not that anyone has approved it.
+5. Run `apply <reviewed-plan-id>` only after approval. If the target changed, exit code `4` means stop, inspect the conflict and review a new plan. Use `change-set apply <name>` only when you're willing to let the CLI compute a replacement plan.
 
-Plans are immutable; changing the change set does not change an existing plan. A plan
-becomes stale if the CLI version, files, configuration digest (a fingerprint of
-`alm-config.psd1`) or branch state change. Create and review a new plan instead of
-applying a stale one.
-
-Recommended shell sequence for a multi-step change:
+For example, from a shared checkout, set `$Repo` to a clean application clone. Replace the sample solution and branch with your development values. Start with a new change-set name. The first block only stages and inspects changes.
 
 ```powershell
 $Repo = 'C:\src\contoso-app'
 $alm = './cli/bin/alm4d.ps1'
 $changeSet = 'setup-test'
-$null = & $alm branch add develop --dev Dev-develop --local $Repo --change-set $changeSet --output json | ConvertFrom-Json
-$null = & $alm solution add ContosoCore --local $Repo --change-set $changeSet --output json | ConvertFrom-Json
+$branch = & $alm branch add develop --dev Dev-develop --local $Repo --change-set $changeSet --output json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $branch.data.status -ne 'staged') { throw 'Branch not staged' }
+$solution = & $alm solution add ContosoCore --local $Repo --change-set $changeSet --output json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $solution.data.status -ne 'staged') { throw 'Solution not staged' }
 $plan = & $alm change-set plan $changeSet --output json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $plan.data.status -ne 'ready') { throw ($plan.data.blockers -join '; ') }
-$apply = & $alm change-set apply $changeSet --yes --output json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw ($apply.data.actions | ConvertTo-Json -Depth 10) }
+if ($LASTEXITCODE -ne 0 -or $plan.data.status -ne 'ready') { throw 'Review plan errors or blockers' }
+$planId = $plan.data.planId
+& $alm plan show $planId
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect plan' }
+& $alm plan diff $planId
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect diff' }
 ```
+
+Have the operator record the approved ID outside the agent's control. Run the next block in the same session **only after review**. For unattended use, supply `$planId` from the protected approval record. `--yes` confirms execution; it doesn't supply independent approval.
+
+```powershell
+$apply = & $alm apply $planId --yes --output json | ConvertFrom-Json
+if ($LASTEXITCODE -eq 4) { throw 'Plan conflict: inspect the target and review a new plan' }
+if ($LASTEXITCODE -ne 0) { throw 'Inspect the result before any retry' }
+$apply.data | Select-Object planId, applyId, status
+```
+
+Retain both IDs and the result. If either staging command fails, inspect the partial change set before restarting. If an action is unconfirmed, check the target before doing anything else. See [apply outcomes](#handle-apply-outcomes) and [separating agent access from deployment authority](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
 
 In `pwsh`, `--json` is a shorthand for `--output json`. JSON and NDJSON modes imply
 `--no-input`, so a command never waits for a prompt.
@@ -172,9 +183,9 @@ from another unless exported with `plan export` and imported with `plan import`.
 ## Boundaries To Respect
 
 - `generate request` and `shared history backup` currently produce blocked plans.
-  Regeneration of generated workflow and pipeline files and shared history backups
-  remain with the setup scripts and the `APPLY-CONFIG` pipeline or workflow. Treat
-  blockers as a stop signal, not as an invitation to edit generated files directly.
+  Use setup or [APPLY-CONFIG](../setup/apply-committed-config.md) to regenerate files.
+  Use [shared repository setup](../setup/shared-repository-updates.md) for history backups.
+  Don't edit generated files to bypass a blocked plan.
   `shared create` creates and seeds a shared repository copy when the target does not
   exist; `shared update --strategy fast-forward` updates a configured shared repository
   copy from upstream after planning and confirmation. Rebase, reset and backup plans

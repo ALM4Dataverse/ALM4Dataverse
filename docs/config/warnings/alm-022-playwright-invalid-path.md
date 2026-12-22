@@ -13,5 +13,7 @@ parent-directory segments are rejected by the runtime configuration contract as 
 BUILD evaluates this from configuration alone without accessing the network. See
 [Playwright UI tests](../alm-config.md) for the setting.
 
+**Verify the fix.** Resolve the project path from the repository root on a clean agent. The project should be inside the checkout without parent-directory traversal.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

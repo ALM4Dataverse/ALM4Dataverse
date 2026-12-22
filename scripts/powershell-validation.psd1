@@ -1,8 +1,8 @@
 @{
     # Local validation and CI import these exact versions to keep findings comparable.
     Tools = @{
-        Pester = '6.2.0'
-        PSScriptAnalyzer = '1.24.0'
+        Pester = '6.3.0'
+        PSScriptAnalyzer = '1.25.0'
         'powershell-yaml' = '0.4.12'
     }
     AnalyzerSettings = @{

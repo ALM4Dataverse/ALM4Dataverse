@@ -12,5 +12,7 @@ Choose **Scaffold Playwright project** in guided setup to add the starter files,
 BUILD evaluates this from `alm-config.psd1` and the checked-in test folder only. See
 [Playwright UI tests](../alm-config.md) for the project layout.
 
+**Verify the fix.** Select the directory containing the test project's `package.json`, not its parent. Restore dependencies in a clean checkout and list the tests.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

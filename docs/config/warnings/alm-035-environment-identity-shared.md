@@ -19,3 +19,5 @@ cannot see those platform credentials and marks the rule unassessed.
 See [authentication options](../../setup/authentication-options.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Check the application identity and process owner separately. Confirm that development credentials cannot write to production.

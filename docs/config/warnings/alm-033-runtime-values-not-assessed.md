@@ -19,3 +19,5 @@ unassessed rather than producing a misleading warning.
 See [Dataverse runtime values](../../setup/dataverse-runtime-values.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Repeat discovery with access to the relevant development solution. A check that couldn't run isn't evidence that the target needs no settings.

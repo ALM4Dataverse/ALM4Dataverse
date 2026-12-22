@@ -110,49 +110,63 @@ function Get-SetupConsoleDependencyAssemblyPath {
 function Initialize-SetupConsoleFrameworkDependency {
     <#
     .SYNOPSIS
-        Loads Spectre's supporting assemblies for Windows PowerShell only.
+        Loads Spectre's supporting assemblies for the active PowerShell edition.
     .DESCRIPTION
         Uses the supplied package cache and loads dependencies in the listed order.
-        An assembly already loaded by simple name is reused, regardless of version.
-        Core editions return without work; package and assembly-load failures throw.
+        PowerShell Core loads the separate Spectre.Console.Ansi package introduced
+        in Spectre.Console 0.55.2. Windows PowerShell loads the .NET Framework builds
+        of the packages required by Spectre.Console 0.49.1. An assembly already loaded
+        by simple name is reused, regardless of version. Package and assembly-load
+        failures throw.
+    .PARAMETER SpectreVersion
+        Spectre.Console package version whose supporting assemblies are loaded.
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$PackageRoot
+        [Parameter(Mandatory)][string]$PackageRoot,
+        [Parameter(Mandatory)][string]$SpectreVersion
     )
 
     if ($PSVersionTable.PSEdition -eq 'Core') {
-        return
+        $dependencies = @(
+            [pscustomobject]@{
+                PackageName      = 'Spectre.Console.Ansi'
+                PackageVersion   = $SpectreVersion
+                TargetFramework  = 'net8.0'
+                AssemblyName     = 'Spectre.Console.Ansi'
+            }
+        )
     }
-
-    # Spectre.Console 0.49.1 targets netstandard2.0 and depends on the .NET
-    # Framework builds of these packages when running in Windows PowerShell.
-    $dependencies = @(
-        [pscustomobject]@{
-            PackageName      = 'System.Runtime.CompilerServices.Unsafe'
-            PackageVersion   = '4.5.3'
-            TargetFramework  = 'net461'
-            AssemblyName     = 'System.Runtime.CompilerServices.Unsafe'
-        },
-        [pscustomobject]@{
-            PackageName      = 'System.Buffers'
-            PackageVersion   = '4.5.1'
-            TargetFramework  = 'net461'
-            AssemblyName     = 'System.Buffers'
-        },
-        [pscustomobject]@{
-            PackageName      = 'System.Numerics.Vectors'
-            PackageVersion   = '4.5.0'
-            TargetFramework  = 'net46'
-            AssemblyName     = 'System.Numerics.Vectors'
-        },
-        [pscustomobject]@{
-            PackageName      = 'System.Memory'
-            PackageVersion   = '4.5.5'
-            TargetFramework  = 'net461'
-            AssemblyName     = 'System.Memory'
-        }
-    )
+    else {
+        # Spectre.Console 0.49.1 targets netstandard2.0 and depends on the .NET
+        # Framework builds of these packages when running in Windows PowerShell.
+        $dependencies = @(
+            [pscustomobject]@{
+                PackageName      = 'System.Runtime.CompilerServices.Unsafe'
+                PackageVersion   = '4.5.3'
+                TargetFramework  = 'net461'
+                AssemblyName     = 'System.Runtime.CompilerServices.Unsafe'
+            },
+            [pscustomobject]@{
+                PackageName      = 'System.Buffers'
+                PackageVersion   = '4.5.1'
+                TargetFramework  = 'net461'
+                AssemblyName     = 'System.Buffers'
+            },
+            [pscustomobject]@{
+                PackageName      = 'System.Numerics.Vectors'
+                PackageVersion   = '4.5.0'
+                TargetFramework  = 'net46'
+                AssemblyName     = 'System.Numerics.Vectors'
+            },
+            [pscustomobject]@{
+                PackageName      = 'System.Memory'
+                PackageVersion   = '4.5.5'
+                TargetFramework  = 'net461'
+                AssemblyName     = 'System.Memory'
+            }
+        )
+    }
 
     foreach ($dependency in $dependencies) {
         $assemblyPath = Get-SetupConsoleDependencyAssemblyPath `
@@ -467,10 +481,11 @@ function Initialize-SpectreConsole {
     }
 
     # Spectre.Console 0.50+ uses a System.Memory build that references .NET 8
-    # framework assemblies. That works in PowerShell 7, but Windows PowerShell
-    # 5.1 runs on .NET Framework and cannot load those references. Keep the
-    # historically compatible package for Windows PowerShell.
-    $spectreVersion = if ($PSVersionTable.PSEdition -eq 'Core') { '0.53.1' } else { '0.49.1' }
+    # framework assemblies. That works in PowerShell 7, where Spectre.Console.Ansi
+    # is a separate package from 0.55.2 onward. Windows PowerShell 5.1 runs on
+    # .NET Framework and cannot load those references, so it keeps the
+    # historically compatible package.
+    $spectreVersion = if ($PSVersionTable.PSEdition -eq 'Core') { '0.57.2' } else { '0.49.1' }
     $packageRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\SpectreConsole'
     $expandedRoot = Join-Path $packageRoot $spectreVersion
     $packagePath = Join-Path $packageRoot "Spectre.Console.$spectreVersion.nupkg"
@@ -549,7 +564,7 @@ function Initialize-SpectreConsole {
         throw "Could not locate Spectre.Console.dll after extracting package version $spectreVersion."
     }
 
-    Initialize-SetupConsoleFrameworkDependency -PackageRoot $packageRoot
+    Initialize-SetupConsoleFrameworkDependency -PackageRoot $packageRoot -SpectreVersion $spectreVersion
     Add-Type -Path $spectreAssemblyPath -ErrorAction Stop
     $script:SpectreConsoleInitialized = $true
     $script:SpectreConsoleAssemblyPath = $spectreAssemblyPath

@@ -41,6 +41,11 @@ matching finding should stop BUILD rather than remain an accepted warning.
 
 ## Warning Catalogue
 
+Open the ID for the symptom, correction and a check you can perform afterwards.
+Rerun the check in the **Assessed by** column. BUILD can't prove that a live-only
+finding is fixed. If you keep a warning, record who owns the decision and when to
+review it. A suppression hides a finding; it doesn't repair the target.
+
 | ID | Summary | Assessed by | Details |
 | --- | --- | --- | --- |
 | ALM-001 | A solution component is not represented by the configured source mapping or project path. | BUILD and setup | [Unmapped solution component](warnings/alm-001-unmapped-solution-component.md) |

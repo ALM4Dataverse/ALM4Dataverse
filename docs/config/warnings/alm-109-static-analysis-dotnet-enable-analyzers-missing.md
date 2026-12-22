@@ -16,6 +16,8 @@ Set `<EnableNETAnalyzers>true</EnableNETAnalyzers>` in the project or its shared
 
 If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-109` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
 
+**Verify the fix.** Verify the effective `EnableNETAnalyzers` value for the target framework and build configuration. Check an actual compiler diagnostic as well as the declaration.
+
 ## Related pages
 
 - [Recommended static analysis](../../setup/static-analysis.md)

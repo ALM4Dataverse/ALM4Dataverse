@@ -19,3 +19,5 @@ with `PublishBranch`.
 See [environment value sources](../../usage/environment-value-sources.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Check which branch will receive the setup change and which branch deployment reads. Verify the published file on the branch actually selected at runtime.

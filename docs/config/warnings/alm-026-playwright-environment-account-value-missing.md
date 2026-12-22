@@ -19,3 +19,5 @@ state it has loaded.
 
 See [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
 accepted warning.
+
+**Verify the fix.** Test the missing account slot against the named environment. A successful sign-in with the same slot in development doesn't verify test credentials.

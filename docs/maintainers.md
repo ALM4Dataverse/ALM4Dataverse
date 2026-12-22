@@ -24,6 +24,62 @@ separate documentation site repository, so update it in the same release cycle a
 pages. List new preview or experimental capabilities in
 `docs/usage/preview-features.md` with their status and limits.
 
+## Documentation release review
+
+Start with one user decision: **what will the next run do, and what will the operator see if it fails?**
+Trace the answer through the [source map](#source-map), starting at the release tag you're documenting.
+While developing a change, keep unreleased behavior on the matching branch. Don't present an
+open proposal as a preview or an optional capability as a default.
+
+| If this changes | Update together | Evidence to check |
+| --- | --- | --- |
+| A setting, default or setup step | [Task map](start-here.md), editor guide, [setting index](config/alm-config.md#find-a-setting), reference and matching CLI group | Compare template, shared defaults, runtime fallback, actual saved value and unsupported older pin. |
+| A generated workflow or pipeline | Both quickstarts, manual routes, operation page, pipeline reference, diagnostics and recovery | Inspect the generated files for both platforms. Check triggers, required outside permissions, missing inputs, disabled gates and cancellation. |
+| An operation or warning | Setup, usage, CLI examples, warning catalog and individual fix page | Reproduce the symptom, fix it and identify the evidence that confirms it. Test a partial failure as well as success. |
+| A preview, compatibility boundary or upgrade | Preview list, version profiles, upgrade notes when breaking, shared-copy and application instructions | Identify which changes affect the next run, require regeneration or need a newly built artifact. |
+| A new page or renamed heading | Inbound links, setup help, CLI help, task map, docs-site navigation, compatibility map and redirects | Build the site. Follow links from the actual entry points and check the previous published version still works. |
+
+### Keep the two publications connected
+
+The [Enterprise ALM for Power Platform guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
+owns decisions, failure modes and trade-offs. This repository owns the supported procedure,
+options, permissions and proof. Don't duplicate long comparisons in the README or give
+the guide a second setup tutorial. At a decision point, add a short **Concepts first**
+link to the relevant stable chapter. In the guide's configuration section, link back
+to the most specific published operation. A link to a general reference isn't enough
+if a reader needs a particular editor. Don't add boilerplate to every diagnostic.
+
+Review the affected guide configuration notes, captions and generated diagrams against
+the released product. Separate native platform behavior, framework policy and controls
+teams must implement themselves. Check external links against the published version;
+coordinate companion PRs when a new URL isn't published yet. Record the versions and
+any pending hand-offs in the release PR.
+
+From the companion guide checkout, run `python scripts/check-docs.py --product-root ../ALM4Dataverse`
+with the path to this checkout. It checks both sets of cross-project links and selected
+return journeys offline. Check the published destinations separately after release.
+
+### Exercise the reader journeys
+
+Use synthetic data and a disposable checkout for local examples. For live verification
+follow [the live test boundaries](#live-verification-boundaries). Pick affected paths:
+
+- First GitHub deployment in both promotion modes: does the reader know whether to wait
+  or start a run? Can they distinguish a predecessor tag from a review?
+- Protected branch: demonstrate EXPORT to an integration branch and review before merge.
+- Azure DevOps retry: select the same run even after a newer build exists. Distinguish
+  the display version, source commit, run ID and deployed pointer.
+- Test failure: establish whether a check ran against the previous or incoming app.
+  Can support retrieve the report after a failed verification?
+- CLI plan: stage in a disposable clone, review the ID, change the target and confirm
+  that applying that ID stops. Applying a change set by name may replan.
+
+Keep the case-service example consistent with the guide: 184 replaces 183, rehearsal
+data is corrected outside the package, production times out and the team reconciles
+notifications before replay. Run [local checks](#local-checks) and inspect the rendered
+tables, command examples and mobile navigation. Link and syntax checks alone can't
+tell whether an instruction is safe to follow.
+
 ## Source Map
 
 | Location | Responsibility |
@@ -457,7 +513,7 @@ This repository keeps the canonical ALM4Dataverse Markdown under [docs](.) and t
 [version profile catalog](../setup/common/version-profiles.ps1); the site repository owns
 the shared MkDocs Material theme, navigation, build tooling and Pages workflow.
 
-The site publishes the ALM4Dataverse documentation at `/`, the
+The site publishes the ALM4Dataverse documentation at `/stable/`, the
 [Rnwood.Dataverse.Data.PowerShell](https://github.com/alm4dataverse/Rnwood.Dataverse.Data.PowerShell)
 module documentation at `/powershell/`,
 [Migration4Dataverse](https://github.com/alm4dataverse/Migration4Dataverse) at
@@ -473,8 +529,10 @@ banners derived from `setup/common/version-profiles.ps1`.
 
 **Versions and links.** For each project, `main` is published as `/latest/`, the latest
 stable release tag is published as `/stable/`, and recent release tags are kept as
-immutable `/vX.Y.Z/` paths. The site root redirects to the ALM4Dataverse `/stable/`
-release, and unversioned documentation URLs redirect to their project's `/stable/`
+immutable `/vX.Y.Z/` paths. The site root is a project directory. It links to the
+ALM4Dataverse `/stable/` release and the separate
+[enterprise guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/).
+Unversioned documentation URLs redirect to their project's `/stable/`
 equivalent. Links inside a versioned docs tree stay in that version, and source links
 point at the matching release tag. The site workflow polls this repository on a schedule
 for new release tags; no dispatch step is needed here.
@@ -561,12 +619,13 @@ pin is not added without an update path and owner.
 | Surface | Where pinned | Update path | Exclusion or review note |
 | --- | --- | --- | --- |
 | GitHub Actions | Workflow and composite action `uses:` references | Dependabot `github-actions` | Follow [GitHub Actions pinning](#github-actions-pinning) and confirm the commit and version comment when merging a Dependabot PR. |
-| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; feature artifacts are digest-locked. The PowerShell feature `version` remains a supported runtime selector. |
+| Dev Container | `.devcontainer/devcontainer.json` and `devcontainer-lock.json` | Dependabot `devcontainers` | Base image is digest-pinned; feature artifacts are digest-locked. The PowerShell feature `version` remains a supported runtime selector and is pinned to 7.6 because PowerShell 7.7/.NET 11 currently fails to construct the Dataverse organization client. |
 | Validation PowerShell modules | `scripts/powershell-validation.psd1` | Manual | Pester, PSScriptAnalyzer and powershell-yaml are exact-pinned in the policy file and installed by Repository Validation. They are Gallery modules without a repository manifest. |
-| Validation and Copilot workflow toolchains | `.github/workflows/validation.yml` and `.github/workflows/copilot-setup-steps.yml` | Manual | Pinned gitleaks 8.30.1 (checksum-verified), actionlint v1.7.12, Azure Pipelines language service 0.9.2 and schema commit, plus Go 1.24.x, Node 22.x and .NET 10.x runtime lines. Update deliberately and verify workflow validation behavior. |
+| Validation and Copilot workflow toolchains | `.github/workflows/validation.yml` and `.github/workflows/copilot-setup-steps.yml` | Manual | Pinned gitleaks 8.30.1 (checksum-verified), actionlint v1.7.12, Azure Pipelines language service 0.9.3 and schema commit, plus Go 1.27.x, Node 26.x and .NET 10.x runtime lines. Update deliberately and verify workflow validation behavior. |
 | PowerShell modules | `scriptDependencies` in `alm-config-defaults.psd1` | Update Script Dependencies workflow | The custom updater checks PowerShell Gallery and opens dependency PRs. |
 | PAC CLI | `pacCliVersion` in `alm-config-defaults.psd1` | Manual | Intentionally excluded from the PowerShell updater because it is a NuGet-delivered tool, not a Gallery module. Update it deliberately and test installer/cache/lock behavior. |
 | Runtime infrastructure and package pins | `azureCliVersion`, `bicepCliVersion`, `terraformCliVersion`, `nodeVersion`, `fabricCliVersion`, `cmrCliVersion`, `cmrNodeVersion` and `nugetDependencies` in `alm-config-defaults.psd1` | Manual | Pinned versions are checked during tool installation and recorded in `scriptDependencies.lock.json`. The `pip` installer is used only for the configured Azure CLI wheel; there is no separate requirements manifest. |
+| Console framework | `$spectreVersion` in `setup/common/console-runtime-and-rendering.ps1` | Manual | PowerShell Core loads Spectre.Console 0.57.2 and its Spectre.Console.Ansi dependency into the temporary package cache; Windows PowerShell keeps Spectre.Console 0.49.1 and its .NET Framework support assemblies because 0.50+ requires .NET 8 references. Update deliberately and verify console rendering and screenshot capture. |
 | Screenshot-capture NuGet packages | `Get-CapturePackageSpecification` in `tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1` | Manual | Versions are embedded in the capture tool and downloaded at runtime rather than declared in a `.csproj` manifest. Review Avalonia/SkiaSharp/Terminal upgrades and regenerate affected captures and tests. |
 | Screenshot-capture Playwright npm tooling | `$script:CaptureWebPlaywrightVersion` in `Capture-SetupScreenshots.ps1` | Manual | Installed into a runtime cache, not a repository `package.json` manifest. Review browser compatibility and regenerate browser captures. |
 | Bootstrap downloads | `setup/common/bootstrap-dependencies.ps1` | Manual | Portable Git and GitHub CLI are pinned by version, direct release URL and per-architecture SHA-256 digest. Update the version, URL and digest together with the focused bootstrap tests. |
@@ -576,16 +635,20 @@ pin is not added without an update path and owner.
 
 Every external `uses:` reference in the [maintainer workflows](../.github/workflows) and
 [composite actions](../.github/actions) is pinned to a full 40-character commit SHA with
-a trailing `# vX.Y.Z` comment. The generated COMPARE workflow pins its artifact
-upload the same way. The comment names the reviewed release; the SHA is the immutable
-supply-chain boundary. Local action references and the shared-repository refs generated
-for application workflows and pipelines stay symbolic on purpose.
+a trailing `# vX.Y.Z` comment. The generated COMPARE and TEST workflows pin their
+artifact uploads and checkouts the same way. The comment names the reviewed release; the
+SHA is the immutable supply-chain boundary. Local action references and the
+shared-repository refs generated for application workflows and pipelines stay symbolic
+on purpose.
 
 Maintainer workflows use GitHub-hosted runners and pin `actions/checkout` to v7.0.1.
-Composite actions also run in application workflows that may use self-hosted runners, so
-they keep `actions/checkout` on v4.3.1, which does not require the newer Node 24 runner
-minimum; do not move those references to v7 without documenting and validating the
-minimum self-hosted runner version first.
+Composite actions pin `actions/checkout` to v4.4.0, the latest v4 release, and their
+other `uses:` references to current releases, including Node 24 actions such as
+`actions/cache` v6, `actions/upload-artifact` v7, `actions/download-artifact` v8,
+`actions/github-script` v9 and `azure/login` v3. These Node 24 actions require GitHub
+Actions Runner 2.327.1 or later. Application workflows using self-hosted runners must
+run that runner version or later; validate the minimum runner version before relying on
+them.
 
 Update a pin deliberately:
 
@@ -595,7 +658,7 @@ Update a pin deliberately:
    uses it.
 2. Update every occurrence to the target commit SHA and `# vX.Y.Z` comment together.
 3. Run `./scripts/Test-PowerShell.ps1` and the checks in [local checks](#local-checks).
-4. If the pin changes the generated COMPARE workflow, update
+4. If the pin changes a generated workflow, update
    [workflow-template-updates.ps1](../setup/github/workflow-template-updates.ps1) and the
    focused setup tests too.
 

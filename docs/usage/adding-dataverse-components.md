@@ -7,6 +7,8 @@ deployment behavior, see [Exporting changes](exporting-changes.md),
 For Azure resources used by your application, see
 [Adding Azure resources](adding-azure-resources.md).
 
+> **Concepts first:** Use the [component playbooks](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components-and-platforms/) to identify what won't travel in the package and who verifies each component.
+
 ## Organization-Wide Settings
 
 Some environment switches aren't solution components. Configure them in `alm-config.psd1`
@@ -101,6 +103,18 @@ configuration. For example, a minimal root hashtable with two solutions is:
 Keep solutions in dependency order: a solution that depends on another solution should
 come after it. If the application already has the solution, no configuration change is
 needed to add components to it.
+
+### Check what the solution doesn't supply
+
+| Component | Configure in ALM4Dataverse | Verify separately |
+| --- | --- | --- |
+| Custom connector and cloud flow | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
+| Desktop flow | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
+| Canvas app | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
+| Copilot Studio agent | Add its solution after dependencies. See [attachment-name repair](../config/alm-config.md#workarounds). | Publish and test channels, knowledge permissions and model behavior separately. A harness migration is not an import option. |
+| Power Platform dataflow | Keep prerequisite solutions on the automated route. [Application users can't deploy dataflows](https://learn.microsoft.com/en-us/power-query/dataflows/dataflow-solution-awareness). Changing the package to unmanaged doesn't change the identity. | Use a separately controlled user import. [Restore target settings and reconcile a new refresh](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-platform-dataflows/) before continuing. |
+
+An approval can hold a release while a person performs a task. It doesn't perform the task or supply evidence that it worked.
 
 ## Plug-ins
 

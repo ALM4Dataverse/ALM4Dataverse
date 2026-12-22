@@ -14,10 +14,10 @@ function Get-PortableGitBootstrapInfo {
     param()
 
     return [pscustomobject]@{
-        Version  = '2.52.0.windows.1'
-        FileName = 'PortableGit-2.52.0-64-bit.7z.exe'
-        Url      = 'https://github.com/git-for-windows/git/releases/download/v2.52.0.windows.1/PortableGit-2.52.0-64-bit.7z.exe'
-        Sha256   = '1DC4046DCFB138F62AA04A46B5529ADC8ABED5033B2AF29BB60B66872A836CF8'
+        Version  = '2.56.1.windows.2'
+        FileName = 'PortableGit-2.56.1.2-64-bit.7z.exe'
+        Url      = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe'
+        Sha256   = '61C3B2828A05E801C8B0F70ABFD6DF3D8AF8C25DFD117D96AADB28F6F326F391'
     }
 }
 

@@ -202,7 +202,7 @@ Dependencies are advisory for correctness: list a lookup's target table before t
 that references it. Independent entries with no data relationship can run concurrently.
 Parallel jobs use cloned Dataverse connections, so they require the
 `Rnwood.Dataverse.Data.PowerShell` module version that supports cloning. The shared
-defaults pin `4.1.0`, which supports cloning; if you override `scriptDependencies` with
+defaults pin `4.1.1`, which supports cloning; if you override `scriptDependencies` with
 an older version, either update the module or set `dataJobs.maxParallel = 1` to run
 sequentially.
 

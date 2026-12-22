@@ -15,6 +15,25 @@ Describe 'Documentation validation' {
         { & $script:documentationChecker } | Should -Not -Throw
     }
 
+    It 'documents the effective browser test stages and first deployment mode' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        $settings = Get-AlmPlaywrightTestConfiguration -Config @{}
+        $template = Import-PowerShellDataFile (Join-Path $repoRoot 'copy-to-your-repo/alm-config.psd1')
+        $reference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
+
+        # The runtime expands an empty runOn list. Comparing with the raw
+        # defaults file would describe a different first run to operators.
+        $stages = "@('" + ($settings.RunOn -join "', '") + "')"
+        $reference | Should -Match ('(?m)^\| `runOn` \| Array \| `' + [regex]::Escape($stages) + '`')
+        $mode = [regex]::Escape("'$($template.GitHubDeploymentPromotionMode)'")
+        $reference | Should -Match ('(?m)^\| `GitHubDeploymentPromotionMode` \| String \| `' + $mode + '`')
+    }
+
+    It 'indexes build workarounds by their editor, configuration key and CLI command' {
+        $reference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
+        $reference | Should -Match '(?m)^\| \[Build workarounds\]\(.*build-export-tuning\.md#build-concurrency-workarounds-and-version-collision-guard\) \| \[`workarounds`\]\(#workarounds\) \| \[workaround\]\(.*cli/workaround\.md\)'
+    }
+
     It 'accepts local anchors, escaped paths and valid fenced examples without fetching external links' {
         $target = Join-Path $script:documentRoot 'target file.md'
         Set-Content -LiteralPath $target -Value '# Target heading'

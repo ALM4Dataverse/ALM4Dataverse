@@ -14,5 +14,7 @@ BUILD evaluates this from `alm-config.psd1` without calling Entra. See
 [managed identities](../../usage/managed-identities.md) for certificate and FIC check
 details.
 
+**Verify the fix.** On a clean runner, verify that the public certificate can be read at the configured path. Do not package the private signing key.
+
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).
