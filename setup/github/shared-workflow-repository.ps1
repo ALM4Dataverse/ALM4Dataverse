@@ -255,7 +255,8 @@ function Update-GitHubSharedWorkflowRepositoryState {
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
         [Parameter()][bool]$CreateBackup = $false,
         [Parameter()][switch]$PromptForBackup,
-        [Parameter()][switch]$ContinueOnCheckError
+        [Parameter()][switch]$ContinueOnCheckError,
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = ''
     )
 
     $currentRepository = [string]$RepositoryState.Repository
@@ -346,7 +347,8 @@ function Update-GitHubSharedWorkflowRepositoryState {
                 -CheckOnly:$CheckOnly `
                 -UpdateStrategy $UpdateStrategy `
                 -CreateBackup:$CreateBackup `
-                -PromptForBackup:$PromptForBackup
+                -PromptForBackup:$PromptForBackup `
+                -UpstreamAccessToken $UpstreamAccessToken
 
             $RepositoryState.Repository = $selectedRepository
             $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
@@ -429,6 +431,152 @@ function Update-GitHubSharedWorkflowRepositoryState {
     return $RepositoryState
 }
 
+function Get-GitHubSharedRepositoryUpstreamMetadata {
+    <#
+    .SYNOPSIS
+        Reads upstream tracking hints for a shared repository on GitHub.
+    .DESCRIPTION
+        Reads .github/upstream-release.json from the shared repository, the repository
+        variable UPSTREAM_REPOSITORY used by track-upstream-release, and a local
+        checkout state file when setup runs from one. Each lookup is best effort; missing
+        or unreadable values are returned blank so setup can prompt with the next hint.
+    .PARAMETER RepositoryFullName
+        Selected shared repository in owner/repository form.
+    .PARAMETER DefaultBranch
+        Branch used when reading .github/upstream-release.json.
+    .PARAMETER LocalRepositoryRoot
+        Optional local checkout containing .github/upstream-release.json.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the tracking metadata fields used by upstream release discovery.')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryFullName,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = '',
+        [Parameter()][AllowEmptyString()][string]$LocalRepositoryRoot = ''
+    )
+
+    $metadata = [ordered]@{
+        StateFileUpstreamRepository = ''
+        StateFileTag                = ''
+        RepositoryVariableUpstream  = ''
+        LocalUpstreamRepository     = ''
+        LocalTag                    = ''
+    }
+    $localMetadata = Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot $LocalRepositoryRoot
+    if ($null -ne $localMetadata) {
+        $metadata.LocalUpstreamRepository = [string]$localMetadata.UpstreamRepository
+        $metadata.LocalTag = [string]$localMetadata.Tag
+    }
+
+    $parts = $RepositoryFullName.Split('/', 2)
+    if ($parts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($parts[0]) -or [string]::IsNullOrWhiteSpace($parts[1])) {
+        return $metadata
+    }
+    $owner = $parts[0]
+    $repo = $parts[1]
+    $ref = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch }
+    try {
+        $stateFileResponse = Invoke-GhApi -Endpoint "repos/$owner/$repo/contents/.github/upstream-release.json?ref=$([uri]::EscapeDataString($ref))" -AllowNotFound
+        if ($stateFileResponse -and -not [string]::IsNullOrWhiteSpace([string]$stateFileResponse.content)) {
+            $decoded = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(([string]$stateFileResponse.content -replace '\s', '')))
+            $stateMetadata = ConvertFrom-SharedRepositoryTrackingMetadataJson -JsonContent $decoded
+            if ($null -ne $stateMetadata) {
+                $metadata.StateFileUpstreamRepository = [string]$stateMetadata.UpstreamRepository
+                $metadata.StateFileTag = [string]$stateMetadata.Tag
+            }
+        }
+    }
+    catch {
+        Write-Verbose "Could not read .github/upstream-release.json from '$RepositoryFullName': $($_.Exception.Message)"
+    }
+    try {
+        $variableResponse = Invoke-GhApi -Endpoint "repos/$owner/$repo/actions/variables/UPSTREAM_REPOSITORY" -AllowNotFound -AllowForbidden
+        if ($variableResponse -and -not [string]::IsNullOrWhiteSpace([string]$variableResponse.value)) {
+            $metadata.RepositoryVariableUpstream = ([string]$variableResponse.value).Trim()
+        }
+    }
+    catch {
+        Write-Verbose "Could not read the UPSTREAM_REPOSITORY variable from '$RepositoryFullName': $($_.Exception.Message)"
+    }
+    return $metadata
+}
+
+function Get-GitHubSharedRepositoryHistoryUpstreamTag {
+    <#
+    .SYNOPSIS
+        Finds a shared repository's current upstream release from its Git history.
+    .DESCRIPTION
+        Clones the shared repository into a temporary directory, fetches upstream tags
+        under a private ref namespace, and returns the newest release tag reachable from
+        the default branch. Lookup failures are reported as a verbose message so setup
+        can fall back to the running setup version instead of blocking the update flow.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryFullName,
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter()][AllowEmptyCollection()][pscustomobject[]]$Releases = @(),
+        [Parameter()][AllowEmptyString()][string]$UpstreamAccessToken = '',
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = 'main'
+    )
+
+    if (@($Releases).Count -eq 0) {
+        return ''
+    }
+    $workParent = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-UpstreamHistory-" + [guid]::NewGuid().ToString('n'))
+    $workRoot = Join-Path $workParent 'repo'
+    New-DirectoryIfMissing -Path $workParent
+    try {
+        $cloneOutput = @()
+        $cloneExitCode = 1
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $cloneOutput = @(& gh repo clone $RepositoryFullName $workRoot 2>&1)
+            $cloneExitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+        if ($cloneExitCode -ne 0) {
+            Write-Verbose "Could not clone '$RepositoryFullName' to inspect its upstream release history: $($cloneOutput -join ' ')"
+            return ''
+        }
+        Set-GitHubCloneCredentialHelper -RepoRoot $workRoot
+        $branch = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch }
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & git -C $workRoot checkout $branch 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                & git -C $workRoot checkout -b $branch "origin/$branch" 2>&1 | Out-Null
+            }
+            & git -C $workRoot remote add upstream-tags $UpstreamGitSource 2>&1 | Out-Null
+            $authArguments = @(Get-SharedRepositoryUpstreamGitAuthArguments -UpstreamGitSource $UpstreamGitSource -AccessToken $UpstreamAccessToken)
+            & git @authArguments -C $workRoot fetch --quiet --no-tags upstream-tags '+refs/tags/*:refs/setup-upstream-tags/*' 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Verbose "Could not fetch upstream tags for '$RepositoryFullName'; using the fallback release baseline."
+                return ''
+            }
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+        return Find-SharedRepositoryUpstreamHistoryTag -RepositoryPath $workRoot -Releases $Releases
+    }
+    catch {
+        Write-Verbose "Could not determine the upstream release history of '$RepositoryFullName': $($_.Exception.Message)"
+        return ''
+    }
+    finally {
+        if (Test-Path -LiteralPath $workParent) {
+            try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the upstream history clone; continuing cleanup.' }
+        }
+    }
+}
+
 function Get-GitHubSharedWorkflowRepositoryUpdateSummary {
     <#
     .SYNOPSIS
@@ -499,6 +647,8 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         [Parameter()][string]$DefaultOwner = 'ALM4Dataverse',
         [Parameter()][string]$PreferredRepositoryFullName = '',
         [Parameter()][string]$PreferredReference = '',
+        [Parameter()][string]$PreferredUpstreamRepository = '',
+        [Parameter()][string]$PreferredUpstreamRef = '',
         [Parameter()][string]$TenantId = '',
         [Parameter()][switch]$WebMode
     )
@@ -506,10 +656,19 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
     $script:SharedRepositoryOnlySetup = @{
         UpstreamFullName            = $UpstreamFullName
         UpstreamGitSource           = $UpstreamGitSource
+        DefaultUpstreamFullName     = $UpstreamFullName
+        DefaultUpstreamGitSource    = $UpstreamGitSource
+        UpstreamAccessToken         = ''
         Reference                   = $Reference
+        TargetReference             = $Reference
+        CurrentUpstreamRelease      = ''
+        CurrentUpstreamReleaseSource = ''
+        AvailableReleases           = @()
         DefaultOwner                = if ([string]::IsNullOrWhiteSpace($DefaultOwner)) { 'ALM4Dataverse' } else { $DefaultOwner }
         PreferredRepositoryFullName = $PreferredRepositoryFullName
         PreferredReference          = $PreferredReference
+        PreferredUpstreamRepository = $PreferredUpstreamRepository
+        PreferredUpstreamRef        = $PreferredUpstreamRef
         TenantId                    = $TenantId
         WebMode                     = [bool]$WebMode
         Authenticated               = $false
@@ -532,6 +691,10 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             BackupBranchCreatedDuringSetup  = $false
             BackupBranchName                = ''
             BackupSourceBranch              = ''
+            UpstreamRepository              = $UpstreamFullName
+            TargetReference                 = $Reference
+            CurrentUpstreamRelease          = ''
+            CurrentUpstreamReleaseSource    = ''
         }
     }
 
@@ -545,11 +708,12 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 -UpstreamFullName $setup.UpstreamFullName `
                 -DefaultOwner $setup.DefaultOwner `
                 -UpstreamGitSource $setup.UpstreamGitSource `
-                -Reference $setup.Reference `
+                -Reference $setup.TargetReference `
+                -UpstreamAccessToken $setup.UpstreamAccessToken `
                 -AccessPolicyCheckOnly)
             $state.UpdateKind = 'UpToDate'
             $state.PendingUpdate = $false
-            $state.UpdateStatus = "Created and aligned to '$($setup.Reference)'."
+            $state.UpdateStatus = "Created and aligned to '$($setup.TargetReference)'."
             $state.UpdateStrategy = 'None'
             return
         }
@@ -558,7 +722,8 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             -UpstreamFullName $setup.UpstreamFullName `
             -DefaultOwner $setup.DefaultOwner `
             -UpstreamGitSource $setup.UpstreamGitSource `
-            -Reference $setup.Reference `
+            -Reference $setup.TargetReference `
+            -UpstreamAccessToken $setup.UpstreamAccessToken `
             -CheckOnly `
             -ContinueOnCheckError)
     }
@@ -586,6 +751,9 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             Summary = {
                 $state = $script:SharedRepositoryOnlySetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { 'Not selected' }
+                elseif (-not [string]::IsNullOrWhiteSpace([string]$state.TargetReference)) {
+                    "$($state.Repository) ($($state.Reference)) <- $($state.UpstreamRepository) ($($state.TargetReference))"
+                }
                 else { "$($state.Repository) ($($state.Reference))" }
             }
             Action = {
@@ -638,6 +806,55 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 $state.UpdateStatus = ''
                 $state.UpdateStrategy = ''
                 $state.Changed = $false
+
+                $localRepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { '' }
+                $metadata = Get-GitHubSharedRepositoryUpstreamMetadata `
+                    -RepositoryFullName $repository `
+                    -DefaultBranch $defaultBranch `
+                    -LocalRepositoryRoot $localRepositoryRoot
+                $detectedUpstream = ''
+                foreach ($candidate in @(
+                        [string]$env:UPSTREAM_REPOSITORY,
+                        [string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileUpstreamRepository'),
+                        [string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'RepositoryVariableUpstream'),
+                        [string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'LocalUpstreamRepository')
+                    )) {
+                    if (-not [string]::IsNullOrWhiteSpace($candidate)) { $detectedUpstream = $candidate; break }
+                }
+                $selectedUpstream = Resolve-SharedRepositoryUpstreamTarget `
+                    -DetectedRepository $detectedUpstream `
+                    -PreferredRepository $setup.PreferredUpstreamRepository `
+                    -FallbackRepository $setup.DefaultUpstreamFullName `
+                    -PreferredRef $setup.PreferredUpstreamRef `
+                    -FallbackCurrentTag $setup.Reference `
+                    -StateFileUpstreamRepository ([string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileUpstreamRepository')) `
+                    -StateFileTag ([string](Get-OptionalObjectPropertyValue -InputObject $metadata -PropertyName 'StateFileTag')) `
+                    -FindHistoryTag {
+                        param($releaseList, $accessToken, $upstreamRepository)
+                        Get-GitHubSharedRepositoryHistoryUpstreamTag `
+                            -RepositoryFullName $repository `
+                            -UpstreamGitSource (ConvertTo-SharedRepositoryUpstreamGitSource -RepositoryFullName $upstreamRepository) `
+                            -Releases $releaseList `
+                            -UpstreamAccessToken ([string]$accessToken) `
+                            -DefaultBranch $defaultBranch
+                    } `
+                    -AllowLoginToken `
+                    -SelectionTitle "Select the upstream release to update '$repository' to" `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                $setup.UpstreamFullName = [string]$selectedUpstream.UpstreamRepository
+                $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
+                $setup.UpstreamAccessToken = [string]$selectedUpstream.UpstreamAccessToken
+                $setup.TargetReference = [string]$selectedUpstream.TargetReference
+                $setup.CurrentUpstreamRelease = [string]$selectedUpstream.CurrentRelease
+                $setup.CurrentUpstreamReleaseSource = [string]$selectedUpstream.CurrentReleaseSource
+                $setup.AvailableReleases = @($selectedUpstream.AvailableReleases)
+                $state.UpstreamRepository = [string]$setup.UpstreamFullName
+                $state.TargetReference = [string]$setup.TargetReference
+                $state.CurrentUpstreamRelease = [string]$setup.CurrentUpstreamRelease
+                $state.CurrentUpstreamReleaseSource = [string]$setup.CurrentUpstreamReleaseSource
+                $state.IsUpstreamRepository = $repository -ieq $setup.UpstreamFullName
+
                 Set-Alm4DataverseDocumentationSource -Repository $repository -Ref $reference
                 if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $reference -Repository $repository }
                 & $setup.RefreshAssessment
@@ -649,7 +866,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
             Summary = {
                 $setup = $script:SharedRepositoryOnlySetup
-                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
             }
             Action = {
                 $setup = $script:SharedRepositoryOnlySetup
@@ -666,8 +883,9 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     'Shared branch'      = $branch
                     'Shared reference'   = [string]$state.Reference
                     'Upstream repository' = [string]$setup.UpstreamFullName
-                    'Target version'     = [string]$setup.Reference
-                    'Assessment'         = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+                    'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$setup.CurrentUpstreamRelease)) { "$($setup.CurrentUpstreamRelease) ($(Get-SharedRepositoryCurrentReleaseSourceText -Source ([string]$setup.CurrentUpstreamReleaseSource)))" } else { 'Unknown' }
+                    'Target version'     = [string]$setup.TargetReference
+                    'Assessment'         = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.TargetReference
                     'Status'             = [string]$state.UpdateStatus
                 })
             }
@@ -682,7 +900,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
             Summary = {
                 $setup = $script:SharedRepositoryOnlySetup
-                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.Reference
+                Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
             }
             Action = {
                 $setup = $script:SharedRepositoryOnlySetup
@@ -690,13 +908,14 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 $state = $setup.State
                 $state.CreateBackupBeforeUpdate = $false
                 $updateKind = [string]$state.UpdateKind
+                $targetReference = [string]$setup.TargetReference
                 if ($updateKind -eq 'Error') {
                     Write-Host $state.UpdateStatus -ForegroundColor Red
                     Request-SetupWizardBack
                 }
                 if ($updateKind -eq 'Seed') {
                     $state.UpdateStrategy = 'Seed'
-                    Write-Host "The empty shared repository will be seeded from '$($setup.Reference)' when you choose Apply." -ForegroundColor Yellow
+                    Write-Host "The empty shared repository will be seeded from '$targetReference' when you choose Apply." -ForegroundColor Yellow
                     return
                 }
                 if (-not [bool]$state.PendingUpdate) {
@@ -712,20 +931,20 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 $menuItems = switch ($updateKind) {
                     'Align' {
                         @(
-                            "Reset '$selectedRepository' to '$($setup.Reference)' (force push)"
+                            "Reset '$selectedRepository' to '$targetReference' (force push)"
                             "Leave '$selectedRepository' unchanged"
                         )
                     }
                     'FastForward' {
                         @(
-                            "Fast-forward '$selectedRepository' to '$($setup.Reference)'"
+                            "Fast-forward '$selectedRepository' to '$targetReference'"
                             "Leave '$selectedRepository' unchanged"
                         )
                     }
                     default {
                         @(
-                            "Rebase '$selectedRepository' onto '$($setup.Reference)'"
-                            "Reset '$selectedRepository' to '$($setup.Reference)' (force push)"
+                            "Rebase '$selectedRepository' onto '$targetReference'"
+                            "Reset '$selectedRepository' to '$targetReference' (force push)"
                             "Leave '$selectedRepository' unchanged"
                         )
                     }
@@ -739,12 +958,12 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     -Title "Choose how to update shared repository '$selectedRepository'" `
                     -Items $menuItems `
                     -PromptGuidanceLines @(
-                        "The repository differs from the ALM4Dataverse version '$($setup.Reference)'.",
+                        "The repository differs from upstream release '$targetReference' in $($setup.UpstreamFullName).",
                         'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                         'The selected update runs when you choose Apply.'
                     ) `
                     -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
-                    -PromptGuidanceRef $setup.Reference
+                    -PromptGuidanceRef $targetReference
                 if ($null -eq $selection) { Request-SetupWizardBack }
                 $state.UpdateStrategy = [string]$strategies[$selection]
                 if ($state.UpdateStrategy -in @('Rebase', 'Reset')) {
@@ -753,7 +972,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                         -DefaultBranch ([string]$state.DefaultBranch) `
                         -UpdateStrategy ([string]$state.UpdateStrategy)
                 }
-                Write-Host "Shared repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference)." -ForegroundColor Green
+                Write-Host "Shared repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference)." -ForegroundColor Green
             }
             IsComplete = {
                 $state = $script:SharedRepositoryOnlySetup.State
@@ -774,13 +993,14 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             return $false
         }
         $branch = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
+        $targetReference = [string]$setup.TargetReference
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
         $planAction = if ([bool]$state.PendingUpdate -and $strategy -notin @('None', 'LeaveUnchanged')) {
             switch ($strategy) {
-                'Seed' { "Seed '$($state.Repository)' from '$($setup.Reference)'" }
-                'FastForward' { "Fast-forward '$($state.Repository)' to '$($setup.Reference)'" }
-                'Rebase' { "Rebase '$($state.Repository)' onto '$($setup.Reference)'" }
-                'Reset' { "Reset '$($state.Repository)' to '$($setup.Reference)'" }
+                'Seed' { "Seed '$($state.Repository)' from '$targetReference'" }
+                'FastForward' { "Fast-forward '$($state.Repository)' to '$targetReference'" }
+                'Rebase' { "Rebase '$($state.Repository)' onto '$targetReference'" }
+                'Reset' { "Reset '$($state.Repository)' to '$targetReference'" }
             }
         }
         else { 'No repository update required' }
@@ -789,8 +1009,9 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             'Shared repository'   = [string]$state.Repository
             'Shared branch'       = $branch
             'Upstream repository' = [string]$setup.UpstreamFullName
-            'Target version'      = [string]$setup.Reference
-            'Assessment'          = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $setup.Reference
+            'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$setup.CurrentUpstreamRelease)) { "$($setup.CurrentUpstreamRelease) ($(Get-SharedRepositoryCurrentReleaseSourceText -Source ([string]$setup.CurrentUpstreamReleaseSource)))" } else { 'Unknown' }
+            'Target version'      = $targetReference
+            'Assessment'          = Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $state -Reference $targetReference
             'Strategy'            = $strategy
             'Backup branch'       = if ([bool]$state.CreateBackupBeforeUpdate) { 'Create before rewriting history' } else { 'None' }
             'Planned change'      = $planAction
@@ -801,6 +1022,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
     $applyAction = {
         $setup = $script:SharedRepositoryOnlySetup
         $state = $setup.State
+        $targetReference = [string]$setup.TargetReference
         $strategy = if ([string]::IsNullOrWhiteSpace([string]$state.UpdateStrategy)) { 'None' } else { [string]$state.UpdateStrategy }
         $shouldUpdate = [bool]$state.PendingUpdate -and -not [bool]$state.IsUpstreamRepository -and $strategy -notin @('None', 'LeaveUnchanged')
         if ($shouldUpdate) {
@@ -810,9 +1032,10 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                 -UpstreamFullName $setup.UpstreamFullName `
                 -DefaultOwner $setup.DefaultOwner `
                 -UpstreamGitSource $setup.UpstreamGitSource `
-                -Reference $setup.Reference `
+                -Reference $targetReference `
                 -UpdateStrategy $strategy `
-                -CreateBackup ([bool]$state.CreateBackupBeforeUpdate))
+                -CreateBackup ([bool]$state.CreateBackupBeforeUpdate) `
+                -UpstreamAccessToken $setup.UpstreamAccessToken)
             $state.UpdateStrategy = $strategy
         }
         return [pscustomobject]@{
@@ -820,7 +1043,8 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             Branch              = if (-not [string]::IsNullOrWhiteSpace([string]$state.DefaultBranch)) { [string]$state.DefaultBranch } else { [string]$state.Reference }
             Reference           = [string]$state.Reference
             UpstreamRepository  = [string]$setup.UpstreamFullName
-            TargetVersion       = [string]$setup.Reference
+            TargetVersion       = $targetReference
+            CurrentUpstreamRelease = [string]$setup.CurrentUpstreamRelease
             UpdateKind          = [string]$state.UpdateKind
             UpdateStatus        = [string]$state.UpdateStatus
             Strategy            = $strategy
@@ -873,6 +1097,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             'Shared branch'          = [string]$result.Branch
             'Shared reference'       = [string]$result.Reference
             'Upstream repository'    = [string]$result.UpstreamRepository
+            'Current upstream release' = if (-not [string]::IsNullOrWhiteSpace([string]$result.CurrentUpstreamRelease)) { [string]$result.CurrentUpstreamRelease } else { 'Unknown' }
             'Target version'         = [string]$result.TargetVersion
             'Assessment'             = [string]$result.UpdateStatus
             'Update strategy'        = [string]$result.Strategy
@@ -905,6 +1130,8 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][string]$DefaultOwner = 'ALM4Dataverse',
         [Parameter()][string]$PreferredRepositoryFullName = '',
+        [Parameter()][string]$PreferredUpstreamRepository = '',
+        [Parameter()][string]$PreferredUpstreamRef = '',
         [Parameter()][string]$TenantId = '',
         [Parameter()][switch]$WebMode
     )
@@ -931,9 +1158,17 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
     $script:GitHubSharedRepositoryCreateSetup = @{
         UpstreamFullName            = $UpstreamFullName
         UpstreamGitSource           = $UpstreamGitSource
+        DefaultUpstreamFullName     = $UpstreamFullName
+        DefaultUpstreamGitSource    = $UpstreamGitSource
+        UpstreamAccessToken         = ''
+        TargetReference             = $Reference
+        CurrentUpstreamRelease      = ''
+        CurrentUpstreamReleaseSource = ''
         Reference                   = $Reference
         DefaultOwner                = $DefaultOwner
         PreferredRepositoryFullName = $PreferredRepositoryFullName
+        PreferredUpstreamRepository = $PreferredUpstreamRepository
+        PreferredUpstreamRef        = $PreferredUpstreamRef
         HasPreferredRepository      = $hasPreferredRepository
         TenantId                    = $TenantId
         WebMode                     = [bool]$WebMode
@@ -1022,9 +1257,37 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
                     -PromptGuidanceRef $setup.Reference
                 if ($null -eq $creationModeSelection) { Request-SetupWizardBack }
                 $state.CreationMode = if ($creationModeSelection -eq 0) { 'Fork' } else { 'Private' }
-                $state.UpdateStatus = if ($state.CreationMode -eq 'Fork') { "Fork and align to '$($setup.Reference)'." } else { "Create and seed from '$($setup.Reference)'." }
+
+                $localRepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { '' }
+                $localMetadata = Read-SharedRepositoryTrackingMetadataFile -RepositoryRoot $localRepositoryRoot
+                $detectedUpstream = ''
+                foreach ($candidate in @(
+                        [string]$env:UPSTREAM_REPOSITORY,
+                        [string](Get-OptionalObjectPropertyValue -InputObject $localMetadata -PropertyName 'UpstreamRepository')
+                    )) {
+                    if (-not [string]::IsNullOrWhiteSpace($candidate)) { $detectedUpstream = $candidate; break }
+                }
+                $selectedUpstream = Resolve-SharedRepositoryUpstreamTarget `
+                    -DetectedRepository $detectedUpstream `
+                    -PreferredRepository $setup.PreferredUpstreamRepository `
+                    -FallbackRepository $setup.DefaultUpstreamFullName `
+                    -PreferredRef $setup.PreferredUpstreamRef `
+                    -FallbackCurrentTag $setup.Reference `
+                    -AllowLoginToken `
+                    -IncludeAllReleases `
+                    -SelectionTitle "Select the upstream release to seed '$($state.Repository)' from" `
+                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceRef $setup.Reference
+                $setup.UpstreamFullName = [string]$selectedUpstream.UpstreamRepository
+                $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
+                $setup.UpstreamAccessToken = [string]$selectedUpstream.UpstreamAccessToken
+                $setup.TargetReference = [string]$selectedUpstream.TargetReference
+                $setup.CurrentUpstreamRelease = [string]$selectedUpstream.CurrentRelease
+                $setup.CurrentUpstreamReleaseSource = [string]$selectedUpstream.CurrentReleaseSource
+                $state.Reference = $setup.TargetReference
+                $state.UpdateStatus = if ($state.CreationMode -eq 'Fork') { "Fork and align to '$($setup.TargetReference)'." } else { "Create and seed from '$($setup.TargetReference)'." }
                 Set-Alm4DataverseDocumentationSource -Repository ([string]$state.Repository) -Ref ([string]$state.Reference)
-                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $setup.Reference -Repository ([string]$state.Repository) }
+                if ($setup.WebMode) { Publish-SetupWebIdentity -Reference $setup.TargetReference -Repository ([string]$state.Repository) }
             }
             IsComplete = {
                 $state = $script:GitHubSharedRepositoryCreateSetup.State
@@ -1038,11 +1301,12 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         $setup = $script:GitHubSharedRepositoryCreateSetup
         $state = $setup.State
         $modeText = if ([string]$state.CreationMode -eq 'Fork') { 'Public fork' } else { 'Private repository' }
+        $targetReference = [string]$setup.TargetReference
         $plannedChange = if ([string]$state.CreationMode -eq 'Fork') {
-            "Create public fork from '$($setup.UpstreamFullName)' and align '$($state.DefaultBranch)' to '$($setup.Reference)'."
+            "Create public fork from '$($setup.UpstreamFullName)' and align '$($state.DefaultBranch)' to '$targetReference'."
         }
         else {
-            "Create private repository and seed '$($state.DefaultBranch)' from '$($setup.Reference)'."
+            "Create private repository and seed '$($state.DefaultBranch)' from '$targetReference'."
         }
         Write-Section -Message 'Preview shared repository creation'
         Show-KeyValueSummaryTable -Heading 'Shared repository creation plan' -Values ([ordered]@{
@@ -1051,7 +1315,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             'Shared branch'      = [string]$state.DefaultBranch
             'Shared reference'   = [string]$state.Reference
             'Upstream repository' = [string]$setup.UpstreamFullName
-            'Target version'     = [string]$setup.Reference
+            'Target version'     = $targetReference
             'Planned change'     = $plannedChange
         })
         return $true
@@ -1084,7 +1348,8 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
                 WorkRoot           = $workRoot
                 UpstreamFullName   = $setup.UpstreamFullName
                 UpstreamGitSource  = $setup.UpstreamGitSource
-                Reference          = $setup.Reference
+                Reference          = $setup.TargetReference
+                UpstreamAccessToken = $setup.UpstreamAccessToken
             }
             if ([string]$state.CreationMode -eq 'Fork') {
                 $syncParameters.UpdateStrategy = 'Reset'
@@ -1119,10 +1384,10 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         $state.Created = $true
         $state.Changed = [bool]$syncResult.Changed
         $state.UpdateStatus = if ([string]$state.CreationMode -eq 'Fork') {
-            "Created public fork and aligned to '$($setup.Reference)'."
+            "Created public fork and aligned to '$($setup.TargetReference)'."
         }
         else {
-            "Created private repository and seeded from '$($setup.Reference)'."
+            "Created private repository and seeded from '$($setup.TargetReference)'."
         }
         return [pscustomobject]@{
             Repository          = [string]$state.Repository
@@ -1130,7 +1395,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             Branch              = [string]$state.DefaultBranch
             Reference           = [string]$state.Reference
             UpstreamRepository  = [string]$setup.UpstreamFullName
-            TargetVersion       = [string]$setup.Reference
+            TargetVersion       = [string]$setup.TargetReference
             UpdateStatus        = [string]$state.UpdateStatus
             AccessPolicyStatus  = [string]$state.AccessPolicyStatus
             Changed             = [bool]$state.Changed

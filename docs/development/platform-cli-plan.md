@@ -258,6 +258,7 @@ alm4d shared create (--github <owner>/<repo> | --azdo <org>/<project>/<repo>) [-
 alm4d shared show TARGET
 alm4d shared source set TARGET (--source-local <path> | --source-github <owner>/<repo> | --source-azdo <org>/<project>/<repo>) [--source-ref <ref>] [--update-strategy seed|fast-forward|rebase|reset] [--backup]
 alm4d shared update TARGET [--strategy fast-forward|rebase|reset] [--backup on|off] [--upstream-github <owner>/<repo>] [--upstream-ref <ref>]
+alm4d shared upstream releases TARGET [--upstream-github <owner>/<repo>]
 alm4d shared history backup TARGET --branch <branch>
 
 alm4d publication show TARGET

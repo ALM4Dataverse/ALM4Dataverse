@@ -1,3 +1,324 @@
+function ConvertTo-Alm4dUpstreamReleaseVersion {
+    <#
+    .SYNOPSIS
+        Parses a GitHub release tag into a value ordered the same way as setup's picker.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Tag)
+
+    $pattern = '^v?(?<numbers>\d+(\.\d+){1,3})(-(?<label>[0-9A-Za-z.-]+))?(\+[0-9A-Za-z.-]+)?$'
+    $match = [regex]::Match($Tag, $pattern)
+    if (-not $match.Success) { return $null }
+    $numbers = [int[]]$match.Groups['numbers'].Value.Split('.')
+    $padded = @($numbers) + @(0, 0, 0) | Select-Object -First 4
+    return [pscustomobject]@{
+        Version         = [version]::new($padded[0], $padded[1], $padded[2], $padded[3])
+        PreReleaseLabel = $match.Groups['label'].Value
+    }
+}
+
+function Compare-Alm4dPreReleaseLabel {
+    <#
+    .SYNOPSIS
+        Orders two SemVer prerelease labels with numeric identifiers compared numerically.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string]$Left,
+        [Parameter(Mandatory)][string]$Right
+    )
+
+    $leftIdentifiers = $Left.Split('.')
+    $rightIdentifiers = $Right.Split('.')
+    $sharedCount = [Math]::Min($leftIdentifiers.Count, $rightIdentifiers.Count)
+    for ($index = 0; $index -lt $sharedCount; $index++) {
+        $leftIdentifier = $leftIdentifiers[$index]
+        $rightIdentifier = $rightIdentifiers[$index]
+        $leftIsNumeric = $leftIdentifier -match '^\d+$'
+        $rightIsNumeric = $rightIdentifier -match '^\d+$'
+        if ($leftIsNumeric -and $rightIsNumeric) {
+            $order = ([bigint]$leftIdentifier).CompareTo([bigint]$rightIdentifier)
+        }
+        elseif ($leftIsNumeric) { return -1 }
+        elseif ($rightIsNumeric) { return 1 }
+        else { $order = [string]::CompareOrdinal($leftIdentifier, $rightIdentifier) }
+        if ($order -ne 0) { return [Math]::Sign($order) }
+    }
+    return $leftIdentifiers.Count.CompareTo($rightIdentifiers.Count)
+}
+
+function Compare-Alm4dUpstreamReleaseVersion {
+    <#
+    .SYNOPSIS
+        Orders two parsed release records with stable releases above prereleases.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Left,
+        [Parameter(Mandatory)][pscustomobject]$Right
+    )
+
+    $order = $Left.Version.CompareTo($Right.Version)
+    if ($order -ne 0) { return [Math]::Sign($order) }
+    $leftStable = [string]::IsNullOrEmpty($Left.PreReleaseLabel)
+    $rightStable = [string]::IsNullOrEmpty($Right.PreReleaseLabel)
+    if ($leftStable -and $rightStable) { return 0 }
+    if ($leftStable) { return 1 }
+    if ($rightStable) { return -1 }
+    return Compare-Alm4dPreReleaseLabel -Left $Left.PreReleaseLabel -Right $Right.PreReleaseLabel
+}
+
+function Get-Alm4dUpstreamGitHubToken {
+    <#
+    .SYNOPSIS
+        Returns the token used for reading a GitHub upstream repository.
+    .DESCRIPTION
+        Uses UPSTREAM_READ_TOKEN first so a private upstream can be read without
+        sending the fork token to it, then falls back to the normal GitHub CLI or
+        environment login. Returns an empty string when no token is available.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    foreach ($name in @('UPSTREAM_READ_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $gh = Invoke-Alm4dProcess -FilePath 'gh' -Arguments @('auth', 'token')
+    if ($gh.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($gh.StdOut)) { return $gh.StdOut.Trim() }
+    return ''
+}
+
+function Get-Alm4dSharedUpstreamReleases {
+    <#
+    .SYNOPSIS
+        Lists published GitHub releases of an upstream repository.
+    .DESCRIPTION
+        Returns parseable release tags newest first with prerelease labels and
+        whether the tag is the latest stable release. Drafts are ignored. Uses the
+        upstream read token when available so private upstream repositories work.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the catalog of upstream releases.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$UpstreamRepository)
+
+    $token = Get-Alm4dUpstreamGitHubToken
+    $headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28'; 'User-Agent' = 'alm4d' }
+    if ($token) { $headers.Authorization = "Bearer $token" }
+    $uri = "https://api.github.com/repos/$UpstreamRepository/releases?per_page=100"
+    try {
+        $published = @(Invoke-Alm4dHttpJson -Uri $uri -Headers $headers)
+    }
+    catch {
+        Stop-Alm4d -ExitCode 3 -Code 'upstream_repository_fetch_failed' -Message "Could not list the releases of upstream repository '$UpstreamRepository'." -Hint 'Sign in to GitHub or set UPSTREAM_READ_TOKEN with read access to the upstream repository.' -Details @{ upstreamRepository = $UpstreamRepository; uri = $uri }
+    }
+    $releases = [System.Collections.Generic.List[pscustomobject]]::new()
+    foreach ($item in @($published)) {
+        if ($null -eq $item -or [bool](Get-Alm4dMapValue -Map $item -Key 'draft' -Default $false)) { continue }
+        $tag = [string](Get-Alm4dMapValue -Map $item -Key 'tag_name' -Default '')
+        $parsed = if ($tag) { ConvertTo-Alm4dUpstreamReleaseVersion -Tag $tag } else { $null }
+        if ($null -eq $parsed) { continue }
+        $flagPrerelease = [bool](Get-Alm4dMapValue -Map $item -Key 'prerelease' -Default $false)
+        $releases.Add([pscustomobject]@{
+                Tag             = $tag
+                Version         = $parsed.Version
+                PreReleaseLabel = $parsed.PreReleaseLabel
+                IsPrerelease    = $flagPrerelease -or -not [string]::IsNullOrEmpty($parsed.PreReleaseLabel)
+                PublishedAt     = [string](Get-Alm4dMapValue -Map $item -Key 'published_at' -Default '')
+                Url             = [string](Get-Alm4dMapValue -Map $item -Key 'html_url' -Default '')
+            })
+    }
+    $releases.Sort([Comparison[pscustomobject]] { param($left, $right) Compare-Alm4dUpstreamReleaseVersion -Left $right -Right $left })
+    $latestStable = $releases | Where-Object { -not $_.IsPrerelease } | Select-Object -First 1
+    foreach ($release in $releases) {
+        $release | Add-Member -NotePropertyName IsLatestStable -NotePropertyValue ($null -ne $latestStable -and $release.Tag -ceq $latestStable.Tag) -Force
+    }
+    return [pscustomobject]@{ Releases = @($releases.ToArray()); LatestStable = if ($null -ne $latestStable) { [string]$latestStable.Tag } else { '' } }
+}
+
+function Set-Alm4dSharedWorkRepositoryGitAuthentication {
+    <#
+    .SYNOPSIS
+        Configures temporary Git credentials for a shared repository and its upstream.
+    .DESCRIPTION
+        Keeps the fork and upstream tokens separate for private upstreams. When
+        UPSTREAM_READ_TOKEN is set, URL-scoped headers send the normal platform token
+        only to the shared repository and the upstream read token only to the
+        upstream repository. Without it, existing host-scoped behavior is preserved.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes temporary credential headers only into an ephemeral repository that is cleared before deletion.')]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryPath,
+        [Parameter()][string]$SharedProvider = '',
+        [Parameter()][string]$SharedRepositoryUrl = '',
+        [Parameter()][string]$UpstreamRepository = ''
+    )
+
+    $upstreamToken = [Environment]::GetEnvironmentVariable('UPSTREAM_READ_TOKEN')
+    $upstreamUrl = if ($UpstreamRepository) { "https://github.com/$UpstreamRepository.git" } else { '' }
+    if ([string]::IsNullOrWhiteSpace($upstreamToken)) {
+        if ($SharedProvider -eq 'azDO') {
+            Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'azDO'
+            if ($UpstreamRepository) { Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitHub' }
+        }
+        elseif ($SharedProvider -eq 'GitHub' -or $UpstreamRepository) {
+            Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitHub'
+        }
+        return
+    }
+    $upstreamToken = $upstreamToken.Trim()
+    $upstreamBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$upstreamToken"))
+    if ($SharedProvider -eq 'azDO') {
+        Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'azDO'
+    }
+    elseif ($SharedProvider -eq 'GitHub' -and $SharedRepositoryUrl) {
+        $sharedToken = Get-Alm4dGitHubToken -Optional
+        if ($sharedToken) {
+            $sharedBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$sharedToken"))
+            Write-Alm4dGitAuthenticationConfig -RepositoryPath $RepositoryPath -UrlPrefix $SharedRepositoryUrl -Basic $sharedBasic
+        }
+    }
+    if ($upstreamUrl) {
+        Write-Alm4dGitAuthenticationConfig -RepositoryPath $RepositoryPath -UrlPrefix $upstreamUrl -Basic $upstreamBasic
+    }
+}
+
+function Get-Alm4dSharedRepositoryTrackingMetadata {
+    <#
+    .SYNOPSIS
+        Reads .github/upstream-release.json from a shared repository branch.
+    .DESCRIPTION
+        Uses a temporary Git repository and the existing platform authentication so
+        detection follows the same committed tracking state as track-upstream-release.
+        Missing or unreadable metadata returns $null.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The function returns the tracking metadata state object.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$SharedProvider,
+        [Parameter(Mandatory)][string]$SharedRepository,
+        [Parameter(Mandatory)][string]$Branch,
+        [Parameter()][string]$Organization = '',
+        [Parameter()][string]$Project = ''
+    )
+
+    $sharedUrl = if ($SharedProvider -eq 'GitHub') { "https://github.com/$SharedRepository.git" } else { "https://dev.azure.com/$Organization/$Project/_git/$SharedRepository" }
+    $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-shared-metadata-" + [guid]::NewGuid().ToString('n'))
+    $null = New-Item -ItemType Directory -Path $workRoot -Force
+    try {
+        $init = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('init', '--quiet', $workRoot)
+        $origin = if ($init.ExitCode -eq 0) { Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $workRoot, 'remote', 'add', 'origin', $sharedUrl) } else { $init }
+        if ($origin.ExitCode -ne 0) { return $null }
+        Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $workRoot -SharedProvider $SharedProvider -SharedRepositoryUrl $sharedUrl
+        $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $workRoot, 'fetch', '--quiet', '--no-tags', 'origin', "+refs/heads/${Branch}:refs/remotes/origin/${Branch}")
+        if ($fetch.ExitCode -ne 0) { return $null }
+        $show = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $workRoot, 'show', "refs/remotes/origin/${Branch}:.github/upstream-release.json")
+        if ($show.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($show.StdOut)) { return $null }
+        try {
+            $state = ConvertTo-Json -InputObject ($show.StdOut | ConvertFrom-Json) -Depth 10 | ConvertFrom-Json -AsHashtable
+        }
+        catch { return $null }
+        $upstreamRepository = [string](Get-Alm4dMapValue -Map $state -Key 'upstreamRepository' -Default '')
+        $tag = [string](Get-Alm4dMapValue -Map $state -Key 'tag' -Default '')
+        if (-not $upstreamRepository -and -not $tag) { return $null }
+        return [pscustomobject]@{ UpstreamRepository = $upstreamRepository.Trim(); Tag = $tag.Trim() }
+    }
+    catch { return $null }
+    finally {
+        Remove-Alm4dSharedUpdateWorkRoot -WorkRoot $workRoot
+    }
+}
+
+function Resolve-Alm4dSharedUpstreamRepository {
+    <#
+    .SYNOPSIS
+        Resolves the upstream GitHub repository for a shared update or create plan.
+    .DESCRIPTION
+        Explicit --upstream-github wins, followed by UPSTREAM_REPOSITORY, the shared
+        repository's committed .github/upstream-release.json tracking metadata, and
+        finally ALM4Dataverse/ALM4Dataverse.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
+        [Parameter()][string]$SharedProvider = '',
+        [Parameter()][string]$SharedRepository = '',
+        [Parameter()][string]$Branch = '',
+        [Parameter()][string]$Organization = '',
+        [Parameter()][string]$Project = ''
+    )
+
+    $explicit = ([string](Get-Alm4dIntentOption -Options $Options -Name 'upstream-github' -Default '')).Trim()
+    if ($explicit) { return $explicit }
+    $environment = [Environment]::GetEnvironmentVariable('UPSTREAM_REPOSITORY')
+    if (-not [string]::IsNullOrWhiteSpace($environment)) { return $environment.Trim() }
+    if ($SharedProvider -in @('GitHub', 'azDO') -and $SharedRepository -and $Branch) {
+        $metadata = Get-Alm4dSharedRepositoryTrackingMetadata -SharedProvider $SharedProvider -SharedRepository $SharedRepository -Branch $Branch -Organization $Organization -Project $Project
+        if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.UpstreamRepository)) {
+            return ([string]$metadata.UpstreamRepository).Trim()
+        }
+    }
+    return 'ALM4Dataverse/ALM4Dataverse'
+}
+
+function Resolve-Alm4dSharedUpstreamRef {
+    <#
+    .SYNOPSIS
+        Resolves the upstream ref, expanding latest to the latest stable GitHub release.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
+        [Parameter(Mandatory)][string]$UpstreamRepository,
+        [Parameter(Mandatory)][string]$DefaultRef
+    )
+
+    $requested = ([string](Get-Alm4dIntentOption -Options $Options -Name 'upstream-ref' -Default '')).Trim()
+    if (-not $requested) { return $DefaultRef }
+    if ($requested -ieq 'latest') {
+        $listing = Get-Alm4dSharedUpstreamReleases -UpstreamRepository $UpstreamRepository
+        if ([string]::IsNullOrWhiteSpace([string]$listing.LatestStable)) {
+            Stop-Alm4d -ExitCode 4 -Code 'upstream_release_not_found' -Message "Upstream repository '$UpstreamRepository' has no stable published release." -Hint 'Pass an explicit --upstream-ref tag or branch instead of latest.'
+        }
+        return [string]$listing.LatestStable
+    }
+    return $requested
+}
+
+function Invoke-Alm4dSharedUpstreamRead {
+    <#
+    .SYNOPSIS
+        Lists published upstream GitHub releases for a target's shared repository.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context)
+
+    $target = Get-Alm4dTargetForContext -Context $Context
+    $sharedProvider = if ($target.Provider -in @('GitHub', 'azDO')) { $target.Provider } elseif ($target.Provider -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
+    $sharedRepository = ([string](Get-Alm4dMapValue -Map $target.Config -Key 'repository')).Trim()
+    $branch = ([string](Get-Alm4dMapValue -Map $target.Config -Key 'ref')).Trim()
+    if ($branch.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) { $branch = $branch.Substring('refs/heads/'.Length) }
+    $upstreamRepository = Resolve-Alm4dSharedUpstreamRepository -Options $Context.Options -SharedProvider $sharedProvider -SharedRepository $sharedRepository -Branch $branch -Organization ([string]$target.Organization) -Project ([string]$target.Project)
+    if ($upstreamRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The upstream GitHub repository '$upstreamRepository' must use owner/repository format." -Hint 'Pass --upstream-github owner/repository.'
+    }
+    $listing = Get-Alm4dSharedUpstreamReleases -UpstreamRepository $upstreamRepository
+    $rows = @($listing.Releases | ForEach-Object {
+            [ordered]@{ Tag = $_.Tag; Type = if ($_.IsPrerelease) { 'prerelease' } else { 'stable' }; LatestStable = if ($_.IsLatestStable) { 'yes' } else { '' }; PublishedAt = $_.PublishedAt }
+        })
+    $data = [ordered]@{ upstreamRepository = $upstreamRepository; latestStable = $listing.LatestStable; releases = $rows }
+    return New-Alm4dResult -Data $data -Human @(Format-Alm4dTable -Rows $rows -Properties 'Tag', 'Type', 'LatestStable', 'PublishedAt' -EmptyText "No published releases were found in '$upstreamRepository'.")
+}
+
 function Get-Alm4dSharedUpdateRequestFromPayload {
     <#
     .SYNOPSIS
@@ -98,8 +419,7 @@ function Get-Alm4dSharedUpdateRemoteState {
             Stop-Alm4d -ExitCode 4 -Code 'shared_repository_fetch_failed' -Message "Could not configure the shared update remotes: $(($upstream.StdErr + $upstream.StdOut).Trim())"
         }
 
-        Set-Alm4dGitAuthentication -RepositoryPath $WorkRoot -Provider $provider
-        if ($provider -ne 'GitHub') { Set-Alm4dGitAuthentication -RepositoryPath $WorkRoot -Provider 'GitHub' }
+        Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $WorkRoot -SharedProvider $provider -SharedRepositoryUrl $sharedUrl -UpstreamRepository $upstreamRepository
 
         $sharedRefspec = "+refs/heads/${branch}:refs/remotes/origin/${branch}"
         $fetchShared = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $WorkRoot, 'fetch', '--no-tags', '--quiet', 'origin', $sharedRefspec)
@@ -192,11 +512,11 @@ function Get-Alm4dSharedUpdatePlan {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Shared update strategy '$strategy' is not supported." -Hint 'Use fast-forward. Rebase and reset are not implemented by alm4d yet.'
     }
     $backup = [bool](Get-Alm4dIntentOption -Options $options -Name 'backup' -Default $false)
-    $upstreamRepository = ([string](Get-Alm4dIntentOption -Options $options -Name 'upstream-github' -Default 'ALM4Dataverse/ALM4Dataverse')).Trim()
-    if ($upstreamRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
-        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The upstream GitHub repository '$upstreamRepository' must use owner/repository format." -Hint 'Pass --upstream-github owner/repository.'
-    }
     $upstreamOption = [string](Get-Alm4dIntentOption -Options $options -Name 'upstream-ref' -Default '')
+    $explicitUpstream = ([string](Get-Alm4dIntentOption -Options $options -Name 'upstream-github' -Default '')).Trim()
+    if ($explicitUpstream -and $explicitUpstream -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The upstream GitHub repository '$explicitUpstream' must use owner/repository format." -Hint 'Pass --upstream-github owner/repository.'
+    }
     if ($upstreamOption -match '\s') {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Upstream ref '$upstreamOption' is not valid." -Hint 'Pass a branch, tag or commit without whitespace.'
     }
@@ -220,6 +540,12 @@ function Get-Alm4dSharedUpdatePlan {
     if ([string]::IsNullOrWhiteSpace($branch)) { $blockers.Add('The shared source branch or ref is not configured in alm-config.psd1.') }
     if ($blockers.Count -gt 0) { return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) } }
 
+    $upstreamRepository = Resolve-Alm4dSharedUpstreamRepository -Options $options -SharedProvider $sharedProvider -SharedRepository $sharedRepository -Branch $branch -Organization ([string]$Target.Organization) -Project ([string]$Target.Project)
+    if ($upstreamRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The upstream GitHub repository '$upstreamRepository' must use owner/repository format." -Hint 'Pass --upstream-github owner/repository.'
+    }
+    $upstreamRef = Resolve-Alm4dSharedUpstreamRef -Options $options -UpstreamRepository $upstreamRepository -DefaultRef $branch
+
     if ($branch -match '^[0-9a-fA-F]{40}$' -or $branch.StartsWith('refs/', [StringComparison]::OrdinalIgnoreCase)) {
         $blockers.Add("The configured shared ref '$branch' is not a branch. Fast-forward moves a branch, so point ref at the shared branch you want to update.")
         return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) }
@@ -242,7 +568,6 @@ function Get-Alm4dSharedUpdatePlan {
     }
     if ($blockers.Count -gt 0) { return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) } }
 
-    $upstreamRef = if (-not [string]::IsNullOrWhiteSpace($upstreamOption)) { $upstreamOption.Trim() } else { $branch }
     $request = @{
         sharedProvider     = $sharedProvider
         sharedRepository   = $sharedRepository
@@ -530,7 +855,7 @@ function Get-Alm4dSharedCreateUpstreamCommit {
         if ($upstream.ExitCode -ne 0) {
             Stop-Alm4d -ExitCode 4 -Code 'upstream_repository_fetch_failed' -Message "Could not configure the upstream remote for '$UpstreamRepository': $(($upstream.StdErr + $upstream.StdOut).Trim())"
         }
-        Set-Alm4dGitAuthentication -RepositoryPath $workRoot -Provider 'GitHub'
+        Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $workRoot -UpstreamRepository $UpstreamRepository
         return (Get-Alm4dSharedCreateUpstreamCommitInRepository -WorkRoot $workRoot -UpstreamRepository $UpstreamRepository -UpstreamRef $UpstreamRef)
     }
     finally {
@@ -601,11 +926,11 @@ function Get-Alm4dSharedCreatePlan {
     if ($branch -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or $branch -match '\.\.|//|/\.|/$|\.lock$|@\{') {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Shared repository branch '$branch' is not valid." -Hint 'Pass a simple branch name such as main.'
     }
-    $upstreamRepository = ([string](Get-Alm4dIntentOption -Options $options -Name 'upstream-github' -Default 'ALM4Dataverse/ALM4Dataverse')).Trim()
+    $upstreamRepository = Resolve-Alm4dSharedUpstreamRepository -Options $options
     if ($upstreamRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The upstream GitHub repository '$upstreamRepository' must use owner/repository format." -Hint 'Pass --upstream-github owner/repository.'
     }
-    $upstreamRef = ([string](Get-Alm4dIntentOption -Options $options -Name 'upstream-ref' -Default 'stable')).Trim()
+    $upstreamRef = Resolve-Alm4dSharedUpstreamRef -Options $options -UpstreamRepository $upstreamRepository -DefaultRef 'stable'
     if ([string]::IsNullOrWhiteSpace($upstreamRef) -or $upstreamRef -match '\s') {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Upstream ref '$upstreamRef' is not valid." -Hint 'Pass a branch, tag or commit without whitespace.'
     }
@@ -816,8 +1141,7 @@ function Invoke-Alm4dSharedRepositorySeedAction {
         if ($origin.ExitCode -ne 0 -or $upstream.ExitCode -ne 0) {
             Stop-Alm4d -ExitCode 4 -Code 'shared_create_failed' -Message "Could not configure the shared create remotes: $(($upstream.StdErr + $upstream.StdOut).Trim())"
         }
-        Set-Alm4dGitAuthentication -RepositoryPath $workRoot -Provider $provider
-        if ($provider -ne 'GitHub') { Set-Alm4dGitAuthentication -RepositoryPath $workRoot -Provider 'GitHub' }
+        Set-Alm4dSharedWorkRepositoryGitAuthentication -RepositoryPath $workRoot -SharedProvider $provider -SharedRepositoryUrl $targetUrl -UpstreamRepository ([string]$request['upstreamRepository'])
         $currentTarget = Get-Alm4dSharedCreateUpstreamCommitInRepository -WorkRoot $workRoot -UpstreamRepository ([string]$request['upstreamRepository']) -UpstreamRef ([string]$request['upstreamRef'])
         if ($currentTarget -ne $plannedTarget) {
             Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "Upstream '$($request['upstreamRepository'])' at '$($request['upstreamRef'])' moved from $plannedTarget to $currentTarget after planning." -Hint 'Create a new shared create plan against the current upstream state.'

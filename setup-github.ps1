@@ -57,6 +57,14 @@
     Optional owner/repository in owner/name format to preselect as the shared workflow source in guided setup.
 .PARAMETER SharedRepositoryRef
     Optional branch, tag or commit to preselect for SharedRepository.
+.PARAMETER UpstreamRepository
+    Optional GitHub upstream repository (owner/repository or github.com URL) for
+    SharedRepositoryOnly or CreateSharedRepositoryOnly. Skips the upstream prompt and
+    lists its releases for the version choice. Private upstreams use a GitHub login or
+    prompt for a read token.
+.PARAMETER UpstreamRef
+    Optional branch, tag or commit to use as the upstream target for
+    SharedRepositoryOnly or CreateSharedRepositoryOnly instead of selecting a release.
 .PARAMETER SharedRepositoryOnly
     Runs guided setup to assess and update one existing shared repository copy without
     an application repository. Cannot be combined with CreateSharedRepositoryOnly,
@@ -177,6 +185,12 @@ param(
     [string]$SharedRepositoryRef,
 
     [Parameter()]
+    [string]$UpstreamRepository,
+
+    [Parameter()]
+    [string]$UpstreamRef,
+
+    [Parameter()]
     [ValidateSet('Full', 'SignIn', 'ListRepositories', 'CheckPrerequisites')]
     [string]$LauncherMode = 'Full',
 
@@ -216,6 +230,27 @@ if ($usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepo
     $SharedRepositoryRef.EndsWith('.')
 )) {
     throw 'SharedRepositoryRef must be a valid branch, tag or commit.'
+}
+$hasUpstreamSelection = -not [string]::IsNullOrWhiteSpace($UpstreamRepository) -or -not [string]::IsNullOrWhiteSpace($UpstreamRef)
+if ($hasUpstreamSelection -and -not ($SharedRepositoryOnly -or $CreateSharedRepositoryOnly)) {
+    throw 'UpstreamRepository and UpstreamRef require SharedRepositoryOnly or CreateSharedRepositoryOnly.'
+}
+if (-not [string]::IsNullOrWhiteSpace($UpstreamRepository) -and (
+        $UpstreamRepository.Length -gt 300 -or
+        ($UpstreamRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$' -and
+            $UpstreamRepository -notmatch 'github\.com[:/]+[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}(?:\.git)?/?$')
+    )) {
+    throw 'UpstreamRepository must be a GitHub owner/repository name or github.com URL.'
+}
+if (-not [string]::IsNullOrWhiteSpace($UpstreamRef) -and (
+        $UpstreamRef.Length -gt 200 -or
+        $UpstreamRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/+-]*$' -or
+        $UpstreamRef.Contains('..') -or
+        $UpstreamRef.Contains('@{') -or
+        $UpstreamRef.EndsWith('/') -or
+        $UpstreamRef.EndsWith('.')
+    )) {
+    throw 'UpstreamRef must be a valid branch, tag or commit.'
 }
 
 $resolveDevRefAfterGitIsAvailable = $false
@@ -766,6 +801,8 @@ if ($script:createSharedRepositoryOnlyMode) {
         -Reference $ALM4DataverseRef `
         -DefaultOwner 'ALM4Dataverse' `
         -PreferredRepositoryFullName $SharedRepository `
+        -PreferredUpstreamRepository $UpstreamRepository `
+        -PreferredUpstreamRef $UpstreamRef `
         -TenantId $TenantId `
         -WebMode:$webMode
     return
@@ -779,6 +816,8 @@ if ($script:sharedRepositoryOnlyMode) {
         -DefaultOwner 'ALM4Dataverse' `
         -PreferredRepositoryFullName $SharedRepository `
         -PreferredReference $SharedRepositoryRef `
+        -PreferredUpstreamRepository $UpstreamRepository `
+        -PreferredUpstreamRef $UpstreamRef `
         -TenantId $TenantId `
         -WebMode:$webMode
     return
