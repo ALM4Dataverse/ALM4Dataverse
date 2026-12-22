@@ -349,6 +349,13 @@ saved, but their values are never shown. See
 The remaining setup-map steps are optional. Skip them for a basic first setup, or follow
 the relevant guide:
 
+> [!IMPORTANT]
+> Before adding Terraform, understand its deployment contract: DEPLOY runs
+> `terraform apply -auto-approve`. A release approval does not approve a saved Terraform
+> plan, and Azure changes can remain if a later Dataverse step fails. If you need to
+> approve the exact plan, use a separately gated infrastructure job. See
+> [Bicep and Terraform modules](infrastructure-modules.md).
+
 | What you want to configure | Guide |
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
