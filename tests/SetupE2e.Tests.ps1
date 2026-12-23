@@ -573,6 +573,7 @@ Describe 'Setup E2E engine' {
     It 'selects a highlighted label that continues with punctuation after the requested text: <Name>' -ForEach @(
         @{ Name = 'colon parameter'; Line = '> Use existing GitHub login: rnwood'; Text = 'Use existing GitHub login' }
         @{ Name = 'summary suffix'; Line = '> V Configure Dataverse requirement - Requires Dataverse: Yes'; Text = 'Configure Dataverse requirement' }
+        @{ Name = 'table row'; Line = '  > Requires Dataverse | Yes | Edit'; Text = 'Requires Dataverse' }
     ) {
         $session = Initialize-SetupE2eTestSession -Screen @($Line, '  Sign in with a different GitHub account')
         try {
