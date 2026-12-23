@@ -830,7 +830,7 @@ function Invoke-SetupConfigurationWarningReview {
     }
 
     while ($true) {
-        $currentIssues = if ($null -ne $Refresh) { @(& $Refresh) } else { @($Issues) }
+        $currentIssues = @(if ($null -ne $Refresh) { & $Refresh } else { $Issues })
         if ($currentIssues.Count -eq 0) {
             Write-Host 'No configuration warnings or errors.' -ForegroundColor Green
             return
