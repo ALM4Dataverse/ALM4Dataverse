@@ -110,6 +110,8 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-115 | An npm project has no detected test files or usable test script. | BUILD and setup | [npm project tests not detected](warnings/alm-115-npm-project-tests-missing.md) |
 | ALM-116 | A .NET project has no detected test project reference or test attributes. | BUILD and setup | [.NET project tests not detected](warnings/alm-116-dotnet-project-tests-missing.md) |
 | ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency update configuration missing](warnings/alm-117-dependency-update-configuration-missing.md) |
+| ALM-118 | A Package Deployer BUILD or DEPLOY runner is not Windows or cannot be confirmed as Windows. | BUILD and setup | [Package Deployer runner is unsupported or unconfirmed](warnings/alm-118-package-deployer-runner.md) |
+| ALM-119 | A configured setting is unsupported or limited when Package Deployer is enabled. | BUILD and setup | [Package Deployer preview limitation](warnings/alm-119-package-deployer-limitation.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
 

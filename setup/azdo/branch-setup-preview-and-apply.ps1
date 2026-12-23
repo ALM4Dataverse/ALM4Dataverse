@@ -606,6 +606,12 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
+    $wizardTuning = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'BuildExportTuning'
+    $wizardDataverseRequirement = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirement'
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardTuning -DataverseRequirement $wizardDataverseRequirement
+    if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
+        throw "Package Deployer configuration is invalid: $packageDeployerIssue"
+    }
     if ($ConfigurationSettings.Contains('staticAnalysis')) {
         [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
     }

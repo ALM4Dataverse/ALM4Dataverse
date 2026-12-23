@@ -63,7 +63,10 @@ The `IMPORT` pipeline for each repo is used:
 
 IMPORT connects to the development target, runs the normal build process, then
 deploys every solution as an unmanaged package. IMPORT always uses unmanaged packages,
-regardless of each solution's `deployUnmanaged` setting. Enabled checker rules and
+regardless of each solution's `deployUnmanaged` setting. Package Deployer applies only
+to DEPLOY: when `usePackageDeployer` is enabled, IMPORT skips Package Deployer package
+generation and uses the script deployment path on its configured runner. Enabled
+checker rules and
 `preBuild`/`postBuild` hooks run, followed by the normal deployment lifecycle:
 `preDeploy`, `preImport`, `preSolutionImport`, `postSolutionImport`, `postImport`,
 `dataMigrations`, `postSolutionUpgrade`, `afterUpgrade`, `afterActivation`, `afterPublish`,

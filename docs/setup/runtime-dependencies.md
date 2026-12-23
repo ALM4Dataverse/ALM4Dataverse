@@ -66,6 +66,13 @@ value), use the latest prerelease, or reset to the shared default.
 An exact version must be a three-part numeric version with an optional prerelease suffix,
 for example `2.17.1` or `2.17.1-preview.1`. Ranges and wildcards are rejected.
 
+On Windows with `usePackageDeployer = $true`, dependency installation uses PAC's official
+MSI launcher and its `pac install` command so `pac package deploy` is available for the
+Package Deployer preview. That path does not support `prerelease`; pin a version it
+accepts or use an empty value for the latest stable release. Repositories without Package
+Deployer keep the .NET tool path on Windows. See
+[PAC CLI version](../config/alm-config.md#pac-cli-version).
+
 ## Node.js version
 
 Select **Node.js version** to set a major version such as `26` or an exact version such as

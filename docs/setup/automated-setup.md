@@ -387,6 +387,7 @@ the relevant guide:
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
 | Runtime and dependency versions | [Runtime and dependency versions](runtime-dependencies.md) |
 | Build, export and deployment tuning | [Build, export and deployment tuning](build-export-tuning.md) |
+| Package Deployer (PREVIEW) deployment | [Package Deployer preview](build-export-tuning.md#package-deployer-preview) |
 | Deployment order and named hook steps | [Deployment order](deployment-ordering.md) |
 | Security role, column profile and team assignments | [Security assignments](security-assignments.md) |
 | Advanced options overview | [Advanced settings](advanced-settings.md) |

@@ -1,0 +1,131 @@
+# Deploy this package
+
+This folder contains a deployment package for: {{SOLUTION_LIST}}.
+
+Running the package changes the target Dataverse environment directly. It is not
+transactional and does not roll back changes already made. Test in a non-production
+environment first, confirm that the environment URL and values below belong to the
+intended target, and make sure no other solution import is running against it.
+
+## What you need
+
+- A Windows computer with PowerShell 7 (`pwsh`) and Microsoft Power Platform CLI
+  (`pac`) installed with its Windows installer.
+- An Azure identity available to `DefaultAzureCredential`, for example an Azure CLI
+  sign-in:
+
+  ```powershell
+  az login
+  ```
+
+  Environment credentials, managed identity and other non-interactive Azure
+  credentials can also supply the sign-in. If `DefaultAzureCredential` sign-in fails
+  and the session is interactive, the wrapper shows the error and opens Azure CLI's
+  interactive sign-in prompt (`az login`), then retries. Pass `-NonInteractive` for
+  unattended runs so the wrapper uses only non-interactive credential types and fails
+  if none are available; CI environments skip the prompt automatically.
+
+- Network access while the package restores its locked dependencies and installs
+  any configured tools and browser support.
+- Permission to import the packaged solutions and use the configured features in the
+  target environment.
+
+The wrapper tries `DefaultAzureCredential` first and reports the Azure login it
+detected. If no non-interactive credential is available in an interactive session, it
+surfaces the credential error, starts `az login`, and retries. It uses the detected
+Azure identity to create a temporary Power Platform CLI profile for the target
+environment, runs the deployment with it, then restores the original PAC auth and token
+state. You do not need to sign in to Power Platform CLI separately.
+
+## Fill in the context file
+
+1. Copy `deployment-context.example.json` to `deployment-context.json` in this folder.
+2. Replace every placeholder value. Do not paste secrets into the JSON file; use a
+   `${env:NAME}` value and set the `NAME` environment variable before running, or set
+   the corresponding environment variable directly.
+
+The file supports these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `environmentUrl` | Target Dataverse URL, for example `https://contoso-test.crm.dynamics.com`. |
+| `targetName` | Optional target name for environment-specific features. When omitted, the host name from `environmentUrl` is used. |
+| `serviceAccountUpn` | Existing enabled Dataverse user UPN that owns and activates processes for solutions using the default owner key. |
+| `serviceAccounts` | Map of custom process-owner configuration keys to UPNs when a solution defines its own owner key. |
+| `connectionReferences` | Map of connection-reference logical name to target connection ID. Connections must already exist in the target environment. |
+| `environmentVariables` | Map of Dataverse environment-variable schema name to target value. |
+| `variables` | Additional key/value pairs used by features in this package, such as workspace IDs, site URLs, hook settings or test-account names. |
+| `operation` | Optional deployment operation. Use `DEPLOY` (the default) for a normal deployment or `BUILD_VALIDATION` for a BUILD validation run. |
+| `outputPath` | Optional folder where deployment receipts, summaries and UI test reports are copied. When omitted, `deployment-output` beside this guide is used. |
+
+## Required values for this build
+
+### Service account owners
+
+{{SERVICE_ACCOUNT_SECTION}}
+
+### Connection references
+
+{{CONNECTION_REFERENCE_SECTION}}
+
+### Dataverse environment variables
+
+{{ENVIRONMENT_VARIABLE_SECTION}}
+
+### Feature variables
+
+{{VARIABLES_SECTION}}
+
+### Target name
+
+{{TARGET_NAME_SECTION}}
+
+### Additional access requirements
+
+{{ADDITIONAL_ACCESS_SECTION}}
+
+## Run the deployment
+
+From the folder containing this guide, run:
+
+```powershell
+pwsh .\Deploy-Package.ps1 -ContextFile .\deployment-context.json
+```
+
+You can override a few common values on the command line, for example:
+
+```powershell
+pwsh .\Deploy-Package.ps1 -ContextFile .\deployment-context.json -EnvironmentUrl 'https://contoso-test.crm.dynamics.com' -ServiceAccountUpn 'svc-app@contoso.com'
+```
+
+Run `pwsh .\Deploy-Package.ps1 -Help` for all parameters. The script uses
+`DefaultAzureCredential` first and reports the detected Azure login. If no
+non-interactive credential is available in an interactive session, it opens the Azure
+CLI sign-in prompt (`az login`) and retries. It creates a temporary Power Platform CLI
+profile for the target environment, passes the context to the standard
+`pac package deploy` command, and restores the original PAC auth and token state
+afterwards. It keeps the supplied values out of the package archive.
+
+## Outputs and failures
+
+Deployment receipts and summaries are written under
+`deployment-output\deployment-receipts`. Playwright reports and results, when the
+package runs UI tests, are written under `deployment-output\playwright-report` and
+`deployment-output\playwright-results`. These folders are updated even when the
+deployment fails so the evidence can be shared for diagnosis.
+
+If the script fails, inspect the first error in the console output and the files in
+`deployment-output` before retrying. A failed or cancelled run may already have
+changed some target state; check the target environment and solution history before
+running again. Ask the package author before retrying if you are unsure.
+
+## Advanced: running PAC directly
+
+The supported entry point is `Deploy-Package.ps1`. It uses `DefaultAzureCredential`
+first, opens the Azure CLI sign-in prompt when needed in an interactive session,
+creates a temporary Power Platform CLI profile for the deployment, runs the standard
+`pac package deploy` command with the supplied context, and restores the original PAC
+auth and token state afterwards. Running `pac` directly requires your own PAC sign-in
+and does not provide the wrapper's context mapping, Azure sign-in handling or cleanup.
+Do not edit or repack `ALM4Dataverse.PackageDeployer.pdpkg.zip`; if you need to change
+the deployed content, request a new package from its author.

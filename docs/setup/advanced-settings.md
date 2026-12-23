@@ -6,8 +6,10 @@ The setup map's **Advanced** step lets you configure:
   Terraform and NuGet packages that jobs install. See
   [runtime and dependency versions](runtime-dependencies.md).
 - How build versions are numbered, how much export and build work runs in parallel,
-  the import timeout and the fallback BUILD validation baseline. See
-  [build, export and deployment tuning](build-export-tuning.md).
+  the import timeout, the fallback BUILD validation baseline and the **Package Deployer
+  (PREVIEW)** switch. See
+  [build, export and deployment tuning](build-export-tuning.md) and
+  [Package Deployer preview](build-export-tuning.md#package-deployer-preview).
 - **Security assignments**: security role, column security profile and team membership
   rules applied to each environment during deployment. See
   [Configure security assignments](security-assignments.md).
@@ -78,7 +80,14 @@ The Advanced setup menu also includes **Configure job runners**. It sets the
 platform default and optional overrides for build, export, import, and
 deployment jobs. GitHub supports hosted or self-hosted labels and optional
 container images. Azure DevOps supports hosted images, self-hosted pools,
-demands, and optional container images.
+demands, and optional container images. When `usePackageDeployer` is enabled,
+BUILD and DEPLOY jobs must use Windows runners (and PowerShell 7 on `PATH`);
+generated GitHub workflows default to `windows-latest` unless you configure an
+explicit override there. Setup warns for non-Windows or unconfirmed BUILD/DEPLOY
+runners (ALM-118) and for settings limited by the preview (ALM-119). IMPORT never
+uses Package Deployer, skips package generation, and keeps the script deployment
+path on its configured runner. Other Package Deployer build or deployment attempts
+stop with a clear Windows requirement error.
 
 ![GitHub Advanced settings with runner configuration](./screenshots/github-advanced-settings.png)
 

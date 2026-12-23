@@ -512,6 +512,12 @@
         versionCollisionGuard = $true
     }
 
+    # Preview: build a Package Deployer package during BUILD and deploy managed
+    # solutions through pac package deploy. Requires Windows runners, PAC's Windows
+    # installer and at least one managed solution. Defaults to $false.
+    # Uncomment the next line to enable it.
+    # usePackageDeployer = $true
+
     # Temporary workarounds for upstream platform defects. Enabled by default;
     # set a workaround to $false only when the defect is fixed upstream or the
     # affected content is not used.

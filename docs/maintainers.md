@@ -117,6 +117,7 @@ tell whether an instruction is safe to follow.
 BUILD copies the shared working tree into the artifact's `alm` directory with
 `Copy-AlmSharedRuntime`. It excludes `.git` and top-level maintainer-only entries:
 `.agents`, `.devcontainer`, `.github`, `.gitleaks.toml`, `.gitignore`, `AGENTS.md`,
+`ALM4Dataverse.PackageDeployer`,
 `cli`, `CONTRIBUTING.md`, `README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`,
 `icon.png`, `logo.png`, `logo.svg`, `prepare-release.ps1`, `scripts`, `setup`,
 `setup-azdo.ps1`, `setup-github.ps1`, `tests` and `tools`. It also omits the nested
