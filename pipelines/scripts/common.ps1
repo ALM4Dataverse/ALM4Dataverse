@@ -633,7 +633,7 @@ function Test-AlmDataverseDependentSettingConfiguredValue {
         configured. Guided setup writes a normalized securityAssignments map whose
         empty collections and default maxParallel = 1 have no Dataverse effect, so
         those defaults are ignored while configured rules, exclusions, overrides and
-        preserved extra properties still count as configured. Mirrors the ALM-042
+        preserved extra properties still count as configured. Mirrors the ALM-044
         diagnostic helper so BUILD warnings and rejection agree.
     #>
     [CmdletBinding()]

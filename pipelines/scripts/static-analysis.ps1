@@ -851,7 +851,7 @@ function Get-AlmStaticAnalysisCompliance {
             $projectIssues.Add([pscustomobject]@{
                 Project = $project.Name
                 Code    = 'ALM-102'
-                Message = "Project '$($project.Name)' has no ESLint configuration file (expected one of: $($configFileNames -join ', ').)"
+                Message = "Project '$($project.Name)' has no ESLint configuration file (expected one of: $($configFileNames -join ', '))."
             })
         }
         else {

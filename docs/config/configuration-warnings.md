@@ -91,6 +91,7 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-041 | An HTML web resource in a solution has no mapped source code. | BUILD and setup | [HTML web resource has no mapped source code](warnings/alm-041-unmapped-html-web-resource.md) |
 | ALM-042 | An environment variable has no input or validation settings. | BUILD and setup | [Environment variable has no input or validation settings](warnings/alm-042-environment-variable-definition-metadata-missing.md) |
 | ALM-043 | A solution stores an environment-specific environment variable value. | BUILD and setup | [Environment variable includes an environment-specific value](warnings/alm-043-environment-variable-current-value-included.md) |
+| ALM-044 | Settings that need Dataverse are configured while Dataverse is disabled. | BUILD and setup | [Settings that need Dataverse are configured while Dataverse is disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
 | ALM-100 | An npm project is missing required analysis packages. | BUILD | [npm project is missing required analysis packages](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
 | ALM-101 | An npm project has no usable lint script. | BUILD | [npm project has no lint script](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
 | ALM-102 | An npm project has no ESLint configuration file. | BUILD | [npm project has no ESLint configuration](warnings/alm-102-static-analysis-eslint-config-missing.md) |
@@ -109,7 +110,6 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-115 | An npm project has no detected tests. | BUILD and setup | [npm project has no tests](warnings/alm-115-npm-project-tests-missing.md) |
 | ALM-116 | A .NET project has no detected tests. | BUILD and setup | [.NET project has no tests](warnings/alm-116-dotnet-project-tests-missing.md) |
 | ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency updates are not configured](warnings/alm-117-dependency-update-configuration-missing.md) |
-| ALM-044 | Settings that need Dataverse are configured while Dataverse is disabled. | BUILD and setup | [Settings that need Dataverse are configured while Dataverse is disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
 
