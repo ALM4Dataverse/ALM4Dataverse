@@ -671,6 +671,23 @@ function Add-SetupWarningSuppression {
     return $changed
 }
 
+function Test-SetupWarningSuppressionAvailable {
+    <#
+    .SYNOPSIS
+        Returns whether warning suppression actions are available for a version gate.
+    .DESCRIPTION
+        Setup version gates are always returned as objects, with an empty Reason when
+        the capability is supported and a non-empty reason when it is not. Null gates
+        also mean no capability restriction is active.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowNull()][object]$Gate)
+
+    if ($null -eq $Gate) { return $true }
+    return [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $Gate -PropertyName 'Reason'))
+}
+
 function Merge-SetupWarningConfiguration {
     <#
     .SYNOPSIS

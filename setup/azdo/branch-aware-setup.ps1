@@ -2329,7 +2329,7 @@ function Invoke-AzDoBranchAwareSetup {
         HelpDocRelativePath = 'docs/config/configuration-warnings.md'
         HelpRef             = $ALM4DataverseRef
     }
-    if ($null -eq $warningSuppressionsGate) {
+    if (Test-SetupWarningSuppressionAvailable -Gate $warningSuppressionsGate) {
         $dashboardWarningReviewParameters['Suppress'] = $dashboardWarningSuppress
     }
     $script:SetupDashboardOpenWarnings = {

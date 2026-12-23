@@ -2684,7 +2684,7 @@ function Invoke-GitHubBranchAwareSetup {
             HelpDocRelativePath = 'docs/config/configuration-warnings.md'
             HelpRef             = $documentationRef
         }
-        if ($null -eq $warningSuppressionsGate) {
+        if (Test-SetupWarningSuppressionAvailable -Gate $warningSuppressionsGate) {
             $dashboardWarningReviewParameters['Suppress'] = $dashboardWarningSuppress
         }
         $script:SetupDashboardOpenWarnings = {
