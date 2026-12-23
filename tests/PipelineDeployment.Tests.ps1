@@ -1669,3 +1669,154 @@ Describe 'Deployment assurance verification context' {
         Should -Invoke Publish-DataverseCustomizations -Times 0 -Exactly
     }
 }
+
+Describe 'Package Deployer deployment path' {
+    BeforeEach {
+        $null = Get-PesterRealCommand -Name Get-Command
+        Mock Get-Command { Invoke-PesterRealCommand -Name Get-Command -Parameters $PesterBoundParameters }
+        Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-DeploymentTestPac' } } -ParameterFilter { $Name -eq 'pac' }
+        $script:savedPackageEnv = @{
+            DATAVERSE_URL = $env:DATAVERSE_URL
+            DATAVERSE_CONNECTION_REFS = $env:DATAVERSE_CONNECTION_REFS
+            DataverseConnRef_Test = $env:DataverseConnRef_Test
+            DataverseEnvVar_Test = $env:DataverseEnvVar_Test
+            DATAVERSESERVICEACCOUNTUPN = $env:DATAVERSESERVICEACCOUNTUPN
+            ALM4DATAVERSE_PACKAGE_TEST_ARGS = $env:ALM4DATAVERSE_PACKAGE_TEST_ARGS
+            ALM4DATAVERSE_OUTER_ARTIFACTS_PATH = $env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH
+        }
+        $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+        $env:DATAVERSE_CONNECTION_REFS = ''
+        $env:DataverseConnRef_Test = 'connection-id'
+        $env:DataverseEnvVar_Test = 'environment-value'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'service@example.com'
+        $env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH = $null
+
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $packagePath = Join-Path $TestDrive 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+        if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }
+        $packageArchive = [System.IO.Compression.ZipFile]::Open($packagePath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entry = $packageArchive.CreateEntry('PkgAssets/ImportConfig.xml')
+            $writer = [System.IO.StreamWriter]::new($entry.Open())
+            try { $writer.Write('<configdatastorage><solutions><configsolutionfile name="Example_managed.zip" /></solutions></configdatastorage>') }
+            finally { $writer.Dispose() }
+        }
+        finally { $packageArchive.Dispose() }
+
+        Mock Invoke-DeploymentTestPac {
+            $global:LASTEXITCODE = 0
+            $env:ALM4DATAVERSE_PACKAGE_TEST_ARGS = ConvertTo-Json -InputObject @($args) -Compress
+        }
+        Mock Import-DataverseSolution {}
+        Mock Invoke-DataverseSolutionUpgrade {}
+        Mock Publish-DataverseCustomizations {}
+        Mock Update-SolutionCodeAppPackage {}
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'systemuser') {
+                return @(@{ fullname = 'Service Account'; Id = 'user-id' })
+            }
+            return @()
+        }
+        Mock Get-DataverseWhoAmI { [pscustomobject]@{ UserId = 'user-id'; BusinessUnitId = 'bu-id'; OrganizationId = 'org-id' } }
+        Mock Invoke-Hook {}
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedPackageEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedPackageEnv[$name])
+        }
+        Remove-Item Env:ALM4DATAVERSE_PACKAGE_TEST_ARGS -ErrorAction SilentlyContinue
+    }
+
+    It 'deploys the generated package with explicit environment and runtime settings' {
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        $packageDeployArguments = @(ConvertFrom-Json -InputObject $env:ALM4DATAVERSE_PACKAGE_TEST_ARGS)
+        $packageDeployArguments | Should -Contain 'package'
+        $packageDeployArguments | Should -Contain 'deploy'
+        $packageDeployArguments | Should -Contain '--logConsole'
+        $packageDeployArguments | Should -Contain '--environment'
+        $packageDeployArguments | Should -Contain 'https://example.crm.dynamics.com'
+        $packageArgumentIndex = [Array]::IndexOf($packageDeployArguments, '--package') + 1
+        $packageDeployArguments[$packageArgumentIndex] | Should -Be (Join-Path $TestDrive 'ALM4Dataverse.PackageDeployer.pdpkg.zip')
+        $settingsArgumentIndex = [Array]::IndexOf($packageDeployArguments, '--settings') + 1
+        $settingsArgumentIndex | Should -BeGreaterThan 0
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'ALM4DATAVERSE_PACKAGE_OPERATION=DEPLOY'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseConnRef_Test=connection-id'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseEnvVar_Test=environment-value'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseServiceAccountUpn=service@example.com'
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'falls back to script deployment when a solution requests unmanaged deployment' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; deployUnmanaged = $true })
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'solutions') -Force | Out-Null
+        $solutionPackage = Join-Path $TestDrive 'solutions/Example.zip'
+        $solutionArchive = [System.IO.Compression.ZipFile]::Open($solutionPackage, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entry = $solutionArchive.CreateEntry('solution.xml')
+            $writer = [System.IO.StreamWriter]::new($entry.Open())
+            try { $writer.Write('<ImportExportXml><SolutionManifest><Version>1.0.0.0</Version></SolutionManifest></ImportExportXml>') }
+            finally { $writer.Dispose() }
+        }
+        finally { $solutionArchive.Dispose() }
+
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+        Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter {
+            $InFile -like '*Example.zip' -and $Mode -eq 'NoUpgrade'
+        }
+    }
+
+    It 'fails before invoking PAC when the generated package is missing' {
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'ALM4Dataverse.PackageDeployer.pdpkg.zip')
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } |
+            Should -Throw '*usePackageDeployer = `$true*package*was not found*'
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+    }
+
+    It 'rejects a non-Boolean usePackageDeployer setting' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    usePackageDeployer = 'true'
+    hooks = @{}
+}
+'@
+        { & $script:deployScript -ArtifactsPath $TestDrive } | Should -Throw '*usePackageDeployer must be*'
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+    }
+
+    It 'requires an explicit target environment for package deployment' {
+        Remove-Item Env:DATAVERSE_URL
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } |
+            Should -Throw '*DATAVERSE_URL is required for package deployment*'
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+    }
+
+    It 'reports PAC package deployment failures and output' {
+        Mock Invoke-DeploymentTestPac {
+            $global:LASTEXITCODE = 42
+            'Package deployment failed'
+        }
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } |
+            Should -Throw '*pac package deploy failed with exit code 42*Package deployment failed*'
+    }
+}

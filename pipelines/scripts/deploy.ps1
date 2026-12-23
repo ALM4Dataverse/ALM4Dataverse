@@ -124,6 +124,19 @@ Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
 $workaroundSettings = Get-AlmWorkaroundSetting -Config $solutionsConfig
+$packageDeployerEnabled = Get-AlmUsePackageDeployer -Config $solutionsConfig
+$hasUnmanagedSolution = @($solutionsConfig.solutions | Where-Object {
+        $_ -is [System.Collections.IDictionary] -and $_.Contains('deployUnmanaged') -and $_.deployUnmanaged -eq $true
+    }).Count -gt 0
+$insidePackageDeployer = $false
+if (-not [string]::IsNullOrWhiteSpace($env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY)) {
+    $insidePackageDeployer = @('1', 'true', 'yes', 'on') -contains $env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY.Trim().ToLowerInvariant()
+}
+$packagePath = Join-Path $ArtifactsPath 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+$usePackageDeployment = $packageDeployerEnabled -and
+    -not $UseUnmanagedSolutions -and
+    -not $hasUnmanagedSolution -and
+    -not $insidePackageDeployer
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
 $assuranceContext['UseUnmanagedSolutions'] = [bool]$UseUnmanagedSolutions
 $startTargetMutation = {
@@ -461,6 +474,98 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     Write-AlmCiSection "Deployment completed successfully."
     return
 }
+
+if ($usePackageDeployment) {
+    if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
+        throw "Package Deployer deployment is enabled (usePackageDeployer = `$true), but package '$packagePath' was not found in build artifacts. Ensure build.ps1 generated it before deployment."
+    }
+
+    $pac = Get-Command pac -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pac) {
+        throw 'Power Apps CLI (pac) was not found on PATH.'
+    }
+
+    $targetEnvironment = [string]$env:DATAVERSE_URL
+    if ([string]::IsNullOrWhiteSpace($targetEnvironment)) {
+        throw 'DATAVERSE_URL is required for package deployment. pac package deploy needs an explicit --environment value instead of relying on profile defaults.'
+    }
+    $targetEnvironment = $targetEnvironment.Trim()
+
+    $settingsEntries = [System.Collections.Generic.List[string]]::new()
+    $seenSettingNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($Operation -in @('DEPLOY', 'BUILD_VALIDATION')) {
+        $settingsEntries.Add("ALM4DATAVERSE_PACKAGE_OPERATION=$Operation")
+        $null = $seenSettingNames.Add('ALM4DATAVERSE_PACKAGE_OPERATION')
+    }
+    foreach ($environmentVariable in @(Get-ChildItem Env:)) {
+        if ($environmentVariable.Name -like 'DataverseConnRef_*' -or $environmentVariable.Name -like 'DataverseEnvVar_*') {
+            if (-not [string]::IsNullOrWhiteSpace([string]$environmentVariable.Value) -and $seenSettingNames.Add([string]$environmentVariable.Name)) {
+                $settingsEntries.Add("$($environmentVariable.Name)=$($environmentVariable.Value)")
+            }
+        }
+    }
+
+    $serviceAccountKeys = [System.Collections.Generic.List[string]]::new()
+    $null = $seenSettingNames.Add('DataverseServiceAccountUpn')
+    $serviceAccountKeys.Add('DataverseServiceAccountUpn')
+    foreach ($solutionConfig in @($solutionsConfig.solutions)) {
+        if ($solutionConfig -is [System.Collections.IDictionary] -and $solutionConfig.Contains('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace([string]$solutionConfig.serviceAccountUpnConfigKey)) {
+            $configuredKey = [string]$solutionConfig.serviceAccountUpnConfigKey
+            if ($seenSettingNames.Add($configuredKey)) {
+                $serviceAccountKeys.Add($configuredKey)
+            }
+        }
+    }
+    foreach ($serviceAccountKey in $serviceAccountKeys) {
+        $serviceAccountValue = [System.Environment]::GetEnvironmentVariable($serviceAccountKey)
+        if (-not [string]::IsNullOrWhiteSpace($serviceAccountValue)) {
+            $settingsEntries.Add("$serviceAccountKey=$serviceAccountValue")
+        }
+    }
+
+    $pacArguments = @('package', 'deploy', '--package', $packagePath, '--environment', $targetEnvironment, '--logConsole')
+    if ($settingsEntries.Count -gt 0) {
+        $pacArguments += @('--settings', ($settingsEntries -join '|'))
+    }
+
+    Write-AlmCiSection "Deploying via Package Deployer package: $packagePath"
+    Write-AlmCiDebug "Package deploy environment: $targetEnvironment"
+    $savedOuterArtifactsPath = $env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH
+    $env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH = [System.IO.Path]::GetFullPath($ArtifactsPath)
+    try {
+        $packageDeployOutput = @(& $pac.Source @pacArguments 2>&1)
+        $packageDeployExitCode = $LASTEXITCODE
+    }
+    finally {
+        if ($null -eq $savedOuterArtifactsPath) {
+            Remove-Item Env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:ALM4DATAVERSE_OUTER_ARTIFACTS_PATH = $savedOuterArtifactsPath
+        }
+    }
+    foreach ($line in $packageDeployOutput) {
+        Write-Host ([string]$line)
+    }
+    $packageDeployText = ($packageDeployOutput | ForEach-Object { [string]$_ }) -join "`n"
+    if ($packageDeployExitCode -ne 0) {
+        throw "pac package deploy failed with exit code $packageDeployExitCode`n$packageDeployText"
+    }
+    if ($packageDeployText -match '(?im)^\s*error\s*:') {
+        throw "pac package deploy reported an error in output despite zero exit code.`n$packageDeployText"
+    }
+
+    Write-AlmCiSection "Deployment completed successfully via Package Deployer package."
+    return
+}
+
+if ($packageDeployerEnabled -and ($UseUnmanagedSolutions -or $hasUnmanagedSolution)) {
+    Write-Host '##[section]Package Deployer deployment is enabled, but unmanaged deployment was requested. Falling back to script-based deployment.'
+}
+if ($packageDeployerEnabled -and $insidePackageDeployer) {
+    Write-AlmCiDebug 'Detected in-package deployment context. Running script-based deployment steps inside the Package Deployer package.'
+}
+
 $configValidationTiming = Start-AlmCiTimingPhase -Name 'Resolve deployment configuration and Power Pages' -Category 'Deployment' -Path $timingPath -Scope $timingScope
 try {
 # Validate declarative data and security assignments before staging or importing

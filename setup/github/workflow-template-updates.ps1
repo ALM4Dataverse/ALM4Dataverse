@@ -1,3 +1,30 @@
+function Test-GitHubWorkflowPackageDeployerEnabled {
+    <#
+    .SYNOPSIS
+        Reads whether a generated workflow should use a Windows runner for Package Deployer.
+    .DESCRIPTION
+        Reads usePackageDeployer from the application configuration without writing
+        files. A missing configuration or key leaves the preview disabled; a non-Boolean
+        value fails before stale or unusable workflow content is generated.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $configPath = Join-Path $RepoRoot 'alm-config.psd1'
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        return $false
+    }
+    $configuration = Get-AlmConfigForSetup -ConfigPath $configPath
+    if (-not $configuration.Contains('usePackageDeployer') -or $null -eq $configuration['usePackageDeployer']) {
+        return $false
+    }
+    if ($configuration['usePackageDeployer'] -isnot [bool]) {
+        throw 'usePackageDeployer must be $true or $false.'
+    }
+    return [bool]$configuration['usePackageDeployer']
+}
+
 function Get-GitHubSecretsJsonBody {
     [CmdletBinding()]
     [OutputType([string])]
@@ -332,7 +359,9 @@ function Update-BuildWorkflowInRepoClone {
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub BUILD workflow')) { return $false }
     $runnerConfiguration = Get-SetupActiveRunnerConfiguration
-    $buildRunsOn = Get-SetupGitHubRunsOnValue -Scope build -Configuration $runnerConfiguration
+    $packageDeployerEnabled = Test-GitHubWorkflowPackageDeployerEnabled -RepoRoot $RepoRoot
+    $buildDefaultRunsOn = if ($packageDeployerEnabled) { @('windows-latest') } else { @('ubuntu-latest') }
+    $buildRunsOn = Get-SetupGitHubRunsOnValue -Scope build -Configuration $runnerConfiguration -DefaultRunsOn $buildDefaultRunsOn
     $buildContainer = Get-SetupGitHubContainerYaml -Scope build -Configuration $runnerConfiguration
 
     $buildWorkflowPath = Join-Path $RepoRoot '.github/workflows/BUILD.yml'
@@ -784,7 +813,9 @@ function Update-DeployWorkflowInRepoClone {
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub DEPLOY workflow')) { return $false }
     $runnerConfiguration = Get-SetupActiveRunnerConfiguration
-    $deploymentRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration
+    $packageDeployerEnabled = Test-GitHubWorkflowPackageDeployerEnabled -RepoRoot $RepoRoot
+    $deployDefaultRunsOn = if ($packageDeployerEnabled) { @('windows-latest') } else { @('ubuntu-latest') }
+    $deploymentRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration -DefaultRunsOn $deployDefaultRunsOn
     $deploymentContainer = Get-SetupGitHubContainerYaml -Scope deployment -Configuration $runnerConfiguration
 
     $deployFilePath = Join-Path $RepoRoot ".github/workflows/DEPLOY-$Branch.yml"

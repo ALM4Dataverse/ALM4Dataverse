@@ -411,6 +411,15 @@ function Test-Alm4dConfigData {
             else { $seen[$path] = $true }
         }
     }
+    if ($Config.Contains('usePackageDeployer') -and $null -ne $Config['usePackageDeployer']) {
+        $packageDeployerValue = $Config['usePackageDeployer']
+        if (-not ($packageDeployerValue -is [string] -and [string]::IsNullOrWhiteSpace($packageDeployerValue)) -and $packageDeployerValue -isnot [bool]) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'usePackageDeployer'; Message = 'usePackageDeployer must be $true or $false.' })
+        }
+        elseif ($packageDeployerValue -eq $true -and $Config.Contains('requiresDataverse') -and $Config['requiresDataverse'] -eq $false) {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'usePackageDeployer'; Message = 'usePackageDeployer requires Dataverse; remove it or set requiresDataverse to $true.' })
+        }
+    }
     if ($Config.Contains('solutionCheck') -and $Config['solutionCheck'] -is [System.Collections.IDictionary] -and $Config['solutionCheck'].Contains('failThreshold')) {
         $threshold = [string]$Config['solutionCheck']['failThreshold']
         if ($threshold -and $threshold -notin @('Critical', 'High', 'Medium', 'Low', 'Informational')) {

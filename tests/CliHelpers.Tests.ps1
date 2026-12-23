@@ -173,6 +173,12 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmConfigKeyCapability -Key 'warningErrors') | Should -Be 'configuration-warnings'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'configuration-warnings') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'configuration-warnings') | Should -BeFalse
+            (Get-AlmConfigKeyCapability -Key 'usePackageDeployer') | Should -Be 'package-deployer'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'package-deployer') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'package-deployer') | Should -BeFalse
+            (Get-AlmVersionProfileFeatureLabel -Capability 'package-deployer') | Should -Be 'Package Deployer preview'
+            (Test-AlmSetupFeatureConfigured -Capability 'package-deployer' -Configuration @{ usePackageDeployer = $true }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'package-deployer' -Configuration @{ usePackageDeployer = $false }) | Should -BeFalse
             (Get-AlmConfigKeyCapability -Key 'staticAnalysis') | Should -Be 'static-analysis'
             (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'static-analysis') | Should -BeTrue
             (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'static-analysis') | Should -BeFalse

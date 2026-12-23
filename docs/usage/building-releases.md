@@ -86,6 +86,8 @@ artifacts/
   build-version.json
   scriptDependencies.lock.json
   managed-identities.json
+  ALM4Dataverse.PackageDeployer.pdpkg.zip
+  modules/
   solutions/
     ContosoCore.zip
     ContosoCore_managed.zip
@@ -97,7 +99,10 @@ artifacts/
 ```
 
 The artifact root contains `solutions/`, `alm/` and any configured `assets`, `data`
-or Fabric workspace folders at their repository-relative paths. The `data/` entry shown
+or Fabric workspace folders at their repository-relative paths. `modules/` and
+`ALM4Dataverse.PackageDeployer.pdpkg.zip` exist only when `usePackageDeployer` is
+enabled; the package is a copy of the deployment inputs for the preview Package
+Deployer path. The `data/` entry shown
 above is only an example of a configured folder; it appears only if the repository
 configures a `data` folder or includes one in `assets`. Fabric workspace folders
 configured under `fabric.workspaces` are packaged automatically. `solution-check/`
@@ -332,6 +337,7 @@ for configuration examples, settings, authentication behavior, and reports.
 - If you've configured any hook extensions in `alm-config.psd1`, these will be executed and can add to the build steps and the assets.
 - Any additional paths configured in `assets` will be copied to the build assets.
 - The configuration, shared scripts/defaults (excluding `.git` metadata, maintainer-only docs/setup/tests/tools/CLI, and Git-ignored files when copying from a Git checkout), and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
+- When `usePackageDeployer` is enabled, the locked PowerShell modules are saved under `modules/` and `ALM4Dataverse.PackageDeployer.pdpkg.zip` is built or updated from the staged artifact for the preview Package Deployer path. See [Package Deployer preview](../config/alm-config.md#package-deployer-preview).
 
 ### BUILD phase timings
 

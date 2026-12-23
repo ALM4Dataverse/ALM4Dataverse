@@ -637,6 +637,26 @@ $dependencyModules = @(
     $dependencyModuleNames | Where-Object { $_ -notlike 'Az.*' -and $_ -ne 'PnP.PowerShell' }
 )
 
+$bundledModulesDirectory = Join-Path (Get-Location).Path 'modules'
+$usingBundledModules = Test-Path -LiteralPath $bundledModulesDirectory -PathType Container
+if ($usingBundledModules) {
+    # Package Deployer extracts bundled modules beside alm-config.psd1 so a manually
+    # deployed package can load its locked PowerShell modules before deployment.
+    Write-Host "Using bundled PowerShell modules from $bundledModulesDirectory"
+    $modulePathSeparator = [string][System.IO.Path]::PathSeparator
+    $env:PSModulePath = "$bundledModulesDirectory$modulePathSeparator$env:PSModulePath"
+    foreach ($module in $dependencyModules) {
+        $version = [string]$config.scriptDependencies[$module]
+        Import-Module -Name $module -ErrorAction Stop
+        $loadedModule = Get-Module -Name $module | Select-Object -First 1
+        if ($null -eq $loadedModule) {
+            throw "Bundled PowerShell module '$module' was not loaded from '$bundledModulesDirectory'."
+        }
+        Write-Host "Loaded bundled $module version $($loadedModule.Version)$(if ($loadedModule.Prerelease) { "-$($loadedModule.Prerelease)" })"
+    }
+}
+
+if (-not $usingBundledModules) {
 foreach ($module in $dependencyModules) {
 
     $version = $config.scriptDependencies[$module]
@@ -686,6 +706,7 @@ foreach ($module in $dependencyModules) {
     $loadedModule = Get-Module -Name $module
     Write-Host "Loaded $module version $($loadedModule.Version) $($loadedModule.Prerelease)"
 }
+}
 
 Install-AlmConfiguredNuGetDependency -Config $config
 if (-not $requiresDataverse) {
@@ -699,31 +720,53 @@ if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
 }
 
 function Get-PacCliInstalledPackageVersion {
-    # Use the NuGet tool-list version for locking; absence, a failed listing or
-    # unmatched output yields '' for the caller to reject. Build metadata after
-    # '+' is not part of the pin.
+    # Prefer the dotnet tool manifest for the .NET installation, then query the
+    # Windows MSI launcher. Absence or unrecognized output yields '' for the caller
+    # to reject; NuGet build metadata after '+' is not part of the pin.
     param(
-        [Parameter(Mandatory = $true)]
-        [string]$PacToolPath
+        [string]$PacToolPath,
+        [string]$PacPath
     )
 
-    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-    if (-not $dotnet) {
+    if (-not [string]::IsNullOrWhiteSpace($PacToolPath) -and (Test-Path -LiteralPath $PacToolPath)) {
+        $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+        if ($dotnet) {
+            $toolListOutput = @(& $dotnet.Source tool list --tool-path $PacToolPath 2>&1)
+            $toolListExitCode = $LASTEXITCODE
+            if ($toolListExitCode -eq 0) {
+                foreach ($line in $toolListOutput) {
+                    if ([string]$line -match '^\s*microsoft\.powerapps\.cli\.tool\s+(\S+)\s+') {
+                        return $Matches[1].Split('+')[0]
+                    }
+                }
+            }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($PacPath) -or -not (Test-Path -LiteralPath $PacPath)) {
         return ''
     }
 
-    if (-not (Test-Path $PacToolPath)) {
-        return ''
+    $versionOutput = @(& $PacPath --version 2>&1)
+    if ($LASTEXITCODE -eq 0) {
+        foreach ($line in $versionOutput) {
+            $lineText = [string]$line
+            if ($lineText -match '(?i)^\s*Version\s*:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?)(?:\+[0-9A-Za-z\.-]+)?(?:\s|$)') {
+                return $Matches[1]
+            }
+        }
+
+        $versionText = ($versionOutput | ForEach-Object { [string]$_ }) -join "`n"
+        if ($versionText -match '(?im)^\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?)(?:\+[0-9A-Za-z\.-]+)?\s*$') {
+            return $Matches[1]
+        }
     }
 
-    $toolListOutput = @(& $dotnet.Source tool list --tool-path $PacToolPath 2>&1)
-    $toolListExitCode = $LASTEXITCODE
-    if ($toolListExitCode -ne 0) {
-        return ''
-    }
-    foreach ($line in $toolListOutput) {
-        if ($line -match '^\s*microsoft\.powerapps\.cli\.tool\s+(\S+)\s+') {
-            return $Matches[1].Split('+')[0]
+    $helpOutput = @(& $PacPath 2>&1)
+    foreach ($line in $helpOutput) {
+        $lineText = [string]$line
+        if ($lineText -match '(?i)^\s*Version\s*:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?)(?:\+[0-9A-Za-z\.-]+)?(?:\s|$)') {
+            return $Matches[1]
         }
     }
 
@@ -757,7 +800,109 @@ function Resolve-PacCliVersionSpecifier {
         return $trimmed
     }
 
-    throw "pacCliVersion '$RawValue' is invalid. Use '', 'prerelease', or an exact NuGet version like '2.7.4' or '2.7.4-preview.1'."
+    throw "pacCliVersion '$RawValue' is invalid. Use '', 'prerelease', or an exact CLI version like '2.17.1' or '2.17.1-preview.1'."
+}
+
+function Test-IsWindowsMsiPacLauncher {
+    <#
+    .SYNOPSIS
+        Reports whether a PAC executable is the Windows MSI launcher.
+    .DESCRIPTION
+        The Windows MSI package installs a full-framework PAC launcher that supports
+        `install` and is required for `pac package deploy`. The .NET tool executable
+        does not implement `pac install`, so its help identifies that form. The
+        launcher banner mentions .NET Framework; newer MSI launchers may only expose
+        install latest or manage versions.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PacPath
+    )
+
+    if (-not (Test-Path -LiteralPath $PacPath)) {
+        return $false
+    }
+
+    $installHelpOutput = @(& $PacPath install --help 2>&1)
+    $installHelpText = ($installHelpOutput | ForEach-Object { [string]$_ }) -join "`n"
+    if ($installHelpText -match '(?im)not a valid command|not understood in this context|unknown command') {
+        return $false
+    }
+
+    $bannerOutput = @(& $PacPath 2>&1)
+    $bannerText = ($bannerOutput | ForEach-Object { [string]$_ }) -join "`n"
+    if ($bannerText -match '(?im)\.NET\s+Framework') {
+        return $true
+    }
+
+    if ($installHelpText -match '(?im)\binstall\s+latest\b|\bmanage\s+versions\b') {
+        return $true
+    }
+
+    return $false
+}
+
+function Get-PacCandidatePath {
+    $candidates = New-Object System.Collections.Generic.List[string]
+
+    $msiDefaultRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI'
+
+    foreach ($candidate in @(
+            (Join-Path $msiDefaultRoot 'pac.cmd'),
+            (Join-Path $msiDefaultRoot 'pac.launcher.exe'),
+            (Join-Path $msiDefaultRoot 'pac.exe')
+        )) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate) -and -not $candidates.Contains($candidate)) {
+            $candidates.Add($candidate)
+        }
+    }
+
+    foreach ($candidate in @(
+            (Join-Path $env:ProgramFiles 'Power Platform CLI\pac.exe'),
+            (Join-Path $env:ProgramFiles 'Microsoft Power Platform CLI\pac.exe'),
+            (Join-Path $env:ProgramFiles 'Power Platform CLI\pac.cmd'),
+            (Join-Path $env:ProgramFiles 'Microsoft Power Platform CLI\pac.cmd'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Power Platform CLI\pac.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Power Platform CLI\pac.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Power Platform CLI\pac.cmd'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Power Platform CLI\pac.cmd'),
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI\pac.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI\pac.cmd'),
+            (Join-Path $env:LOCALAPPDATA 'PowerAppsCLI\pac.exe'),
+            (Join-Path $env:LOCALAPPDATA 'PowerAppsCLI\pac.cmd')
+        )) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate) -and -not $candidates.Contains($candidate)) {
+            $candidates.Add($candidate)
+        }
+    }
+
+    $pacCommand = Get-Command pac -ErrorAction SilentlyContinue
+    if ($pacCommand -and -not [string]::IsNullOrWhiteSpace($pacCommand.Source) -and -not $candidates.Contains($pacCommand.Source)) {
+        $candidates.Add($pacCommand.Source)
+    }
+
+    $wherePac = Get-Command where.exe -ErrorAction SilentlyContinue
+    if ($wherePac) {
+        $whereOutput = @(& $wherePac.Source pac 2>$null)
+        foreach ($line in $whereOutput) {
+            $path = ([string]$line).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path) -and -not $candidates.Contains($path)) {
+                $candidates.Add($path)
+            }
+        }
+    }
+
+    return @($candidates.ToArray())
+}
+
+function Resolve-PacWindowsMsiExecutablePath {
+    foreach ($candidate in (Get-PacCandidatePath)) {
+        if (Test-IsWindowsMsiPacLauncher -PacPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return ''
 }
 
 $pacCliVersion = ''
@@ -772,78 +917,135 @@ if (-not (Test-Path $pacToolPath)) {
     New-Item -ItemType Directory -Path $pacToolPath -Force | Out-Null
 }
 
-$installArgs = @('tool', 'install', 'Microsoft.PowerApps.CLI.Tool', '--tool-path', $pacToolPath)
-$updateArgs = @('tool', 'update', 'Microsoft.PowerApps.CLI.Tool', '--tool-path', $pacToolPath)
+$isWindowsOS = Test-AlmOperatingSystemWindows
 
-if ($pacCliVersion -eq 'prerelease') {
-    $installArgs += '--prerelease'
-    $updateArgs += '--prerelease'
-}
-elseif (-not [string]::IsNullOrWhiteSpace($pacCliVersion)) {
-    $installArgs += @('--version', $pacCliVersion)
-    $updateArgs += @('--version', $pacCliVersion)
-}
+if ($isWindowsOS) {
+    # The Windows MSI launcher provides the full-framework PAC build required by
+    # pac package deploy; the dotnet tool reports that package deploy requires it.
+    Write-Host "Installing PAC CLI on Windows using the MSI method with version specifier: '$pacCliVersion'"
+    if ($pacCliVersion -eq 'prerelease') {
+        throw "pacCliVersion 'prerelease' is not supported with the Windows MSI installation. Use '' (latest) or an exact version."
+    }
 
-Write-Host "Installing PAC CLI with version specifier: '$pacCliVersion'"
-
-$dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-if (-not $dotnet) {
-    throw "dotnet command not found in PATH. dotnet is required to install PAC CLI."
-}
-
-$pacExecutableName = if ($IsWindows) { 'pac.exe' } else { 'pac' }
-$pacExecutablePath = Join-Path $pacToolPath $pacExecutableName
-if (Test-Path $pacExecutablePath) {
-    # Updating an existing tool may fail (including version changes); fall back to
-    # uninstall/install with the same selector instead of silently retaining it.
-    # A failed uninstall can still leave a stale tool entry that install can repair,
-    # so attempt install and include both exit codes only when install also fails.
-    & dotnet @updateArgs
-    $updateExitCode = $LASTEXITCODE
-    if ($updateExitCode -ne 0) {
-        Write-Host "PAC CLI update failed with exit code $updateExitCode. Reinstalling..."
-        $null = & dotnet tool uninstall Microsoft.PowerApps.CLI.Tool --tool-path $pacToolPath
-        $uninstallExitCode = $LASTEXITCODE
-        if ($uninstallExitCode -ne 0) {
-            Write-Host "PAC CLI uninstall failed with exit code $uninstallExitCode. Attempting installation anyway."
+    $msiPath = Join-Path ([System.IO.Path]::GetTempPath()) "powerapps-cli-$([guid]::NewGuid().ToString('N')).msi"
+    try {
+        Invoke-WebRequest -Uri 'https://aka.ms/PowerAppsCLI' -OutFile $msiPath
+        $msiArguments = @('/i', "`"$msiPath`"", '/qn', '/norestart')
+        $msiProcess = Start-Process -FilePath 'msiexec.exe' -ArgumentList $msiArguments -Wait -PassThru
+        if ($msiProcess.ExitCode -ne 0) {
+            throw "Power Platform CLI MSI installation failed with exit code $($msiProcess.ExitCode)."
         }
+    }
+    finally {
+        if (Test-Path -LiteralPath $msiPath) {
+            Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $pacPath = Resolve-PacWindowsMsiExecutablePath
+    if ([string]::IsNullOrWhiteSpace($pacPath)) {
+        $known = Get-PacCandidatePath
+        $knownText = if ($known.Count -gt 0) { $known -join ', ' } else { '<none>' }
+        throw "Power Platform CLI MSI installation completed but the MSI launcher could not be resolved. PAC candidates found: $knownText"
+    }
+
+    $pacDirectory = Split-Path -Parent $pacPath
+    $pathSeparator = [string][System.IO.Path]::PathSeparator
+    if (-not (($env:PATH -split [regex]::Escape($pathSeparator)) -contains $pacDirectory)) {
+        $env:PATH = "$pacDirectory$pathSeparator$env:PATH"
+    }
+    Add-AlmCiPath -Directory $pacDirectory
+
+    if ([string]::IsNullOrWhiteSpace($pacCliVersion)) {
+        & $pacPath install latest
+    }
+    else {
+        & $pacPath install $pacCliVersion
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to install PAC CLI version '$pacCliVersion' with the Windows MSI method (exit code $LASTEXITCODE)."
+    }
+
+    $pacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacPath
+    if ([string]::IsNullOrWhiteSpace($pacVersion)) {
+        throw 'PAC CLI installation completed but the installed version could not be resolved from pac output.'
+    }
+    Write-Host "Installed PAC CLI version $pacVersion"
+}
+else {
+    $installArgs = @('tool', 'install', 'Microsoft.PowerApps.CLI.Tool', '--tool-path', $pacToolPath)
+    $updateArgs = @('tool', 'update', 'Microsoft.PowerApps.CLI.Tool', '--tool-path', $pacToolPath)
+
+    if ($pacCliVersion -eq 'prerelease') {
+        $installArgs += '--prerelease'
+        $updateArgs += '--prerelease'
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($pacCliVersion)) {
+        $installArgs += @('--version', $pacCliVersion)
+        $updateArgs += @('--version', $pacCliVersion)
+    }
+
+    Write-Host "Installing PAC CLI with version specifier: '$pacCliVersion'"
+
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if (-not $dotnet) {
+        throw "dotnet command not found in PATH. dotnet is required to install PAC CLI."
+    }
+
+    $pacExecutableName = if ($isWindowsOS) { 'pac.exe' } else { 'pac' }
+    $pacExecutablePath = Join-Path $pacToolPath $pacExecutableName
+    if (Test-Path $pacExecutablePath) {
+        # Updating an existing tool may fail (including version changes); fall back to
+        # uninstall/install with the same selector instead of silently retaining it.
+        # A failed uninstall can still leave a stale tool entry that install can repair,
+        # so attempt install and include both exit codes only when install also fails.
+        & dotnet @updateArgs
+        $updateExitCode = $LASTEXITCODE
+        if ($updateExitCode -ne 0) {
+            Write-Host "PAC CLI update failed with exit code $updateExitCode. Reinstalling..."
+            $null = & dotnet tool uninstall Microsoft.PowerApps.CLI.Tool --tool-path $pacToolPath
+            $uninstallExitCode = $LASTEXITCODE
+            if ($uninstallExitCode -ne 0) {
+                Write-Host "PAC CLI uninstall failed with exit code $uninstallExitCode. Attempting installation anyway."
+            }
+            & dotnet @installArgs
+            $installExitCode = $LASTEXITCODE
+            if ($installExitCode -ne 0) {
+                if ($uninstallExitCode -ne 0) {
+                    throw "Failed to install PAC CLI after update failed (exit code $installExitCode) and uninstall failed (exit code $uninstallExitCode)."
+                }
+                throw "Failed to install PAC CLI after update failed (exit code $installExitCode)."
+            }
+        }
+    }
+    else {
         & dotnet @installArgs
         $installExitCode = $LASTEXITCODE
         if ($installExitCode -ne 0) {
-            if ($uninstallExitCode -ne 0) {
-                throw "Failed to install PAC CLI after update failed (exit code $installExitCode) and uninstall failed (exit code $uninstallExitCode)."
-            }
-            throw "Failed to install PAC CLI after update failed (exit code $installExitCode)."
+            throw "Failed to install PAC CLI (exit code $installExitCode)."
         }
     }
-}
-else {
-    & dotnet @installArgs
-    $installExitCode = $LASTEXITCODE
-    if ($installExitCode -ne 0) {
-        throw "Failed to install PAC CLI (exit code $installExitCode)."
+
+    $pathSeparator = [string][System.IO.Path]::PathSeparator
+    # The current process needs PATH immediately; runner-specific channels persist it
+    # for later steps, whose shells do not inherit this process's environment changes.
+    if (-not (($env:PATH -split [regex]::Escape($pathSeparator)) -contains $pacToolPath)) {
+        $env:PATH = "$pacToolPath$pathSeparator$env:PATH"
     }
+
+    Add-AlmCiPath -Directory $pacToolPath
+
+    if (-not (Test-Path $pacExecutablePath)) {
+        throw "PAC CLI installation completed but $pacExecutableName was not found at $pacExecutablePath"
+    }
+
+    $pacVersion = Get-PacCliInstalledPackageVersion -PacToolPath $pacToolPath
+
+    if ([string]::IsNullOrWhiteSpace($pacVersion)) {
+        throw "PAC CLI installation completed but the installed package version could not be resolved from 'dotnet tool list --tool-path $pacToolPath'."
+    }
+    Write-Host "Installed PAC CLI version $pacVersion"
 }
-
-$pathSeparator = [System.IO.Path]::PathSeparator
-# The current process needs PATH immediately; runner-specific channels persist it
-# for later steps, whose shells do not inherit this process's environment changes.
-if (-not (($env:PATH -split [regex]::Escape([string]$pathSeparator)) -contains $pacToolPath)) {
-    $env:PATH = "$pacToolPath$pathSeparator$env:PATH"
-}
-
-Add-AlmCiPath -Directory $pacToolPath
-
-if (-not (Test-Path $pacExecutablePath)) {
-    throw "PAC CLI installation completed but $pacExecutableName was not found at $pacExecutablePath"
-}
-
-$pacVersion = Get-PacCliInstalledPackageVersion -PacToolPath $pacToolPath
-
-if ([string]::IsNullOrWhiteSpace($pacVersion)) {
-    throw "PAC CLI installation completed but the installed package version could not be resolved from 'dotnet tool list --tool-path $pacToolPath'."
-}
-Write-Host "Installed PAC CLI version $pacVersion"
 
 Write-Host "Dependencies Installed"
 Stop-AlmCiGroup

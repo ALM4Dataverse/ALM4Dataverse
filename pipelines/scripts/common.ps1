@@ -512,6 +512,44 @@ function Get-AlmConfig {
     return $config
 }
 
+function Test-AlmOperatingSystemWindows {
+    # Uses the runtime OS probe rather than $IsWindows so Linux tests can mock
+    # Windows-only installer paths without changing the host session variable.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
+}
+
+function Get-AlmUsePackageDeployer {
+    <#
+    .SYNOPSIS
+        Returns whether the Package Deployer preview is enabled.
+    .DESCRIPTION
+        Reads usePackageDeployer from the merged configuration. Missing, null and
+        empty values keep the preview disabled; any other non-Boolean value fails so
+        a typo cannot silently change the deployment path.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config
+    )
+
+    if (-not $Config.Contains('usePackageDeployer')) {
+        return $false
+    }
+    $value = $Config['usePackageDeployer']
+    if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) {
+        return $false
+    }
+    if ($value -isnot [bool]) {
+        throw 'usePackageDeployer must be $true or $false.'
+    }
+    return [bool]$value
+}
+
 function Test-AlmRequiresDataverse {
     <#
     .SYNOPSIS
@@ -656,6 +694,9 @@ function Assert-AlmDataverseIndependentConfiguration {
         $value = $Config[$key]
         $hasValue = if ($value -is [string]) {
             -not [string]::IsNullOrWhiteSpace($value)
+        }
+        elseif ($value -is [bool]) {
+            $value
         }
         elseif ($value -is [System.Collections.IDictionary]) {
             $value.Count -gt 0

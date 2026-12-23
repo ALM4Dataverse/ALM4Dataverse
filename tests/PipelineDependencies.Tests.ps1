@@ -58,12 +58,20 @@ Describe 'Dependency installation' {
             PATH = $env:PATH
             GITHUB_PATH = $env:GITHUB_PATH
             TF_BUILD = $env:TF_BUILD
+            PSModulePath = $env:PSModulePath
             ALM4DATAVERSE_NUGET_CACHE = $env:ALM4DATAVERSE_NUGET_CACHE
             FAKE_FABRIC_PYTHON_LOG = $env:FAKE_FABRIC_PYTHON_LOG
+            LOCALAPPDATA = $env:LOCALAPPDATA
+            PAC_TEST_ARGS = $env:PAC_TEST_ARGS
+            TEST_PAC_BAD_VERSION = $env:TEST_PAC_BAD_VERSION
         }
         $script:savedHome = $HOME
         $script:savedExitCode = $global:LASTEXITCODE
         $env:ALM4DATAVERSE_NUGET_CACHE = $script:nugetCache
+        $env:TEST_PAC_BAD_VERSION = 'false'
+        # Exercise the default .NET tool path in shared tests; the Windows MSI launcher
+        # has dedicated cases below.
+        Mock Test-AlmOperatingSystemWindows { $false }
         # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
         # capture it and delegate unlisted names through the capture.
         $null = Get-PesterRealCommand -Name Get-Command
@@ -270,6 +278,70 @@ Describe 'Dependency installation' {
     ) {
         Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = '$Selector' }"
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+    }
+
+    It 'installs PAC CLI on Windows with the configured MSI version' -Skip:(-not $IsWindows) {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        $env:LOCALAPPDATA = Join-Path $script:dependencyDirectory 'LocalAppData'
+        $pacDirectory = Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI'
+        New-Item -ItemType Directory -Path $pacDirectory -Force | Out-Null
+        $env:PAC_TEST_ARGS = Join-Path $script:dependencyDirectory 'pac-arguments.txt'
+        Set-Content -LiteralPath (Join-Path $pacDirectory 'pac.cmd') -Value @'
+@echo off
+if "%1"=="install" (
+  if "%2"=="--help" (
+    echo manage versions
+    exit /b 0
+  )
+  echo %* > "%PAC_TEST_ARGS%"
+  exit /b 0
+)
+if "%1"=="--version" (
+  if "%TEST_PAC_BAD_VERSION%"=="true" (
+    echo not a PAC version
+  ) else (
+    echo Version : 2.17.1
+  )
+  exit /b 0
+)
+if "%TEST_PAC_BAD_VERSION%"=="true" (
+  echo not a PAC version
+) else (
+  echo Version : 2.17.1
+)
+'@
+        Mock Invoke-WebRequest {}
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = '2.17.1' }"
+
+        $output = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') 6>&1 | Out-String
+
+        (Get-Content -LiteralPath $env:PAC_TEST_ARGS -Raw).Trim() | Should -Be 'install 2.17.1'
+        $output | Should -Match 'Installed PAC CLI version 2.17.1'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq 'https://aka.ms/PowerAppsCLI' }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'msiexec.exe' }
+    }
+
+    It 'rejects prerelease PAC selection on the Windows MSI path' -Skip:(-not $IsWindows) {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = 'prerelease' }"
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*prerelease*not supported*'
+    }
+
+    It 'loads bundled PowerShell modules from the package modules folder' {
+        $bundledModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
+        New-Item -ItemType Directory -Path $bundledModulesDirectory -Force | Out-Null
+        Mock Import-Module {}
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '4.1.1-preview.1' } }"
+
+        & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1')
+
+        $modulePathEntries = $env:PSModulePath -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
+        $modulePathEntries[0] | Should -Be $bundledModulesDirectory
+        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Should -Invoke Install-Module -Times 0 -Exactly
     }
 
     It 'reinstalls PAC CLI when update fails after uninstalling the existing tool' {

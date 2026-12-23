@@ -5830,6 +5830,7 @@ IsOptional = $true
             Invoke-SetupBuildExportTuningEditor `
                 -Settings ([ordered]@{
                     'build.maxParallel' = 3
+                    usePackageDeployer  = $true
                 }) `
                 -Scope Build `
                 -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
@@ -5840,7 +5841,7 @@ IsOptional = $true
                 [pscustomobject]@{
                     Name = 'Build concurrency, workarounds and version collision guard'
                     IsComplete = $true
-                    Summary = 'Parallel; max parallel 3; collision guard on; agent attachment paths on'
+                    Summary = 'Parallel; max parallel 3; collision guard on; Package Deployer on; agent attachment paths on'
                     Action = $tuningPrompt
                 }
             )

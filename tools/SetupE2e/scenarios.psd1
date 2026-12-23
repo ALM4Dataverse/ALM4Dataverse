@@ -40,7 +40,7 @@
             @{ Action = 'Select'; Text = 'Use existing repository: {{azdo.sharedRepositoryName}}' }
             @{ Action = 'Wait'; Text = 'Choose the ALM4Dataverse version for this repository'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = "Keep following branch 'main'" }
-            @{ Action = 'Assert'; Text = 'template version 14'; TimeoutSeconds = 10 }
+            @{ Action = 'Assert'; Text = 'template version 15'; TimeoutSeconds = 10 }
             @{ Action = 'Assert'; Text = 'cannot generate a fixed release'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'Preview changes'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }

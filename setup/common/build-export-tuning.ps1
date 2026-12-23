@@ -78,6 +78,13 @@ function Get-SetupBuildExportTuningDefinition {
             Description = 'Rejects different solution content that shares one solution version.'
         }
         [pscustomobject]@{
+            Path        = 'usePackageDeployer'
+            Scope       = 'Build'
+            Label       = 'Build and deploy through Package Deployer (PREVIEW)'
+            Kind        = 'Boolean'
+            Description = 'Builds ALM4Dataverse.PackageDeployer.pdpkg.zip during BUILD and deploys managed solutions through pac package deploy. Requires Windows runners, PAC''s Windows installer and at least one managed solution; unmanaged imports still use the script deployment path.'
+        }
+        [pscustomobject]@{
             Path        = 'workarounds.agentFileAttachmentPaths'
             Scope       = 'Build'
             Label       = 'Agent file attachment path workaround'
@@ -121,6 +128,9 @@ function Test-SetupBuildExportTuningDefinitionSupported {
     if ([string]$Definition.Path -like 'workarounds.*') {
         return (Test-SetupVersionCapabilitySupported -Capability 'workarounds')
     }
+    if ([string]$Definition.Path -eq 'usePackageDeployer') {
+        return (Test-SetupVersionCapabilitySupported -Capability 'package-deployer')
+    }
     return $true
 }
 
@@ -148,6 +158,7 @@ function Get-SetupBuildExportTuningDefaultSettings {
         'build.parallel'                  = $true
         'build.maxParallel'               = 2
         'build.versionCollisionGuard'     = $true
+        'usePackageDeployer'            = $false
         'workarounds.agentFileAttachmentPaths' = $true
         'importTimeoutSeconds'            = 10800
     }
@@ -171,6 +182,7 @@ function Get-SetupBuildExportTuningBlockDefinition {
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildVersion'; Keys = @('default', 'branches') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'export'; Keys = @('parallel', 'maxParallel', 'maxConcurrentOperations') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'build'; Keys = @('parallel', 'maxParallel', 'versionCollisionGuard') }
+        [pscustomobject]@{ Kind = 'Root'; Name = 'usePackageDeployer'; Keys = @() }
         [pscustomobject]@{ Kind = 'Block'; Name = 'workarounds'; Keys = @('agentFileAttachmentPaths') }
         [pscustomobject]@{ Kind = 'Root'; Name = 'importTimeoutSeconds'; Keys = @() }
         [pscustomobject]@{ Kind = 'Block'; Name = 'buildValidation'; Keys = @('baselineRelease') }
@@ -675,6 +687,9 @@ function Get-SetupBuildExportTuningScopeSummary {
             $mode = if ([bool]$effective['build.parallel']) { 'Parallel' } else { 'Sequential' }
             $guard = if ([bool]$effective['build.versionCollisionGuard']) { 'collision guard on' } else { 'collision guard off' }
             $parts = @($mode, "max parallel $($effective['build.maxParallel'])", $guard)
+            if (Test-SetupVersionCapabilitySupported -Capability 'package-deployer') {
+                $parts += "Package Deployer $(if ([bool]$effective['usePackageDeployer']) { 'on' } else { 'off' })"
+            }
             if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
                 $parts += if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'agent attachment paths on' } else { 'agent attachment paths off' }
             }
@@ -708,6 +723,9 @@ function Get-SetupBuildExportTuningSummary {
     $versionText = "Version $($effective['buildVersion.default'])$(if ($branchCount -gt 0) { " ($branchCount branch override(s))" } else { '' })"
     $exportText = "export $(if ([bool]$effective['export.parallel']) { 'parallel' } else { 'sequential' }) (max $($effective['export.maxParallel'])/$($effective['export.maxConcurrentOperations']))"
     $buildParts = @("max $($effective['build.maxParallel'])", "collision guard $(if ([bool]$effective['build.versionCollisionGuard']) { 'on' } else { 'off' })")
+    if (Test-SetupVersionCapabilitySupported -Capability 'package-deployer') {
+        $buildParts += "Package Deployer $(if ([bool]$effective['usePackageDeployer']) { 'on' } else { 'off' })"
+    }
     if (Test-SetupVersionCapabilitySupported -Capability 'workarounds') {
         $buildParts += "agent attachment paths $(if ([bool]$effective['workarounds.agentFileAttachmentPaths']) { 'on' } else { 'off' })"
     }
@@ -732,6 +750,118 @@ function Get-SetupBuildExportTuningWarning {
         return ''
     }
     return "Fix $($errors.Count) build, export or deployment setting(s) before applying: $($errors[0].Message)"
+}
+
+function Get-SetupPackageDeployerWarning {
+    <#
+    .SYNOPSIS
+        Returns setup warnings for Package Deployer runner and feature limits.
+    .DESCRIPTION
+        Builds the current editable configuration from the wizard state and evaluates
+        the shared ALM-042 and ALM-043 rules so guided setup and BUILD agree. Callers
+        that only edit one area can filter to one rule ID. Returns an empty string when
+        Package Deployer is disabled or every applicable check passes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$RunnerConfiguration,
+        [Parameter()][AllowNull()][object]$RuntimeDependencies,
+        [Parameter()][AllowNull()][object]$Solutions = @(),
+        [Parameter()][AllowNull()][object]$RequiresDataverse = $true,
+        [Parameter()][AllowEmptyString()][string]$Provider = '',
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
+        [Parameter()][AllowEmptyCollection()][string[]]$Code = @()
+    )
+
+    $enabled = $false
+    if ($null -ne $BuildExportTuning -and $BuildExportTuning.Contains('usePackageDeployer')) {
+        $configured = $BuildExportTuning['usePackageDeployer']
+        if ($configured -is [bool]) { $enabled = [bool]$configured }
+    }
+    if (-not $enabled) { return '' }
+
+    $application = [ordered]@{ usePackageDeployer = $true }
+    if ($null -ne $RunnerConfiguration -and $RunnerConfiguration.Count -gt 0) { $application['runner'] = $RunnerConfiguration }
+    if (-not [string]::IsNullOrWhiteSpace($Provider)) { $application['provider'] = $Provider.Trim() }
+    if ($RequiresDataverse -is [bool]) { $application['requiresDataverse'] = $RequiresDataverse }
+    $pacCliVersion = Get-OptionalObjectPropertyValue -InputObject $RuntimeDependencies -PropertyName 'PacCliVersion'
+    if ($null -ne $pacCliVersion) { $application['pacCliVersion'] = [string]$pacCliVersion }
+
+    $solutionEntries = [System.Collections.Generic.List[object]]::new()
+    foreach ($solution in @($Solutions)) {
+        if ($null -eq $solution) { continue }
+        $entry = [ordered]@{}
+        $solutionName = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'name'
+        if ($null -eq $solutionName) { $solutionName = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'Name' }
+        if ($null -ne $solutionName) { $entry['name'] = [string]$solutionName }
+        $deployUnmanaged = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'deployUnmanaged'
+        if ($null -eq $deployUnmanaged) { $deployUnmanaged = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'DeployUnmanaged' }
+        if ($null -ne $deployUnmanaged) { $entry['deployUnmanaged'] = $deployUnmanaged }
+        $solutionEntries.Add($entry)
+    }
+    $application['solutions'] = @($solutionEntries.ToArray())
+    if (@($Suppressions).Count -gt 0) { $application['warningSuppressions'] = @($Suppressions) }
+
+    $findings = @(Get-AlmConfigurationDiagnostic `
+            -Configuration $application `
+            -RepositoryRoot '.' `
+            -Facts @{ ApplicationConfiguration = $application } |
+            Where-Object { $_.Code -in @('ALM-042', 'ALM-043') })
+    if (@($Code).Count -gt 0) {
+        $findings = @($findings | Where-Object { [string]$_.Code -in @($Code) })
+    }
+    if ($findings.Count -eq 0) { return '' }
+    $suffix = if ($findings.Count -gt 1) { " (+$($findings.Count - 1) more)" } else { '' }
+    return "Review $($findings.Count) Package Deployer warning(s): [$($findings[0].Code)] $($findings[0].Message)$suffix"
+}
+
+function Get-SetupWizardPackageDeployerWarning {
+    <#
+    .SYNOPSIS
+        Evaluates Package Deployer warnings against current branch-aware wizard state.
+    .DESCRIPTION
+        Extracts the tuning, runner, runtime dependency, solution and Dataverse
+        settings from either provider's wizard state so the Advanced menu and its
+        affected sub-steps show the same warning before configuration is applied.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$WizardState,
+        [Parameter()][AllowEmptyString()][string]$Provider = '',
+        [Parameter()][AllowEmptyCollection()][string[]]$Code = @()
+    )
+
+    if ($null -eq $WizardState) { return '' }
+    $tuning = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'BuildExportTuning'
+    $runner = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RunnerConfiguration'
+    $runtime = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
+    $solutionData = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SolutionData'
+    if ($null -eq $solutionData) {
+        $solutionData = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SolutionResult'
+    }
+    $solutions = @(Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'Solutions')
+    $requiresDataverse = $true
+    $cmr = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    $cmrRequiresDataverse = Get-OptionalObjectPropertyValue -InputObject $cmr -PropertyName 'RequiresDataverse'
+    if ($cmrRequiresDataverse -is [bool]) { $requiresDataverse = [bool]$cmrRequiresDataverse }
+    $configurationSettings = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ConfigurationSettings'
+    $suppressions = @()
+    if ($configurationSettings -is [System.Collections.IDictionary] -and $configurationSettings.Contains('warningSuppressions')) {
+        $suppressions = @($configurationSettings['warningSuppressions'])
+    }
+
+    return Get-SetupPackageDeployerWarning `
+        -BuildExportTuning $tuning `
+        -RunnerConfiguration $runner `
+        -RuntimeDependencies $runtime `
+        -Solutions $solutions `
+        -RequiresDataverse $requiresDataverse `
+        -Provider $Provider `
+        -Suppressions $suppressions `
+        -Code $Code
 }
 
 function Show-SetupBuildExportTuningTable {
@@ -1076,6 +1206,7 @@ function Invoke-SetupBuildExportTuningEditor {
                 'Projects that share a project or output path or declare an npm or workspace dependency remain sequential.'
                 'The version collision guard rejects different solution content that shares one solution version.'
                 'Disabling the guard saves a content comparison but permits silent overwrites in the build artifact.'
+                'Package Deployer is a preview: it packages the same build for pac package deploy and requires Windows runners, PAC''s Windows installer and at least one managed solution; unmanaged imports still use the script deployment path.'
                 'The agent file attachment workaround restores encoded botcomponent file attachment names during export, build and deployment.'
             )
         }
@@ -1268,10 +1399,10 @@ function New-SetupBuildExportTuningWizardStep {
         BuildExportTuningChanged.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory wizard step; it changes state only when its Action runs.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Scope', Justification = 'Captured by the nested Summary and Action closures.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'WizardState', Justification = 'Captured by the nested Summary and Action closures.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'HelpDocRelativePath', Justification = 'Captured by the nested Action closure.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'HelpRef', Justification = 'Captured by the nested Action closure.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Provider', Justification = 'Captured by the nested Package Deployer warning closure.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -1279,7 +1410,8 @@ function New-SetupBuildExportTuningWizardStep {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][pscustomobject]$WizardState,
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/build-export-tuning.md',
-        [Parameter()][string]$HelpRef
+        [Parameter()][string]$HelpRef,
+        [Parameter()][AllowEmptyString()][string]$Provider = ''
     )
 
     # A closure can only resolve commands from its captured session state, so bind the
@@ -1288,8 +1420,9 @@ function New-SetupBuildExportTuningWizardStep {
     $copyCommand = Get-SetupCommandBinding -Name Copy-SetupBuildExportTuningSettings
     $editorCommand = Get-SetupCommandBinding -Name Invoke-SetupBuildExportTuningEditor
     $equalCommand = Get-SetupCommandBinding -Name Test-SetupBuildExportTuningSettingsEqual
+    $packageDeployerWarningCommand = Get-SetupCommandBinding -Name Get-SetupWizardPackageDeployerWarning
 
-    return [pscustomobject]@{
+    $step = [pscustomobject]@{
         Name       = $Name
         IsComplete = $true
         IsOptional = $true
@@ -1314,6 +1447,12 @@ function New-SetupBuildExportTuningWizardStep {
             }
         }.GetNewClosure()
     }
+    if ($Scope -eq 'Build') {
+        $step | Add-Member -NotePropertyName Warning -NotePropertyValue {
+            & $packageDeployerWarningCommand -WizardState $WizardState -Provider $Provider -Code 'ALM-043'
+        }.GetNewClosure() -Force
+    }
+    return $step
 }
 
 function Get-SetupAlmConfigEntry {
@@ -1429,8 +1568,10 @@ function Set-AlmConfigBuildExportTuningInFile {
         Writes only paths whose effective file state differs from the proposed explicit
         settings, so an unrelated edit does not reformat untouched values. A key present
         in the file but absent from Settings is removed so the shared default applies
-        again. Supported keys inside buildVersion, export and build, plus the root
-        operation timeout (importTimeoutSeconds), are edited
+        again. Supported keys inside buildVersion, export and build, the root
+        operation timeout (importTimeoutSeconds) and the
+        root Package Deployer preview switch (usePackageDeployer, added or removed in
+        the alternate layout entry) are edited
         through AST extents, which keeps unknown sibling keys, unrelated root
         configuration and comments outside an edited value. A malformed or
         non-hashtable block value is replaced when a

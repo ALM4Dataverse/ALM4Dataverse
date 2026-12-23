@@ -46,6 +46,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
 | [Runners](../setup/advanced-settings.md#job-runners) and [dependencies](../setup/runtime-dependencies.md) | [`runner`](#job-runners), [tool versions](#runtime-and-dependency-versions) | [runner](../cli/runner.md), [runtime](../cli/runtime.md) | Check resolved versions, time limits and ALM-003 or ALM-039. |
 | [Build and export tuning](../setup/build-export-tuning.md) | [`build`, `export`, `buildVersion`](#settings-at-a-glance) | [tuning](../cli/tuning.md) | Check parallelism and version rules before changing them. |
+| [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview) | [`usePackageDeployer`](#package-deployer-preview) | [tuning](../cli/tuning.md) | Preview only. Resolve ALM-042 and ALM-043 warnings before enabling it. |
 | [Build workarounds](../setup/build-export-tuning.md#build-concurrency-workarounds-and-version-collision-guard) | [`workarounds`](#workarounds) | [workaround](../cli/workaround.md) | Confirm the PAC CLI issue and compare the workaround's effect before changing it. |
 | [Cloud selection](../setup/platform-limitations.md) | [`cloud`](#cloud-selection) | [cloud](../cli/cloud.md) | Check endpoint selection and tested support separately. |
 
@@ -185,6 +186,7 @@ modules = @(
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel code app/site builds, build commands and packing (two at a time); version collision guard enabled. |
+| `usePackageDeployer` | Boolean | `$false`; preview opt-in that adds a Package Deployer package to BUILD artifacts and deploys managed solutions with `pac package deploy`. |
 | `workarounds` | Hashtable | Upstream-defect workarounds enabled by default; `agentFileAttachmentPaths = $true` repairs PAC CLI decoded agent attachment names. |
 | `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
@@ -245,10 +247,10 @@ without Dataverse:
   deployment. The shared `dataverseDependentModules` list in
   [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) names every module that
   requires Dataverse: `solutions`, `d365Apps`, `data`, `classicPowerPagesSites`,
-  `modules`, `securityAssignments` and the organization/Power Platform setting maps.
-  Any non-empty value for a listed module fails with an error naming the incompatible
-  settings. Add new Dataverse-dependent framework modules to that default list so
-  validation stays complete.
+  `modules`, `securityAssignments`, `usePackageDeployer` and the organization/Power
+  Platform setting maps. A non-empty or enabled value for a listed module fails with an
+  error naming the incompatible settings. Add new Dataverse-dependent framework modules
+  to that default list so validation stays complete.
 - Hooks run without Dataverse unless an individual hook entry sets
   `skipWhenDataverseDisabled = $true`; marked entries are skipped with a log message
   when `requiresDataverse` is `$false`. Unmarked hooks run in both modes. Hook entries
@@ -1867,6 +1869,93 @@ On a mismatch, increment the solution version and rebuild. EXPORT does not run
 mapping `buildCommand` entries, so make sure version changes for generated
 solution content are made in source or are otherwise visible to EXPORT.
 
+### Package Deployer preview
+
+> [!WARNING]
+> Package Deployer integration is a **PREVIEW** feature. Some ALM4Dataverse features or
+> deployment scenarios may not work with it or may behave differently. Test the workflows,
+> hooks, settings and target data you depend on in a non-production environment before
+> enabling it for production deployments.
+
+`usePackageDeployer` is a top-level Boolean that opts into the Package Deployer preview.
+It defaults to `$false`. Set it in the application repository's root `alm-config.psd1`
+or under **Advanced > Build concurrency, workarounds and version collision guard** in
+guided setup:
+
+```powershell
+@{
+    usePackageDeployer = $true
+}
+```
+
+When enabled, BUILD saves the locked PowerShell modules beside `alm-config.psd1` and
+ensures `ALM4Dataverse.PackageDeployer.pdpkg.zip` exists in the artifact staging
+directory:
+
+- If the package zip exists, it is reused and updated with the current artifact files.
+- If it is missing, it is generated with `dotnet publish` from
+  `ALM4Dataverse.PackageDeployer/ALM4Dataverse.PackageDeployer.csproj` in the shared
+  repository. A missing project fails BUILD with a clear error.
+- The package includes the shared PowerShell runtime, `alm-config.psd1`,
+  `scriptDependencies.lock.json`, solutions, configuration data, assets, modules,
+  code apps/sites, site and workspace folders, Playwright projects, and configured
+  deployment hooks at their artifact paths under `PkgAssets`. Bundled PowerShell module
+  assemblies are preserved as `.dll.bin` inside the package and restored before the
+  deployment scripts run with PowerShell 7 (`pwsh.exe`).
+- Package Deployer's native solution-import decisions are skipped when they would
+  otherwise run; the packaged deployment script performs imports using the configured
+  solution order. Existing Package Deployer skip decisions are preserved.
+- BUILD requires at least one solution entry so it can package a managed solution.
+  A repository with no solutions cannot complete the preview package build.
+
+When enabled, DEPLOY uses `pac package deploy` with the generated package for the
+standard managed deployment path. The package runs `installdependencies.ps1` once, then
+the packaged `deploy.ps1` performs the normal script-based deployment inside the package,
+so settings, hooks, data, assets, code apps, Power Pages, security assignments, CMR,
+SharePoint PnP, Fabric, assurance and verification behavior stay consistent. Deployment
+outputs written inside the package (deployment receipts, Playwright reports and results)
+are copied back to the outer artifact directory when it is available.
+
+- Package Deployer BUILD and deployment require a Windows runner: the package project
+  targets .NET Framework 4.7.2, and PAC's `package deploy` command requires the Windows
+  MSI launcher. BUILD templates install the .NET SDK; deployment requires PowerShell 7
+  (`pwsh.exe`) on `PATH`.
+- Guided setup and BUILD report runner settings that are not Windows or that cannot be
+  confirmed as Windows as [ALM-042](../config/warnings/alm-042-package-deployer-runner.md).
+  They report unmanaged fallback, a missing solution, the unsupported `'prerelease'`
+  PAC selector and BUILD/DEPLOY job containers as
+  [ALM-043](../config/warnings/alm-043-package-deployer-limitation.md). Resolve the
+  warnings or suppress an accepted one in `warningSuppressions`.
+- On Windows, `installdependencies.ps1` uses the official Power Platform CLI MSI
+  launcher and its `pac install` command instead of the .NET tool package, because
+  `pac package deploy` is unavailable in the .NET tool build. Pin a version accepted by
+  the Windows launcher, or use `''` for the latest stable version; `'prerelease'` is not
+  supported by the Windows MSI path.
+- `setup-github.ps1` generates GitHub BUILD and DEPLOY jobs on `windows-latest` when
+  `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
+  setup after enabling the setting to regenerate existing workflows and pipelines.
+  Manually maintained GitHub workflows and Azure DevOps pipelines must use Windows agents
+  for both stages.
+- If `UseUnmanagedSolutions` is requested (IMPORT) or any solution sets
+  `deployUnmanaged = $true`, deployment falls back to the script-based path. Inside the
+  Package Deployer package itself, script-based deployment steps run without recursively
+  invoking package deploy. A configured `deployUnmanaged = $true` solution emits ALM-043
+  in guided setup and BUILD.
+- Job containers are not validated for the Windows .NET Framework, PowerShell 7 and PAC
+  MSI requirements, and GitHub-hosted Windows runners do not support container jobs.
+  Remove `container.image` from BUILD and DEPLOY runners or validate a self-hosted
+  container; setup and BUILD emit ALM-043 when one is configured.
+- `requiresDataverse = $false` is rejected as a validation error when
+  `usePackageDeployer` is enabled. BUILD needs at least one solution entry so it can
+  package a managed solution.
+- Build artifacts retain their solution archives, assets and code apps for IMPORT and
+  per-solution unmanaged fallbacks.
+- Environment Analysis compares packaged files but marks Package Deployer lifecycle
+  callbacks, native skip decisions and package deployment side effects **not assessed**
+  in **Other configured items**.
+
+Default: `$false`.
+
 ### Security assignments
 
 `securityAssignments` applies environment-specific Dataverse security after configured
@@ -2881,7 +2970,7 @@ its package identifier.
 
 ### PAC CLI Version
 
-The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). The installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` (rather than an npm package) and installs it automatically using the configured version.
+The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). On Linux and macOS, the installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` and installs it automatically using the configured version. On Windows, it uses the official Power Platform CLI MSI launcher and `pac install` so `pac package deploy` is available for the [Package Deployer preview](#package-deployer-preview).
 
 ```powershell
 pacCliVersion = '2.17.1'
@@ -2890,21 +2979,20 @@ pacCliVersion = '2.17.1'
 **Version Specifications:**
 
 - Empty string (`''`): Installs the latest stable version
-- `'prerelease'`: Installs the latest prerelease version
+- `'prerelease'`: Installs the latest prerelease version on Linux and macOS; the Windows MSI path does not support this selector and reports [ALM-043](warnings/alm-043-package-deployer-limitation.md) when Package Deployer is enabled
 - Specific version (for example `'2.17.1'`): Installs that exact version
 
-For reproducible builds/deployments, pin an explicit version.
+For reproducible builds/deployments, pin an explicit version. On Windows, confirm the exact version is accepted by the Windows MSI launcher; use `''` for the latest stable release when a different full-framework CLI version is required.
 
 The selector is chosen in this order:
 
 1. Start with `pacCliVersion` from the application configuration merged with
    [the shared defaults](../../alm-config-defaults.psd1). The default is
    `'2.17.1'`.
-2. During BUILD, the dependency installer installs or updates
-   `Microsoft.PowerApps.CLI.Tool` using that selector. An empty value means the
-   latest stable release, `'prerelease'` means the latest prerelease, and an
-   explicit version means that exact NuGet version.
-3. BUILD reads the installed tool version and writes the exact value to
+2. During dependency installation, the installer installs or updates PAC using that
+   selector. An empty value means the latest stable release, `'prerelease'` means the
+   latest prerelease (Linux and macOS), and an explicit version means that exact version.
+3. BUILD reads the installed CLI version and writes the exact value to
    `scriptDependencies.lock.json` in the artifact.
 4. Later dependency-installation and cache-resolution steps use
    `scriptDependencies.lock.json` when it is present, so its `pacCliVersion`

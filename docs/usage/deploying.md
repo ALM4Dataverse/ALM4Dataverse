@@ -133,6 +133,75 @@ separately with the same build identity.
 > timeout or cancellation may leave an import running server-side. Hooks may already
 > have partially changed data; repeated execution must be safe.
 
+## Optional Package Deployer Preview
+
+Package Deployer integration is a **PREVIEW** feature. Some ALM4Dataverse features or
+deployment scenarios may not work with it or may behave differently. Test the workflows,
+hooks, settings and data you rely on in a non-production environment before enabling it
+for production.
+
+To opt in, set the top-level `usePackageDeployer = $true` in the root `alm-config.psd1`
+(or use **Advanced > Build concurrency, workarounds and version collision guard** in
+guided setup) and run BUILD. It defaults to `$false`. For the standard managed deployment
+path, DEPLOY then uses `ALM4Dataverse.PackageDeployer.pdpkg.zip` from the build artifacts
+with `pac package deploy`. Inside the package, the normal script-based deployment runs
+the configured settings, hooks, data, assets, code apps, Power Pages, security
+assignments, CMR, SharePoint PnP, Fabric, assurance and verification behavior. Outputs
+such as deployment receipts and Playwright reports are copied back to the outer artifact
+directory for upload.
+
+- Package Deployer BUILD and deployment require Windows runners. The package project
+  targets .NET Framework 4.7.2, the packaged deployment script requires PowerShell 7
+  (`pwsh.exe`) on `PATH`, and `pac package deploy` requires PAC's Windows MSI launcher.
+- `setup-github.ps1` generates `windows-latest` BUILD and DEPLOY jobs when
+  `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
+  setup or `-ApplyConfig` after enabling the setting to regenerate existing workflows.
+  Manually maintained workflows and Azure DevOps pipelines must use Windows agents for
+  both stages.
+- `UseUnmanagedSolutions` (IMPORT) and solutions with `deployUnmanaged = $true` fall back
+  to the script-based deployment path. Guided setup and BUILD emit
+  [ALM-043](../config/warnings/alm-043-package-deployer-limitation.md) for this fallback,
+  a missing solution, the unsupported `'prerelease'` PAC selector and BUILD/DEPLOY job
+  containers.
+- Guided setup and BUILD emit
+  [ALM-042](../config/warnings/alm-042-package-deployer-runner.md) when a BUILD or DEPLOY
+  runner is not Windows or cannot be confirmed as Windows from its labels, image or
+  demand. The generated GitHub jobs use `windows-latest` and Azure DevOps defaults to
+  `windows-2022` when no runner is configured.
+- Environment Analysis reports Package Deployer lifecycle behavior as **not assessed**
+  in **Other configured items**; it still compares the solution packages.
+
+See [Package Deployer preview](../config/alm-config.md#package-deployer-preview) for
+configuration, artifact and compatibility details.
+
+### Deploy A Downloaded Package With The Standard PAC Command
+
+To test the package outside the pipeline, download the build artifact and expand it:
+
+1. On GitHub Actions, download `artifacts.zip` from the successful BUILD run's Actions
+   artifacts or prerelease Release and expand it. On Azure DevOps, download the BUILD
+   pipeline's `artifacts` artifact and expand it.
+2. Confirm the expanded artifact root contains
+   `ALM4Dataverse.PackageDeployer.pdpkg.zip`, `alm-config.psd1` and `alm\`.
+3. On a Windows machine with PowerShell 7 (`pwsh.exe`) on `PATH`, PAC installed with its
+   Windows MSI launcher, and access to the target environment, authenticate PAC to that
+   environment (for example `pac auth create --environment <url>`) and run from the
+   expanded artifact root:
+
+   ```powershell
+   pac package deploy `
+     --package .\ALM4Dataverse.PackageDeployer.pdpkg.zip `
+     --environment 'https://<your-environment>.crm.dynamics.com' `
+     --logConsole `
+     --settings 'DataverseConnRef_<name>=<connection-id>|DataverseEnvVar_<name>=<value>|DataverseServiceAccountUpn=<service-account-upn>'
+   ```
+
+   Omit `--settings` when no connection references, environment variables or service
+   account values are needed. The package runs its bundled dependency setup, restore
+   preserved PowerShell module assemblies, and executes the packaged deployment script.
+   Non-Windows hosts and the .NET tool build of PAC do not support
+   `pac package deploy` for Dataverse packages.
+
 ## Deployment Assurance And Preflight
 
 Opt-in deployment assurance adds read-only preflight checks before any target change,
@@ -144,10 +213,13 @@ deployment attempt. Behaviour, receipts and verification hooks are in
 
 ## Deployment Sequence
 
-`DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence.
-They differ in their target and package selection: `DEPLOY` deploys the selected build to
-a deployment environment, `IMPORT` builds from source and deploys unmanaged packages to
-a development environment, and BUILD validation deploys to its validation environment.
+`DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence,
+except the optional [Package Deployer preview](#optional-package-deployer-preview)
+replaces the managed script path with `pac package deploy` and runs the script sequence
+inside the package. They differ in their target and package selection: `DEPLOY` deploys
+the selected build to a deployment environment, `IMPORT` builds from source and deploys
+unmanaged packages to a development environment, and BUILD validation deploys to its
+validation environment.
 Optional item and hook [`dependsOn` dependencies](../config/alm-config.md#deployment-dependencies)
 can move individual items or add dependency ordering to hooks without changing items
 that keep their defaults. See

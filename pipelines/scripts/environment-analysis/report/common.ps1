@@ -86,6 +86,7 @@ function Get-AnalysisConfiguredItemTypeLabel {
         'SecurityRoleAssignment' { return 'Security role assignment' }
         'ColumnSecurityProfileAssignment' { return 'Column security profile assignment' }
         'TeamMembershipAssignment' { return 'Team membership assignment' }
+        'PackageDeployerDeployment' { return 'Package Deployer deployment' }
         default {
             if ([string]::IsNullOrWhiteSpace($Type)) { return 'Other' }
             return [regex]::Replace($Type, '(?<!^)([A-Z])', ' $1')

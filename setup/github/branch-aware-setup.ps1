@@ -184,10 +184,10 @@ function Get-GitHubBranchAwareSetupAdvancedStepSet {
         }
     )
     $buildExportTuningSteps = @(
-        New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $WizardState -HelpRef $DocumentationRef
-        New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $WizardState -HelpRef $DocumentationRef
-        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $WizardState -HelpRef $DocumentationRef
-        New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $WizardState -HelpRef $DocumentationRef
+        New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $WizardState -HelpRef $DocumentationRef -Provider 'GitHub'
+        New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $WizardState -HelpRef $DocumentationRef -Provider 'GitHub'
+        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $WizardState -HelpRef $DocumentationRef -Provider 'GitHub'
+        New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $WizardState -HelpRef $DocumentationRef -Provider 'GitHub'
     )
     $moduleStep = New-SetupModuleWizardStep -WizardState $WizardState -HelpRef $DocumentationRef
 
@@ -1073,6 +1073,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
     }
 
     $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
+    $packageDeployerWarningCommand = Get-SetupCommandBinding -Name Get-SetupWizardPackageDeployerWarning
     $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
     $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
     $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
@@ -1154,6 +1155,9 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
             UnavailableWarning = $runnerGate.Warning
             Summary = {
                 & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
+            }.GetNewClosure()
+            Warning = {
+                & $packageDeployerWarningCommand -WizardState $wizardState -Provider 'GitHub' -Code 'ALM-042'
             }.GetNewClosure()
             Action = {
                 $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
@@ -2527,6 +2531,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Defaults $wizardState.RuntimeDependencyDefaults `
                             -Suppressions $suppressions
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                        Get-SetupWizardPackageDeployerWarning -WizardState $wizardState -Provider 'GitHub'
                         Get-SetupStaticAnalysisWarning -Configuration $wizardState.ConfigurationSettings['staticAnalysis']
                         Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments -Suppressions $suppressions
                         Get-SetupDeploymentOrderWarning `

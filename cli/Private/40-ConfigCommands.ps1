@@ -1116,6 +1116,9 @@ function Invoke-Alm4dConfigIntent {
                 (Initialize-Alm4dConfigMap -Config $Config -Key 'build')['maxParallel'] = $buildMaxParallel
             }
             if (Test-Alm4dIntentOption -Options $o -Name 'version-collision-guard') { (Initialize-Alm4dConfigMap -Config $Config -Key 'build')['versionCollisionGuard'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'version-collision-guard') }
+            if (Test-Alm4dIntentOption -Options $o -Name 'use-package-deployer') {
+                Set-Alm4dMapValue -Map $Config -Key 'usePackageDeployer' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'use-package-deployer'))
+            }
             if (Test-Alm4dIntentOption -Options $o -Name 'import-timeout') { Set-Alm4dMapValue -Map $Config -Key 'importTimeoutSeconds' -Value ([int](Get-Alm4dIntentOption -Options $o -Name 'import-timeout')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'baseline') { (Initialize-Alm4dConfigMap -Config $Config -Key 'buildValidation')['baselineRelease'] = [string](Get-Alm4dIntentOption -Options $o -Name 'baseline') }
         }
@@ -1997,6 +2000,7 @@ function Invoke-Alm4dConfigRead {
                 buildVersion = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'buildVersion' -Default @{})
                 export = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'export' -Default @{})
                 build = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'build' -Default @{})
+                usePackageDeployer = Get-Alm4dMapValue -Map $target.Config -Key 'usePackageDeployer'
                 importTimeoutSeconds = Get-Alm4dMapValue -Map $target.Config -Key 'importTimeoutSeconds'
                 baselineRelease = [string](Get-Alm4dMapValue -Map (Get-Alm4dMapValue -Map $target.Config -Key 'buildValidation' -Default @{}) -Key 'baselineRelease')
             }

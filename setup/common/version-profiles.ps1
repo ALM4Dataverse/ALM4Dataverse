@@ -35,8 +35,8 @@ function Get-AlmVersionProfileCatalog {
             Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
         }
         'current' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '14'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order')
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '15'; Floating = $true
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'package-deployer')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -193,6 +193,7 @@ function Get-AlmConfigKeyCapability {
         '^(data|dataJobs)$' { return 'configuration-data' }
         '^(buildVersion|export|build|buildValidation)$' { return 'build-tuning' }
         '^(workarounds)$' { return 'workarounds' }
+        '^(usePackageDeployer)$' { return 'package-deployer' }
         '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|requiresDataverse|dataverseDependentModules|dataverseDependentPowerShellModules|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
         '^(assets)$' { return 'assets' }
         '^(hooks)$' { return 'hooks' }
@@ -379,6 +380,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'unmanaged-cleanup' { return 'stale unmanaged component cleanup' }
         'deployment-assurance' { return 'deployment assurance' }
         'workarounds' { return 'build workarounds' }
+        'package-deployer' { return 'Package Deployer preview' }
         'configuration-warnings' { return 'configuration warning suppressions' }
         'static-analysis' { return 'static analysis checks' }
         'deployment-order' { return 'deployment ordering' }
@@ -405,7 +407,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'package-deployer'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -613,6 +615,9 @@ function Test-AlmSetupFeatureConfigured {
             if (-not $Configuration.Contains('workarounds') -or $Configuration['workarounds'] -isnot [System.Collections.IDictionary]) { return $false }
             $workarounds = $Configuration['workarounds']
             return ($workarounds.Contains('agentFileAttachmentPaths') -and $workarounds['agentFileAttachmentPaths'] -eq $false)
+        }
+        'package-deployer' {
+            return ($Configuration.Contains('usePackageDeployer') -and $Configuration['usePackageDeployer'] -eq $true)
         }
         'configuration-warnings' {
             return (($Configuration.Contains('warningSuppressions') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningSuppressions'])) -or

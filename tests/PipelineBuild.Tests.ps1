@@ -51,6 +51,11 @@ public static class AlmBuildForEachObjectShim
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($RepositoryPath, $SolutionName, $Version, $Fingerprint)
     }
+    function Save-Module {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Test double provides Save-Module while the build fixture mocks Get-Command so Pester can inspect the calls.')]
+        param($Name, $RequiredVersion, $Path, [switch]$Force, [switch]$AllowPrerelease)
+    }
 
     function New-CodeBuildTestProject {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper creates disposable project fixture files under the test drive.')]
@@ -407,6 +412,71 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
         $lock.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
         $lock.pacCliVersion | Should -Be '2.16.1'
+    }
+
+    It 'builds uses the Package Deployer package overlay and preserves bundled module assemblies' {
+        $hookDirectory = Join-Path $script:sourceDirectory 'hooks'
+        New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $hookDirectory 'predeploy.ps1') -Value 'param($Context); Write-Output "pre-deploy"'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    assets = @('data', 'hooks')
+    usePackageDeployer = $true
+    hooks = @{ preDeploy = @('hooks/predeploy.ps1') }
+}
+'@
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $packageArchivePath = Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+        $packageArchive = [System.IO.Compression.ZipFile]::Open($packageArchivePath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $contentTypesEntry = $packageArchive.CreateEntry('[Content_Types].xml')
+            $contentTypesWriter = [System.IO.StreamWriter]::new($contentTypesEntry.Open())
+            try { $contentTypesWriter.Write('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml" /></Types>') }
+            finally { $contentTypesWriter.Dispose() }
+            $moduleEntry = $packageArchive.CreateEntry('PkgAssets/modules/Example/1.0/Example.dll')
+            $moduleWriter = [System.IO.StreamWriter]::new($moduleEntry.Open())
+            try { $moduleWriter.Write('module assembly') }
+            finally { $moduleWriter.Dispose() }
+            $null = $packageArchive.CreateEntry('PkgAssets/manifest.ppkg.json')
+        }
+        finally { $packageArchive.Dispose() }
+        Mock Save-Module {}
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $packageArchive = [System.IO.Compression.ZipFile]::OpenRead($packageArchivePath)
+        try {
+            $entryNames = @($packageArchive.Entries | ForEach-Object { $_.FullName })
+            $entryNames | Should -Contain 'PkgAssets/manifest.ppkg.json'
+            $entryNames | Should -Contain 'PkgAssets/alm-config.psd1'
+            $entryNames | Should -Contain 'PkgAssets/scriptDependencies.lock.json'
+            $entryNames | Should -Contain 'PkgAssets/data/example.txt'
+            $entryNames | Should -Contain 'PkgAssets/solutions/Example.zip'
+            $entryNames | Should -Contain 'PkgAssets/hooks/predeploy.ps1'
+            $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll'
+            $entryNames | Should -Contain 'PkgAssets/modules/Example/1.0/Example.dll.bin'
+            $contentTypesReader = [System.IO.StreamReader]::new($packageArchive.GetEntry('[Content_Types].xml').Open())
+            try { $contentTypesText = $contentTypesReader.ReadToEnd() } finally { $contentTypesReader.Dispose() }
+            $contentTypesText | Should -Match 'Extension="bin"'
+        }
+        finally { $packageArchive.Dispose() }
+        Should -Invoke Save-Module -Times 2 -Exactly
+        Test-Path (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+        Test-Path (Join-Path $script:artifactDirectory 'data/example.txt') | Should -BeTrue
+        Test-Path (Join-Path $script:artifactDirectory 'hooks/predeploy.ps1') | Should -BeTrue
+    }
+
+    It 'rejects a non-Boolean usePackageDeployer setting' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    usePackageDeployer = 'true'
+    hooks = @{}
+}
+'@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*usePackageDeployer must be*'
     }
 
     It 'builds with an empty solutions array' {

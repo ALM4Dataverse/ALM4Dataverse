@@ -88,6 +88,13 @@ jobs:
       displayName: 'Checkout ALM Templates Repository'
       path: alm
 
+    # BUILD compiles the Package Deployer project when usePackageDeployer is enabled.
+    - task: UseDotNet@2
+      displayName: 'Install .NET SDK'
+      inputs:
+        packageType: 'sdk'
+        version: '10.x'
+
 
     - pwsh: |
         $ErrorActionPreference = 'Stop'

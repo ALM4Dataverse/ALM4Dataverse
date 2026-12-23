@@ -39,6 +39,7 @@ BeforeAll {
     export = @{ parallel = $true; maxParallel = 2 }
     build = @{ parallel = $false; maxParallel = 1; versionCollisionGuard = $true }
     workarounds = @{ agentFileAttachmentPaths = $true }
+    usePackageDeployer = $false
     importTimeoutSeconds = 3600
     buildValidation = @{ baselineRelease = '@TEST' }
     solutionCheck = @{ enabled = $true; failThreshold = 'High'; geo = 'UnitedStates' }
@@ -144,7 +145,7 @@ Describe 'alm4d configuration mutations' {
                 @('setting', 'set', 'NewSetting', '--phase', 'post-deploy-organization', '--value', '@(1, 2)'),
                 @('setting', 'unset', 'NewSetting', '--phase', 'post-deploy-organization'),
                 @('runner', 'set', '--provider', 'azDO', '--scope', 'build', '--vm-image', 'ubuntu-latest', '--demands', 'Agent.OS -equals Linux', '--container-image', 'img:latest'),
-                @('tuning', 'set', '--version-default', '1.1.0', '--branch-version', 'main=2.1.0', '--export-parallel', 'off', '--build-parallel', 'on', '--build-max-parallel', '2', '--version-collision-guard', 'off', '--baseline', '@PROD'),
+                @('tuning', 'set', '--version-default', '1.1.0', '--branch-version', 'main=2.1.0', '--export-parallel', 'off', '--build-parallel', 'on', '--build-max-parallel', '2', '--version-collision-guard', 'off', '--use-package-deployer', 'on', '--baseline', '@PROD'),
                 @('workaround', 'set', '--agent-file-attachment-paths', 'off'),
                 @('runtime', 'set', '--kind', 'script', '--name', 'X', '--version', '1.0.0'), @('runtime', 'remove', '--kind', 'script', '--name', 'X'),
                 @('runtime', 'remove', '--kind', 'pac'), @('runtime', 'set', '--kind', 'node', '--version', '22'),
@@ -175,6 +176,7 @@ Describe 'alm4d configuration mutations' {
         $config.buildVersion.branches.main | Should -Be '2.1.0'
         $config.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $config.importTimeoutSeconds | Should -Be 3600
+        $config.usePackageDeployer | Should -BeTrue
         $config.GitHubUseEnvironments | Should -BeFalse
         $config.scriptDependencies.Keys | Should -Contain 'PnP.PowerShell'
     }
