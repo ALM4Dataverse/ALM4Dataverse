@@ -1143,8 +1143,16 @@ function Select-SetupE2eMenuItem {
                 if ($targetIndex -lt 0 -and $lines[$lineIndex] -match $targetPattern) { $targetIndex = $lineIndex }
             }
             $navigationKeys = if ($targetIndex -ge 0 -and $selectedIndex -ge 0 -and $targetIndex -lt $selectedIndex) { $upKeys } else { $downKeys }
+            $previousSelectedLine = if ($selectedIndex -ge 0) { [string]$lines[$selectedIndex] } else { '' }
             Send-SetupE2eInput -Session $Session -InputText $navigationKeys
             $navigated++
+            $highlightDeadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(1500, $SettleMilliseconds))
+            while ([DateTime]::UtcNow -lt $highlightDeadline) {
+                Start-Sleep -Milliseconds 50
+                $updatedLines = @(Get-SetupE2eScreen -Session $Session)
+                $updatedSelected = @($updatedLines | Where-Object { $_ -match '^\s*>\s' } | Select-Object -First 1)
+                if ($updatedSelected.Count -gt 0 -and [string]$updatedSelected[0] -ne $previousSelectedLine) { break }
+            }
         }
 
         if ($SettleMilliseconds -gt 0) {

@@ -586,6 +586,31 @@ Describe 'Setup E2E engine' {
         }
     }
 
+    It 'waits for the highlight to move before sending another navigation key' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $script:navigationReads = 0
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @('  First', '> Second')
+            }
+            elseif ($script:navigationReads++ -lt 2) {
+                @('  First', '> Second')
+            }
+            else {
+                @('> First', '  Second')
+            }
+        }.GetNewClosure()
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text 'First' -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{UP}'), "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
     It 'does not select an action whose label only contains the requested item text' {
         $session = Initialize-SetupE2eTestSession
         $terminal = $session.Terminal
