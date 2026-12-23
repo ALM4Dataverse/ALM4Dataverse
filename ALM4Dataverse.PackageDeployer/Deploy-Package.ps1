@@ -21,6 +21,9 @@
 .PARAMETER OutputPath
     Directory that receives deployment-receipts, playwright-report and
     playwright-results. Defaults to deployment-output beside this script.
+.PARAMETER PackageRoot
+    Folder containing the package archive and alm-config.psd1. Defaults to the
+    folder containing this script.
 .PARAMETER Operation
     Deployment operation context. DEPLOY is the default. BUILD_VALIDATION records a
     validation run and does not take a backup checkpoint.
@@ -36,6 +39,7 @@ param(
     [Parameter()][string]$TargetName = '',
     [Parameter()][string]$ServiceAccountUpn = '',
     [Parameter()][string]$OutputPath = '',
+    [Parameter()][string]$PackageRoot = '',
     [Parameter()][ValidateSet('DEPLOY', 'BUILD_VALIDATION')][string]$Operation = 'DEPLOY',
     [Parameter()][switch]$Help
 )
@@ -56,6 +60,7 @@ Parameters:
   -TargetName <name>        Optional target name for environment-specific features
   -ServiceAccountUpn <upn>  Process owner UPN for the default solution key
   -OutputPath <path>        Output directory (default: deployment-output beside this script)
+  -PackageRoot <path>       Folder with the package archive and alm-config.psd1 (default: beside this script)
   -Operation <name>         DEPLOY (default) or BUILD_VALIDATION
   -Help                     Show this help
 
@@ -116,9 +121,10 @@ if ($Help) {
     return
 }
 
+$packageRootPath = if ([string]::IsNullOrWhiteSpace($PackageRoot)) { $PSScriptRoot } else { [System.IO.Path]::GetFullPath($PackageRoot) }
 $contextPath = $ContextFile
 if ([string]::IsNullOrWhiteSpace($contextPath)) {
-    $defaultContextPath = Join-Path $PSScriptRoot 'deployment-context.json'
+    $defaultContextPath = Join-Path $packageRootPath 'deployment-context.json'
     if (Test-Path -LiteralPath $defaultContextPath -PathType Leaf) {
         $contextPath = $defaultContextPath
     }
@@ -184,9 +190,9 @@ if ($resolvedOperation -notin @('DEPLOY', 'BUILD_VALIDATION')) {
     throw "operation '$resolvedOperation' is invalid. Use DEPLOY or BUILD_VALIDATION."
 }
 
-$packagePath = Join-Path $PSScriptRoot 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+$packagePath = Join-Path $packageRootPath 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
 if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
-    throw "Package file '$packagePath' was not found beside this script."
+    throw "Package file '$packagePath' was not found in the package folder."
 }
 $pacCommand = Get-Command -Name 'pac' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($null -eq $pacCommand) {
@@ -228,7 +234,7 @@ if ($context.Contains('serviceAccountUpn') -and $null -ne $context['serviceAccou
     $resolvedDefaultServiceAccount = [string](Resolve-PackageContextValue -Value $context['serviceAccountUpn'] -FieldName 'serviceAccountUpn')
 }
 $requiredServiceAccountKeys = [System.Collections.Generic.List[string]]::new()
-$configPath = Join-Path $PSScriptRoot 'alm-config.psd1'
+$configPath = Join-Path $packageRootPath 'alm-config.psd1'
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
         $config = Import-PowerShellDataFile -LiteralPath $configPath
@@ -265,7 +271,7 @@ foreach ($key in @($requiredServiceAccountKeys)) {
     }
 }
 
-$resolvedOutputPath = Join-Path $PSScriptRoot 'deployment-output'
+$resolvedOutputPath = Join-Path $packageRootPath 'deployment-output'
 if ($context.Contains('outputPath') -and -not [string]::IsNullOrWhiteSpace([string]$context['outputPath'])) {
     $resolvedOutputPath = [string](Resolve-PackageContextValue -Value ([string]$context['outputPath']) -FieldName 'outputPath')
 }

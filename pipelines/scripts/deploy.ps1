@@ -141,7 +141,8 @@ Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
 $workaroundSettings = Get-AlmWorkaroundSetting -Config $solutionsConfig
 $packageDeployerEnabled = Get-AlmUsePackageDeployer -Config $solutionsConfig
-$hasUnmanagedSolution = @($solutionsConfig.solutions | Where-Object {
+$configuredSolutions = if ($solutionsConfig.Contains('solutions') -and $null -ne $solutionsConfig.solutions) { @($solutionsConfig.solutions) } else { @() }
+$hasUnmanagedSolution = @($configuredSolutions | Where-Object {
         $_ -is [System.Collections.IDictionary] -and $_.Contains('deployUnmanaged') -and $_.deployUnmanaged -eq $true
     }).Count -gt 0
 $packagePath = Join-Path $ArtifactsPath 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
@@ -520,7 +521,7 @@ if ($usePackageDeployment) {
     $serviceAccountKeys = [System.Collections.Generic.List[string]]::new()
     $null = $seenSettingNames.Add('DataverseServiceAccountUpn')
     $serviceAccountKeys.Add('DataverseServiceAccountUpn')
-    foreach ($solutionConfig in @($solutionsConfig.solutions)) {
+    foreach ($solutionConfig in $configuredSolutions) {
         if ($solutionConfig -is [System.Collections.IDictionary] -and $solutionConfig.Contains('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace([string]$solutionConfig.serviceAccountUpnConfigKey)) {
             $configuredKey = [string]$solutionConfig.serviceAccountUpnConfigKey
             if ($seenSettingNames.Add($configuredKey)) {
@@ -529,7 +530,9 @@ if ($usePackageDeployment) {
         }
     }
     foreach ($serviceAccountKey in $serviceAccountKeys) {
-        $serviceAccountValue = [System.Environment]::GetEnvironmentVariable($serviceAccountKey)
+        # Deployment reads the upper-cased environment variable name on every platform;
+        # the runtime setting keeps the configuration key spelling used by the package.
+        $serviceAccountValue = [System.Environment]::GetEnvironmentVariable($serviceAccountKey.ToUpperInvariant())
         if (-not [string]::IsNullOrWhiteSpace($serviceAccountValue)) {
             $settingsEntries.Add("$serviceAccountKey=$serviceAccountValue")
         }

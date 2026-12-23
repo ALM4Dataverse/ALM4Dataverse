@@ -62,6 +62,8 @@ Describe 'Dependency installation' {
             ALM4DATAVERSE_NUGET_CACHE = $env:ALM4DATAVERSE_NUGET_CACHE
             FAKE_FABRIC_PYTHON_LOG = $env:FAKE_FABRIC_PYTHON_LOG
             LOCALAPPDATA = $env:LOCALAPPDATA
+            ProgramFiles = $env:ProgramFiles
+            'ProgramFiles(x86)' = ${env:ProgramFiles(x86)}
             PAC_TEST_ARGS = $env:PAC_TEST_ARGS
             TEST_PAC_BAD_VERSION = $env:TEST_PAC_BAD_VERSION
         }
@@ -323,7 +325,77 @@ if "%TEST_PAC_BAD_VERSION%"=="true" (
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'msiexec.exe' }
     }
 
-    It 'rejects prerelease PAC selection on the Windows MSI path when Package Deployer is enabled' -Skip:(-not $IsWindows) {
+    It 'installs PAC CLI through the mocked Windows MSI launcher branch on non-Windows hosts' -Skip:$IsWindows {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        $env:LOCALAPPDATA = Join-Path $script:dependencyDirectory 'LocalAppData'
+        $env:ProgramFiles = Join-Path $script:dependencyDirectory 'ProgramFiles'
+        ${env:ProgramFiles(x86)} = Join-Path $script:dependencyDirectory 'ProgramFilesX86'
+        $pacDirectory = Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI'
+        New-Item -ItemType Directory -Path $pacDirectory -Force | Out-Null
+        $env:PAC_TEST_ARGS = Join-Path $script:dependencyDirectory 'pac-arguments.txt'
+        $pacScriptPath = Join-Path $pacDirectory 'pac.exe'
+        Set-Content -LiteralPath $pacScriptPath -Value @'
+#!/bin/sh
+if [ "$1" = "install" ] && [ "$2" = "--help" ]; then
+  echo "Microsoft Power Platform CLI"
+  echo "Usage: pac install latest"
+  exit 0
+fi
+if [ "$1" = "install" ]; then
+  echo "$*" > "$PAC_TEST_ARGS"
+  exit 0
+fi
+if [ "$TEST_PAC_BAD_VERSION" = "true" ]; then
+  echo "not a PAC version"
+  exit 0
+fi
+echo "Microsoft Power Platform CLI"
+echo "Version: 2.17.1+gd54795c (.NET Framework 4.8.10011.0)"
+exit 0
+'@
+        [System.IO.File]::SetUnixFileMode($pacScriptPath, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
+        Mock Invoke-WebRequest {}
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = '2.17.1' }"
+
+        $output = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') 6>&1 | Out-String
+        (Get-Content -LiteralPath $env:PAC_TEST_ARGS -Raw).Trim() | Should -Be 'install 2.17.1'
+        $output | Should -Match 'Installed PAC CLI version 2.17.1'
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'msiexec.exe' }
+
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ usePackageDeployer = $true }'
+        $null = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1')
+        (Get-Content -LiteralPath $env:PAC_TEST_ARGS -Raw).Trim() | Should -Be 'install latest'
+
+        $env:TEST_PAC_BAD_VERSION = 'true'
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed version could not be resolved*'
+    }
+
+    It 'fails when the Windows MSI installation exits unsuccessfully' {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        Mock Invoke-WebRequest { param($Uri, $OutFile) $null = $Uri; Set-Content -LiteralPath $OutFile -Value 'msi' }
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 1603 } }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = '2.17.1' }"
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*MSI installation failed with exit code 1603*'
+    }
+
+    It 'fails when the Windows MSI launcher cannot be resolved' {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        $env:LOCALAPPDATA = Join-Path $script:dependencyDirectory 'EmptyLocalAppData'
+        $env:ProgramFiles = Join-Path $script:dependencyDirectory 'EmptyProgramFiles'
+        ${env:ProgramFiles(x86)} = Join-Path $script:dependencyDirectory 'EmptyProgramFilesX86'
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'where.exe' }
+        Mock Invoke-WebRequest { param($Uri, $OutFile) $null = $Uri; Set-Content -LiteralPath $OutFile -Value 'msi' }
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = '2.17.1' }"
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*MSI launcher could not be resolved*'
+    }
+
+    It 'rejects prerelease PAC selection on the Windows MSI path when Package Deployer is enabled' {
         Mock Test-AlmOperatingSystemWindows { $true }
         Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = 'prerelease' }"
 

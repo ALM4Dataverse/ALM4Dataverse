@@ -913,7 +913,9 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
-    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $WizardState.BuildExportTuning -Cmr $WizardState.Cmr
+    $wizardTuning = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'BuildExportTuning'
+    $wizardCmr = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardTuning -Cmr $wizardCmr
     if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
         throw "Package Deployer configuration is invalid: $packageDeployerIssue"
     }

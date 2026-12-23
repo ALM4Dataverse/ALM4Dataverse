@@ -1000,7 +1000,9 @@ function Test-AzDoBranchAwareSetupPreviewConfiguration {
         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
         return $false
     }
-    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardState.BuildExportTuning -Cmr $wizardState.Cmr
+    $wizardTuning = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'BuildExportTuning'
+    $wizardCmr = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'Cmr'
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardTuning -Cmr $wizardCmr
     if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
         Write-Host "Fix the Package Deployer configuration before previewing: $packageDeployerIssue" -ForegroundColor Yellow
         return $false

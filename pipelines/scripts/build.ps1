@@ -117,7 +117,7 @@ function Get-PacCliInstalledPackageVersion {
         [string]$PacPath
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($PacToolPath) -and (Test-Path -LiteralPath $PacToolPath)) {
+    if (-not [string]::IsNullOrWhiteSpace($PacToolPath) -and (Test-Path $PacToolPath)) {
         $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
         if ($dotnet) {
             $toolListOutput = @(& $dotnet.Source tool list --tool-path $PacToolPath 2>&1)
@@ -132,7 +132,7 @@ function Get-PacCliInstalledPackageVersion {
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($PacPath) -or -not (Test-Path -LiteralPath $PacPath)) {
+    if ([string]::IsNullOrWhiteSpace($PacPath) -or -not (Test-Path $PacPath)) {
         return ''
     }
 

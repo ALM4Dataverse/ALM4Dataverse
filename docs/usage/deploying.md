@@ -224,8 +224,8 @@ pwsh .\Deploy-Package.ps1 -ContextFile .\deployment-context.json
 ```
 
 `pwsh .\Deploy-Package.ps1 -Help` lists the optional overrides. The wrapper accepts
-`-EnvironmentUrl`, `-TargetName`, `-ServiceAccountUpn`, `-OutputPath` and `-Operation`
-overrides. `targetName` is optional for ordinary deployment and defaults to the host name
+`-EnvironmentUrl`, `-TargetName`, `-ServiceAccountUpn`, `-OutputPath`, `-PackageRoot`
+and `-Operation` overrides. `targetName` is optional for ordinary deployment and defaults to the host name
 from `environmentUrl`.
 
 For a package that must work without internal environment names, the package author

@@ -56,7 +56,6 @@ exit 0
     function Initialize-TestPackageWrapperRoot {
         param([Parameter(Mandatory)][string]$Root)
         New-Item -ItemType Directory -Path $Root -Force | Out-Null
-        Copy-Item -LiteralPath $script:wrapperSource -Destination (Join-Path $Root 'Deploy-Package.ps1') -Force
         Set-Content -LiteralPath (Join-Path $Root 'ALM4Dataverse.PackageDeployer.pdpkg.zip') -Value 'package'
         Set-Content -LiteralPath (Join-Path $Root 'alm-config.psd1') -Value @'
 @{
@@ -66,7 +65,7 @@ exit 0
     )
 }
 '@
-        return (Join-Path $Root 'Deploy-Package.ps1')
+        return $script:wrapperSource
     }
 }
 
@@ -277,7 +276,7 @@ Describe 'Customer package deployment wrapper' {
             operation             = 'BUILD_VALIDATION'
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        & $script:wrapper -ContextFile $contextPath
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
 
         $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
         $record['Arguments'] | Should -Contain 'package'
@@ -308,7 +307,7 @@ Describe 'Customer package deployment wrapper' {
             environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        & $script:wrapper -ContextFile $contextPath
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
 
         $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
         $record['Environment']['ALM_ENVIRONMENT_NAME'] | Should -Be 'customer.crm.dynamics.com'
@@ -317,7 +316,7 @@ Describe 'Customer package deployment wrapper' {
 
     It 'rejects missing or unresolved context values with actionable messages' {
         {
-            & $script:wrapper -EnvironmentUrl 'https://customer.crm.dynamics.com'
+            & $script:wrapper -PackageRoot $script:artifactRoot -EnvironmentUrl 'https://customer.crm.dynamics.com'
         } | Should -Throw '*serviceAccountUpn*'
 
         $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
@@ -327,7 +326,7 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
             environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
-        { & $script:wrapper -ContextFile $contextPath } | Should -Throw '*placeholder*environmentUrl*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*placeholder*environmentUrl*'
 
         @{
             environmentUrl       = 'https://customer.crm.dynamics.com'
@@ -335,7 +334,7 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
             environmentVariables = @{ contoso_Endpoint = '${env:MISSING_PACKAGE_TEST_VALUE}' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
-        { & $script:wrapper -ContextFile $contextPath } | Should -Throw "*MISSING_PACKAGE_TEST_VALUE*not set*"
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw "*MISSING_PACKAGE_TEST_VALUE*not set*"
 
         @{
             environmentUrl       = 'https://customer.crm.dynamics.com'
@@ -343,7 +342,7 @@ Describe 'Customer package deployment wrapper' {
             environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
             unexpected           = 'value'
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
-        { & $script:wrapper -ContextFile $contextPath } | Should -Throw '*unexpected*not supported*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*unexpected*not supported*'
 
         @{
             environmentUrl       = 'https://customer.crm.dynamics.com'
@@ -351,7 +350,7 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
             environmentVariables = 'not-an-object'
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
-        { & $script:wrapper -ContextFile $contextPath } | Should -Throw '*environmentVariables*must be a JSON object*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*environmentVariables*must be a JSON object*'
     }
 
     It 'reports a failed PAC deployment and restores environment variables' {
@@ -363,13 +362,118 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        { & $script:wrapper -ContextFile $contextPath } | Should -Throw '*failed with exit code 7*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*failed with exit code 7*'
         [Environment]::GetEnvironmentVariable('ALM_ENVIRONMENT_NAME', 'Process') | Should -BeNullOrEmpty
     }
 
     It 'supports help and parameter overrides with a missing context file' {
         $helpOutput = & $script:wrapper -Help 6>&1 | Out-String
         $helpOutput | Should -Match 'Deploy this package'
-        { & $script:wrapper -ContextFile (Join-Path $script:artifactRoot 'missing.json') } | Should -Throw '*was not found*'
+        $helpOutput | Should -Match 'PackageRoot'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile (Join-Path $script:artifactRoot 'missing.json') } | Should -Throw '*was not found*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot } | Should -Throw '*environment URL is required*'
+    }
+
+    It 'reads the default context file and applies parameter overrides' {
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+        $outputPath = Join-Path $script:root 'custom-output'
+
+        & $script:wrapper -PackageRoot $script:artifactRoot -TargetName 'Override Target' -OutputPath $outputPath -Operation 'BUILD_VALIDATION'
+
+        $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
+        $record['Environment']['ALM_ENVIRONMENT_NAME'] | Should -Be 'Override Target'
+        $record['Environment']['ALM4DATAVERSE_OUTER_ARTIFACTS_PATH'] | Should -Be $outputPath
+        $record['Arguments'] | Should -Contain 'ALM4DATAVERSE_PACKAGE_OPERATION=BUILD_VALIDATION'
+    }
+
+    It 'rejects invalid context structures and values' {
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        Set-Content -LiteralPath $contextPath -Value '{invalid'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*not valid JSON*'
+
+        Set-Content -LiteralPath $contextPath -Value '[]'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*must contain a JSON object*'
+
+        Set-Content -LiteralPath $contextPath -Value '{}'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*environment URL is required*'
+
+        @{ environmentUrl = 'http://customer.crm.dynamics.com' } | ConvertTo-Json | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*absolute https URL*'
+
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = '<replace-me>'
+        } | ConvertTo-Json | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*placeholder*serviceAccountUpn*'
+
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+            operation         = 'UNKNOWN'
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*operation*invalid*'
+
+        @{
+            environmentUrl        = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn     = 'svc-app@contoso.example'
+            serviceAccounts       = @{ AltOwner = 'owner@contoso.example' }
+            connectionReferences  = @{ contoso_ref = '' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*contoso_ref*must have a connection ID*'
+
+        @{
+            environmentUrl       = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn    = 'svc-app@contoso.example'
+            serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
+            environmentVariables = @{ '' = 'value' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*environmentVariables*empty schema name*'
+
+        @{
+            environmentUrl       = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn    = 'svc-app@contoso.example'
+            serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
+            environmentVariables = @{ contoso_Endpoint = '' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*contoso_Endpoint*must have a value*'
+
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+            variables         = @{ CUSTOM_VARIABLE = '' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*CUSTOM_VARIABLE*must not be empty*'
+
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*serviceAccounts.AltOwner*'
+    }
+
+    It 'rejects a missing package archive or PAC CLI' {
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath
+
+        $packagePath = Join-Path $script:artifactRoot 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+        Move-Item -LiteralPath $packagePath -Destination (Join-Path $script:artifactRoot 'moved.zip')
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*was not found in the package folder*'
+        Move-Item -LiteralPath (Join-Path $script:artifactRoot 'moved.zip') -Destination $packagePath
+
+        $emptyPath = Join-Path $script:root 'empty-path'
+        New-Item -ItemType Directory -Path $emptyPath -Force | Out-Null
+        $env:PATH = $emptyPath
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*pac*was not found on PATH*'
     }
 }
