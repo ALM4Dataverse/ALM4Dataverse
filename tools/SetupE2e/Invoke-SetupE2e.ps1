@@ -1104,7 +1104,9 @@ function Select-SetupE2eMenuItem {
             # Give the interactive search a moment to repaint and highlight its best
             # match before navigating in the unfiltered list, which can select a
             # stale neighbouring row.
-            $filterGraceDeadline = [DateTime]::UtcNow.AddSeconds(2)
+            # Long setup menus with warning summaries can take several seconds to filter
+            # and repaint before the search result highlight is reliable.
+            $filterGraceDeadline = [DateTime]::UtcNow.AddSeconds(5)
             if ($SettleMilliseconds -gt 0) {
                 Start-Sleep -Milliseconds $SettleMilliseconds
             }
