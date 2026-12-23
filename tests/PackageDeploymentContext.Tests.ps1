@@ -96,6 +96,7 @@ if ($arguments.Count -ge 2 -and $arguments[0] -eq 'auth') {
                     exit 10
                 }
                 if ($env:FAKE_PAC_TOKEN_CACHE_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_TOKEN_CACHE_FILE -Value 'fake interactive token cache' -Encoding utf8 }
+                if ($env:FAKE_PAC_AUTH_PROFILES_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_AUTH_PROFILES_FILE -Value 'fake interactive auth profiles' -Encoding utf8 }
                 Write-Output 'fake interactive Power Platform CLI sign-in prompt'
             }
             exit 0
@@ -348,6 +349,7 @@ Describe 'Customer package deployment wrapper' {
         $script:savedFakeInteractiveExit = $env:FAKE_PAC_INTERACTIVE_EXIT
         $script:savedFakeLeaveProfile = $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL
         $script:savedFakeTokenCacheFile = $env:FAKE_PAC_TOKEN_CACHE_FILE
+        $script:savedFakeAuthProfilesFile = $env:FAKE_PAC_AUTH_PROFILES_FILE
         $script:savedFakeDeleteExit = $env:FAKE_PAC_DELETE_EXIT
         $script:savedFakeSelectExit = $env:FAKE_PAC_SELECT_EXIT
         $script:savedCi = $env:CI
@@ -365,6 +367,7 @@ Describe 'Customer package deployment wrapper' {
         $env:FAKE_PAC_INTERACTIVE_EXIT = 'ok'
         $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL = 'no'
         Remove-Item -LiteralPath 'Env:FAKE_PAC_TOKEN_CACHE_FILE' -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath 'Env:FAKE_PAC_AUTH_PROFILES_FILE' -ErrorAction SilentlyContinue
         $env:FAKE_PAC_DELETE_EXIT = 'ok'
         $env:FAKE_PAC_SELECT_EXIT = 'ok'
         Remove-Item -LiteralPath 'Env:CI' -ErrorAction SilentlyContinue
@@ -386,6 +389,7 @@ Describe 'Customer package deployment wrapper' {
                 @{ Name = 'FAKE_PAC_INTERACTIVE_EXIT'; Value = $script:savedFakeInteractiveExit },
                 @{ Name = 'FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL'; Value = $script:savedFakeLeaveProfile },
                 @{ Name = 'FAKE_PAC_TOKEN_CACHE_FILE'; Value = $script:savedFakeTokenCacheFile },
+                @{ Name = 'FAKE_PAC_AUTH_PROFILES_FILE'; Value = $script:savedFakeAuthProfilesFile },
                 @{ Name = 'FAKE_PAC_DELETE_EXIT'; Value = $script:savedFakeDeleteExit },
                 @{ Name = 'FAKE_PAC_SELECT_EXIT'; Value = $script:savedFakeSelectExit },
                 @{ Name = 'CI'; Value = $script:savedCi },
@@ -431,17 +435,21 @@ Describe 'Customer package deployment wrapper' {
         $selectRecord['Arguments'] | Should -Contain '1'
     }
 
-    It 'restores the PAC token cache after interactive sign-in' {
+    It 'restores the PAC profiles and token cache after sign-in' {
         $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
         $nestedRoot = Join-Path (Join-Path $script:root 'PowerAppsCLI') 'tools'
         $nestedFakePac = Initialize-TestFakePacDirectory -Root $nestedRoot
         $stateDirectory = Split-Path -Parent $nestedRoot
         $cachePath = Join-Path $stateDirectory 'tokencache_msalv3.dat'
+        $authProfilesPath = Join-Path $stateDirectory 'authprofiles_v2.json'
         Set-Content -LiteralPath $cachePath -Value 'original-cache' -Encoding utf8
+        Set-Content -LiteralPath $authProfilesPath -Value '{"Profiles":[{"Name":"Existing Profile"}]}' -Encoding utf8
         $originalBytes = [System.IO.File]::ReadAllBytes($cachePath)
+        $originalAuthProfilesBytes = [System.IO.File]::ReadAllBytes($authProfilesPath)
         $env:PATH = "$($nestedFakePac.Directory)$([System.IO.Path]::PathSeparator)$($script:savedPath)"
         $env:FAKE_PAC_LOG = $nestedFakePac.LogPath
         $env:FAKE_PAC_TOKEN_CACHE_FILE = $cachePath
+        $env:FAKE_PAC_AUTH_PROFILES_FILE = $authProfilesPath
         $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
         @{
             environmentUrl    = 'https://customer-test.crm.dynamics.com'
@@ -452,6 +460,7 @@ Describe 'Customer package deployment wrapper' {
         & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
 
         [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($cachePath)) | Should -Be ([Convert]::ToBase64String($originalBytes))
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($authProfilesPath)) | Should -Be ([Convert]::ToBase64String($originalAuthProfilesBytes))
         Get-FakePacRecord -LogPath $nestedFakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
     }
 

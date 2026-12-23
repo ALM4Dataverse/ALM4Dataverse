@@ -317,15 +317,16 @@ function Get-PackagePacStateDirectory {
     return $null
 }
 
-function Get-PackagePacTokenCacheSnapshot {
-    # Interactive sign-in writes user tokens into the shared PAC MSAL cache. Snapshot
-    # the existing cache so cleanup can remove tokens acquired only for this run.
+function Get-PackagePacStateSnapshot {
+    # PAC profile creation and interactive sign-in can modify authprofiles_v2.json
+    # (including replacing profiles that compare equal) and the shared MSAL token
+    # cache. Snapshot the existing PAC state so cleanup restores it exactly.
     $stateDirectory = Get-PackagePacStateDirectory
     if ([string]::IsNullOrWhiteSpace($stateDirectory)) {
         return $null
     }
     $files = @()
-    foreach ($fileName in @('tokencache_msalv3.dat', 'tokencache.dat')) {
+    foreach ($fileName in @('authprofiles_v2.json', 'tokencache_msalv3.dat', 'tokencache.dat')) {
         $path = Join-Path $stateDirectory $fileName
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             $files += [pscustomobject]@{
@@ -345,7 +346,7 @@ function Get-PackagePacTokenCacheSnapshot {
     return [pscustomobject]@{ Files = @($files) }
 }
 
-function Restore-PackagePacTokenCache {
+function Restore-PackagePacStateSnapshot {
     param([Parameter()][AllowNull()]$Snapshot)
 
     if ($null -eq $Snapshot) {
@@ -374,7 +375,7 @@ function Restore-PackagePacTokenCache {
             }
         }
         catch {
-            $issues.Add("Could not restore PAC token cache file '$($file.Path)': $($_.Exception.Message)")
+            $issues.Add("Could not restore PAC state file '$($file.Path)': $($_.Exception.Message)")
         }
     }
     return @($issues.ToArray())
@@ -522,10 +523,10 @@ $environmentVariables['ALM4DATAVERSE_OUTER_ARTIFACTS_PATH'] = $resolvedOutputPat
 $environmentVariables['ALM_ENVIRONMENT_NAME'] = $resolvedTargetName
 
 $previousPacProfileIndex = Get-PackagePacActiveProfileIndex
+$pacStateSnapshot = Get-PackagePacStateSnapshot
 $temporaryPacProfileName = 'ALM4D-Pkg-' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
 $temporaryPacProfileAttempted = $false
 $temporaryPacProfileCreated = $false
-$pacTokenCacheSnapshot = $null
 $deploymentError = $null
 $cleanupIssues = @()
 try {
@@ -534,16 +535,20 @@ try {
     $createResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'create', '--managedIdentity', '--name', $temporaryPacProfileName, '--environment', $resolvedEnvironmentUrl)
     if ($createResult.ExitCode -ne 0) {
         $defaultCredentialDetail = if ([string]::IsNullOrWhiteSpace($createResult.Text)) { '' } else { "`n$($createResult.Text)" }
-        $partialCleanupIssues = @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex)
+        $partialCleanupIssues = if ($null -ne $pacStateSnapshot) {
+            @(Restore-PackagePacStateSnapshot -Snapshot $pacStateSnapshot)
+        }
+        else {
+            @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex)
+        }
         if ($partialCleanupIssues.Count -gt 0) {
-            throw "DefaultAzureCredential sign-in failed and the temporary PAC profile cleanup failed:$defaultCredentialDetail`n$($partialCleanupIssues -join "`n")"
+            throw "DefaultAzureCredential sign-in failed and the temporary PAC state cleanup failed:$defaultCredentialDetail`n$($partialCleanupIssues -join "`n")"
         }
         if (-not (Test-PackageInteractiveSignInAvailable)) {
             throw "Could not authenticate to Power Platform CLI using DefaultAzureCredential. Configure an Azure identity such as an 'az login' session, environment credentials or a managed identity.$defaultCredentialDetail"
         }
         Write-Host "DefaultAzureCredential sign-in did not succeed.$defaultCredentialDetail"
         Write-Host 'Starting interactive Power Platform CLI sign-in...'
-        $pacTokenCacheSnapshot = Get-PackagePacTokenCacheSnapshot
         $interactivePreviousNativePreference = $PSNativeCommandUseErrorActionPreference
         try {
             $PSNativeCommandUseErrorActionPreference = $false
@@ -594,11 +599,14 @@ catch {
     $deploymentError = $_
 }
 finally {
-    if ($temporaryPacProfileAttempted) {
-        $cleanupIssues += @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex -ProfileCreated:$temporaryPacProfileCreated)
+    if ($null -ne $pacStateSnapshot) {
+        $cleanupIssues += @(Restore-PackagePacStateSnapshot -Snapshot $pacStateSnapshot)
+        if ($cleanupIssues.Count -gt 0 -and $temporaryPacProfileAttempted) {
+            $cleanupIssues += @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex -ProfileCreated:$temporaryPacProfileCreated)
+        }
     }
-    if ($null -ne $pacTokenCacheSnapshot) {
-        $cleanupIssues += @(Restore-PackagePacTokenCache -Snapshot $pacTokenCacheSnapshot)
+    elseif ($temporaryPacProfileAttempted) {
+        $cleanupIssues += @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex -ProfileCreated:$temporaryPacProfileCreated)
     }
 }
 
