@@ -11153,6 +11153,21 @@ Describe 'Setup build, export and deployment tuning' {
         $settings.Count | Should -Be 0
     }
 
+    It 'stores an unset Boolean as true instead of treating it as a reset' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        # Select export.parallel, choose $true, then Done.
+        foreach ($answer in @(0, 0, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $settings = [ordered]@{}
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Export `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result['export.parallel'] | Should -BeTrue
+    }
+
     It 'offers a shipped-default reset only for an overridden Boolean' {
         Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
         # Overridden: Use shipped default, then not overridden: false, then Done.

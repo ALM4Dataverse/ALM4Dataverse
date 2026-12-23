@@ -1323,7 +1323,9 @@ function Invoke-SetupBuildExportTuningEditor {
                             continue
                         }
                         $booleanValue = $booleanValues[$booleanSelection]
-                        if ($booleanValue -eq 'Default') {
+                        # Compare with the string sentinel on the left; a Boolean on the left
+                        # would coerce 'Default' to $true and treat selecting $true as a reset.
+                        if ('Default' -eq $booleanValue) {
                             [void](Set-SetupBuildExportTuningSetting -Settings $current -Path $definition.Path -Remove)
                         }
                         else {
