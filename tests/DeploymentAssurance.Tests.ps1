@@ -558,6 +558,7 @@ public struct AlmTestDeploymentLookup {
         $id = [guid]::NewGuid()
         $lookup = [AlmTestDeploymentLookup]::new($id, 'environmentvariabledefinition')
         Get-AlmDeploymentLookupId -Value $lookup | Should -Be $id
+        Get-AlmDeploymentLookupId -Value ([pscustomobject]@{ Id = $null; TableName = 'environmentvariabledefinition' }) | Should -BeNullOrEmpty
     }
 
     It 'normalizes lookup wrappers and evaluates multi-column and fallback match sets in verification' {

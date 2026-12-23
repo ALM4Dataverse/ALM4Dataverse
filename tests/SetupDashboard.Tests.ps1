@@ -199,7 +199,9 @@ Describe 'setup dashboard' {
 
     It 'treats only a non-empty version gate reason as unavailable for suppression' {
         Test-SetupWarningSuppressionAvailable -Gate $null | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = ''; Warning = '' } | Should -BeTrue
         Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = ''; Warning = '' }) | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = 'Unsupported version.'; Warning = '' } | Should -BeFalse
         Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = 'Unsupported version.'; Warning = '' }) | Should -BeFalse
     }
 
