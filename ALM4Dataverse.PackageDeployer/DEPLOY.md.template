@@ -11,15 +11,31 @@ intended target, and make sure no other solution import is running against it.
 
 - A Windows computer with PowerShell 7 (`pwsh`) and Microsoft Power Platform CLI
   (`pac`) installed with its Windows installer.
+- An Azure identity available to `DefaultAzureCredential`, for example an Azure CLI
+  sign-in:
+
+  ```powershell
+  az login
+  ```
+
+  Environment credentials, managed identity and other ambient Azure credentials can
+  also supply the sign-in. If `DefaultAzureCredential` sign-in fails and the session is
+  interactive, the wrapper shows the error and starts Power Platform CLI's interactive
+  sign-in prompt so you can sign in through the browser. Pass `-NonInteractive` for
+  unattended runs so the wrapper fails instead of prompting; CI environments skip the
+  prompt automatically.
+
 - Network access while the package restores its locked dependencies and installs
   any configured tools and browser support.
 - Permission to import the packaged solutions and use the configured features in the
   target environment.
-- Sign in to Power Platform CLI as the deployment identity before running the script:
 
-  ```powershell
-  pac auth create --environment 'https://your-environment.crm.dynamics.com'
-  ```
+The wrapper tries `DefaultAzureCredential` first, then falls back to Power Platform
+CLI's interactive sign-in when needed. It surfaces the credential error before prompting.
+It creates a temporary Power Platform CLI profile for the target environment, runs the
+deployment with it, and removes it afterwards. You do not need to sign in to Power
+Platform CLI separately, and your existing Power Platform CLI profiles and selection
+are left unchanged.
 
 ## Fill in the context file
 
@@ -80,9 +96,12 @@ You can override a few common values on the command line, for example:
 pwsh .\Deploy-Package.ps1 -ContextFile .\deployment-context.json -EnvironmentUrl 'https://contoso-test.crm.dynamics.com' -ServiceAccountUpn 'svc-app@contoso.com'
 ```
 
-Run `pwsh .\Deploy-Package.ps1 -Help` for all parameters. The script passes the
-context to the standard `pac package deploy` command and keeps the supplied values
-out of the package archive.
+Run `pwsh .\Deploy-Package.ps1 -Help` for all parameters. The script uses
+`DefaultAzureCredential` first and presents Power Platform CLI's interactive sign-in
+prompt if needed. It creates a temporary Power Platform CLI profile for the target
+environment, passes the context to the standard `pac package deploy` command, and
+removes the temporary profile afterwards. It keeps the supplied values out of the
+package archive.
 
 ## Outputs and failures
 
@@ -99,7 +118,11 @@ running again. Ask the package author before retrying if you are unsure.
 
 ## Advanced: running PAC directly
 
-The supported entry point is `Deploy-Package.ps1`. It runs the standard Microsoft Power
-Platform CLI `pac package deploy` command with the supplied context and writes the output
-folders listed above. Do not edit or repack `ALM4Dataverse.PackageDeployer.pdpkg.zip`;
-if you need to change the deployed content, request a new package from its author.
+The supported entry point is `Deploy-Package.ps1`. It uses `DefaultAzureCredential`
+first, presents Power Platform CLI's interactive sign-in prompt when needed, creates a
+temporary Power Platform CLI profile for the deployment, runs the standard
+`pac package deploy` command with the supplied context, and removes the temporary
+profile afterwards. Running `pac` directly requires your own PAC sign-in and does not
+provide the wrapper's context mapping, interactive fallback or cleanup. Do not edit or
+repack `ALM4Dataverse.PackageDeployer.pdpkg.zip`; if you need to change the deployed
+content, request a new package from its author.

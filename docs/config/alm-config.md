@@ -1958,7 +1958,12 @@ are copied back to the outer artifact directory when it is available.
 BUILD writes `Deploy-Package.ps1`, `deployment-context.example.json` and `DEPLOY.md`
 beside the package for customer or external-recipient deployments, listing the exact
 connection references and environment variables found in the packaged solutions and
-configured features. See
+configured features. The recipient wrapper uses `DefaultAzureCredential` for the Azure
+identity (for example an Azure CLI sign-in, environment credentials or managed identity),
+surfaces the credential error and falls back to PAC's interactive sign-in prompt when
+needed (skipped in CI or with `-NonInteractive`), creates a temporary PAC authentication
+profile for the target environment, runs `pac package deploy`, and removes the temporary
+profile afterwards while restoring any previous PAC selection. See
 [deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
 and the advanced
 [standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command).

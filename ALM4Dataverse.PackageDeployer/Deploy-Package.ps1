@@ -4,7 +4,12 @@
     Deploys this package to a Dataverse environment.
 .DESCRIPTION
     Runs the Package Deployer package beside this script using Microsoft Power
-    Platform CLI (pac). Supply target values in deployment-context.json or by
+    Platform CLI (pac). The script creates a temporary PAC authentication profile
+    using DefaultAzureCredential, which supports an Azure CLI sign-in, environment
+    credentials, managed identity and other ambient Azure credentials. If no
+    credential is available, it presents Power Platform CLI's interactive sign-in
+    prompt. The temporary profile is removed and any previous PAC selection is
+    restored before exiting. Supply target values in deployment-context.json or by
     overriding them with parameters. Values can reference process environment
     variables as ${env:NAME} so secrets do not need to be stored in the JSON file.
 .PARAMETER ContextFile
@@ -27,6 +32,9 @@
 .PARAMETER Operation
     Deployment operation context. DEPLOY is the default. BUILD_VALIDATION records a
     validation run and does not take a backup checkpoint.
+.PARAMETER NonInteractive
+    Fails instead of starting Power Platform CLI's interactive sign-in prompt when
+    DefaultAzureCredential cannot sign in.
 .PARAMETER Help
     Shows usage information without deploying.
 .EXAMPLE
@@ -41,6 +49,7 @@ param(
     [Parameter()][string]$OutputPath = '',
     [Parameter()][string]$PackageRoot = '',
     [Parameter()][ValidateSet('DEPLOY', 'BUILD_VALIDATION')][string]$Operation = 'DEPLOY',
+    [Parameter()][switch]$NonInteractive,
     [Parameter()][switch]$Help
 )
 
@@ -62,10 +71,17 @@ Parameters:
   -OutputPath <path>        Output directory (default: deployment-output beside this script)
   -PackageRoot <path>       Folder with the package archive and alm-config.psd1 (default: beside this script)
   -Operation <name>         DEPLOY (default) or BUILD_VALIDATION
+  -NonInteractive           Fail instead of starting interactive PAC sign-in when default credentials are unavailable
   -Help                     Show this help
 
-Before running, install Power Platform CLI with its Windows installer and sign in:
-  pac auth create --environment 'https://example.crm.dynamics.com'
+Before running, install Power Platform CLI with its Windows installer. Make an Azure
+identity available to DefaultAzureCredential, for example with an Azure CLI sign-in:
+  az login
+
+If no stored credential is available in an interactive session, the script shows the
+credential error and presents Power Platform CLI's interactive sign-in prompt. It
+creates a temporary PAC authentication profile, uses it for the deployment, and
+removes it afterwards without changing your existing PAC profiles or selection.
 
 Values in the context file may use ${env:NAME} to read a secret from the process environment.
 '@ | Write-Host
@@ -242,7 +258,186 @@ function Resolve-PackagePacExecutable {
 
 $pacExecutable = Resolve-PackagePacExecutable
 if ([string]::IsNullOrWhiteSpace($pacExecutable)) {
-    throw "Power Platform CLI (pac) was not found on PATH. Install it with the Windows Power Platform CLI installer and sign in before running this script."
+    throw "Power Platform CLI (pac) was not found on PATH. Install it with the Windows Power Platform CLI installer before running this script."
+}
+
+function Invoke-PackageCapturedCommand {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    $previousNativePreference = $PSNativeCommandUseErrorActionPreference
+    try {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $output = @(& $FilePath @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $PSNativeCommandUseErrorActionPreference = $previousNativePreference
+    }
+    $lines = @($output | ForEach-Object { [string]$_ })
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Lines    = $lines
+        Text     = (($lines -join "`n").Trim())
+    }
+}
+
+function Get-PackagePacActiveProfileIndex {
+    # Record the active profile by index so it can be restored even when its name is empty.
+    $result = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'list')
+    if ($result.ExitCode -ne 0) {
+        $detail = if ([string]::IsNullOrWhiteSpace($result.Text)) { '' } else { "`n$($result.Text)" }
+        throw "Could not list Power Platform CLI authentication profiles.$detail"
+    }
+    foreach ($line in @($result.Lines)) {
+        if ([string]$line -match '^\s*\[(?<index>\d+)\]\s+\*\s+') {
+            return [int]$Matches['index']
+        }
+    }
+    return $null
+}
+
+function Get-PackagePacStateDirectory {
+    $candidate = Split-Path -Parent $pacExecutable
+    for ($level = 0; $level -lt 4; $level++) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) {
+            break
+        }
+        if ((Split-Path -Leaf $candidate) -ieq 'PowerAppsCli') {
+            return $candidate
+        }
+        $parent = Split-Path -Parent $candidate
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $candidate) {
+            break
+        }
+        $candidate = $parent
+    }
+    return $null
+}
+
+function Get-PackagePacTokenCacheSnapshot {
+    # Interactive sign-in writes user tokens into the shared PAC MSAL cache. Snapshot
+    # the existing cache so cleanup can remove tokens acquired only for this run.
+    $stateDirectory = Get-PackagePacStateDirectory
+    if ([string]::IsNullOrWhiteSpace($stateDirectory)) {
+        return $null
+    }
+    $files = @()
+    foreach ($fileName in @('tokencache_msalv3.dat', 'tokencache.dat')) {
+        $path = Join-Path $stateDirectory $fileName
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $files += [pscustomobject]@{
+                Path   = $path
+                Exists = $true
+                Bytes  = [System.IO.File]::ReadAllBytes($path)
+            }
+        }
+        else {
+            $files += [pscustomobject]@{
+                Path   = $path
+                Exists = $false
+                Bytes  = $null
+            }
+        }
+    }
+    return [pscustomobject]@{ Files = @($files) }
+}
+
+function Restore-PackagePacTokenCache {
+    param([Parameter()][AllowNull()]$Snapshot)
+
+    if ($null -eq $Snapshot) {
+        return @()
+    }
+    $issues = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in @($Snapshot.Files)) {
+        try {
+            if ($file.Exists) {
+                $currentBytes = if (Test-Path -LiteralPath $file.Path -PathType Leaf) { [System.IO.File]::ReadAllBytes($file.Path) } else { $null }
+                $same = $null -ne $currentBytes -and $currentBytes.Length -eq $file.Bytes.Length
+                if ($same) {
+                    for ($index = 0; $index -lt $currentBytes.Length; $index++) {
+                        if ($currentBytes[$index] -ne $file.Bytes[$index]) {
+                            $same = $false
+                            break
+                        }
+                    }
+                }
+                if (-not $same) {
+                    [System.IO.File]::WriteAllBytes($file.Path, $file.Bytes)
+                }
+            }
+            elseif (Test-Path -LiteralPath $file.Path -PathType Leaf) {
+                Remove-Item -LiteralPath $file.Path -Force -ErrorAction Stop
+            }
+        }
+        catch {
+            $issues.Add("Could not restore PAC token cache file '$($file.Path)': $($_.Exception.Message)")
+        }
+    }
+    return @($issues.ToArray())
+}
+
+function Test-PackageInteractiveSignInAvailable {
+    if ($NonInteractive) {
+        return $false
+    }
+    if ([string]::Equals([string]$env:CI, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    if ([string]::Equals([string]$env:GITHUB_ACTIONS, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    if ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    return $true
+}
+
+function Invoke-PackageTemporaryPacProfileCleanup {
+    param(
+        [Parameter(Mandatory)][string]$ProfileName,
+        [Parameter()][AllowNull()]$PreviousActiveIndex,
+        [switch]$ProfileCreated
+    )
+
+    $issues = [System.Collections.Generic.List[string]]::new()
+    $profileExists = $true
+    if (-not $ProfileCreated) {
+        # A failed pac auth create can still persist a profile before reporting an
+        # error, so check for the unique name before deciding whether cleanup is needed.
+        $listResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'list')
+        if ($listResult.ExitCode -ne 0) {
+            $detail = if ([string]::IsNullOrWhiteSpace($listResult.Text)) { '' } else { "`n$($listResult.Text)" }
+            $issues.Add("Could not inspect PAC authentication profiles while cleaning up '$ProfileName'.$detail")
+            return @($issues.ToArray())
+        }
+        $profileExists = $false
+        $profileNamePattern = '(^|\s)' + [regex]::Escape($ProfileName) + '(\s|$)'
+        foreach ($line in @($listResult.Lines)) {
+            if ([string]$line -match $profileNamePattern) {
+                $profileExists = $true
+                break
+            }
+        }
+    }
+    if ($profileExists) {
+        $deleteResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'delete', '--name', $ProfileName)
+        if ($deleteResult.ExitCode -ne 0) {
+            $detail = if ([string]::IsNullOrWhiteSpace($deleteResult.Text)) { '' } else { "`n$($deleteResult.Text)" }
+            $issues.Add("Could not remove temporary PAC authentication profile '$ProfileName'.$detail")
+        }
+        if ($null -ne $PreviousActiveIndex) {
+            $selectResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'select', '--index', [string]$PreviousActiveIndex)
+            if ($selectResult.ExitCode -ne 0) {
+                $detail = if ([string]::IsNullOrWhiteSpace($selectResult.Text)) { '' } else { "`n$($selectResult.Text)" }
+                $issues.Add("Could not restore previous PAC authentication profile index $PreviousActiveIndex.$detail")
+            }
+        }
+    }
+    return @($issues.ToArray())
 }
 
 $environmentVariables = [ordered]@{}
@@ -326,30 +521,96 @@ $null = New-Item -ItemType Directory -Path $resolvedOutputPath -Force
 $environmentVariables['ALM4DATAVERSE_OUTER_ARTIFACTS_PATH'] = $resolvedOutputPath
 $environmentVariables['ALM_ENVIRONMENT_NAME'] = $resolvedTargetName
 
-$savedEnvironment = @{}
-foreach ($name in @($environmentVariables.Keys)) {
-    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-    [Environment]::SetEnvironmentVariable($name, [string]$environmentVariables[$name], 'Process')
-}
-$previousNativePreference = $PSNativeCommandUseErrorActionPreference
+$previousPacProfileIndex = Get-PackagePacActiveProfileIndex
+$temporaryPacProfileName = 'ALM4D-Pkg-' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+$temporaryPacProfileAttempted = $false
+$temporaryPacProfileCreated = $false
+$pacTokenCacheSnapshot = $null
+$deploymentError = $null
+$cleanupIssues = @()
 try {
-    $pacArguments = @('package', 'deploy', '--package', $packagePath, '--environment', $resolvedEnvironmentUrl, '--logConsole')
-    if ($resolvedOperation -ne 'DEPLOY') {
-        $pacArguments += @('--settings', "ALM4DATAVERSE_PACKAGE_OPERATION=$resolvedOperation")
+    $temporaryPacProfileAttempted = $true
+    Write-Host 'Authenticating Power Platform CLI with the default Azure credential...'
+    $createResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'create', '--managedIdentity', '--name', $temporaryPacProfileName, '--environment', $resolvedEnvironmentUrl)
+    if ($createResult.ExitCode -ne 0) {
+        $defaultCredentialDetail = if ([string]::IsNullOrWhiteSpace($createResult.Text)) { '' } else { "`n$($createResult.Text)" }
+        $partialCleanupIssues = @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex)
+        if ($partialCleanupIssues.Count -gt 0) {
+            throw "DefaultAzureCredential sign-in failed and the temporary PAC profile cleanup failed:$defaultCredentialDetail`n$($partialCleanupIssues -join "`n")"
+        }
+        if (-not (Test-PackageInteractiveSignInAvailable)) {
+            throw "Could not authenticate to Power Platform CLI using DefaultAzureCredential. Configure an Azure identity such as an 'az login' session, environment credentials or a managed identity.$defaultCredentialDetail"
+        }
+        Write-Host "DefaultAzureCredential sign-in did not succeed.$defaultCredentialDetail"
+        Write-Host 'Starting interactive Power Platform CLI sign-in...'
+        $pacTokenCacheSnapshot = Get-PackagePacTokenCacheSnapshot
+        $interactivePreviousNativePreference = $PSNativeCommandUseErrorActionPreference
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            & $pacExecutable auth create --name $temporaryPacProfileName --environment $resolvedEnvironmentUrl
+            $interactiveExitCode = $LASTEXITCODE
+        }
+        finally {
+            $PSNativeCommandUseErrorActionPreference = $interactivePreviousNativePreference
+        }
+        if ($interactiveExitCode -ne 0) {
+            throw "Interactive Power Platform CLI sign-in did not complete (exit code $interactiveExitCode)."
+        }
     }
-    Write-Host "Deploying $packagePath to $resolvedEnvironmentUrl..."
-    $PSNativeCommandUseErrorActionPreference = $false
-    & $pacExecutable @pacArguments
-    $deploymentExitCode = $LASTEXITCODE
-    if ($deploymentExitCode -ne 0) {
-        throw "Package deployment failed with exit code $deploymentExitCode. Check the output above and the target environment."
+    $temporaryPacProfileCreated = $true
+
+    $savedEnvironment = @{}
+    foreach ($name in @($environmentVariables.Keys)) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, [string]$environmentVariables[$name], 'Process')
     }
+    $previousNativePreference = $PSNativeCommandUseErrorActionPreference
+    try {
+        $pacArguments = @('package', 'deploy', '--package', $packagePath, '--environment', $resolvedEnvironmentUrl, '--logConsole')
+        if ($resolvedOperation -ne 'DEPLOY') {
+            $pacArguments += @('--settings', "ALM4DATAVERSE_PACKAGE_OPERATION=$resolvedOperation")
+        }
+        Write-Host "Deploying $packagePath to $resolvedEnvironmentUrl..."
+        $PSNativeCommandUseErrorActionPreference = $false
+        & $pacExecutable @pacArguments
+        $deploymentExitCode = $LASTEXITCODE
+        if ($deploymentExitCode -ne 0) {
+            throw "Package deployment failed with exit code $deploymentExitCode. Check the output above and the target environment."
+        }
+    }
+    finally {
+        $PSNativeCommandUseErrorActionPreference = $previousNativePreference
+        foreach ($name in @($savedEnvironment.Keys)) {
+            if ($null -eq $savedEnvironment[$name]) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, [string]$savedEnvironment[$name], 'Process')
+            }
+        }
+    }
+}
+catch {
+    $deploymentError = $_
 }
 finally {
-    $PSNativeCommandUseErrorActionPreference = $previousNativePreference
-    foreach ($name in @($savedEnvironment.Keys)) {
-        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+    if ($temporaryPacProfileAttempted) {
+        $cleanupIssues += @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex -ProfileCreated:$temporaryPacProfileCreated)
     }
+    if ($null -ne $pacTokenCacheSnapshot) {
+        $cleanupIssues += @(Restore-PackagePacTokenCache -Snapshot $pacTokenCacheSnapshot)
+    }
+}
+
+if ($cleanupIssues.Count -gt 0) {
+    $cleanupMessage = ($cleanupIssues -join "`n")
+    if ($null -ne $deploymentError) {
+        throw "$($deploymentError.Exception.Message)`nTemporary PAC authentication cleanup also failed:`n$cleanupMessage"
+    }
+    throw "The deployment ran, but temporary PAC authentication cleanup failed:`n$cleanupMessage"
+}
+if ($null -ne $deploymentError) {
+    throw $deploymentError
 }
 
 Write-Host "Deployment completed. Outputs are in '$resolvedOutputPath'."

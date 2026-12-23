@@ -21,12 +21,30 @@ BeforeAll {
         finally { $archive.Dispose() }
     }
 
+    function Initialize-TestFakeExecutable {
+        param(
+            [Parameter(Mandatory)][string]$Root,
+            [Parameter(Mandatory)][string]$Name,
+            [Parameter(Mandatory)][string]$ScriptPath
+        )
+        $pwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        if ($IsWindows) {
+            Set-Content -LiteralPath (Join-Path $Root "$Name.cmd") -Value "@echo off`r`n`"$pwshPath`" -NoProfile -File `"$ScriptPath`" %*`r`n"
+        }
+        else {
+            $executablePath = Join-Path $Root $Name
+            Set-Content -LiteralPath $executablePath -Value "#!/bin/sh`nexec `"$pwshPath`" -NoProfile -File `"$ScriptPath`" `"`$@`"`n"
+            [System.IO.File]::SetUnixFileMode($executablePath, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+        }
+    }
+
     function Initialize-TestFakePacDirectory {
         param([Parameter(Mandatory)][string]$Root)
         New-Item -ItemType Directory -Path $Root -Force | Out-Null
-        $logPath = Join-Path $Root 'pac-call.json'
+        $logPath = Join-Path $Root 'pac-call.jsonl'
         $scriptPath = Join-Path $Root 'fake-pac.ps1'
         Set-Content -LiteralPath $scriptPath -Value @'
+$arguments = @($args)
 $envNames = @(
     'ALM_ENVIRONMENT_NAME', 'ALM4DATAVERSE_OUTER_ARTIFACTS_PATH', 'ALM4DATAVERSE_PACKAGE_OPERATION',
     'DATAVERSE_CONNECTION_REFS', 'DataverseConnRef_Test', 'DataverseEnvVar_Endpoint',
@@ -35,22 +53,104 @@ $envNames = @(
 )
 $values = @{}
 foreach ($name in $envNames) { $values[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
-$record = [ordered]@{ Arguments = @($args); Environment = $values }
-$record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:FAKE_PAC_LOG -Encoding utf8
-Write-Output 'fake pac package deploy output'
-if ($env:FAKE_PAC_EXIT -eq 'fail') { exit 7 }
+$record = [ordered]@{ Tool = 'pac'; Arguments = $arguments; Environment = $values }
+Add-Content -LiteralPath $env:FAKE_PAC_LOG -Value ($record | ConvertTo-Json -Depth 10 -Compress) -Encoding utf8
+if ($arguments.Count -ge 2 -and $arguments[0] -eq 'auth') {
+    $stateFile = "$env:FAKE_PAC_LOG.profiles"
+    $profileName = ''
+    $nameIndex = [Array]::IndexOf($arguments, '--name')
+    if ($nameIndex -ge 0 -and $arguments.Count -gt ($nameIndex + 1)) { $profileName = [string]$arguments[$nameIndex + 1] }
+    switch ($arguments[1]) {
+        'list' {
+            $leftoverProfiles = @()
+            if (Test-Path -LiteralPath $stateFile -PathType Leaf) { $leftoverProfiles = @(Get-Content -LiteralPath $stateFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) }
+            if ($env:FAKE_PAC_NO_PROFILES -ne 'yes') {
+                $activeIndex = if ($env:FAKE_PAC_ACTIVE_INDEX) { $env:FAKE_PAC_ACTIVE_INDEX } else { '1' }
+                Write-Output 'Index Active Kind      Name                        User             Cloud  Type            Environment Environment Url'
+                Write-Output "[$activeIndex]   *      UNIVERSAL Existing Profile          user@contoso.example Public User"
+            }
+            elseif ($leftoverProfiles.Count -gt 0) {
+                Write-Output 'Index Active Kind      Name                        User             Cloud  Type            Environment Environment Url'
+            }
+            $nextIndex = 2
+            foreach ($leftoverProfile in $leftoverProfiles) {
+                Write-Output "[$nextIndex]   *      UNIVERSAL $leftoverProfile"
+                $nextIndex++
+            }
+            exit 0
+        }
+        'create' {
+            $isManagedIdentity = $arguments -contains '--managedIdentity'
+            if ($isManagedIdentity) {
+                if ($env:FAKE_PAC_MANAGED_IDENTITY_EXIT -eq 'fail') {
+                    if ($env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL -eq 'yes' -and $profileName) { Add-Content -LiteralPath $stateFile -Value $profileName -Encoding utf8 }
+                    Write-Output 'fake DefaultAzureCredential failure'
+                    exit 9
+                }
+                Write-Output 'fake default Azure credential sign-in output'
+            }
+            else {
+                if ($env:FAKE_PAC_INTERACTIVE_EXIT -eq 'fail') {
+                    if ($env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL -eq 'yes' -and $profileName) { Add-Content -LiteralPath $stateFile -Value $profileName -Encoding utf8 }
+                    Write-Output 'fake interactive sign-in failure'
+                    exit 10
+                }
+                if ($env:FAKE_PAC_TOKEN_CACHE_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_TOKEN_CACHE_FILE -Value 'fake interactive token cache' -Encoding utf8 }
+                Write-Output 'fake interactive Power Platform CLI sign-in prompt'
+            }
+            exit 0
+        }
+        'delete' {
+            if ($env:FAKE_PAC_DELETE_EXIT -eq 'fail') { Write-Output 'fake pac auth delete failure'; exit 6 }
+            if ($profileName -and (Test-Path -LiteralPath $stateFile -PathType Leaf)) {
+                $remaining = @(Get-Content -LiteralPath $stateFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne $profileName })
+                if ($remaining.Count -gt 0) { Set-Content -LiteralPath $stateFile -Value $remaining -Encoding utf8 } else { Remove-Item -LiteralPath $stateFile -Force }
+            }
+            Write-Output 'fake pac auth delete output'
+            exit 0
+        }
+        'select' {
+            if ($env:FAKE_PAC_SELECT_EXIT -eq 'fail') { Write-Output 'fake pac auth select failure'; exit 8 }
+            Write-Output 'fake pac auth select output'
+            exit 0
+        }
+    }
+}
+if ($arguments.Count -ge 2 -and $arguments[0] -eq 'package' -and $arguments[1] -eq 'deploy') {
+    Write-Output 'fake pac package deploy output'
+    if ($env:FAKE_PAC_EXIT -eq 'fail') { exit 7 }
+    exit 0
+}
+Write-Output 'fake pac command output'
 exit 0
 '@
-        $pwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-        if ($IsWindows) {
-            Set-Content -LiteralPath (Join-Path $Root 'pac.cmd') -Value "@echo off`r`n`"$pwshPath`" -NoProfile -File `"$scriptPath`" %*`r`n"
-        }
-        else {
-            $pacPath = Join-Path $Root 'pac'
-            Set-Content -LiteralPath $pacPath -Value "#!/bin/sh`nexec `"$pwshPath`" -NoProfile -File `"$scriptPath`" `"`$@`"`n"
-            [System.IO.File]::SetUnixFileMode($pacPath, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
-        }
+        Initialize-TestFakeExecutable -Root $Root -Name 'pac' -ScriptPath $scriptPath
         return [pscustomobject]@{ Directory = $Root; LogPath = $logPath }
+    }
+
+    function Get-FakeCommandRecord {
+        param([Parameter(Mandatory)][string]$LogPath)
+        if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) { return @() }
+        return @(Get-Content -LiteralPath $LogPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+    }
+
+    function Get-FakePacRecord {
+        param(
+            [Parameter(Mandatory)][string]$LogPath,
+            [Parameter(Mandatory)][string]$Command
+        )
+        $expected = @($Command.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries))
+        foreach ($record in @(Get-FakeCommandRecord -LogPath $LogPath)) {
+            if ([string]$record['Tool'] -ne 'pac') { continue }
+            $arguments = @($record['Arguments'])
+            if ($arguments.Count -lt $expected.Count) { continue }
+            $matchesCommand = $true
+            for ($index = 0; $index -lt $expected.Count; $index++) {
+                if ([string]$arguments[$index] -ne $expected[$index]) { $matchesCommand = $false; break }
+            }
+            if ($matchesCommand) { return $record }
+        }
+        return $null
     }
 
     function Initialize-TestPackageWrapperRoot {
@@ -242,12 +342,34 @@ Describe 'Customer package deployment wrapper' {
         $script:savedPath = $env:PATH
         $script:savedFakeLog = $env:FAKE_PAC_LOG
         $script:savedFakeExit = $env:FAKE_PAC_EXIT
+        $script:savedFakeActiveIndex = $env:FAKE_PAC_ACTIVE_INDEX
+        $script:savedFakeNoProfiles = $env:FAKE_PAC_NO_PROFILES
+        $script:savedFakeManagedIdentityExit = $env:FAKE_PAC_MANAGED_IDENTITY_EXIT
+        $script:savedFakeInteractiveExit = $env:FAKE_PAC_INTERACTIVE_EXIT
+        $script:savedFakeLeaveProfile = $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL
+        $script:savedFakeTokenCacheFile = $env:FAKE_PAC_TOKEN_CACHE_FILE
+        $script:savedFakeDeleteExit = $env:FAKE_PAC_DELETE_EXIT
+        $script:savedFakeSelectExit = $env:FAKE_PAC_SELECT_EXIT
+        $script:savedCi = $env:CI
+        $script:savedGitHubActions = $env:GITHUB_ACTIONS
+        $script:savedTfBuild = $env:TF_BUILD
         $script:savedSecret = $env:PACKAGE_TEST_SECRET
         $script:savedHook = $env:PACKAGE_TEST_HOOK
         $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:fakePac = Initialize-TestFakePacDirectory -Root (Join-Path $script:root 'tools')
         $env:FAKE_PAC_LOG = $script:fakePac.LogPath
         $env:FAKE_PAC_EXIT = 'ok'
+        $env:FAKE_PAC_ACTIVE_INDEX = '1'
+        $env:FAKE_PAC_NO_PROFILES = 'no'
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'ok'
+        $env:FAKE_PAC_INTERACTIVE_EXIT = 'ok'
+        $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL = 'no'
+        Remove-Item -LiteralPath 'Env:FAKE_PAC_TOKEN_CACHE_FILE' -ErrorAction SilentlyContinue
+        $env:FAKE_PAC_DELETE_EXIT = 'ok'
+        $env:FAKE_PAC_SELECT_EXIT = 'ok'
+        Remove-Item -LiteralPath 'Env:CI' -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath 'Env:GITHUB_ACTIONS' -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath 'Env:TF_BUILD' -ErrorAction SilentlyContinue
         $env:PATH = "$($script:fakePac.Directory)$([System.IO.Path]::PathSeparator)$($script:savedPath)"
         $script:artifactRoot = Join-Path $script:root 'artifact'
         $script:wrapper = Initialize-TestPackageWrapperRoot -Root $script:artifactRoot
@@ -255,10 +377,219 @@ Describe 'Customer package deployment wrapper' {
 
     AfterEach {
         $env:PATH = $script:savedPath
-        $env:FAKE_PAC_LOG = $script:savedFakeLog
-        $env:FAKE_PAC_EXIT = $script:savedFakeExit
-        $env:PACKAGE_TEST_SECRET = $script:savedSecret
-        $env:PACKAGE_TEST_HOOK = $script:savedHook
+        foreach ($savedEnvironment in @(
+                @{ Name = 'FAKE_PAC_LOG'; Value = $script:savedFakeLog },
+                @{ Name = 'FAKE_PAC_EXIT'; Value = $script:savedFakeExit },
+                @{ Name = 'FAKE_PAC_ACTIVE_INDEX'; Value = $script:savedFakeActiveIndex },
+                @{ Name = 'FAKE_PAC_NO_PROFILES'; Value = $script:savedFakeNoProfiles },
+                @{ Name = 'FAKE_PAC_MANAGED_IDENTITY_EXIT'; Value = $script:savedFakeManagedIdentityExit },
+                @{ Name = 'FAKE_PAC_INTERACTIVE_EXIT'; Value = $script:savedFakeInteractiveExit },
+                @{ Name = 'FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL'; Value = $script:savedFakeLeaveProfile },
+                @{ Name = 'FAKE_PAC_TOKEN_CACHE_FILE'; Value = $script:savedFakeTokenCacheFile },
+                @{ Name = 'FAKE_PAC_DELETE_EXIT'; Value = $script:savedFakeDeleteExit },
+                @{ Name = 'FAKE_PAC_SELECT_EXIT'; Value = $script:savedFakeSelectExit },
+                @{ Name = 'CI'; Value = $script:savedCi },
+                @{ Name = 'GITHUB_ACTIONS'; Value = $script:savedGitHubActions },
+                @{ Name = 'TF_BUILD'; Value = $script:savedTfBuild },
+                @{ Name = 'PACKAGE_TEST_SECRET'; Value = $script:savedSecret },
+                @{ Name = 'PACKAGE_TEST_HOOK'; Value = $script:savedHook }
+            )) {
+            if ($null -eq $savedEnvironment.Value) {
+                Remove-Item -LiteralPath "Env:$($savedEnvironment.Name)" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($savedEnvironment.Name, [string]$savedEnvironment.Value, 'Process')
+            }
+        }
+    }
+
+    It 'uses DefaultAzureCredential and removes the temporary PAC profile after deployment' {
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl       = 'https://customer-test.crm.dynamics.com'
+            serviceAccountUpn    = 'svc-app@contoso.example'
+            serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
+            environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+
+        $createRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create'
+        $createRecord | Should -Not -BeNullOrEmpty
+        $createRecord['Arguments'] | Should -Contain '--managedIdentity'
+        $createRecord['Arguments'] | Should -Contain '--environment'
+        $createRecord['Arguments'] | Should -Contain 'https://customer-test.crm.dynamics.com'
+        $profileNameIndex = [Array]::IndexOf(@($createRecord['Arguments']), '--name') + 1
+        $profileName = [string]$createRecord['Arguments'][$profileNameIndex]
+        $profileName | Should -Match '^ALM4D-Pkg-[0-9a-f]{8}$'
+        $deleteRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete'
+        $deleteRecord | Should -Not -BeNullOrEmpty
+        $deleteRecord['Arguments'] | Should -Contain $profileName
+        $selectRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth select'
+        $selectRecord | Should -Not -BeNullOrEmpty
+        $selectRecord['Arguments'] | Should -Contain '--index'
+        $selectRecord['Arguments'] | Should -Contain '1'
+    }
+
+    It 'restores the PAC token cache after interactive sign-in' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $nestedRoot = Join-Path (Join-Path $script:root 'PowerAppsCLI') 'tools'
+        $nestedFakePac = Initialize-TestFakePacDirectory -Root $nestedRoot
+        $stateDirectory = Split-Path -Parent $nestedRoot
+        $cachePath = Join-Path $stateDirectory 'tokencache_msalv3.dat'
+        Set-Content -LiteralPath $cachePath -Value 'original-cache' -Encoding utf8
+        $originalBytes = [System.IO.File]::ReadAllBytes($cachePath)
+        $env:PATH = "$($nestedFakePac.Directory)$([System.IO.Path]::PathSeparator)$($script:savedPath)"
+        $env:FAKE_PAC_LOG = $nestedFakePac.LogPath
+        $env:FAKE_PAC_TOKEN_CACHE_FILE = $cachePath
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer-test.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($cachePath)) | Should -Be ([Convert]::ToBase64String($originalBytes))
+        Get-FakePacRecord -LogPath $nestedFakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
+    }
+
+    It 'falls back to interactive PAC sign-in when DefaultAzureCredential is unavailable' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl       = 'https://customer-test.crm.dynamics.com'
+            serviceAccountUpn    = 'svc-app@contoso.example'
+            serviceAccounts      = @{ AltOwner = 'owner@contoso.example' }
+            environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+
+        $createRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
+                $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
+            })
+        $createRecords.Count | Should -Be 2
+        $createRecords[0]['Arguments'] | Should -Contain '--managedIdentity'
+        $createRecords[1]['Arguments'] | Should -Not -Contain '--managedIdentity'
+        $createRecords[1]['Arguments'] | Should -Contain '--name'
+        $createRecords[1]['Arguments'] | Should -Contain 'https://customer-test.crm.dynamics.com'
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete' | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth select' | Should -Not -BeNullOrEmpty
+    }
+
+    It 'does not select a previous PAC profile when none existed before deployment' {
+        $env:FAKE_PAC_NO_PROFILES = 'yes'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer-test.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create' | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete' | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth select' | Should -BeNullOrEmpty
+    }
+
+    It 'cleans up the temporary PAC profile when deployment fails' {
+        $env:FAKE_PAC_EXIT = 'fail'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*failed with exit code 7*'
+        [Environment]::GetEnvironmentVariable('ALM_ENVIRONMENT_NAME', 'Process') | Should -BeNullOrEmpty
+        $createRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create'
+        $createRecord | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete' | Should -Not -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth select' | Should -Not -BeNullOrEmpty
+    }
+
+    It 'reports temporary PAC profile cleanup failures' {
+        $env:FAKE_PAC_DELETE_EXIT = 'fail'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*temporary PAC authentication cleanup failed*Could not remove temporary PAC authentication profile*'
+    }
+
+    It 'cleans up a profile left behind by a failed PAC sign-in and restores the previous selection' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $env:FAKE_PAC_INTERACTIVE_EXIT = 'fail'
+        $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL = 'yes'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Interactive Power Platform CLI sign-in did not complete (exit code 10)*'
+        $createRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create'
+        $createRecord | Should -Not -BeNullOrEmpty
+        $profileNameIndex = [Array]::IndexOf(@($createRecord['Arguments']), '--name') + 1
+        $profileName = [string]$createRecord['Arguments'][$profileNameIndex]
+        $deleteRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete'
+        $deleteRecord | Should -Not -BeNullOrEmpty
+        $deleteRecord['Arguments'] | Should -Contain $profileName
+        $selectRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth select'
+        $selectRecord | Should -Not -BeNullOrEmpty
+        $stateFile = "$($script:fakePac.LogPath).profiles"
+        if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
+            (Get-Content -LiteralPath $stateFile -Raw) | Should -Not -Match 'ALM4D-Pkg-'
+        }
+    }
+
+    It 'skips interactive sign-in when non-interactive is requested or CI is detected' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath -NonInteractive } | Should -Throw '*Could not authenticate to Power Platform CLI using DefaultAzureCredential*fake DefaultAzureCredential failure*'
+        $firstCreateRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
+                $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
+            })
+        $firstCreateRecords.Count | Should -Be 1
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -BeNullOrEmpty
+
+        Remove-Item -LiteralPath $script:fakePac.LogPath -Force -ErrorAction SilentlyContinue
+        $env:CI = 'true'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Could not authenticate to Power Platform CLI using DefaultAzureCredential*'
+        $ciCreateRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
+                $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
+            })
+        $ciCreateRecords.Count | Should -Be 1
+    }
+
+    It 'reports authentication failures without running deployment' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $env:FAKE_PAC_INTERACTIVE_EXIT = 'fail'
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Interactive Power Platform CLI sign-in did not complete (exit code 10)*'
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -BeNullOrEmpty
+        Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete' | Should -BeNullOrEmpty
     }
 
     It 'maps a friendly context file to package deployment environment and preserves secrets from environment' {
@@ -278,7 +609,8 @@ Describe 'Customer package deployment wrapper' {
 
         & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
 
-        $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
+        $record = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy'
+        $record | Should -Not -BeNullOrEmpty
         $record['Arguments'] | Should -Contain 'package'
         $record['Arguments'] | Should -Contain 'deploy'
         $record['Arguments'] | Should -Contain 'https://customer-test.crm.dynamics.com'
@@ -296,6 +628,7 @@ Describe 'Customer package deployment wrapper' {
         $connectionRefs['contoso_shared_abc'] | Should -Be '00000000-0000-0000-0000-000000000001'
         Test-Path -LiteralPath (Join-Path $script:artifactRoot 'deployment-output') | Should -BeTrue
         [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_Endpoint', 'Process') | Should -BeNullOrEmpty
+        Test-Path -LiteralPath 'Env:DataverseEnvVar_contoso_Endpoint' | Should -BeFalse
     }
 
     It 'uses the URL host as the default target name for basic deployment' {
@@ -309,7 +642,7 @@ Describe 'Customer package deployment wrapper' {
 
         & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
 
-        $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
+        $record = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy'
         $record['Environment']['ALM_ENVIRONMENT_NAME'] | Should -Be 'customer.crm.dynamics.com'
         $record['Arguments'] | Should -Not -Contain '--settings'
     }
@@ -353,23 +686,14 @@ Describe 'Customer package deployment wrapper' {
         { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*environmentVariables*must be a JSON object*'
     }
 
-    It 'reports a failed PAC deployment and restores environment variables' {
-        $env:FAKE_PAC_EXIT = 'fail'
-        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
-        @{
-            environmentUrl    = 'https://customer.crm.dynamics.com'
-            serviceAccountUpn = 'svc-app@contoso.example'
-            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
-        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
-
-        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*failed with exit code 7*'
-        [Environment]::GetEnvironmentVariable('ALM_ENVIRONMENT_NAME', 'Process') | Should -BeNullOrEmpty
-    }
-
     It 'supports help and parameter overrides with a missing context file' {
         $helpOutput = & $script:wrapper -Help 6>&1 | Out-String
         $helpOutput | Should -Match 'Deploy this package'
         $helpOutput | Should -Match 'PackageRoot'
+        $helpOutput | Should -Match 'az login'
+        $helpOutput | Should -Match 'DefaultAzureCredential'
+        $helpOutput | Should -Match 'interactive sign-in prompt'
+        $helpOutput | Should -Match 'NonInteractive'
         { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile (Join-Path $script:artifactRoot 'missing.json') } | Should -Throw '*was not found*'
         { & $script:wrapper -PackageRoot $script:artifactRoot } | Should -Throw '*environment URL is required*'
     }
@@ -385,7 +709,7 @@ Describe 'Customer package deployment wrapper' {
 
         & $script:wrapper -PackageRoot $script:artifactRoot -TargetName 'Override Target' -OutputPath $outputPath -Operation 'BUILD_VALIDATION'
 
-        $record = Get-Content -LiteralPath $script:fakePac.LogPath -Raw | ConvertFrom-Json -AsHashtable
+        $record = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy'
         $record['Environment']['ALM_ENVIRONMENT_NAME'] | Should -Be 'Override Target'
         $record['Environment']['ALM4DATAVERSE_OUTER_ARTIFACTS_PATH'] | Should -Be $outputPath
         $record['Arguments'] | Should -Contain 'ALM4DATAVERSE_PACKAGE_OPERATION=BUILD_VALIDATION'
