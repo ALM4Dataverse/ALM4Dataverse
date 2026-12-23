@@ -51,6 +51,11 @@ public static class AlmBuildForEachObjectShim
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($RepositoryPath, $SolutionName, $Version, $Fingerprint)
     }
+    function Save-Module {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Test double provides Save-Module while the build fixture mocks Get-Command so Pester can inspect the calls.')]
+        param($Name, $RequiredVersion, $Path, [switch]$Force, [switch]$AllowPrerelease)
+    }
 
     function New-CodeBuildTestProject {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper creates disposable project fixture files under the test drive.')]
@@ -407,6 +412,221 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
         $lock.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
         $lock.pacCliVersion | Should -Be '2.16.1'
+    }
+
+    It 'builds uses the Package Deployer package overlay and preserves bundled module assemblies' {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        $hookDirectory = Join-Path $script:sourceDirectory 'hooks'
+        New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $hookDirectory 'predeploy.ps1') -Value 'param($Context); Write-Output "pre-deploy"'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    assets = @('data', 'hooks')
+    usePackageDeployer = $true
+    hooks = @{ preDeploy = @('hooks/predeploy.ps1') }
+}
+'@
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $packageArchivePath = Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
+        $packageArchive = [System.IO.Compression.ZipFile]::Open($packageArchivePath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $contentTypesEntry = $packageArchive.CreateEntry('[Content_Types].xml')
+            $contentTypesWriter = [System.IO.StreamWriter]::new($contentTypesEntry.Open())
+            try { $contentTypesWriter.Write('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml" /></Types>') }
+            finally { $contentTypesWriter.Dispose() }
+            $moduleEntry = $packageArchive.CreateEntry('PkgAssets/modules/Example/1.0/Example.dll')
+            $moduleWriter = [System.IO.StreamWriter]::new($moduleEntry.Open())
+            try { $moduleWriter.Write('module assembly') }
+            finally { $moduleWriter.Dispose() }
+            $importConfigEntry = $packageArchive.CreateEntry('PkgAssets/ImportConfig.xml')
+            $importConfigWriter = [System.IO.StreamWriter]::new($importConfigEntry.Open())
+            try { $importConfigWriter.Write('<configdatastorage><solutions><configsolutionfile solutionpackagefilename="Example_managed.zip" /></solutions></configdatastorage>') }
+            finally { $importConfigWriter.Dispose() }
+            $null = $packageArchive.CreateEntry('PkgAssets/manifest.ppkg.json')
+        }
+        finally { $packageArchive.Dispose() }
+        Mock Save-Module {
+            param($Name, $RequiredVersion, $Path, [switch]$Force, [switch]$AllowPrerelease)
+            $null = $Force
+            $null = $AllowPrerelease
+            $moduleDirectory = Join-Path $Path "$Name/$RequiredVersion"
+            New-Item -ItemType Directory -Path $moduleDirectory -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $moduleDirectory "$Name.dll") -Value 'module assembly'
+        }
+        Mock Compress-DataverseSolutionFile {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            foreach ($packagePath in @($OutputPath, ($OutputPath -replace '\.zip$', '_managed.zip'))) {
+                if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }
+            }
+            $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                $customizationsEntry = $archive.CreateEntry('customizations.xml')
+                $customizationsWriter = [System.IO.StreamWriter]::new($customizationsEntry.Open())
+                try {
+                    $customizationsWriter.Write(@'
+<ImportExportXml>
+  <connectionreferences>
+    <connectionreference>
+      <connectionreferencelogicalname>contoso_shared_abc</connectionreferencelogicalname>
+      <connectionreferencedisplayname>Contoso SharePoint</connectionreferencedisplayname>
+    </connectionreference>
+  </connectionreferences>
+  <environmentvariabledefinitions>
+    <environmentvariabledefinition>
+      <schemaname>contoso_Endpoint</schemaname>
+      <displayname>Contoso Endpoint</displayname>
+      <type>100000000</type>
+    </environmentvariabledefinition>
+    <environmentvariabledefinition>
+      <schemaname>contoso_Secret</schemaname>
+      <displayname>Contoso Secret</displayname>
+      <type>100000005</type>
+    </environmentvariabledefinition>
+    <environmentvariabledefinition>
+      <schemaname>contoso_Optional</schemaname>
+      <displayname>Contoso Optional</displayname>
+      <type>100000000</type>
+      <defaultvalue>default-value</defaultvalue>
+    </environmentvariabledefinition>
+  </environmentvariabledefinitions>
+</ImportExportXml>
+'@)
+                }
+                finally { $customizationsWriter.Dispose() }
+            }
+            finally { $archive.Dispose() }
+            Copy-Item -LiteralPath $OutputPath -Destination ($OutputPath -replace '\.zip$', '_managed.zip') -Force
+        }
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        $assertPackage = {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($packageArchivePath)
+            try {
+                $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+                $entryNames | Should -Contain 'PkgAssets/manifest.ppkg.json'
+                $entryNames | Should -Contain 'PkgAssets/alm-config.psd1'
+                $entryNames | Should -Contain 'PkgAssets/scriptDependencies.lock.json'
+                $entryNames | Should -Contain 'PkgAssets/data/example.txt'
+                $entryNames | Should -Contain 'PkgAssets/solutions/Example.zip'
+                $entryNames | Should -Contain 'PkgAssets/solutions/Example_managed.zip'
+                $entryNames | Should -Contain 'PkgAssets/Example_managed.zip'
+                $entryNames | Should -Contain 'PkgAssets/hooks/predeploy.ps1'
+                $entryNames | Should -Contain 'ImportConfig.xml'
+                foreach ($importConfigName in @('ImportConfig.xml', 'PkgAssets/ImportConfig.xml')) {
+                    $importConfigReader = [System.IO.StreamReader]::new($archive.GetEntry($importConfigName).Open())
+                    try { [xml]$importConfigText = $importConfigReader.ReadToEnd() } finally { $importConfigReader.Dispose() }
+                    $solutionElements = @($importConfigText.configdatastorage.solutions.configsolutionfile)
+                    $solutionElements.Count | Should -Be 1
+                    $solutionElements[0].GetAttribute('solutionpackagefilename') | Should -Be 'Example_managed.zip'
+                }
+                $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll'
+                $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll.bin'
+                $entryNames | Should -Contain 'PkgAssets/modules/alm4dataverse-bundled.json'
+                $entryNames | Should -Contain 'PkgAssets/modules/Az.Accounts/5.5.0/Az.Accounts.dll.bin'
+                $entryNames | Should -Contain 'PkgAssets/modules/Rnwood.Dataverse.Data.PowerShell/3.0.4-preview.1/Rnwood.Dataverse.Data.PowerShell.dll.bin'
+                @($entryNames | Where-Object { $_ -like 'PkgAssets/modules/*.dll' }).Count | Should -Be 0
+                $contentTypesReader = [System.IO.StreamReader]::new($archive.GetEntry('[Content_Types].xml').Open())
+                try { $contentTypesText = $contentTypesReader.ReadToEnd() } finally { $contentTypesReader.Dispose() }
+                $contentTypesText | Should -Match 'Extension="bin"'
+            }
+            finally { $archive.Dispose() }
+        }
+        & $assertPackage
+        Should -Invoke Save-Module -Times 2 -Exactly
+        Test-Path (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+        Test-Path (Join-Path $script:artifactDirectory 'data/example.txt') | Should -BeTrue
+        Test-Path (Join-Path $script:artifactDirectory 'hooks/predeploy.ps1') | Should -BeTrue
+
+        Test-Path (Join-Path $script:artifactDirectory 'Deploy-Package.ps1') | Should -BeTrue
+        $contextExample = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'deployment-context.example.json') -Raw | ConvertFrom-Json -AsHashtable
+        $contextExample['serviceAccountUpn'] | Should -Be '<service-account-upn>'
+        $contextExample['connectionReferences'].Keys | Should -Be @('contoso_shared_abc')
+        $contextExample['environmentVariables'].Keys | Should -Contain 'contoso_Endpoint'
+        $contextExample['environmentVariables']['contoso_Endpoint'] | Should -Be '<value>'
+        $contextExample['environmentVariables']['contoso_Secret'] | Should -Be '${env:CONTOSO_SECRET}'
+        $contextExample['environmentVariables'].ContainsKey('contoso_Optional') | Should -BeFalse
+        $deploymentGuide = Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'DEPLOY.md') -Raw
+        $deploymentGuide | Should -Match 'contoso_shared_abc'
+        $deploymentGuide | Should -Match 'contoso_Endpoint'
+        $deploymentGuide | Should -Match 'contoso_Secret'
+        $deploymentGuide | Should -Match 'contoso_Optional'
+        $deploymentGuide | Should -Match 'Deploy-Package\.ps1'
+        $deploymentGuide | Should -Not -Match '\{\{'
+
+        # Reusing the package in the same artifact directory replaces stale content and
+        # preserves module assemblies again without colliding with the earlier .dll.bin.
+        $staleArchive = [System.IO.Compression.ZipFile]::Open($packageArchivePath, [System.IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $staleEntry = $staleArchive.CreateEntry('PkgAssets/stale-file.txt')
+            $staleWriter = [System.IO.StreamWriter]::new($staleEntry.Open())
+            try { $staleWriter.Write('stale') } finally { $staleWriter.Dispose() }
+        }
+        finally { $staleArchive.Dispose() }
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        & $assertPackage
+        $packageArchive = [System.IO.Compression.ZipFile]::OpenRead($packageArchivePath)
+        try {
+            $entryNames = @($packageArchive.Entries | ForEach-Object { $_.FullName })
+            $entryNames | Should -Not -Contain 'PkgAssets/stale-file.txt'
+            $entryNames | Should -Not -Contain 'PkgAssets/Deploy-Package.ps1'
+            $entryNames | Should -Not -Contain 'PkgAssets/DEPLOY.md'
+            $entryNames | Should -Not -Contain 'PkgAssets/deployment-context.example.json'
+        }
+        finally { $packageArchive.Dispose() }
+    }
+
+    It 'rejects Package Deployer builds on non-Windows hosts before packing' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        Mock Test-AlmOperatingSystemWindows { $false }
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*Package Deployer*requires Windows*set usePackageDeployer to `$false*'
+
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip') | Should -BeFalse
+    }
+
+    It 'skips Package Deployer generation for IMPORT even on non-Windows hosts' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        Mock Test-AlmOperatingSystemWindows { $false }
+        Mock Save-Module { throw 'IMPORT must not stage bundled Package Deployer modules.' }
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory -SkipPackageDeployer
+
+        Should -Invoke Save-Module -Times 0 -Exactly
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'modules') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'Deploy-Package.ps1') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') | Should -BeTrue
+    }
+
+    It 'rejects a non-Boolean usePackageDeployer setting' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    usePackageDeployer = 'true'
+    hooks = @{}
+}
+'@
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*usePackageDeployer must be*'
     }
 
     It 'builds with an empty solutions array' {

@@ -86,6 +86,8 @@ artifacts/
   build-version.json
   scriptDependencies.lock.json
   managed-identities.json
+  ALM4Dataverse.PackageDeployer.pdpkg.zip
+  modules/
   solutions/
     ContosoCore.zip
     ContosoCore_managed.zip
@@ -97,7 +99,10 @@ artifacts/
 ```
 
 The artifact root contains `solutions/`, `alm/` and any configured `assets`, `data`
-or Fabric workspace folders at their repository-relative paths. The `data/` entry shown
+or Fabric workspace folders at their repository-relative paths. `modules/` and
+`ALM4Dataverse.PackageDeployer.pdpkg.zip` exist only when `usePackageDeployer` is
+enabled; the package is a copy of the deployment inputs for the preview Package
+Deployer path. The `data/` entry shown
 above is only an example of a configured folder; it appears only if the repository
 configures a `data` folder or includes one in `assets`. Fabric workspace folders
 configured under `fabric.workspaces` are packaged automatically. `solution-check/`
@@ -336,6 +341,7 @@ for configuration examples, settings, authentication behavior, and reports.
 - If you've configured any hook extensions in `alm-config.psd1`, these will be executed and can add to the build steps and the assets.
 - Any additional paths configured in `assets` will be copied to the build assets.
 - The configuration, shared scripts/defaults (excluding `.git` metadata, maintainer-only docs/setup/tests/tools/CLI, and Git-ignored files when copying from a Git checkout), and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
+- When `usePackageDeployer` is enabled, BUILD saves the locked PowerShell modules under `modules/` and `ALM4Dataverse.PackageDeployer.pdpkg.zip` is built or updated from the staged artifact for the preview Package Deployer path. BUILD and managed DEPLOY require a Windows runner when this setting is enabled and stop with a clear Windows requirement on other platforms. IMPORT never uses Package Deployer, skips package generation, and keeps the script deployment path. See [Package Deployer preview](../config/alm-config.md#package-deployer-preview).
 
 ### BUILD phase timings
 
@@ -414,7 +420,8 @@ the solution version. The check is enabled by default and can be disabled with
 >
 > IMPORT also uses BUILD to pack a temporary unmanaged package, but skips the
 > content claim because that package is deployed directly rather than published
-> as a release artifact.
+> as a release artifact. When `usePackageDeployer` is enabled, IMPORT also skips
+> Package Deployer package generation because Package Deployer applies only to DEPLOY.
 >
 > The guard requires the BUILD identity to fetch from `origin` and create tags.
 > GitHub BUILD already requests `contents: write`; Azure DevOps needs repository

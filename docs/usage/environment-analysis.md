@@ -58,7 +58,10 @@ does not run hooks and does not claim to know their effects. Hook paths that are
 the build or resolve outside the build artifact are marked **Not assessed**.
 Configured deployment ordering (`dependsOn` on items, phase anchors or named hook
 steps) is also marked **Not assessed**: the report does not simulate phase placement
-or how changed execution order affects deployment side effects.
+or how changed execution order affects deployment side effects. When
+`usePackageDeployer` is enabled, the report also marks Package Deployer lifecycle
+callbacks, native solution skip decisions and package deployment side effects **Not
+assessed**; it still compares the packaged solution files and configured data.
 Classic Power Pages files are compared, but a deployment profile selected for the
 environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
@@ -288,7 +291,8 @@ Some comparisons need extra setup or permissions:
   that method deploys project files separately from the solution package.
 - CMR apps, Power BI and Fabric workspaces, process ownership and activation,
   customization publishing, solution import mode and same-version skip decisions,
-  infrastructure module parameter values, managed identity ID replacement, and data
+  infrastructure module parameter values, managed identity ID replacement, Package
+  Deployer preview lifecycle behavior and native import skip decisions, and data
   drift since the last deployed build are not compared. They appear in **Other
   configured items** with a reason.
 - Deployment hook files are compared by content, but their effects are unknown and

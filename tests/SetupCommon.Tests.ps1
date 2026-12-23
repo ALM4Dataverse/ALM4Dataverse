@@ -10838,6 +10838,7 @@ Describe 'Setup build, export and deployment tuning' {
         $defaults['build.parallel'] | Should -Be $shared.build.parallel
         $defaults['build.maxParallel'] | Should -Be $shared.build.maxParallel
         $defaults['build.versionCollisionGuard'] | Should -Be $shared.build.versionCollisionGuard
+        $defaults['usePackageDeployer'] | Should -Be $shared.usePackageDeployer
         $defaults['workarounds.agentFileAttachmentPaths'] | Should -Be $shared.workarounds.agentFileAttachmentPaths
         $defaults['importTimeoutSeconds'] | Should -Be $shared.importTimeoutSeconds
     }
@@ -10848,10 +10849,14 @@ Describe 'Setup build, export and deployment tuning' {
             $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
             $settings = [ordered]@{}
             (Test-SetupVersionCapabilitySupported -Capability 'workarounds') | Should -BeFalse
+            (Test-SetupVersionCapabilitySupported -Capability 'package-deployer') | Should -BeFalse
             (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'workarounds.agentFileAttachmentPaths' })) | Should -BeFalse
+            (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'usePackageDeployer' })) | Should -BeFalse
             (Test-SetupBuildExportTuningDefinitionSupported -Definition ([pscustomobject]@{ Path = 'build.parallel' })) | Should -BeTrue
             Get-SetupBuildExportTuningSummary -Settings $settings | Should -Not -Match 'agent attachment paths'
+            Get-SetupBuildExportTuningSummary -Settings $settings | Should -Not -Match 'Package Deployer'
             Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Not -Match 'agent attachment paths'
+            Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Not -Match 'Package Deployer'
             Mock Select-FromMenu { $null }
             $result = Invoke-SetupBuildExportTuningEditor `
                 -Settings $settings `
@@ -10903,6 +10908,7 @@ Describe 'Setup build, export and deployment tuning' {
         { Test-SetupBuildExportTuningSettings -Settings @{ 'export.maxParallel' = 9 } } | Should -Throw '*export.maxParallel*'
         { Test-SetupBuildExportTuningSettings -Settings @{ 'export.maxParallel' = '4' } } | Should -Throw '*export.maxParallel*'
         { Test-SetupBuildExportTuningSettings -Settings @{ 'export.parallel' = 'yes' } } | Should -Throw '*export.parallel*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'usePackageDeployer' = 'true' } } | Should -Throw '*usePackageDeployer*'
         { Test-SetupBuildExportTuningSettings -Settings @{ 'importTimeoutSeconds' = 0 } } | Should -Throw '*importTimeoutSeconds*'
         { Test-SetupBuildExportTuningSettings -Settings @{ 'unknown.setting' = 1 } } | Should -Throw '*not a supported*'
         Test-SetupBuildExportTuningSettings -Settings @{
@@ -10941,10 +10947,12 @@ Describe 'Setup build, export and deployment tuning' {
         $effective['export.maxParallel'] | Should -Be 2
 
         Get-SetupBuildExportTuningSummary -Settings $settings |
-            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on, agent attachment paths on); import timeout 10800s'
+            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on, Package Deployer off, agent attachment paths on); import timeout 10800s'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Version | Should -Be '2.0; main=3.0'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Be 'Sequential; max parallel 2; 4 concurrent operations'
-        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on; agent attachment paths on'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on; Package Deployer off; agent attachment paths on'
+        $settings['usePackageDeployer'] = $true
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Match 'Package Deployer on'
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Import | Should -Be 'Import timeout 10800s'
         Get-SetupBuildExportTuningWarning -Settings $settings | Should -BeNullOrEmpty
     }
@@ -10957,6 +10965,86 @@ Describe 'Setup build, export and deployment tuning' {
         Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Not -Match '^Invalid:'
         Get-SetupBuildExportTuningWarning -Settings $settings | Should -Match 'Fix 1 build, export or deployment setting'
         { Show-SetupBuildExportTuningTable -Settings $settings } | Should -Not -Throw
+    }
+
+    It 'emits Package Deployer runner and feature warnings from shared diagnostics' {
+        $settings = [ordered]@{ usePackageDeployer = $true }
+        $runnerConfiguration = [ordered]@{
+            GitHub = @{ default = @{ runsOn = @('ubuntu-latest') } }
+        }
+        $runtimeDependencies = [pscustomobject]@{ PacCliVersion = 'prerelease' }
+        $solutions = @([pscustomobject]@{ name = 'Core'; deployUnmanaged = $true })
+
+        $warning = Get-SetupPackageDeployerWarning `
+            -BuildExportTuning $settings `
+            -RunnerConfiguration $runnerConfiguration `
+            -RuntimeDependencies $runtimeDependencies `
+            -Solutions $solutions `
+            -Provider 'GitHub'
+        $warning | Should -Match '\[ALM-118\]'
+        $warning | Should -Match '\(\+3 more\)'
+
+        $runnerWarning = Get-SetupPackageDeployerWarning `
+            -BuildExportTuning $settings `
+            -RunnerConfiguration $runnerConfiguration `
+            -RuntimeDependencies $runtimeDependencies `
+            -Solutions $solutions `
+            -Provider 'GitHub' `
+            -Code 'ALM-118'
+        $runnerWarning | Should -Match '\[ALM-118\]'
+        $runnerWarning | Should -Not -Match 'ALM-119'
+
+        $limitationWarning = Get-SetupPackageDeployerWarning `
+            -BuildExportTuning $settings `
+            -RunnerConfiguration @{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } } `
+            -RuntimeDependencies $runtimeDependencies `
+            -Solutions $solutions `
+            -Provider 'GitHub' `
+            -Code 'ALM-119'
+        $limitationWarning | Should -Match '\[ALM-119\]'
+        $limitationWarning | Should -Match 'deployUnmanaged'
+        $limitationWarning | Should -Match '\(\+1 more\)'
+
+        Get-SetupPackageDeployerWarning -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -RunnerConfiguration $runnerConfiguration | Should -BeNullOrEmpty
+        Get-SetupPackageDeployerWarning -BuildExportTuning $settings -RunnerConfiguration @{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } } -RuntimeDependencies ([pscustomobject]@{ PacCliVersion = '2.17.1' }) -Solutions @(@{ name = 'Core' }) -Provider 'GitHub' | Should -BeNullOrEmpty
+
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $true }) | Should -Be ''
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $false }) |
+            Should -Match 'requires Dataverse'
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be ''
+
+        $suppressed = Get-SetupPackageDeployerWarning `
+            -BuildExportTuning $settings `
+            -RunnerConfiguration $runnerConfiguration `
+            -RuntimeDependencies $runtimeDependencies `
+            -Solutions $solutions `
+            -Provider 'GitHub' `
+            -Suppressions @(@{ id = 'ALM-118'; scope = 'global'; reason = 'Accepted runner.' })
+        $suppressed | Should -Not -Match 'ALM-118'
+        $suppressed | Should -Match 'ALM-119'
+
+        $wizardState = [pscustomobject]@{
+            BuildExportTuning     = $settings
+            RunnerConfiguration   = $runnerConfiguration
+            RuntimeDependencies   = $runtimeDependencies
+            SolutionData          = [pscustomobject]@{ Solutions = $solutions }
+            DataverseRequirement  = [pscustomobject]@{ RequiresDataverse = $true }
+            ConfigurationSettings = [ordered]@{ warningSuppressions = @(@{ id = 'ALM-118'; scope = 'global'; reason = 'Accepted runner.' }) }
+        }
+        $wizardWarning = Get-SetupWizardPackageDeployerWarning -WizardState $wizardState -Provider 'GitHub'
+        $wizardWarning | Should -Not -Match 'ALM-118'
+        $wizardWarning | Should -Match 'ALM-119'
+
+        $step = New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build tuning' -WizardState ([pscustomobject]@{
+                BuildExportTuning     = $settings
+                RunnerConfiguration   = [ordered]@{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } }
+                RuntimeDependencies   = [pscustomobject]@{ PacCliVersion = 'prerelease' }
+                SolutionData          = [pscustomobject]@{ Solutions = @(@{ name = 'Core' }) }
+                DataverseRequirement  = [pscustomobject]@{ RequiresDataverse = $true }
+                ConfigurationSettings = [ordered]@{}
+            }) -HelpRef 'test' -Provider 'GitHub'
+        (& $step.Warning) | Should -Match 'ALM-119'
+        (& $step.Warning) | Should -Not -Match 'ALM-118'
     }
 
     It 'writes only changed settings and preserves unknown keys, comments and unrelated configuration' {
@@ -10988,6 +11076,7 @@ Describe 'Setup build, export and deployment tuning' {
             'build.parallel'                 = $false
             'build.maxParallel'              = 4
             'build.versionCollisionGuard'    = $false
+            'usePackageDeployer'             = $true
             'workarounds.agentFileAttachmentPaths' = $false
             'importTimeoutSeconds'           = 9000
         }
@@ -11004,6 +11093,7 @@ Describe 'Setup build, export and deployment tuning' {
         $saved.build.parallel | Should -BeFalse
         $saved.build.maxParallel | Should -Be 4
         $saved.build.versionCollisionGuard | Should -BeFalse
+        $saved.usePackageDeployer | Should -BeTrue
         $saved.workarounds.agentFileAttachmentPaths | Should -BeFalse
         $saved.importTimeoutSeconds | Should -Be 9000
         $saved.dataJobs.maxParallel | Should -Be 4
@@ -11027,6 +11117,7 @@ Describe 'Setup build, export and deployment tuning' {
         custom = 'keep'
     }
     importTimeoutSeconds = 3600
+    usePackageDeployer = $true
     dataJobs = @{
         maxParallel = 4
     }
@@ -11038,6 +11129,7 @@ Describe 'Setup build, export and deployment tuning' {
         $saved = Import-PowerShellDataFile $configPath
         $saved.ContainsKey('buildVersion') | Should -BeFalse
         $saved.ContainsKey('importTimeoutSeconds') | Should -BeFalse
+        $saved.ContainsKey('usePackageDeployer') | Should -BeFalse
         $saved.export.custom | Should -Be 'keep'
         $saved.export.ContainsKey('parallel') | Should -BeFalse
         $saved.dataJobs.maxParallel | Should -Be 4
@@ -11105,6 +11197,21 @@ Describe 'Setup build, export and deployment tuning' {
         $settings.Count | Should -Be 0
     }
 
+    It 'stores an unset Boolean as true instead of treating it as a reset' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        # Select export.parallel, choose $true, then Done.
+        foreach ($answer in @(0, 0, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $settings = [ordered]@{}
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Export `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result['export.parallel'] | Should -BeTrue
+    }
+
     It 'offers a shipped-default reset only for an overridden Boolean' {
         Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
         # Overridden: Use shipped default, then not overridden: false, then Done.
@@ -11150,7 +11257,7 @@ Describe 'Setup build, export and deployment tuning' {
 
     It 'resets a whole scope' {
         Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
-        foreach ($answer in @(4, 5)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(5, 6)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $settings = [ordered]@{
             'build.parallel'              = $false
             'build.maxParallel'           = 6

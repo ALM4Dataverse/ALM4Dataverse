@@ -83,6 +83,7 @@ function Test-AlmDiagnosticDataverseDependentSettingValueConfigured {
         return $false
     }
     if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [bool]) { return $Value }
     if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
     if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
     return $true
@@ -1155,6 +1156,266 @@ function Get-AlmEnvironmentIdentityReuseFinding {
     return @($findings.ToArray())
 }
 
+function Get-AlmDiagnosticRunnerLabelPlatform {
+    <#
+    .SYNOPSIS
+        Classifies one runner label, hosted image or operating-system demand value.
+    .DESCRIPTION
+        Recognises common GitHub and Azure DevOps Windows and non-Windows platform
+        names. Custom labels that contain neither a Windows nor another platform token
+        return an empty string so Package Deployer can warn that Windows cannot be
+        confirmed rather than guessing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Label)
+
+    if ([string]::IsNullOrWhiteSpace($Label)) { return '' }
+    $normalized = $Label.Trim().Trim("'", '"').ToLowerInvariant()
+    if ($normalized -in @('windows', 'windows-nt', 'windows_nt', 'windowsnt', 'win', 'win32', 'win64')) {
+        return 'Windows'
+    }
+    if ($normalized -match '^windows(?:[-_.]|$)' -or $normalized -match '(?:^|[-_.])windows(?:[-_.]|$)') {
+        return 'Windows'
+    }
+    if ($normalized -in @('ubuntu', 'linux', 'macos', 'macosx', 'osx', 'darwin', 'freebsd')) {
+        return 'Other'
+    }
+    if ($normalized -match '^(?:ubuntu|linux|macos|macosx|osx|darwin|freebsd)(?:[-_.]|$)' -or
+        $normalized -match '(?:^|[-_.])(?:ubuntu|linux|macos|macosx|osx|darwin|freebsd)(?:[-_.]|$)') {
+        return 'Other'
+    }
+    return ''
+}
+
+function Get-AlmDiagnosticAzurePipelineDemandPlatform {
+    <#
+    .SYNOPSIS
+        Reads the operating system from one Azure DevOps agent demand.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Demand)
+
+    if ([string]::IsNullOrWhiteSpace($Demand)) { return '' }
+    $match = [regex]::Match($Demand, '(?i)\bAgent\.OS\b\s*(?:-equals|=)\s*[''"]?(?<value>[^\s''"]+)')
+    if (-not $match.Success) { return '' }
+    return Get-AlmDiagnosticRunnerLabelPlatform -Label $match.Groups['value'].Value
+}
+
+function Get-AlmPackageDeployerRunnerSelection {
+    <#
+    .SYNOPSIS
+        Resolves effective BUILD and DEPLOY runner selections for Package Deployer.
+    .DESCRIPTION
+        Returns one record for each relevant provider and job scope when Package
+        Deployer is enabled. Defaults and overrides are combined the same way as the
+        setup generator so diagnostics inspect the runner that will actually be used.
+        Malformed runner shapes are skipped here because validation reports them.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the BUILD and DEPLOY runner selections for the requested scope.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration)
+
+    $application = Get-AlmDiagnosticApplicationConfiguration -Configuration $Configuration
+    $enabled = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'usePackageDeployer'
+    if (-not ($enabled -is [bool] -and $enabled)) { return @() }
+    $runner = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'runner'
+    if ($runner -isnot [System.Collections.IDictionary]) { return @() }
+
+    $activeProvider = ([string](Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'provider')).Trim()
+    $providers = if ($activeProvider -ieq 'GitHub') { @('GitHub') }
+    elseif ($activeProvider -ieq 'azDO') { @('azDO') }
+    else { @('GitHub', 'azDO') }
+
+    $selections = [System.Collections.Generic.List[object]]::new()
+    foreach ($provider in $providers) {
+        $providerConfiguration = Get-AlmDiagnosticPropertyValue -InputObject $runner -PropertyName $provider
+        if ($providerConfiguration -isnot [System.Collections.IDictionary]) { continue }
+        $defaultConfiguration = Get-AlmDiagnosticPropertyValue -InputObject $providerConfiguration -PropertyName 'default'
+        if ($defaultConfiguration -isnot [System.Collections.IDictionary]) { $defaultConfiguration = @{} }
+        $jobsConfiguration = Get-AlmDiagnosticPropertyValue -InputObject $providerConfiguration -PropertyName 'jobs'
+        if ($jobsConfiguration -isnot [System.Collections.IDictionary]) { $jobsConfiguration = @{} }
+
+        foreach ($scope in @('build', 'deployment')) {
+            $overrideConfiguration = Get-AlmDiagnosticPropertyValue -InputObject $jobsConfiguration -PropertyName $scope
+            if ($overrideConfiguration -isnot [System.Collections.IDictionary]) { $overrideConfiguration = @{} }
+            $effective = [ordered]@{}
+            foreach ($source in @($defaultConfiguration, $overrideConfiguration)) {
+                foreach ($key in $source.Keys) { $effective[[string]$key] = $source[$key] }
+            }
+            $selections.Add([pscustomobject]@{
+                    Provider            = $provider
+                    Scope               = $scope
+                    Effective           = $effective
+                    DefaultConfiguration = $defaultConfiguration
+                    OverrideConfiguration = $overrideConfiguration
+                    ProviderPath        = "runner.$provider"
+                })
+        }
+    }
+    return @($selections.ToArray())
+}
+
+function Get-AlmPackageDeployerRunnerFinding {
+    <#
+    .SYNOPSIS
+        Evaluates ALM-118 findings for Package Deployer BUILD and DEPLOY runners.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)]$Context)
+
+    $findings = [System.Collections.Generic.List[object]]::new()
+    foreach ($selection in @(Get-AlmPackageDeployerRunnerSelection -Configuration $Context.Configuration)) {
+        $provider = [string]$selection.Provider
+        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } else { 'GitHub' }
+        $scope = [string]$selection.Scope
+        $basePath = [string]$selection.ProviderPath
+        $override = $selection.OverrideConfiguration
+        $defaults = $selection.DefaultConfiguration
+        $effective = $selection.Effective
+        $status = 'Supported'
+        $settingPath = ''
+        $display = ''
+        $fix = ''
+
+        if ($provider -eq 'GitHub') {
+            $hasRunsOn = $effective.Contains('runsOn')
+            if (-not $hasRunsOn) { continue }
+            $labels = @($effective['runsOn'] | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($override.Contains('runsOn')) { $settingPath = "$basePath.jobs.$scope.runsOn" }
+            elseif ($defaults.Contains('runsOn')) { $settingPath = "$basePath.default.runsOn" }
+            else { $settingPath = "$basePath.runsOn" }
+            $display = if ($labels.Count -gt 0) { "runsOn @('$($labels -join "', '")')" } else { 'an empty runsOn label list' }
+            $platforms = @($labels | ForEach-Object { Get-AlmDiagnosticRunnerLabelPlatform -Label $_ } | Where-Object { $_ })
+            $hasWindows = @($platforms | Where-Object { $_ -eq 'Windows' }).Count -gt 0
+            $hasOther = @($platforms | Where-Object { $_ -eq 'Other' }).Count -gt 0
+            if ($hasWindows -and -not $hasOther) { continue }
+            if ($hasOther -and -not $hasWindows) { $status = 'Unsupported' }
+            else { $status = 'Unknown' }
+            if ($status -eq 'Unsupported') {
+                $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows runner; alternatively set it to @('windows-latest') or self-hosted Windows labels such as 'self-hosted', 'windows' without Linux or macOS labels."
+            }
+            else {
+                $fix = "In guided setup, open Advanced > Configure job runners and add a Windows label such as 'windows' to $settingPath, or use @('windows-latest'); alternatively edit $settingPath in alm-config.psd1 so the runner platform is confirmed."
+            }
+        }
+        else {
+            $hasPool = $effective.Contains('pool')
+            if (-not $hasPool) { continue }
+            $pool = $effective['pool']
+            if ($pool -isnot [System.Collections.IDictionary]) { continue }
+            $usingOverride = $override.Contains('pool')
+            $poolPath = if ($usingOverride) { "$basePath.jobs.$scope.pool" } else { "$basePath.default.pool" }
+            if ($pool.Contains('vmImage')) {
+                $image = ([string]$pool['vmImage']).Trim()
+                $display = if ([string]::IsNullOrWhiteSpace($image)) { "vmImage ''" } else { "vmImage '$image'" }
+                $settingPath = "$poolPath.vmImage"
+                $platform = Get-AlmDiagnosticRunnerLabelPlatform -Label $image
+                if ($platform -eq 'Windows') { continue }
+                $status = if ($platform -eq 'Other') { 'Unsupported' } else { 'Unknown' }
+                if ($status -eq 'Unsupported') {
+                    $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT'; alternatively edit $settingPath in alm-config.psd1."
+                }
+                else {
+                    $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT' so the runner platform is confirmed; alternatively edit $settingPath in alm-config.psd1."
+                }
+            }
+            elseif ($pool.Contains('name')) {
+                $name = ([string]$pool['name']).Trim()
+                $settingPath = "$poolPath.name"
+                $demands = @(Get-AlmDiagnosticPropertyValue -InputObject $pool -PropertyName 'demands' | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                $display = if ([string]::IsNullOrWhiteSpace($name)) { "pool ''" } else { "pool '$name'" }
+                if ($demands.Count -gt 0) { $display += " with demands '$($demands -join ', ')'" } else { $display += ' without an Agent.OS demand' }
+                $platforms = @($demands | ForEach-Object { Get-AlmDiagnosticAzurePipelineDemandPlatform -Demand $_ } | Where-Object { $_ })
+                $hasWindows = @($platforms | Where-Object { $_ -eq 'Windows' }).Count -gt 0
+                $hasOther = @($platforms | Where-Object { $_ -eq 'Other' }).Count -gt 0
+                if ($hasWindows -and -not $hasOther) { continue }
+                if ($hasOther -and -not $hasWindows) { $status = 'Unsupported' } else { $status = 'Unknown' }
+                if ($status -eq 'Unsupported') {
+                    $fix = "In guided setup, open Advanced > Configure job runners and remove the non-Windows Agent.OS demand from $poolPath.demands and use 'Agent.OS -equals Windows_NT', or set pool.vmImage to a Windows image; alternatively edit the runner in alm-config.psd1."
+                }
+                else {
+                    $fix = "In guided setup, open Advanced > Configure job runners and add the demand 'Agent.OS -equals Windows_NT' to $poolPath.demands or set pool.vmImage to a Windows image so the runner platform is confirmed; alternatively edit the runner in alm-config.psd1."
+                }
+            }
+            else { continue }
+        }
+        if ($status -eq 'Supported') { continue }
+
+        $reasonText = if ($status -eq 'Unsupported') { 'which is not Windows' } else { 'which cannot be confirmed as Windows' }
+        $message = "Package Deployer needs a Windows runner, but the $providerLabel $scope runner uses $display, $reasonText."
+        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runner' -ComponentName $settingPath `
+                    -Message $message -Fix $fix -ExtraProperties @{ RunnerStatus = $status; RunnerProvider = $provider; RunnerScope = $scope }))
+    }
+    return @($findings.ToArray())
+}
+
+function Get-AlmPackageDeployerFeatureFinding {
+    <#
+    .SYNOPSIS
+        Evaluates ALM-119 findings for features limited by the Package Deployer preview.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)]$Context)
+
+    $application = Get-AlmDiagnosticApplicationConfiguration -Configuration $Context.Configuration
+    $enabled = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'usePackageDeployer'
+    if (-not ($enabled -is [bool] -and $enabled)) { return @() }
+    $findings = [System.Collections.Generic.List[object]]::new()
+
+    $solutions = @(Get-AlmDiagnosticConfigurationSolution -Configuration $Context.Configuration)
+    foreach ($solution in $solutions) {
+        $deployUnmanaged = Get-AlmDiagnosticPropertyValue -InputObject $solution -PropertyName 'deployUnmanaged'
+        if ($deployUnmanaged -ne $true) { continue }
+        $name = Get-AlmDiagnosticSolutionName -Solution $solution
+        if ([string]::IsNullOrWhiteSpace($name)) { $name = 'unnamed solution' }
+        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $name -ComponentKind 'Package Deployer' -ComponentName $name `
+                    -Message "Package Deployer only deploys managed packages, but solution '$name' has deployUnmanaged set to `$true, so DEPLOY and BUILD validation fall back to script-based deployment." `
+                    -Fix "In guided setup, open Configure solutions, edit this solution and turn off unmanaged package deployment; alternatively set deployUnmanaged = `$false in alm-config.psd1 or set usePackageDeployer = `$false." `
+                    -ExtraProperties @{ Scope = "solutions/$name" }))
+    }
+
+    $requiresDataverse = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'requiresDataverse'
+    if ($solutions.Count -eq 0 -and ($requiresDataverse -isnot [bool] -or $requiresDataverse)) {
+        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Package Deployer' -ComponentName 'solutions' `
+                    -Message 'Package Deployer is enabled, but no solution is configured, so BUILD cannot create the package.' `
+                    -Fix 'In guided setup, open Configure solutions and add the managed solution to deploy; alternatively add at least one solution under solutions in alm-config.psd1, or set usePackageDeployer = $false.' `
+                    -ExtraProperties @{ Scope = 'solutions' }))
+    }
+
+    $pacCliVersion = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'pacCliVersion'
+    if ($pacCliVersion -is [string] -and $pacCliVersion.Trim() -ieq 'prerelease') {
+        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runtime dependency' -ComponentName 'pacCliVersion' `
+                    -Message "Package Deployer uses pacCliVersion 'prerelease', but the Windows Power Platform CLI MSI launcher does not support prerelease versions." `
+                    -Fix "In guided setup, open Advanced > Runtime dependencies and set PAC CLI to the latest stable release or an exact version; alternatively set pacCliVersion to '' or an exact version such as '2.17.1' in alm-config.psd1, or set usePackageDeployer = `$false." `
+                    -ExtraProperties @{ Scope = 'pacCliVersion' }))
+    }
+
+    foreach ($selection in @(Get-AlmPackageDeployerRunnerSelection -Configuration $Context.Configuration)) {
+        $container = Get-AlmDiagnosticPropertyValue -InputObject $selection.Effective -PropertyName 'container'
+        if ($container -isnot [System.Collections.IDictionary]) { continue }
+        $image = ([string](Get-AlmDiagnosticPropertyValue -InputObject $container -PropertyName 'image')).Trim()
+        if ([string]::IsNullOrWhiteSpace($image)) { continue }
+        $provider = [string]$selection.Provider
+        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } else { 'GitHub' }
+        $scope = [string]$selection.Scope
+        $basePath = [string]$selection.ProviderPath
+        $settingPath = if ($selection.OverrideConfiguration.Contains('container')) { "$basePath.jobs.$scope.container.image" }
+        elseif ($selection.DefaultConfiguration.Contains('container')) { "$basePath.default.container.image" }
+        else { "$basePath.container.image" }
+        $containerNote = if ($provider -eq 'GitHub') { ' GitHub-hosted Windows runners do not support job containers.' } else { '' }
+        $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runner' -ComponentName $settingPath `
+                    -Message "Package Deployer needs a Windows host, but the $providerLabel $scope runner uses job container '$image'.$containerNote" `
+                    -Fix "In guided setup, open Advanced > Configure job runners and remove the container for BUILD and DEPLOY; alternatively remove $settingPath in alm-config.psd1, or verify the job container provides the required Windows tools on a supported self-hosted runner." `
+                    -ExtraProperties @{ Scope = $settingPath; RunnerProvider = $provider; RunnerScope = $scope }))
+    }
+
+    return @($findings.ToArray())
+}
 function Get-AlmConfigurationWarningDocumentationUrl {
     <#
     .SYNOPSIS
@@ -1233,6 +1494,8 @@ function Get-AlmConfigurationWarningDocumentationUrl {
         'ALM-115' { 'warnings/alm-115-npm-project-tests-missing.md' }
         'ALM-116' { 'warnings/alm-116-dotnet-project-tests-missing.md' }
         'ALM-117' { 'warnings/alm-117-dependency-update-configuration-missing.md' }
+        'ALM-118' { 'warnings/alm-118-package-deployer-runner.md' }
+        'ALM-119' { 'warnings/alm-119-package-deployer-limitation.md' }
         default { '' }
     }
     $documentationRef = $Ref
@@ -1319,6 +1582,7 @@ function Get-AlmConfigurationOwnershipDefinition {
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
+        'usePackageDeployer'             = 'Managed'
         'workarounds'                      = 'Managed'
         'sharepointpnp'                    = 'Managed'
         'fabric'                           = 'Managed'
@@ -2831,6 +3095,24 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         -ComponentName 'requiresDataverse' `
                         -Message "Dataverse is disabled (requiresDataverse = `$false), but settings that need Dataverse are still configured: $settingList." `
                         -Fix 'In guided setup, open Configure Dataverse requirement and set Requires Dataverse to Yes if this repository needs Dataverse; alternatively remove the listed settings from alm-config.psd1 or set requiresDataverse = $true.')
+            }
+        }
+        [pscustomobject]@{
+            Code          = 'ALM-118'
+            Title         = 'Package Deployer needs a Windows runner'
+            RequiredFacts = @('ApplicationConfiguration')
+            Evaluate      = {
+                param($Context)
+                return @(Get-AlmPackageDeployerRunnerFinding -Context $Context)
+            }
+        }
+        [pscustomobject]@{
+            Code          = 'ALM-119'
+            Title         = 'Package Deployer is enabled with settings it does not support'
+            RequiredFacts = @('ApplicationConfiguration')
+            Evaluate      = {
+                param($Context)
+                return @(Get-AlmPackageDeployerFeatureFinding -Context $Context)
             }
         }
     ))

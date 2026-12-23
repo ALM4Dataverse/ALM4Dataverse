@@ -133,6 +133,9 @@ function Get-AnalysisUnsupportedConfiguredComponent {
     if ($dataPaths.Count -gt 0) {
         & $addItem 'DataBaseline' 'data' 'Changes since last deployment' 'Configured data is compared with the current environment, not with the last deployed build, so data drift since that deployment is not checked.'
     }
+    if ($Config.Contains('usePackageDeployer') -and $Config['usePackageDeployer'] -eq $true) {
+        & $addItem 'PackageDeployerDeployment' 'usePackageDeployer' 'Package Deployer package deployment' 'Package Deployer is a preview deployment host. DEPLOY deploys managed solutions through pac package deploy and the package lifecycle instead of the script-based solution import pipeline. The report compares solution packages but does not simulate Package Deployer lifecycle callbacks, native solution skip decisions or package deployment side effects.'
+    }
     if ($Config.Contains('playwright') -and $Config['playwright'] -is [System.Collections.IDictionary]) {
         $playwright = $Config['playwright']
         if ($playwright.Contains('enabled') -and [bool]$playwright.enabled) {

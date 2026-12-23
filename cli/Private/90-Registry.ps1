@@ -513,7 +513,7 @@ function Initialize-Alm4dCommandRegistry {
         @('setting set', 'Set an organization or Power Platform setting.', @{ phase = 'String'; value = 'String' }, 1, 1),
         @('setting unset', 'Remove an organization or Power Platform setting.', @{ phase = 'String' }, 1, 1),
         @('runner set', 'Set job runner configuration.', @{ provider = 'String'; scope = 'String'; 'runs-on' = 'StringArray'; 'vm-image' = 'String'; pool = 'String'; demands = 'StringArray'; 'container-image' = 'String' }, 0, 0),
-        @('tuning set', 'Set build, export, versioning or timeout tuning.', @{ 'version-default' = 'String'; 'branch-version' = 'StringArray'; 'export-parallel' = 'Bool'; 'export-max-parallel' = 'Int'; 'build-parallel' = 'Bool'; 'build-max-parallel' = 'Int'; 'version-collision-guard' = 'Bool'; 'import-timeout' = 'Int'; baseline = 'String' }, 0, 0),
+        @('tuning set', 'Set build, export, versioning or timeout tuning.', @{ 'version-default' = 'String'; 'branch-version' = 'StringArray'; 'export-parallel' = 'Bool'; 'export-max-parallel' = 'Int'; 'build-parallel' = 'Bool'; 'build-max-parallel' = 'Int'; 'version-collision-guard' = 'Bool'; 'use-package-deployer' = 'Bool'; 'import-timeout' = 'Int'; baseline = 'String' }, 0, 0),
         @('workaround set', 'Set build workaround settings.', @{ 'agent-file-attachment-paths' = 'Bool' }, 0, 0),
         @('static-analysis set', 'Set static analysis check settings and exclusions.', @{ npm = 'Bool'; dotnet = 'Bool'; exclude = 'StringArray'; 'clear-exclude' = 'Switch'; reset = 'Switch' }, 0, 0),
         @('runtime set', 'Set a runtime dependency version.', @{ kind = 'String'; name = 'String'; version = 'String' }, 0, 0),

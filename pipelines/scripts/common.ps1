@@ -513,6 +513,64 @@ function Get-AlmConfig {
     return $config
 }
 
+function Test-AlmOperatingSystemWindows {
+    # Uses the runtime OS probe rather than $IsWindows so Linux tests can mock
+    # Windows-only installer paths without changing the host session variable.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
+}
+
+function Assert-AlmPackageDeployerWindows {
+    <#
+    .SYNOPSIS
+        Stops Package Deployer work on a non-Windows host.
+    .DESCRIPTION
+        Package Deployer targets .NET Framework 4.7.2 and deploys through the Power
+        Platform CLI Windows MSI launcher. Fail before build or deployment side effects
+        so Linux and macOS hosts receive an actionable runner requirement instead of a
+        later platform, package or missing-tool error.
+    #>
+    [CmdletBinding()]
+    param()
+
+    if (Test-AlmOperatingSystemWindows) {
+        return
+    }
+
+    throw 'Package Deployer is enabled (usePackageDeployer = $true) and requires Windows because ALM4Dataverse.PackageDeployer targets .NET Framework 4.7.2 and uses the Power Platform CLI Windows MSI launcher. Run Package Deployer BUILD, BUILD validation and DEPLOY on Windows runners (for GitHub, set the build and deployment runners to windows-latest), or set usePackageDeployer to $false.'
+}
+
+function Get-AlmUsePackageDeployer {
+    <#
+    .SYNOPSIS
+        Returns whether the Package Deployer preview is enabled.
+    .DESCRIPTION
+        Reads usePackageDeployer from the merged configuration. Missing, null and
+        empty values keep the preview disabled; any other non-Boolean value fails so
+        a typo cannot silently change the deployment path.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config
+    )
+
+    if (-not $Config.Contains('usePackageDeployer')) {
+        return $false
+    }
+    $value = $Config['usePackageDeployer']
+    if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) {
+        return $false
+    }
+    if ($value -isnot [bool]) {
+        throw 'usePackageDeployer must be $true or $false.'
+    }
+    return [bool]$value
+}
+
 function Test-AlmRequiresDataverse {
     <#
     .SYNOPSIS
@@ -664,6 +722,7 @@ function Test-AlmDataverseDependentSettingConfiguredValue {
         return $false
     }
     if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [bool]) { return $Value }
     if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
     if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
     return $true
@@ -3620,6 +3679,7 @@ function Get-AlmSharedRuntimeExclusion {
         TopLevelEntries = @(
             '.agents'
             '.devcontainer'
+            'ALM4Dataverse.PackageDeployer'
             '.github'
             '.gitleaks.toml'
             '.gitignore'

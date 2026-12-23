@@ -1,5 +1,7 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'tests/helpers/SpectreTestTypes.ps1')
+    Add-TestSpectreType
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
 
     $script:workingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-handshake-" + [guid]::NewGuid().ToString('N'))

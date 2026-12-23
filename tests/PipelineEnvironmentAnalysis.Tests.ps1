@@ -2474,6 +2474,14 @@ Describe 'Environment analysis deployment surface inventory' {
         . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/configured-items.ps1')
     }
 
+    It 'reports configured Package Deployer deployment as an unassessed item' {
+        $items = @(Get-AnalysisUnsupportedConfiguredComponent -Config @{ usePackageDeployer = $true })
+        $item = @($items | Where-Object Type -eq 'PackageDeployerDeployment')
+        $item.Count | Should -Be 1
+        $item[0].Status | Should -Be 'NotCompared'
+        $item[0].Reason | Should -Match 'does not simulate Package Deployer lifecycle'
+    }
+
     It 'lists uncompared module parameters and data since the last deployment' {
         $config = @{
             solutions = @(@{ name = 'Example' })

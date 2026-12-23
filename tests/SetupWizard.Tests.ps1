@@ -79,6 +79,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             RepositoryHasCommittedHead = $true
         }
         $script:validationEnabled = $false
+        $script:capturePackageDeployerWarnings = $false
+        $script:advancedPackageDeployerWarning = ''
+        $script:nestedPackageDeployerRunnerWarning = ''
+        $script:nestedPackageDeployerBuildWarning = ''
         Mock Write-Section {}
         # Branch protection lookups would call the provider; the orchestration tests do not need them.
         if (Get-Command -Name Test-GitHubBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-GitHubBranchRequiresPullRequest { $null } }
@@ -169,6 +173,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $script:setupWizardCallCount++
             if ($ReturnToCaller) {
                 $script:nestedWizardSteps = @($Steps)
+                if ($script:capturePackageDeployerWarnings) {
+                    $nestedRunnerStep = @($Steps | Where-Object { $_.Name -eq 'Configure job runners' })[0]
+                    if ($null -ne $nestedRunnerStep -and @($nestedRunnerStep.PSObject.Properties.Name) -contains 'Warning') {
+                        $script:nestedPackageDeployerRunnerWarning = @(& $nestedRunnerStep.Warning) -join ' '
+                    }
+                    $nestedBuildStep = @($Steps | Where-Object { $_.Name -eq 'Build concurrency, workarounds and version collision guard' })[0]
+                    if ($null -ne $nestedBuildStep -and @($nestedBuildStep.PSObject.Properties.Name) -contains 'Warning') {
+                        $script:nestedPackageDeployerBuildWarning = @(& $nestedBuildStep.Warning) -join ' '
+                    }
+                }
             }
             if ($ReturnToCaller -and $script:captureRunnerConfigurationSummary) {
                 $runnerStep = $Steps | Where-Object Name -eq 'Configure job runners' | Select-Object -First 1
@@ -196,6 +210,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     }
                     if ($script:captureRuntimeRequirementWarning -and $setupStep.Name -eq 'Choose branches and environments') {
                         $script:runtimeRequirementWarning = @(& $setupStep.Warning) -join ' '
+                    }
+                    if ($script:capturePackageDeployerWarnings -and $setupStep.Name -eq 'Advanced') {
+                        $script:advancedPackageDeployerWarning = @(& $setupStep.Warning) -join ' '
                     }
                     if ($stepProperties -contains 'Summary') {
                         $summaryValue = $setupStep.Summary
@@ -2117,6 +2134,41 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $plainStep = $script:setupWizardStepByName['Configure Solution Checker']
         (Get-SetupWizardStepUnavailableReason -Step $plainStep) | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
         (Get-SetupWizardStepUnavailableWarning -Step $plainStep) | Should -Be ''
+    }
+
+    It 'shows Package Deployer runner and feature warnings in setup steps' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        $runnerBlock = if ($Provider -eq 'GitHub') {
+            "runner = @{ GitHub = @{ default = @{ runsOn = @('ubuntu-latest') } } }"
+        }
+        else {
+            "runner = @{ azDO = @{ default = @{ pool = @{ vmImage = 'ubuntu-latest' } } } }"
+        }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value @"
+@{
+    usePackageDeployer = `$true
+    pacCliVersion = 'prerelease'
+    solutions = @(@{ name = 'Core'; deployUnmanaged = `$true })
+    $runnerBlock
+}
+"@
+        $script:wizardParameters.ProviderOptions['runner'] = Get-SetupRunnerConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $configRoot 'alm-config.psd1'))
+
+        $script:capturePackageDeployerWarnings = $true
+        try {
+            $null = & $Wizard @script:wizardParameters
+        }
+        finally {
+            $script:capturePackageDeployerWarnings = $false
+        }
+
+        $script:advancedPackageDeployerWarning | Should -Match 'Review 4 Package Deployer warning\(s\): \[ALM-118\]'
+        $script:advancedPackageDeployerWarning | Should -Match '\(\+3 more\)'
+        $script:advancedPackageDeployerWarning | Should -Match 'Windows'
+        $script:nestedPackageDeployerRunnerWarning | Should -Match 'ALM-118'
+        $script:nestedPackageDeployerRunnerWarning | Should -Not -Match 'ALM-119'
+        $script:nestedPackageDeployerBuildWarning | Should -Match 'ALM-119'
+        $script:nestedPackageDeployerBuildWarning | Should -Not -Match 'ALM-118'
     }
 
     It 'preloads configured solutions before the optional step is opened' {

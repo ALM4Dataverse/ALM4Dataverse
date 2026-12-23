@@ -70,6 +70,8 @@ Describe 'alm4d CLI foundation' {
         @($commands | Where-Object { $_.command -eq 'dashboard' }).Count | Should -Be 1
         @($commands | Where-Object { $_.command -eq 'setup' }).Count | Should -Be 1
         @($commands | Where-Object { $_.command -eq 'apply' })[0].mutating | Should -BeTrue
+        $tuningSet = @($commands | Where-Object { $_.command -eq 'tuning set' })[0]
+        $tuningSet.options.Contains('use-package-deployer') | Should -BeTrue
     }
 
     It 'runs commands through the PowerShell launcher' {
@@ -873,6 +875,21 @@ Describe 'alm4d configuration workflow' {
         $badExport = Invoke-CliTest -Arguments @('tuning', 'set', '--export-max-parallel', '9', '--yes') -TargetPath $repo
         $badExport.ExitCode | Should -Be 2
         $badExport.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $goodBuild = Invoke-CliTest -Arguments @('tuning', 'set', '--build-max-parallel', '3', '--use-package-deployer', 'on', '--yes') -TargetPath $repo
+        $goodBuild.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).usePackageDeployer | Should -BeTrue
+        $tuningShow = Invoke-CliTest -Arguments @('tuning', 'show') -TargetPath $repo
+        $tuningShow.ExitCode | Should -Be 0
+        $tuningShow.Data.usePackageDeployer | Should -BeTrue
+        $invalidBool = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $invalidBool.ExitCode | Should -Be 0
+
+        $badPackageDeployer = New-CliTestRepository -Extra "    usePackageDeployer = 'true'"
+        $badValidate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $badPackageDeployer
+        $badValidate.ExitCode | Should -Be 0
+        $badValidate.Data.valid | Should -BeFalse
+        @($badValidate.Data.issues | Where-Object { $_.Path -eq 'usePackageDeployer' }).Count | Should -Be 1
+
         $badBuild = Invoke-CliTest -Arguments @('tuning', 'set', '--build-max-parallel', '0', '--yes') -TargetPath $repo
         $badBuild.ExitCode | Should -Be 2
         $badBuild.Envelope.errors[0].code | Should -Be 'invalid_value'

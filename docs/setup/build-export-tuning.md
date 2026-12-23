@@ -60,6 +60,7 @@ outside that budget are not counted.
 | Build in parallel | `$true` | Runs eligible code app/site builds, build commands and solution packing concurrently. `$false` runs each stage sequentially. |
 | Maximum parallel build tasks | `2` | Limits concurrent code project builds, build commands or solution packs within each stage. |
 | Version collision guard | `$true` | Rejects different solution content that shares one solution version. |
+| Build and deploy through Package Deployer (PREVIEW) | `$false` | Sets `usePackageDeployer`; adds a Package Deployer package to BUILD artifacts and deploys managed solutions through `pac package deploy`. Requires Windows runners for BUILD and DEPLOY, Dataverse and at least one managed solution; unmanaged imports still use the script deployment path and skip package generation. |
 | Agent file attachment path workaround | `$true` | Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment. |
 
 Independent code app and code site projects build concurrently up to **Maximum parallel
@@ -81,6 +82,40 @@ spaces, commas, hashes and other escaped characters. Disable it only when your s
 do not contain agent file attachments or the upstream
 [PAC CLI issues](https://github.com/microsoft/powerplatform-build-tools/issues/1528) are
 fixed.
+
+## Package Deployer preview
+
+> [!WARNING]
+> Package Deployer integration is a **PREVIEW** feature. Some ALM4Dataverse features and
+> deployment scenarios may not work with it or may behave differently. Test the prepared
+> package, hooks, settings and data in a non-production environment before relying on it
+> for production deployment.
+
+The same **Advanced** build editor includes **Build and deploy through Package
+Deployer (PREVIEW)**, which writes the top-level `usePackageDeployer` setting. It
+defaults to `$false`. Enable it only on a Windows runner setup with at least one
+managed solution: BUILD creates `ALM4Dataverse.PackageDeployer.pdpkg.zip` in the
+artifact, and managed deployment uses `pac package deploy` for that package. The
+package carries the shared runtime, configuration, solutions, data, assets, code
+apps/sites, site and workspace folders, Playwright tests and configured hooks.
+
+Unmanaged IMPORT and any solution with `deployUnmanaged = $true` keep the script
+deployment path. IMPORT also skips Package Deployer package generation even when this
+setting is enabled, so its runner is unaffected. After enabling the setting, rerun
+setup or apply the committed configuration so generated GitHub workflows select
+`windows-latest` for BUILD and DEPLOY (unless you explicitly configured another runner;
+it must still be Windows). Azure DevOps jobs must also use Windows agents. Guided setup
+warns under **Advanced**
+and **Build concurrency, workarounds and version collision guard** for non-Windows or
+unconfirmed runners (ALM-118) and for unmanaged fallback, missing solutions, the
+`'prerelease'` PAC selector and job containers (ALM-119). Package Deployer is a preview
+feature: review its limits in the [configuration
+reference](../config/alm-config.md#package-deployer-preview), see
+[deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
+or the advanced
+[standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command)
+for manual testing, and test your hooks, settings and data in a non-production environment
+first.
 
 ## Legacy BUILD baseline fallback
 

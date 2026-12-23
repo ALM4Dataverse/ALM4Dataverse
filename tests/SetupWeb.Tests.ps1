@@ -1,5 +1,7 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'tests/helpers/SpectreTestTypes.ps1')
+    Add-TestSpectreType
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
     if (-not ('Alm4DataverseSetupWebTestActions' -as [type])) {
         Add-Type -TypeDefinition @'

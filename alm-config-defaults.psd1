@@ -79,6 +79,7 @@
     dataverseDependentModules = @(
         'solutions'
         'd365Apps'
+        'usePackageDeployer'
         'data'
         'classicPowerPagesSites'
         'modules'
@@ -156,6 +157,11 @@
         maxParallel = 2
         versionCollisionGuard = $true
     }
+
+    # Preview: build a Package Deployer package during BUILD and deploy managed
+    # solutions through it. Requires Windows runners, PAC's Windows installer and
+    # at least one managed solution. See docs/config/alm-config.md.
+    usePackageDeployer = $false
 
     # Playwright UI tests for the deployed application. Tests are opt-in per target
     # environment: list the provider environment names in environments, or set

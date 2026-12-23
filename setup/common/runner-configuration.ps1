@@ -176,11 +176,12 @@ function Get-SetupGitHubRunsOnValue {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{},
+        [Parameter()][AllowNull()][AllowEmptyCollection()][string[]]$DefaultRunsOn = @('ubuntu-latest')
     )
 
     $effective = Get-SetupEffectiveRunner -Provider GitHub -Scope $Scope -Configuration $Configuration
-    $labels = if ($effective.Contains('runsOn')) { @($effective.runsOn) } else { @('ubuntu-latest') }
+    $labels = if ($effective.Contains('runsOn')) { @($effective.runsOn) } elseif ($null -ne $DefaultRunsOn -and @($DefaultRunsOn).Count -gt 0) { @($DefaultRunsOn) } else { @('ubuntu-latest') }
     $quoted = @($labels | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
     if ($quoted.Count -eq 1) { return "runs-on: $($quoted[0])" }
     return "runs-on: [$($quoted -join ', ')]"

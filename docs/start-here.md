@@ -64,6 +64,7 @@ Setup guides cover the wizard editors and configuration options:
 - [Runtime And Dependency Versions](setup/runtime-dependencies.md),
   [Build, Export, And Deployment Tuning](setup/build-export-tuning.md), and
   [Advanced Settings](setup/advanced-settings.md)
+- [Package Deployer (PREVIEW)](setup/build-export-tuning.md#package-deployer-preview)
 - [Recommended Static Analysis](setup/static-analysis.md)
 - [Warning Suppressions And Error-Level Warnings](config/configuration-warnings.md)
 - [Deployment Assurance (PREVIEW)](setup/deployment-assurance.md)

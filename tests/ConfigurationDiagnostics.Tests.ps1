@@ -563,6 +563,7 @@ Describe 'Shared repository configuration rules' {
             organizationSettings = @{}
             modules              = @()
             securityAssignments  = @{}
+            usePackageDeployer   = $false
             cmrApps              = @(@{ key = 'contacts' })
             assets               = @('hooks')
             hooks                = @{}
@@ -570,6 +571,17 @@ Describe 'Shared repository configuration rules' {
         $emptyFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyDependentConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $emptyDependentConfiguration -RepositoryRoot $root -Facts $emptyFacts |
                 Where-Object Code -eq 'ALM-044').Count | Should -Be 0
+
+        $packageDeployerConfiguration = @{
+            requiresDataverse  = $false
+            usePackageDeployer = $true
+            hooks              = @{}
+        }
+        $packageDeployerFacts = Get-AlmRepositoryDiagnosticFact -Configuration $packageDeployerConfiguration -RepositoryRoot $root
+        $packageDeployerFindings = @(Get-AlmConfigurationDiagnostic -Configuration $packageDeployerConfiguration -RepositoryRoot $root -Facts $packageDeployerFacts |
+                Where-Object Code -eq 'ALM-044')
+        $packageDeployerFindings.Count | Should -Be 1
+        $packageDeployerFindings[0].Message | Should -Match 'usePackageDeployer'
 
         $emptyNormalizedConfiguration = @{
             requiresDataverse   = $false
@@ -1520,5 +1532,138 @@ Describe 'Shared live-only configuration rules' {
             FederatedCredentialSetupIssues  = @()
         }
         @(Get-AlmConfigurationDiagnostic -Configuration @{} -RepositoryRoot $root -Facts $quietFacts | Where-Object { $_.Code -in @('ALM-035', 'ALM-036', 'ALM-037', 'ALM-038') }).Count | Should -Be 0
+    }
+}
+
+Describe 'Package Deployer configuration warnings' {
+    It 'warns when Package Deployer runners are unsupported or cannot be confirmed as Windows' {
+        $root = Join-Path $TestDrive 'package-deployer-runners'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $base = @{
+            provider           = 'GitHub'
+            usePackageDeployer = $true
+            solutions          = @(@{ name = 'Core' })
+        }
+        $evaluate = {
+            param($Configuration)
+            return @(Get-AlmConfigurationDiagnostic -Configuration $Configuration -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $Configuration })
+        }
+
+        $defaultFindings = @(& $evaluate $base)
+        @($defaultFindings | Where-Object { $_.Code -in @('ALM-118', 'ALM-119') }).Count | Should -Be 0
+
+        $ubuntu = $base.Clone()
+        $ubuntu.runner = @{ GitHub = @{ default = @{ runsOn = @('ubuntu-latest') } } }
+        $ubuntuFindings = @(& $evaluate $ubuntu | Where-Object Code -eq 'ALM-118')
+        $ubuntuFindings.Count | Should -Be 2
+        $ubuntuFindings[0].RunnerStatus | Should -Be 'Unsupported'
+        $ubuntuFindings[0].RunnerProvider | Should -Be 'GitHub'
+        $ubuntuFindings[0].RunnerScope | Should -Be 'build'
+        $ubuntuFindings[0].ComponentName | Should -Be 'runner.GitHub.default.runsOn'
+        $ubuntuFindings[0].Message | Should -Match "GitHub build runner.*ubuntu-latest.*not Windows"
+        $ubuntuFindings[0].Fix | Should -Match 'windows-latest'
+        $ubuntuFindings[0].DocumentationUrl | Should -Match 'warnings/alm-118-package-deployer-runner\.md$'
+
+        $scoped = $base.Clone()
+        $scoped.runner = @{
+            GitHub = @{
+                default = @{ runsOn = @('windows-latest') }
+                jobs    = @{ deployment = @{ runsOn = @('ubuntu-latest') } }
+            }
+        }
+        $scopedFindings = @(& $evaluate $scoped | Where-Object Code -eq 'ALM-118')
+        $scopedFindings.Count | Should -Be 1
+        $scopedFindings[0].RunnerScope | Should -Be 'deployment'
+        $scopedFindings[0].ComponentName | Should -Be 'runner.GitHub.jobs.deployment.runsOn'
+
+        $unknown = $base.Clone()
+        $unknown.runner = @{ GitHub = @{ default = @{ runsOn = @('self-hosted', 'contoso-dataverse') } } }
+        $unknownFindings = @(& $evaluate $unknown | Where-Object Code -eq 'ALM-118')
+        $unknownFindings.Count | Should -Be 2
+        $unknownFindings[0].RunnerStatus | Should -Be 'Unknown'
+        $unknownFindings[0].Message | Should -Match 'cannot be confirmed as Windows'
+
+        $azdoBase = @{
+            provider           = 'azDO'
+            usePackageDeployer = $true
+            solutions          = @(@{ name = 'Core' })
+        }
+        $azdoSupported = $azdoBase.Clone()
+        $azdoSupported.runner = @{ azDO = @{ default = @{ pool = @{ vmImage = 'windows-2022' } } } }
+        @(& $evaluate $azdoSupported | Where-Object Code -eq 'ALM-118').Count | Should -Be 0
+        $azdoSelfHostedOk = $azdoBase.Clone()
+        $azdoSelfHostedOk.runner = @{
+            azDO = @{
+                default = @{ pool = @{ name = 'Contoso-Windows'; demands = @('Agent.OS -equals Windows_NT') } }
+                jobs    = @{ deployment = @{ pool = @{ name = 'Contoso-Windows'; demands = @('Agent.OS -equals Windows_NT') } } }
+            }
+        }
+        @(& $evaluate $azdoSelfHostedOk | Where-Object Code -eq 'ALM-118').Count | Should -Be 0
+
+        $azdoUnsupported = $azdoBase.Clone()
+        $azdoUnsupported.runner = @{
+            azDO = @{
+                default = @{ pool = @{ vmImage = 'ubuntu-latest' } }
+                jobs    = @{ deployment = @{ pool = @{ name = 'Contoso-Linux'; demands = @('Agent.OS -equals Linux') } } }
+            }
+        }
+        $azdoFindings = @(& $evaluate $azdoUnsupported | Where-Object Code -eq 'ALM-118')
+        $azdoFindings.Count | Should -Be 2
+        @($azdoFindings | Where-Object RunnerStatus -eq 'Unsupported').Count | Should -Be 2
+        ($azdoFindings | Where-Object RunnerScope -eq 'build').Message | Should -Match "Azure DevOps build runner uses vmImage 'ubuntu-latest'"
+        ($azdoFindings | Where-Object RunnerScope -eq 'deployment').ComponentName | Should -Be 'runner.azDO.jobs.deployment.pool.name'
+
+        $azdoUnknown = $azdoBase.Clone()
+        $azdoUnknown.runner = @{ azDO = @{ default = @{ pool = @{ name = 'Contoso-Production' } } } }
+        $azdoUnknownFindings = @(& $evaluate $azdoUnknown | Where-Object Code -eq 'ALM-118')
+        $azdoUnknownFindings.Count | Should -Be 2
+        @($azdoUnknownFindings | Where-Object RunnerStatus -eq 'Unknown').Count | Should -Be 2
+        $azdoUnknownFindings[0].Message | Should -Match 'without an Agent.OS demand'
+
+        $disabled = $ubuntu.Clone()
+        $disabled.usePackageDeployer = $false
+        @(& $evaluate $disabled | Where-Object { $_.Code -in @('ALM-118', 'ALM-119') }).Count | Should -Be 0
+    }
+
+    It 'warns about Package Deployer preview limitations and applies suppressions' {
+        $root = Join-Path $TestDrive 'package-deployer-limits'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $configuration = @{
+            provider           = 'GitHub'
+            usePackageDeployer = $true
+            solutions          = @(@{ name = 'Core'; deployUnmanaged = $true }, @{ name = 'Other' })
+            pacCliVersion      = 'prerelease'
+            runner             = @{ GitHub = @{ default = @{ runsOn = @('windows-latest'); container = @{ image = 'ghcr.io/example/runner:1.0' } } } }
+        }
+
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $configuration } | Where-Object Code -eq 'ALM-119')
+        $findings.Count | Should -Be 4
+        $unmanaged = @($findings | Where-Object ComponentName -eq 'Core')
+        $unmanaged.Count | Should -Be 1
+        $unmanaged[0].SolutionName | Should -Be 'Core'
+        $unmanaged[0].Message | Should -Match 'deployUnmanaged.*fall back'
+        $unmanaged[0].DocumentationUrl | Should -Match 'warnings/alm-119-package-deployer-limitation\.md$'
+        ($findings | Where-Object ComponentName -eq 'pacCliVersion').Message | Should -Match 'prerelease.*MSI launcher'
+        @($findings | Where-Object ComponentKind -eq 'Runner').Count | Should -Be 2
+        ($findings | Where-Object { $_.ComponentKind -eq 'Runner' -and $_.RunnerScope -eq 'build' }).Message | Should -Match 'job container.*GitHub-hosted Windows runners do not support job containers'
+
+        $noSolutions = @{
+            provider           = 'GitHub'
+            usePackageDeployer = $true
+            solutions          = @()
+        }
+        $noSolutionFindings = @(Get-AlmConfigurationDiagnostic -Configuration $noSolutions -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $noSolutions } | Where-Object Code -eq 'ALM-119')
+        $noSolutionFindings.Count | Should -Be 1
+        $noSolutionFindings[0].ComponentName | Should -Be 'solutions'
+        $noSolutionFindings[0].Message | Should -Match 'no solution is configured'
+
+        $suppressed = $configuration.Clone()
+        $suppressed.warningSuppressions = @(@{ id = 'ALM-119'; scope = 'global'; reason = 'Reviewed preview limits.' })
+        @(Get-AlmConfigurationDiagnostic -Configuration $suppressed -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $suppressed } | Where-Object Code -eq 'ALM-119').Count | Should -Be 0
+        @(Get-AlmConfigurationDiagnostic -Configuration $suppressed -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $suppressed } -IncludeSuppressed | Where-Object { $_.Code -eq 'ALM-119' -and $_.Suppressed }).Count | Should -Be 4
+
+        $disabled = $configuration.Clone()
+        $disabled.usePackageDeployer = $false
+        @(Get-AlmConfigurationDiagnostic -Configuration $disabled -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $disabled } | Where-Object Code -eq 'ALM-119').Count | Should -Be 0
     }
 }
