@@ -1500,7 +1500,7 @@ function New-AlmPackageDeployerPackage {
             $null = $importConfigDocument.DocumentElement.PrependChild($solutionsNode)
         }
         $existingSolutionElements = @($solutionsNode.SelectNodes('configsolutionfile'))
-        $existingSolutionNames = @($existingSolutionElements | ForEach-Object { [string]$_.GetAttribute('name') })
+        $existingSolutionNames = @($existingSolutionElements | ForEach-Object { [string]$_.GetAttribute('solutionpackagefilename') })
         $solutionListMatches = $existingSolutionNames.Count -eq $managedSolutionNames.Count -and
             @($existingSolutionNames | Where-Object { -not $managedSolutionNames.Contains($_) }).Count -eq 0
         if (-not $solutionListMatches) {
@@ -1509,7 +1509,7 @@ function New-AlmPackageDeployerPackage {
             }
             foreach ($managedSolutionName in @($managedSolutionNames | Sort-Object)) {
                 $solutionElement = $importConfigDocument.CreateElement('configsolutionfile')
-                $solutionElement.SetAttribute('name', $managedSolutionName)
+                $solutionElement.SetAttribute('solutionpackagefilename', $managedSolutionName)
                 $null = $solutionsNode.AppendChild($solutionElement)
             }
         }

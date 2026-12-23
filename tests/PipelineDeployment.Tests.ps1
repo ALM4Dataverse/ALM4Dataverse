@@ -1705,7 +1705,7 @@ Describe 'Package Deployer deployment path' {
         try {
             $entry = $packageArchive.CreateEntry('PkgAssets/ImportConfig.xml')
             $writer = [System.IO.StreamWriter]::new($entry.Open())
-            try { $writer.Write('<configdatastorage><solutions><configsolutionfile name="Example_managed.zip" /></solutions></configdatastorage>') }
+            try { $writer.Write('<configdatastorage><solutions><configsolutionfile solutionpackagefilename="Example_managed.zip" /></solutions></configdatastorage>') }
             finally { $writer.Dispose() }
         }
         finally { $packageArchive.Dispose() }

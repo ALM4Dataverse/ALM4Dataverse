@@ -194,8 +194,54 @@ $packagePath = Join-Path $packageRootPath 'ALM4Dataverse.PackageDeployer.pdpkg.z
 if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
     throw "Package file '$packagePath' was not found in the package folder."
 }
-$pacCommand = Get-Command -Name 'pac' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($null -eq $pacCommand) {
+
+function Resolve-PackagePacExecutable {
+    # The Windows MSI launcher exits with code 0 even when the inner CLI fails and
+    # rejoins arguments without quoting, so prefer its installed tools\pac.exe
+    # directly when the command resolves to the launcher folder.
+    $pacCommand = Get-Command -Name 'pac' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $pacCommand -or [string]::IsNullOrWhiteSpace([string]$pacCommand.Source)) {
+        return $null
+    }
+    $sourcePath = [string]$pacCommand.Source
+    $launcherDirectory = Split-Path -Parent $sourcePath
+    $installedDirectories = @(Get-ChildItem -LiteralPath $launcherDirectory -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^Microsoft\.PowerApps\.CLI\.(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?)$' })
+    if ($installedDirectories.Count -eq 0) {
+        return $sourcePath
+    }
+
+    $preferredVersion = ''
+    $settingsPath = Join-Path $launcherDirectory 'usersettings.json'
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        try {
+            $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            $versionProperty = $settings.PSObject.Properties['CliVersion']
+            if ($null -ne $versionProperty -and -not [string]::IsNullOrWhiteSpace([string]$versionProperty.Value)) {
+                $preferredVersion = [string]$versionProperty.Value
+            }
+        }
+        catch {
+            Write-Verbose "Could not read Power Platform CLI launcher settings: $($_.Exception.Message)"
+        }
+    }
+    $selected = $installedDirectories |
+        Where-Object { $_.Name.Substring('Microsoft.PowerApps.CLI.'.Length) -eq $preferredVersion } |
+        Select-Object -First 1
+    if ($null -eq $selected) {
+        $selected = $installedDirectories |
+            Sort-Object { [version]($_.Name.Substring('Microsoft.PowerApps.CLI.'.Length).Split('-')[0]) } -Descending |
+            Select-Object -First 1
+    }
+    $innerExecutable = Join-Path (Join-Path $selected.FullName 'tools') 'pac.exe'
+    if (Test-Path -LiteralPath $innerExecutable -PathType Leaf) {
+        return $innerExecutable
+    }
+    return $sourcePath
+}
+
+$pacExecutable = Resolve-PackagePacExecutable
+if ([string]::IsNullOrWhiteSpace($pacExecutable)) {
     throw "Power Platform CLI (pac) was not found on PATH. Install it with the Windows Power Platform CLI installer and sign in before running this script."
 }
 
@@ -293,7 +339,7 @@ try {
     }
     Write-Host "Deploying $packagePath to $resolvedEnvironmentUrl..."
     $PSNativeCommandUseErrorActionPreference = $false
-    & $pacCommand.Source @pacArguments
+    & $pacExecutable @pacArguments
     $deploymentExitCode = $LASTEXITCODE
     if ($deploymentExitCode -ne 0) {
         throw "Package deployment failed with exit code $deploymentExitCode. Check the output above and the target environment."

@@ -959,15 +959,10 @@ elseif ($isWindowsOS -and $usePackageDeployerPac) {
 
     $pacPath = Resolve-PacWindowsMsiExecutablePath
     if ([string]::IsNullOrWhiteSpace($pacPath)) {
-        $known = Get-PacCandidatePath
+        $known = @(Get-PacCandidatePath)
         $knownText = if ($known.Count -gt 0) { $known -join ', ' } else { '<none>' }
         throw "Power Platform CLI MSI installation completed but the MSI launcher could not be resolved. PAC candidates found: $knownText"
     }
-
-    $pacDirectory = Split-Path -Parent $pacPath
-    # Prepend the MSI launcher directory so it wins over any previously installed
-    # dotnet tool PAC on a persistent or self-hosted Windows runner.
-    Add-ToolDirectoryToPath -Directory $pacDirectory
 
     if ([string]::IsNullOrWhiteSpace($pacCliVersion)) {
         & $pacPath install latest
@@ -979,7 +974,33 @@ elseif ($isWindowsOS -and $usePackageDeployerPac) {
         throw "Failed to install PAC CLI version '$pacCliVersion' with the Windows MSI method (exit code $LASTEXITCODE)."
     }
 
-    $pacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacPath
+    # The MSI launcher exits with code 0 even when the inner CLI fails and rejoins
+    # arguments without quoting. Put the installed version's tools directory on PATH
+    # so later steps use tools\pac.exe directly and propagate exit codes.
+    $pacExecutablePath = $pacPath
+    $pacLauncherDirectory = Split-Path -Parent $pacPath
+    $installedPacDirectories = @(Get-ChildItem -LiteralPath $pacLauncherDirectory -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^Microsoft\.PowerApps\.CLI\.(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?)$' })
+    if ($installedPacDirectories.Count -gt 0) {
+        $selectedPacDirectory = if (-not [string]::IsNullOrWhiteSpace($pacCliVersion)) {
+            $installedPacDirectories | Where-Object { $_.Name -eq "Microsoft.PowerApps.CLI.$pacCliVersion" } | Select-Object -First 1
+        }
+        else {
+            $null
+        }
+        if ($null -eq $selectedPacDirectory) {
+            $selectedPacDirectory = $installedPacDirectories |
+                Sort-Object { [version]($_.Name.Substring('Microsoft.PowerApps.CLI.'.Length).Split('-')[0]) } -Descending |
+                Select-Object -First 1
+        }
+        $candidatePacExecutable = Join-Path (Join-Path $selectedPacDirectory.FullName 'tools') 'pac.exe'
+        if (Test-Path -LiteralPath $candidatePacExecutable -PathType Leaf) {
+            $pacExecutablePath = $candidatePacExecutable
+        }
+    }
+    Add-ToolDirectoryToPath -Directory (Split-Path -Parent $pacExecutablePath)
+
+    $pacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacExecutablePath
     if ([string]::IsNullOrWhiteSpace($pacVersion)) {
         throw 'PAC CLI installation completed but the installed version could not be resolved from pac output.'
     }

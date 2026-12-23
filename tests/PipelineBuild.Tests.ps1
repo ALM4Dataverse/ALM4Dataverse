@@ -440,7 +440,7 @@ Describe 'Build artifacts and solution-check helpers' {
             finally { $moduleWriter.Dispose() }
             $importConfigEntry = $packageArchive.CreateEntry('PkgAssets/ImportConfig.xml')
             $importConfigWriter = [System.IO.StreamWriter]::new($importConfigEntry.Open())
-            try { $importConfigWriter.Write('<configdatastorage><solutions><configsolutionfile name="Example_managed.zip" /></solutions></configdatastorage>') }
+            try { $importConfigWriter.Write('<configdatastorage><solutions><configsolutionfile solutionpackagefilename="Example_managed.zip" /></solutions></configdatastorage>') }
             finally { $importConfigWriter.Dispose() }
             $null = $packageArchive.CreateEntry('PkgAssets/manifest.ppkg.json')
         }
@@ -513,6 +513,13 @@ Describe 'Build artifacts and solution-check helpers' {
                 $entryNames | Should -Contain 'PkgAssets/Example_managed.zip'
                 $entryNames | Should -Contain 'PkgAssets/hooks/predeploy.ps1'
                 $entryNames | Should -Contain 'ImportConfig.xml'
+                foreach ($importConfigName in @('ImportConfig.xml', 'PkgAssets/ImportConfig.xml')) {
+                    $importConfigReader = [System.IO.StreamReader]::new($archive.GetEntry($importConfigName).Open())
+                    try { [xml]$importConfigText = $importConfigReader.ReadToEnd() } finally { $importConfigReader.Dispose() }
+                    $solutionElements = @($importConfigText.configdatastorage.solutions.configsolutionfile)
+                    $solutionElements.Count | Should -Be 1
+                    $solutionElements[0].GetAttribute('solutionpackagefilename') | Should -Be 'Example_managed.zip'
+                }
                 $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll'
                 $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll.bin'
                 $entryNames | Should -Contain 'PkgAssets/modules/Az.Accounts/5.5.0/Az.Accounts.dll.bin'
