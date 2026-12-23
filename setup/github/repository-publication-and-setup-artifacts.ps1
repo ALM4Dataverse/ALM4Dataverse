@@ -803,6 +803,13 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $CloneRoot
     }
+    $dataverseRequirement = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirement'
+    if ($null -ne $dataverseRequirement) {
+        Assert-SetupDataverseRequirementConfiguration -Configuration $dataverseRequirement
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirementChanged')) {
+            Set-SetupDataverseRequirementConfigurationSetting -Settings $ConfigurationSettings -Configuration $dataverseRequirement
+        }
+    }
     $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
     if ($null -ne $cmrConfiguration) {
         Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
@@ -826,8 +833,8 @@ function Invoke-GitHubBranchAwareSetupApply {
         }
     }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $CloneRoot)
-    $requiresDataverse = if ($null -ne $cmrConfiguration) {
-        [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')
+    $requiresDataverse = if ($null -ne $dataverseRequirement) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $dataverseRequirement -PropertyName 'RequiresDataverse')
     }
     else {
         $true

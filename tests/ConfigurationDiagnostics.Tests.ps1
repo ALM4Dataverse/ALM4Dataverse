@@ -530,6 +530,63 @@ Describe 'Shared repository configuration rules' {
         @(Get-AlmConfigurationDiagnostic -Configuration $optedOut -RepositoryRoot $root -Facts $optedOutFacts | Where-Object Code -eq 'ALM-004').Count | Should -Be 0
     }
 
+    It 'warns when Dataverse is disabled while Dataverse-dependent settings are configured' {
+        $root = Join-Path $TestDrive 'dataverse-disabled-dependent-settings'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $configuration = @{
+            requiresDataverse    = $false
+            solutions            = @(@{ name = 'Example' })
+            d365Apps             = @(@{ uniqueName = 'msdyn_SalesApp' })
+            data                 = @( @{ tableName = 'contact' } )
+            organizationSettings = @{ iscustomcontrolsincanvasappsenabled = $true }
+            cmrApps              = @(@{ key = 'contacts' })
+            hooks                = @{}
+        }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts |
+                Where-Object Code -eq 'ALM-042')
+
+        $findings.Count | Should -Be 1
+        $findings[0].Title | Should -Be 'Dataverse-dependent settings with Dataverse disabled'
+        $findings[0].ComponentKind | Should -Be 'Dataverse requirement'
+        $findings[0].ComponentName | Should -Be 'requiresDataverse'
+        $findings[0].Message | Should -Match 'solutions, d365Apps, data, organizationSettings'
+        $findings[0].Message | Should -Not -Match 'cmrApps'
+        $findings[0].Fix | Should -Match 'Remove the listed settings'
+        $findings[0].DocumentationUrl | Should -Match 'warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled\.md$'
+
+        $emptyDependentConfiguration = @{
+            requiresDataverse    = $false
+            solutions            = @()
+            d365Apps             = @()
+            data                 = @()
+            organizationSettings = @{}
+            modules              = @()
+            securityAssignments  = @{}
+            cmrApps              = @(@{ key = 'contacts' })
+            assets               = @('hooks')
+            hooks                = @{}
+        }
+        $emptyFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyDependentConfiguration -RepositoryRoot $root
+        @(Get-AlmConfigurationDiagnostic -Configuration $emptyDependentConfiguration -RepositoryRoot $root -Facts $emptyFacts |
+                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+
+        $enabledConfiguration = @{
+            requiresDataverse = $true
+            solutions         = @(@{ name = 'Example' })
+        }
+        $enabledFacts = Get-AlmRepositoryDiagnosticFact -Configuration $enabledConfiguration -RepositoryRoot $root
+        @(Get-AlmConfigurationDiagnostic -Configuration $enabledConfiguration -RepositoryRoot $root -Facts $enabledFacts |
+                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+
+        $suppressedConfiguration = @{}
+        foreach ($key in $configuration.Keys) { $suppressedConfiguration[$key] = $configuration[$key] }
+        $suppressedConfiguration['warningSuppressions'] = @(@{ id = 'ALM-042'; scope = 'global'; reason = 'Accepted for this check.' })
+        $suppressedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $suppressedConfiguration -RepositoryRoot $root
+        @(Get-AlmConfigurationDiagnostic -Configuration $suppressedConfiguration -RepositoryRoot $root -Facts $suppressedFacts |
+                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+    }
+
     It 'reads managed identity records and bindings from unpacked solution files' {
         $root = Join-Path $TestDrive 'managed-identity-source'
         $solution = Join-Path $root 'solutions/Example'

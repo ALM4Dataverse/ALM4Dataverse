@@ -89,6 +89,7 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
 | ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
 | ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
+| ALM-042 | Dataverse-dependent settings are configured while `requiresDataverse` is `$false`. | BUILD and setup | [Dataverse-dependent settings with Dataverse disabled](warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md) |
 | ALM-100 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
 | ALM-101 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
 | ALM-102 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-102-static-analysis-eslint-config-missing.md) |

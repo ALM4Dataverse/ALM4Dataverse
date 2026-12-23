@@ -110,6 +110,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupSharePointPnpEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupDataverseRequirementEditor {
+            if ($script:dataverseRequirementChanged) {
+                return [pscustomobject]@{
+                    Configuration = [pscustomobject]@{ RequiresDataverse = -not [bool]$Configuration.RequiresDataverse }
+                    Changed       = $true
+                    Issues        = @()
+                }
+            }
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Invoke-SetupCmrEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
@@ -411,6 +421,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:nestedWizardSteps = @()
         $script:dataEditorChanged = $false
         $script:dataJobSettingsChanged = $false
+        $script:dataverseRequirementChanged = $false
         $script:assetsAndHooksEditorChanged = $false
         $script:assetHookEditorCalls = 0
         $script:assetHookEditorDataPath = @()
@@ -772,13 +783,59 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
     It 'starts the branch and environment step complete for a complete saved configuration' {
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $branchStepIsComplete = $branchStep.IsComplete
+            if ($branchStepIsComplete -is [scriptblock]) { $branchStepIsComplete = & $branchStepIsComplete }
+            $script:branchStepIsComplete = [bool]$branchStepIsComplete
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 
         $null = & $Wizard @script:wizardParameters
 
         $script:branchStepIsComplete | Should -BeTrue
+    }
+
+    It 'places the Dataverse requirement step above environments and edits it there' {
+        Mock Invoke-SetupWizard {
+            $steps = @($Steps)
+            $script:dataverseStepIndex = [Array]::IndexOf(@($steps.Name), 'Configure Dataverse requirement')
+            $script:branchStepIndex = [Array]::IndexOf(@($steps.Name), 'Choose branches and environments')
+            $dataverseStep = $steps[$script:dataverseStepIndex]
+            $script:dataverseStepSummaryBefore = & $dataverseStep.Summary
+            $script:dataverseRequirementChanged = $true
+            & $dataverseStep.Action | Out-Null
+            $script:dataverseStepSummaryAfter = & $dataverseStep.Summary
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataverseStepIndex | Should -BeGreaterOrEqual 0
+        $script:dataverseStepIndex | Should -BeLessThan $script:branchStepIndex
+        $script:dataverseStepSummaryBefore | Should -Be 'Requires Dataverse: Yes'
+        $script:dataverseStepSummaryAfter | Should -Be 'Requires Dataverse: No'
+    }
+
+    It 'shows the ALM-042 warning when Dataverse is disabled with dependent settings configured' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    solutions = @(@{ name = 'Example' })
+    d365Apps = @(@{ uniqueName = 'msdyn_SalesApp' })
+    hooks = @{}
+}
+'@
+        Mock Invoke-SetupWizard {
+            $step = @($Steps | Where-Object { $_.Name -eq 'Configure Dataverse requirement' })[0]
+            $script:dataverseStepWarning = @(& $step.Warning) -join ' '
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataverseStepWarning | Should -Match '^\[ALM-042\]'
+        $script:dataverseStepWarning | Should -Match 'solutions, d365Apps'
     }
 
     It 'keeps branch environment peers available from the warning callback' {
@@ -810,7 +867,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     ) {
         & $Prepare
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $branchStepIsComplete = $branchStep.IsComplete
+            if ($branchStepIsComplete -is [scriptblock]) { $branchStepIsComplete = & $branchStepIsComplete }
+            $script:branchStepIsComplete = [bool]$branchStepIsComplete
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 

@@ -40,7 +40,8 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Security assignments](../setup/security-assignments.md) | [`securityAssignments`](#security-assignments) | [Inspect configuration](../cli/config.md) | Verify principals and removals after deployment. See ALM-027 to ALM-029. |
 | [Dynamics 365 apps](../setup/d365-apps.md) | [`d365Apps`](#dynamics-365-apps) | [d365-app](../cli/d365-app.md) | Check required versions and installation time. |
 | [Power Pages](../setup/classic-power-pages.md) | [`classicPowerPagesSites`](#classic-power-pages-sites) or [solution code sites](#power-pages-code-sites) | [classic-pages](../cli/classic-pages.md), [solution](../cli/solution.md) | Identify the site model before choosing an upload route. |
-| [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps), [`requiresDataverse`](#dataverse-requirement) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
+| [Dataverse requirement](../setup/dataverse-requirement.md) | [`requiresDataverse`](#dataverse-requirement) | [Inspect configuration](../cli/config.md) | Confirm whether every Power Platform environment includes Dataverse. See ALM-004. |
+| [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
 | [Azure resources](../setup/infrastructure-modules.md) | [`modules`](#bicep-and-terraform-modules) | [infrastructure-module](../cli/infrastructure-module.md) | Verify scope and Terraform state before automatic apply. |
 | [SharePoint](../setup/sharepoint-pnp.md) | [`sharepointpnp`](#sharepoint-pnp-template-sets) | [sharepoint](../cli/sharepoint.md) | Confirm the site grant and which content can change. |
 | [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
@@ -237,8 +238,10 @@ modules = @(
 ### Dataverse requirement
 
 `requiresDataverse` defaults to `$true`, so every configured Power Platform environment
-must include Dataverse. Set it to `$false` only for repositories that deploy CMR apps
-without Dataverse:
+must include Dataverse. Set it to `$false` for repositories whose Power Platform
+environments do not include Dataverse. In guided setup, see
+[Configure the Dataverse requirement](../setup/dataverse-requirement.md). With
+`requiresDataverse = $false`:
 
 - EXPORT, BUILD and DEPLOY allow Dataverse-independent features: CMR apps,
   SharePoint PnP template sets, assets, and hooks that run around build, export or
@@ -246,9 +249,11 @@ without Dataverse:
   [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) names every module that
   requires Dataverse: `solutions`, `d365Apps`, `data`, `classicPowerPagesSites`,
   `modules`, `securityAssignments` and the organization/Power Platform setting maps.
-  Any non-empty value for a listed module fails with an error naming the incompatible
-  settings. Add new Dataverse-dependent framework modules to that default list so
-  validation stays complete.
+  Any non-empty value for a listed module is reported as warning
+  [`ALM-042`](warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md)
+  in guided setup and BUILD and fails EXPORT, BUILD and DEPLOY with an error naming the
+  incompatible settings. Add new Dataverse-dependent framework modules to that default
+  list so validation stays complete.
 - Hooks run without Dataverse unless an individual hook entry sets
   `skipWhenDataverseDisabled = $true`; marked entries are skipped with a log message
   when `requiresDataverse` is `$false`. Unmarked hooks run in both modes. Hook entries
@@ -281,14 +286,18 @@ without Dataverse:
   connection and PAC installation; they authenticate from client-secret
   `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` values stored in the
   environment variable group.
-- Guided setup manages `requiresDataverse`, `cmrApps` (including deployment mode,
-  target name and role assignment rules) and the CMR CLI/Node.js versions in its CMR
-  settings step. When `requiresDataverse = $false`, each environment editor lists Power
-  Platform environments from the Power Platform admin API, including environments
-  without Dataverse, and also accepts a manually entered environment ID. Setup stores
-  the selected or entered ID as `POWER_PLATFORM_ENVIRONMENT_ID` directly in the
-  GitHub or Azure DevOps environment configuration, skips service-account and Dataverse role steps,
-  and keeps CMR role-assignment placeholder variables in platform variables or secrets.
+- Guided setup manages `requiresDataverse` in its **Configure Dataverse requirement**
+  step above **Choose branches and environments**; see
+  [Configure the Dataverse requirement](../setup/dataverse-requirement.md). It manages
+  `cmrApps` (including deployment mode, target name and role assignment rules) and the
+  CMR CLI/Node.js versions in its separate CMR settings step. When
+  `requiresDataverse = $false`, each environment editor lists Power Platform
+  environments from the Power Platform admin API, including environments without
+  Dataverse, and also accepts a manually entered environment ID. Setup stores the
+  selected or entered ID as `POWER_PLATFORM_ENVIRONMENT_ID` directly in the GitHub or
+  Azure DevOps environment configuration, skips service-account and Dataverse role
+  steps, and keeps CMR role-assignment placeholder variables in platform variables or
+  secrets.
 
 ### Job runners
 
@@ -1226,6 +1235,9 @@ versions.
 
 > [!NOTE]
 > CMR app automation is experimental and its platform API is still in preview.
+> The repository [Dataverse requirement](#dataverse-requirement) is a separate setting
+> that applies to all features, not only CMR apps. Configure it in the
+> [Configure Dataverse requirement step](../setup/dataverse-requirement.md).
 > EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity, so
 > both client-secret and workload identity federation (WIF) credentials work.
 
@@ -1283,8 +1295,9 @@ CMR uses the global `cloud` setting for every API and Git operation. The value m
 also match the source app's `ms.config.json` cloud and the target environment's cloud.
 Create the source app in the same cloud. The public cloud has been validated with a
 service principal and WIF; other clouds use the endpoint mapping in
-[Cloud selection](#cloud-selection). Guided setup manages `requiresDataverse`, CMR app
-entries, role assignment rules, connection reference overrides, app settings,
+[Cloud selection](#cloud-selection). Guided setup manages `requiresDataverse` in the
+[Configure Dataverse requirement step](../setup/dataverse-requirement.md) and manages
+CMR app entries, role assignment rules, connection reference overrides, app settings,
 configuration files and the CMR CLI and Node.js versions in the
 [Copilot Managed Runtime apps step](../setup/cmr.md); choose the matching cloud with
 **Select cloud**.

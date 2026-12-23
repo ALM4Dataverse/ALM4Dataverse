@@ -1465,13 +1465,17 @@ $buildStatus = 'Succeeded'
 try {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
+# Report configuration warnings before rejecting incompatible Dataverse-dependent settings in
+# a Dataverse-independent build, so the warning names the settings alongside the error.
+if (-not (Test-AlmRequiresDataverse -Config $config)) {
+    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
+}
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
 # Dataverse solutions, PAC, or Dataverse-dependent configuration.
 if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
     $null = @(Get-AlmDataEntry -Config $config)
     Assert-AlmHookConfiguration -Config $config -Operation Build
     $null = Assert-AlmDeploymentPlan -Config $config
-    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
     $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
     New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null

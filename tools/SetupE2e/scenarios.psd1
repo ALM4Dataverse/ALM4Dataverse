@@ -187,6 +187,55 @@
         )
     }
 
+    # Requires the configured application repository to exist with a Dataverse solution
+    # and Dataverse required. Toggles the requirement without applying changes so the
+    # ALM-042 warning can be verified and the repository stays unchanged.
+    'github-dataverse-requirement' = @{
+        Provider       = 'github'
+        Description    = 'Toggles Configure Dataverse requirement off and back on without applying, verifying the ALM-042 warning and the separate requirement step.'
+        SetupArguments = @('-ALM4DataverseRef', 'main')
+        Steps          = @(
+            @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Configure an existing repository' }
+            @{ Action = 'Wait'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Select'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Wait'; Text = 'Use existing Azure login' }
+            @{ Action = 'Select'; Text = 'Use existing Azure login' }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
+            @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'Choose the ALM4Dataverse version for this repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+            @{ Action = 'Assert'; Text = 'Configure Dataverse requirement'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Configure Dataverse requirement' }
+            @{ Action = 'Wait'; Text = 'Dataverse requirement'; TimeoutSeconds = 60 }
+            @{ Action = 'Assert'; Text = 'Requires Dataverse: Yes'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Requires Dataverse: Yes' }
+            @{ Action = 'Wait'; Text = 'Must every configured Power Platform environment include Dataverse?'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = 'n{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Requires Dataverse: No'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
+            @{ Action = 'Assert'; Text = '[ALM-042]'; TimeoutSeconds = 60 }
+            @{ Action = 'Capture'; Label = 'dataverse-requirement-warning' }
+            @{ Action = 'Select'; Text = 'Configure Dataverse requirement' }
+            @{ Action = 'Wait'; Text = 'Dataverse requirement'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Requires Dataverse: No' }
+            @{ Action = 'Wait'; Text = 'Must every configured Power Platform environment include Dataverse?'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Requires Dataverse: Yes'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Exit without applying changes' }
+            @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
+            @{ Action = 'Wait'; Text = 'GitHub setup exited before applying changes.'; TimeoutSeconds = 120 }
+            @{ Action = 'Capture'; Label = 'exited-without-applying' }
+        )
+    }
+
     # Requires the configured application repository to exist with no ALM4Dataverse
     # settings, and the shared repository fork to be disposable. App Registration
     # creation writes to Entra ID immediately and is not deferred until Apply.

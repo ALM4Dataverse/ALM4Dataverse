@@ -549,6 +549,31 @@ hooks = @{}
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
     }
 
+    It 'reports ALM-042 before rejecting Dataverse-dependent settings in a Dataverse-independent build' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-042') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    solutions = @(@{ name = 'Example' })
+    d365Apps = @(@{ uniqueName = 'msdyn_SalesApp' })
+    hooks = @{}
+}
+'@
+
+        {
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        } | Should -Throw '*requiresDataverse is `$false, so BUILD supports only Dataverse-independent features*Remove or move these Dataverse-dependent settings*: solutions, d365Apps*'
+
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -Match '^\[ALM-042\]'
+        $warnings[0] | Should -Match 'solutions, d365Apps'
+        $warnings[0] | Should -Match 'warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled\.md'
+    }
+
     It 'builds Dataverse-independent hooks, assets and SharePoint PnP templates without Dataverse' {
         $eventLog = Join-Path $TestDrive 'non-dataverse-build-events.txt'
         New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'sharepoint/core'), (Join-Path $script:sourceDirectory 'hooks') -Force | Out-Null
