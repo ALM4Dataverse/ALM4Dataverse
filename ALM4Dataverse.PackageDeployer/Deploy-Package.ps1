@@ -571,12 +571,12 @@ try {
     $createResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'create', '--managedIdentity', '--name', $temporaryPacProfileName, '--environment', $resolvedEnvironmentUrl)
     if ($createResult.ExitCode -ne 0) {
         $defaultCredentialDetail = if ([string]::IsNullOrWhiteSpace($createResult.Text)) { '' } else { "`n$($createResult.Text)" }
-        $partialCleanupIssues = if ($null -ne $pacStateSnapshot) {
-            @(Restore-PackagePacStateSnapshot -Snapshot $pacStateSnapshot)
-        }
-        else {
-            @(Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex)
-        }
+        $partialCleanupIssues = @(if ($null -ne $pacStateSnapshot) {
+                Restore-PackagePacStateSnapshot -Snapshot $pacStateSnapshot
+            }
+            else {
+                Invoke-PackageTemporaryPacProfileCleanup -ProfileName $temporaryPacProfileName -PreviousActiveIndex $previousPacProfileIndex
+            })
         if ($partialCleanupIssues.Count -gt 0) {
             throw "DefaultAzureCredential sign-in failed and the temporary PAC state cleanup failed:$defaultCredentialDetail`n$($partialCleanupIssues -join "`n")"
         }
