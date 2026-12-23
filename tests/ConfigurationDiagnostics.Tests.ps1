@@ -563,6 +563,7 @@ Describe 'Shared repository configuration rules' {
             organizationSettings = @{}
             modules              = @()
             securityAssignments  = @{}
+            usePackageDeployer   = $false
             cmrApps              = @(@{ key = 'contacts' })
             assets               = @('hooks')
             hooks                = @{}
@@ -570,6 +571,17 @@ Describe 'Shared repository configuration rules' {
         $emptyFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyDependentConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $emptyDependentConfiguration -RepositoryRoot $root -Facts $emptyFacts |
                 Where-Object Code -eq 'ALM-044').Count | Should -Be 0
+
+        $packageDeployerConfiguration = @{
+            requiresDataverse  = $false
+            usePackageDeployer = $true
+            hooks              = @{}
+        }
+        $packageDeployerFacts = Get-AlmRepositoryDiagnosticFact -Configuration $packageDeployerConfiguration -RepositoryRoot $root
+        $packageDeployerFindings = @(Get-AlmConfigurationDiagnostic -Configuration $packageDeployerConfiguration -RepositoryRoot $root -Facts $packageDeployerFacts |
+                Where-Object Code -eq 'ALM-044')
+        $packageDeployerFindings.Count | Should -Be 1
+        $packageDeployerFindings[0].Message | Should -Match 'usePackageDeployer'
 
         $emptyNormalizedConfiguration = @{
             requiresDataverse   = $false

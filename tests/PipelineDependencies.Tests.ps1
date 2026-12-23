@@ -430,6 +430,8 @@ exit 0
 
     It 'loads bundled PowerShell modules from the package modules folder' {
         $bundledModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
+        New-Item -ItemType Directory -Path (Join-Path $bundledModulesDirectory 'Az.Accounts/5.5.5') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'Az.Accounts/5.5.5/Az.Accounts.psd1') -Value '@{}'
         $bundledModuleDirectory = Join-Path $bundledModulesDirectory 'Rnwood.Dataverse.Data.PowerShell/4.1.1-preview.1'
         New-Item -ItemType Directory -Path $bundledModuleDirectory -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'alm4dataverse-bundled.json') -Value '{"formatVersion":1}'
@@ -443,6 +445,7 @@ exit 0
         $modulePathEntries = $env:PSModulePath -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
         $modulePathEntries[0] | Should -Be $bundledModulesDirectory
         Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -eq $manifestPath -and $Force }
+        Should -Invoke Import-Module -Times 2 -Exactly
         Should -Invoke Install-Module -Times 0 -Exactly
     }
 
@@ -457,11 +460,13 @@ exit 0
         $modulePathEntries = $env:PSModulePath -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
         $modulePathEntries | Should -Not -Contain $unrelatedModulesDirectory
         Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
-        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -like '*mock-module*' }
+        Should -Invoke Import-Module -Times 2 -Exactly -ParameterFilter { $Name -like '*mock-module*' }
     }
 
     It 'rejects a bundled PowerShell module whose loaded version differs from the lock' {
         $bundledModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
+        New-Item -ItemType Directory -Path (Join-Path $bundledModulesDirectory 'Az.Accounts/5.5.5') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'Az.Accounts/5.5.5/Az.Accounts.psd1') -Value '@{}'
         $bundledModuleDirectory = Join-Path $bundledModulesDirectory 'Rnwood.Dataverse.Data.PowerShell/4.1.1-preview.1'
         New-Item -ItemType Directory -Path $bundledModuleDirectory -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'alm4dataverse-bundled.json') -Value '{"formatVersion":1}'

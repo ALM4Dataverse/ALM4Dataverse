@@ -702,6 +702,7 @@ function Test-AlmDataverseDependentSettingConfiguredValue {
         return $false
     }
     if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [bool]) { return $Value }
     if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
     if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
     return $true
