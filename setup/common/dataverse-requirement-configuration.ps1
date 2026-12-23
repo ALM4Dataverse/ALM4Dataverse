@@ -229,11 +229,34 @@ function Get-SetupDataverseRequirementDiagnosticConfiguration {
     if (& $hasStateProperty 'SecurityAssignments') {
         $securityAssignments = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SecurityAssignments'
         if ($null -ne $securityAssignments) {
-            $configuration['securityAssignments'] = if ((Get-SetupSecurityAssignmentRuleCount -Configuration $securityAssignments) -gt 0) {
-                $securityAssignments
+            if ($securityAssignments -isnot [System.Collections.IDictionary]) {
+                $configuration['securityAssignments'] = $securityAssignments
             }
             else {
-                [ordered]@{}
+                # Guided setup normalizes missing securityAssignments fields into
+                # empty defaults. Keep configured values and preserved extra properties
+                # so the draft sees the same dependent-setting check as BUILD.
+                $configuredAssignments = [ordered]@{}
+                foreach ($key in @($securityAssignments.Keys)) {
+                    $name = [string]$key
+                    $value = $securityAssignments[$key]
+                    if ($name -in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments')) {
+                        if ($null -ne $value -and @($value).Count -gt 0) {
+                            $configuredAssignments[$name] = $value
+                        }
+                        continue
+                    }
+                    if ($name -ieq 'maxParallel') {
+                        $parallel = 0
+                        if ($null -ne $value -and [int]::TryParse([string]$value, [ref]$parallel) -and $parallel -eq 1) {
+                            continue
+                        }
+                        $configuredAssignments[$name] = $value
+                        continue
+                    }
+                    $configuredAssignments[$name] = $value
+                }
+                $configuration['securityAssignments'] = $configuredAssignments
             }
         }
     }

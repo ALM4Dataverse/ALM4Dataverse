@@ -1249,8 +1249,8 @@ function Test-GitHubBranchAwareSetupPreviewConfiguration {
         Validates branch-aware selections before building the setup preview.
     .DESCRIPTION
         Checks Advanced dependency, module, data scheduling, build/export tuning,
-        security assignment, CMR, Fabric, deployment-assurance and unsupported
-        configuration values. Displays the first error reason and returns false
+        Dataverse requirement, security assignment, CMR, Fabric, deployment-assurance
+        and unsupported configuration values. Displays the first error reason and returns false
         for invalid selections; returns true when preview may continue. Does not
         write files, sync cloud configuration or provision provider resources.
     #>
@@ -1305,6 +1305,11 @@ function Test-GitHubBranchAwareSetupPreviewConfiguration {
     $staticAnalysisErrors = @(Get-SetupStaticAnalysisIssue -Configuration $wizardState.ConfigurationSettings['staticAnalysis'] | Where-Object { $_.Severity -eq 'Error' })
     if ($staticAnalysisErrors.Count -gt 0) {
         Write-Host "Fix the static analysis settings before previewing: $($staticAnalysisErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $dataverseRequirementErrors = @(Test-SetupDataverseRequirementConfiguration -Configuration $wizardState.DataverseRequirement | Where-Object { $_.Severity -eq 'Error' })
+    if ($dataverseRequirementErrors.Count -gt 0) {
+        Write-Host "Fix the Dataverse requirement before previewing: $($dataverseRequirementErrors[0].Message)" -ForegroundColor Yellow
         return $false
     }
     $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })

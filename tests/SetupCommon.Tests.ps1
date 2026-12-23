@@ -12013,6 +12013,19 @@ Describe 'Setup Dataverse requirement' {
         $moduleWarning = Get-SetupDataverseRequirementWarning -Configuration $moduleDraft -Defaults $defaults
         $moduleWarning | Should -Match 'modules, securityAssignments'
         $moduleWarning | Should -Not -Match 'solutions'
+
+        $state.Modules = [pscustomobject]@{ Modules = @() }
+        $state.SecurityAssignments = [ordered]@{
+            securityRoles          = @()
+            columnSecurityProfiles = @()
+            teamMemberships        = @()
+            excludeEnvironments    = @('DEV')
+            maxParallel            = 1
+        }
+        $exclusionDraft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
+        $exclusionWarning = Get-SetupDataverseRequirementWarning -Configuration $exclusionDraft -Defaults $defaults
+        $exclusionWarning | Should -Match 'securityAssignments'
+        $exclusionWarning | Should -Not -Match 'modules'
     }
 }
 

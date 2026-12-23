@@ -71,6 +71,13 @@ Describe 'alm4d configuration helpers' {
             $shapeIssues.Count | Should -BeGreaterThan 3
         }
 
+        It 'validates requiresDataverse as a Boolean' {
+            $invalid = @(Test-Alm4dConfigData -Config @{ requiresDataverse = 'no' })
+            @($invalid | Where-Object { $_.Severity -eq 'error' -and $_.Path -eq 'requiresDataverse' }).Count | Should -Be 1
+            $valid = @(Test-Alm4dConfigData -Config @{ requiresDataverse = $false })
+            @($valid | Where-Object { $_.Severity -eq 'error' -and $_.Path -eq 'requiresDataverse' }).Count | Should -Be 0
+        }
+
         It 'validates deployment ordering, named hooks and data job parallelism' {
             $valid = @{
                 hooks = @{
