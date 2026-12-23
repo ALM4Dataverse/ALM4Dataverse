@@ -102,6 +102,8 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'setup-version-floating-choice'
         $scenes.Name | Should -Contain 'github-menu-version-gated'
         $scenes.Name | Should -Contain 'azdo-menu-version-gated'
+        $captureSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -Raw
+        $captureSource | Should -Match "(?s)Summary = 'Requires Dataverse: Yes'.*?UnavailableReason = \(& \`$gatedStepReason 'Configure Dataverse requirement' @\('dataverse-requirement'\)\)"
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
         $scenes.Name | Should -Contain 'github-menu-unavailable-shared-repository'
@@ -172,6 +174,9 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'assets-and-hooks-hook-stage'
         $scenes.Name | Should -Contain 'deployment-assurance-step'
         $scenes.Name | Should -Contain 'deployment-assurance-editor'
+        $scenes.Name | Should -Contain 'dataverse-requirement-step'
+        $scenes.Name | Should -Contain 'dataverse-requirement-editor'
+        $scenes.Name | Should -Contain 'dataverse-requirement-prompt'
         $scenes.Name | Should -Contain 'deployment-order-plan'
         $scenes.Name | Should -Contain 'deployment-order-default-plan'
         $scenes.Name | Should -Contain 'deployment-order-item-dependency'
@@ -869,6 +874,9 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'static-analysis-npm-editor'
         $listedScenes | Should -Contain 'deployment-assurance-step'
         $listedScenes | Should -Contain 'deployment-assurance-editor'
+        $listedScenes | Should -Contain 'dataverse-requirement-step'
+        $listedScenes | Should -Contain 'dataverse-requirement-editor'
+        $listedScenes | Should -Contain 'dataverse-requirement-prompt'
         $listedScenes | Should -Contain 'playwright-tests-step'
         $listedScenes | Should -Contain 'playwright-tests-editor'
         $listedScenes | Should -Contain 'playwright-tests-account-values'

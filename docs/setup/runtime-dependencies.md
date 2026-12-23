@@ -18,8 +18,9 @@ For the complete property rules, see
 [`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
 
 > [!NOTE]
-> The Copilot Managed Runtime settings `requiresDataverse`, `cmrApps`,
-> `cmrCliVersion` and `cmrNodeVersion` are edited in the
+> The repository setting `requiresDataverse` is edited in the
+> [Configure Dataverse requirement step](dataverse-requirement.md). The Copilot Managed
+> Runtime settings `cmrApps`, `cmrCliVersion` and `cmrNodeVersion` are edited in the
 > [Copilot Managed Runtime apps step](cmr.md). `fabric` and `fabricCliVersion` are
 > edited in the [Power BI and Fabric workspaces step](fabric.md); `cloud` is edited by setup. Connection
 > IDs and role assignment rules use the variables or secrets named by their

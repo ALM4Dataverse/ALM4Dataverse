@@ -1572,11 +1572,12 @@ function Get-SetupStepHelpText {
 
     $help = @{
         'Select cloud'                                    = 'Choose the Microsoft cloud that hosts your Power Platform and Dataverse environments. Only the public cloud has been tested end to end.'
+        'Configure Dataverse requirement'                  = 'Choose whether every configured Power Platform environment includes Dataverse. Choose No for repositories that deploy Dataverse-independent features such as CMR apps.'
         'Choose branches and environments'                 = 'Choose which branches hold your solutions, the development environment each one works in, and the environments it deploys to.'
         'Configure solutions'                              = 'Optional. Choose the Dataverse solutions to keep in source control and the order they are deployed in.'
         'Configure Dynamics 365 apps'                      = 'Optional. Choose Dynamics 365 apps installed in a branch DEV environment and set any minimum versions. EXPORT records the DEV version when no minimum is pinned.'
         'Configure Solution Checker'                       = 'Optional. Set up the solution checker, an automated Power Platform quality scan that runs on your solutions during builds.'
-        'Configure Copilot Managed Runtime apps'           = 'Optional. Configure whether environments include Dataverse, CMR app entries, role assignment rules and the CMR CLI and Node.js versions.'
+        'Configure Copilot Managed Runtime apps'           = 'Optional. Configure CMR app entries, role assignment rules and the CMR CLI and Node.js versions. Set the Dataverse requirement in the step above.'
         'Configure environment settings'                   = 'Optional. Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.'
         'Configure environment value sources'              = 'Optional. Choose whether variables and secrets stay in provider storage or come from repository files and Azure Key Vault.'
         'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App, Power Pages code site and web resource source code lives so it is built and added to your solution.'

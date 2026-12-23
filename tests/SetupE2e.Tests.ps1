@@ -185,6 +185,18 @@ Describe 'Setup E2E scenarios' {
         $committed = Get-SetupE2eScenarioSet
         $committed.Contains('azdo-smoke') | Should -BeTrue
         $committed.Contains('github-deployment-dependencies') | Should -BeTrue
+        $committed.Contains('github-dataverse-requirement') | Should -BeTrue
+    }
+
+    It 'keeps the Dataverse requirement scenario non-mutating and verifies ALM-044' {
+        $committed = Get-SetupE2eScenarioSet
+        $scenario = Resolve-SetupE2eScenario -Name 'github-dataverse-requirement' -ScenarioSet $committed
+        $steps = @($scenario.Steps)
+
+        @($steps | Where-Object { $_.Action -eq 'Assert' -and $_.Text -eq '[ALM-044]' }).Count | Should -Be 1
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Configure Dataverse requirement' }).Count | Should -Be 2
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Apply changes' }).Count | Should -Be 0
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Exit without applying changes' }).Count | Should -Be 1
     }
 
     It 'keeps the GitHub runtime dependency scenario focused on required setup and overrides' {
@@ -518,6 +530,81 @@ Describe 'Setup E2E engine' {
             [void](Select-SetupE2eMenuItem -Session $session -Text 'Service account' -SettleMilliseconds 5 -TimeoutSeconds 3)
 
             @($session.Terminal.Sent)[0] | Should -Be "`r"
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
+    It 'does not select a highlighted item whose label only starts with the requested text: <Name>' -ForEach @(
+        @{ Name = 'numeric suffix'; Suffix = '0' }
+        @{ Name = 'hyphen suffix'; Suffix = '-2' }
+        @{ Name = 'dot suffix'; Suffix = '.old' }
+        @{ Name = 'space suffix'; Suffix = ' Ready' }
+    ) {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $requested = 'Use existing repository: rnwood/ALM4DataverseTest1'
+        $other = "$requested$Suffix"
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @(
+                    "  $requested"
+                    "> $other"
+                )
+            }
+            else {
+                @(
+                    "> $requested"
+                    "  $other"
+                )
+            }
+        }.GetNewClosure()
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text $requested -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{UP}'), "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
+    It 'selects a highlighted label that continues with punctuation after the requested text: <Name>' -ForEach @(
+        @{ Name = 'colon parameter'; Line = '> Use existing GitHub login: rnwood'; Text = 'Use existing GitHub login' }
+        @{ Name = 'summary suffix'; Line = '> V Configure Dataverse requirement - Requires Dataverse: Yes'; Text = 'Configure Dataverse requirement' }
+        @{ Name = 'table row'; Line = '  > Requires Dataverse | Yes | Edit'; Text = 'Requires Dataverse' }
+    ) {
+        $session = Initialize-SetupE2eTestSession -Screen @($Line, '  Sign in with a different GitHub account')
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text $Text -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @("`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
+    It 'waits for the highlight to move before sending another navigation key' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $script:navigationReads = 0
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @('  First', '> Second')
+            }
+            elseif ($script:navigationReads++ -lt 2) {
+                @('  First', '> Second')
+            }
+            else {
+                @('> First', '  Second')
+            }
+        }.GetNewClosure()
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text 'First' -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{UP}'), "`r")
         }
         finally {
             $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1

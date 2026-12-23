@@ -412,6 +412,7 @@ function Initialize-Alm4dCommandRegistry {
         @('repo show', 'Show application repository details.', 0, 0), @('shared show', 'Show the configured shared workflow source.', 0, 0),
         @('shared upstream releases', 'List published upstream GitHub releases for the shared repository.', 0, 0),
         @('publication show', 'Show publication and promotion settings.', 0, 0), @('cloud show', 'Show the configured Microsoft cloud.', 0, 0),
+        @('dataverse-requirement show', 'Show whether every Power Platform environment includes Dataverse.', 0, 0),
         @('static-analysis show', 'Show effective static analysis check settings.', 0, 0),
         @('config show', 'Show alm-config.psd1 values.', 0, 0), @('config validate', 'Validate the configuration.', 0, 0),
         @('config diff', 'Show uncommitted configuration changes.', 0, 0), @('config explain', 'Explain one configuration key.', 1, 1),
@@ -455,6 +456,7 @@ function Initialize-Alm4dCommandRegistry {
     $mutating = @(
         @('version pin', 'Pin the shared ALM4Dataverse version to a release tag or commit SHA.', @{}, 1, 1),
         @('cloud set', 'Set the Microsoft cloud.', @{}, 1, 1),
+        @('dataverse-requirement set', 'Set whether every Power Platform environment includes Dataverse.', @{}, 1, 1),
         @('publication set', 'Record publication preferences for planning.', @{ mode = 'String'; 'target-branch' = 'String'; 'branch-name-prefix' = 'String' }, 0, 0),
         @('branch add', 'Add a branch mapping.', @{ dev = 'String'; environment = 'StringArray'; 'scheduled-analysis' = 'StringArray'; 'build-environment' = 'String'; 'build-validation' = 'Bool'; baseline = 'String' }, 1, 1),
         @('branch set', 'Update a branch mapping.', @{ dev = 'String'; environment = 'StringArray'; 'scheduled-analysis' = 'StringArray'; 'build-environment' = 'String'; 'build-validation' = 'Bool'; baseline = 'String' }, 1, 1),

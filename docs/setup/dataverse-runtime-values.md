@@ -13,8 +13,9 @@ metadata uses shared connections. Setup checks platform variables and secrets wh
 can and warns when any prerequisite is missing.
 
 The target Power Platform environment ID for repositories with
-`requiresDataverse = $false` is not an environment value item. Guided setup selects or
-accepts manual entry for it in the branch environment editor and stores it directly as
+`requiresDataverse = $false` (set in [Configure Dataverse requirement](dataverse-requirement.md))
+is not an environment value item. Guided setup selects or accepts manual entry for it in
+the branch environment editor and stores it directly as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
 > **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/connections-and-connection-references/) before supplying an ID. Create and authorize the target connection separately.

@@ -99,6 +99,7 @@ Describe 'setup dashboard' {
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-020' | Should -Be 'Configure UI tests'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-032' | Should -Be 'Choose branches and environments'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-042' | Should -Be 'Advanced'
+        Get-SetupConfigurationWarningSetupStep -Code 'ALM-044' | Should -Be 'Configure Dataverse requirement'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-100' | Should -Be 'Advanced'
         Get-SetupConfigurationWarningSummary -Issues @() | Should -Be ''
         Get-SetupConfigurationWarningSummary -Issues @(

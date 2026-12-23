@@ -31,6 +31,7 @@
         'common/fabric-configuration.ps1'
         'common/classic-power-pages-configuration.ps1'
         'common/runtime-dependencies.ps1'
+        'common/dataverse-requirement-configuration.ps1'
         'common/cmr-configuration.ps1'
         'common/module-configuration.ps1'
         'common/build-export-tuning.ps1'

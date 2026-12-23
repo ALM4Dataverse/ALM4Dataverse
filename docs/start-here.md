@@ -52,6 +52,7 @@ Setup guides cover the wizard editors and configuration options:
 - [Configuration Data](setup/data-configuration.md)
 - [Assets And Hooks](setup/assets-and-hooks.md) and [Deployment Ordering](setup/deployment-ordering.md)
 - [Configuration Settings](setup/configuration-settings.md)
+- [Dataverse Requirement](setup/dataverse-requirement.md)
 - [Dataverse Runtime Values](setup/dataverse-runtime-values.md)
 - [Environment Value Sources](setup/environment-value-sources.md)
 - [Security Assignments](setup/security-assignments.md)
