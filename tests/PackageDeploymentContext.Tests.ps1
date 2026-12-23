@@ -105,7 +105,12 @@ if ($arguments.Count -ge 2 -and $arguments[0] -eq 'auth') {
                     exit 9
                 }
                 if ($env:FAKE_PAC_TOKEN_CACHE_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_TOKEN_CACHE_FILE -Value 'fake interactive token cache' -Encoding utf8 }
-                if ($env:FAKE_PAC_AUTH_PROFILES_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_AUTH_PROFILES_FILE -Value 'fake interactive auth profiles' -Encoding utf8 }
+                if ($env:FAKE_PAC_AUTH_PROFILES_FILE) {
+                    Set-Content -LiteralPath $env:FAKE_PAC_AUTH_PROFILES_FILE -Value 'fake interactive auth profiles' -Encoding utf8
+                    $fakeStateDirectory = Split-Path -Parent $env:FAKE_PAC_AUTH_PROFILES_FILE
+                    Set-Content -LiteralPath (Join-Path $fakeStateDirectory 'tokencache_spn_msalv3.dat') -Value 'fake spn token cache' -Encoding utf8
+                    Set-Content -LiteralPath (Join-Path $fakeStateDirectory 'pac.spn.cache.dat') -Value 'fake spn cache' -Encoding utf8
+                }
                 Write-Output 'fake default Azure credential sign-in output'
             }
             else {
@@ -474,10 +479,16 @@ Describe 'Customer package deployment wrapper' {
         $stateDirectory = Split-Path -Parent $nestedRoot
         $cachePath = Join-Path $stateDirectory 'tokencache_msalv3.dat'
         $authProfilesPath = Join-Path $stateDirectory 'authprofiles_v2.json'
+        $spnCachePath = Join-Path $stateDirectory 'tokencache_spn_msalv3.dat'
+        $spnSecretCachePath = Join-Path $stateDirectory 'pac.spn.cache.dat'
         Set-Content -LiteralPath $cachePath -Value 'original-cache' -Encoding utf8
         Set-Content -LiteralPath $authProfilesPath -Value '{"Profiles":[{"Name":"Existing Profile"}]}' -Encoding utf8
+        Set-Content -LiteralPath $spnCachePath -Value 'original-spn-cache' -Encoding utf8
+        Set-Content -LiteralPath $spnSecretCachePath -Value 'original-spn-secret-cache' -Encoding utf8
         $originalBytes = [System.IO.File]::ReadAllBytes($cachePath)
         $originalAuthProfilesBytes = [System.IO.File]::ReadAllBytes($authProfilesPath)
+        $originalSpnBytes = [System.IO.File]::ReadAllBytes($spnCachePath)
+        $originalSpnSecretBytes = [System.IO.File]::ReadAllBytes($spnSecretCachePath)
         $env:PATH = "$($nestedFakePac.Directory)$([System.IO.Path]::PathSeparator)$($script:savedPath)"
         $env:FAKE_PAC_LOG = $nestedFakePac.LogPath
         $env:FAKE_PAC_TOKEN_CACHE_FILE = $cachePath
@@ -493,6 +504,8 @@ Describe 'Customer package deployment wrapper' {
 
         [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($cachePath)) | Should -Be ([Convert]::ToBase64String($originalBytes))
         [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($authProfilesPath)) | Should -Be ([Convert]::ToBase64String($originalAuthProfilesBytes))
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($spnCachePath)) | Should -Be ([Convert]::ToBase64String($originalSpnBytes))
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($spnSecretCachePath)) | Should -Be ([Convert]::ToBase64String($originalSpnSecretBytes))
         Get-FakePacRecord -LogPath $nestedFakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
     }
 
@@ -760,6 +773,7 @@ Describe 'Customer package deployment wrapper' {
         $helpOutput | Should -Match 'az login'
         $helpOutput | Should -Match 'DefaultAzureCredential'
         $helpOutput | Should -Match 'Azure CLI interactive sign-in prompt'
+        $helpOutput | Should -Match 'non-interactive Azure credential'
         $helpOutput | Should -Match 'NonInteractive'
         { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile (Join-Path $script:artifactRoot 'missing.json') } | Should -Throw '*was not found*'
         { & $script:wrapper -PackageRoot $script:artifactRoot } | Should -Throw '*environment URL is required*'

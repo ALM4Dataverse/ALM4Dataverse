@@ -35,8 +35,8 @@
     Deployment operation context. DEPLOY is the default. BUILD_VALIDATION records a
     validation run and does not take a backup checkpoint.
 .PARAMETER NonInteractive
-    Fails instead of starting Power Platform CLI's interactive sign-in prompt when
-    DefaultAzureCredential cannot sign in.
+    Fails instead of starting the Azure CLI interactive sign-in prompt when
+    non-interactive Azure credentials are unavailable.
 .PARAMETER Help
     Shows usage information without deploying.
 .EXAMPLE
@@ -73,7 +73,7 @@ Parameters:
   -OutputPath <path>        Output directory (default: deployment-output beside this script)
   -PackageRoot <path>       Folder with the package archive and alm-config.psd1 (default: beside this script)
   -Operation <name>         DEPLOY (default) or BUILD_VALIDATION
-  -NonInteractive           Fail instead of starting interactive PAC sign-in when default credentials are unavailable
+  -NonInteractive           Fail instead of starting the interactive Azure CLI sign-in prompt when no non-interactive Azure credential is available
   -Help                     Show this help
 
 Before running, install Power Platform CLI with its Windows installer. Make an Azure
@@ -330,7 +330,7 @@ function Get-PackagePacStateSnapshot {
         return $null
     }
     $files = @()
-    foreach ($fileName in @('authprofiles_v2.json', 'tokencache_msalv3.dat', 'tokencache.dat')) {
+    foreach ($fileName in @('authprofiles_v2.json', 'tokencache_msalv3.dat', 'tokencache_spn_msalv3.dat', 'tokencache.dat', 'pac.spn.cache.dat', 'tokencache_msalv3_keychain.dat', 'tokencache_spn_msalv3_keychain.dat')) {
         $path = Join-Path $stateDirectory $fileName
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             $files += [pscustomobject]@{
