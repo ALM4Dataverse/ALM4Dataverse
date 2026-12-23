@@ -528,7 +528,7 @@ Describe 'Deployment preflight and verification' {
             }
             $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Broken' }) }
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
-            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Broken'; File = $package })
+            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Broken'; File = $package; ServiceAccountUpnConfigKey = 'DATAVERSESERVICEACCOUNTUPN' })
 
             $finding = $result.Findings | Where-Object Id -eq 'preflight.environmentVariablePackage.Broken'
             $finding.Status | Should -Be 'Unassessable'
