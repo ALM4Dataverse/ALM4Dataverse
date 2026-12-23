@@ -1068,7 +1068,10 @@ function Select-SetupE2eMenuItem {
     $escaped = [regex]::Escape($Text)
     # Match from the item label, not anywhere in it; "Preview changes" is also
     # present in the disabled "Apply changes (preview changes first)" label.
-    $labelBoundary = '(?![\p{L}\p{N}_])'
+    # Labels may append a parameter after a colon and screens pad lines with spaces.
+    # Any other continuation (including repository-name characters such as -, . or _)
+    # means a different menu row.
+    $labelBoundary = '(?=:|\s*$)'
     $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
     $targetPattern = '(?:^|\s)' + $escaped + $labelBoundary
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'

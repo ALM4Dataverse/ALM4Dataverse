@@ -536,25 +536,32 @@ Describe 'Setup E2E engine' {
         }
     }
 
-    It 'does not select a highlighted item whose label only starts with the requested text' {
+    It 'does not select a highlighted item whose label only starts with the requested text: <Name>' -ForEach @(
+        @{ Name = 'numeric suffix'; Suffix = '0' }
+        @{ Name = 'hyphen suffix'; Suffix = '-2' }
+        @{ Name = 'dot suffix'; Suffix = '.old' }
+        @{ Name = 'status suffix'; Suffix = ' - Ready' }
+    ) {
         $session = Initialize-SetupE2eTestSession
         $terminal = $session.Terminal
+        $requested = 'Use existing repository: rnwood/ALM4DataverseTest1'
+        $other = "$requested$Suffix"
         $session.ReadScreen = {
             if ($terminal.Sent.Count -eq 0) {
                 @(
-                    '  Use existing repository: rnwood/ALM4DataverseTest1'
-                    '> Use existing repository: rnwood/ALM4DataverseTest100'
+                    "  $requested"
+                    "> $other"
                 )
             }
             else {
                 @(
-                    '> Use existing repository: rnwood/ALM4DataverseTest1'
-                    '  Use existing repository: rnwood/ALM4DataverseTest100'
+                    "> $requested"
+                    "  $other"
                 )
             }
         }.GetNewClosure()
         try {
-            [void](Select-SetupE2eMenuItem -Session $session -Text 'Use existing repository: rnwood/ALM4DataverseTest1' -SettleMilliseconds 0 -TimeoutSeconds 3)
+            [void](Select-SetupE2eMenuItem -Session $session -Text $requested -SettleMilliseconds 0 -TimeoutSeconds 3)
 
             @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{DOWN}'), "`r")
         }
