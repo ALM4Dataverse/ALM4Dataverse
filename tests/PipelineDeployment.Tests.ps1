@@ -1730,7 +1730,12 @@ Describe 'Package Deployer deployment path' {
 
     AfterEach {
         foreach ($name in $script:savedPackageEnv.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $script:savedPackageEnv[$name])
+            if ($null -eq $script:savedPackageEnv[$name]) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, [string]$script:savedPackageEnv[$name], 'Process')
+            }
         }
         Remove-Item Env:ALM4DATAVERSE_PACKAGE_TEST_ARGS -ErrorAction SilentlyContinue
     }
