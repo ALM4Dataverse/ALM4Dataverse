@@ -6,7 +6,7 @@
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Branches,
         [Parameter()][AllowEmptyCollection()][object[]]$PendingApprovals = @(),
-        [Parameter()][AllowEmptyCollection()][object[]]$Issues = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Issues = @(),
         [Parameter()][datetime]$RetrievedAt = (Get-Date)
     )
 
@@ -16,7 +16,7 @@
         RetrievedAt      = $RetrievedAt
         Branches         = @($Branches)
         PendingApprovals = @($PendingApprovals)
-        Issues           = @($Issues)
+        Issues           = @($Issues | Where-Object { $null -ne $_ })
     }
 }
 
@@ -322,7 +322,7 @@ function Show-SetupDashboardConsole {
     Clear-Host
     Write-Host "ALM4Dataverse PREVIEW dashboard - $($Snapshot.Repository)" -ForegroundColor Cyan
     Write-Host "Provider: $($Snapshot.Provider)  Retrieved: $($Snapshot.RetrievedAt.ToString('u'))" -ForegroundColor DarkGray
-    $issues = @(Get-OptionalObjectPropertyValue -InputObject $Snapshot -PropertyName 'Issues')
+    $issues = @(Get-OptionalObjectPropertyValue -InputObject $Snapshot -PropertyName 'Issues' | Where-Object { $null -ne $_ })
     if ($issues.Count -gt 0) {
         $hasErrors = @($issues | Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Severity') -ieq 'error' }).Count -gt 0
         Write-Host ''
@@ -393,7 +393,7 @@ function Invoke-SetupDashboardConsole {
         }
         $items = [System.Collections.Generic.List[string]]::new()
         $menuActions = [System.Collections.Generic.List[object]]::new()
-        $dashboardIssues = @(Get-OptionalObjectPropertyValue -InputObject $snapshot -PropertyName 'Issues')
+        $dashboardIssues = @(Get-OptionalObjectPropertyValue -InputObject $snapshot -PropertyName 'Issues' | Where-Object { $null -ne $_ })
         if ($dashboardIssues.Count -gt 0) {
             [void]$items.Add('Review warnings and errors')
             [void]$menuActions.Add([pscustomobject]@{ operation = 'warnings' })

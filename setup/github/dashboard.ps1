@@ -253,11 +253,9 @@ function Get-GitHubDashboardSnapshot {
         [Parameter()][string]$RepositoryRoot = ''
     )
 
-    $issues = if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
-        @()
-    }
-    else {
-        @(Get-SetupConfigurationWarningIssue -Configuration $Configuration -RepositoryRoot $RepositoryRoot)
+    $issues = @()
+    if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        $issues = @(Get-SetupConfigurationWarningIssue -Configuration $Configuration -RepositoryRoot $RepositoryRoot)
     }
     $branchConfigurationMap = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'branches'
     if ($branchConfigurationMap -isnot [System.Collections.IDictionary]) {

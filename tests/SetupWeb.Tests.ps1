@@ -131,6 +131,7 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'data-dashboard-action="warnings"'
         $js | Should -Match 'Review warnings and errors'
         $js | Should -Match 'dashboardWarningBar'
+        $js | Should -Match "dashboardIssues = asArray\(snapshot\.Issues \|\| snapshot\.issues\)\.filter"
         $css | Should -Match '\.dashboard-warning-bar'
         $js | Should -Match "action === 'Suppress'"
         $js | Should -Match "Suppress: 'Suppress '"

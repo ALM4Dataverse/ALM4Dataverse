@@ -79,12 +79,26 @@ Describe 'setup dashboard' {
         }
     }
 
+    It 'keeps the dashboard issues list empty when there are no configuration warnings' {
+        Mock Get-SetupConfigurationWarningIssue { return @() }
+
+        $github = Get-GitHubDashboardSnapshot -Repository 'contoso/app' -DefaultBranch 'main' -Configuration @{}
+        $github.Issues.Count | Should -Be 0
+        $githubWithRoot = Get-GitHubDashboardSnapshot -Repository 'contoso/app' -DefaultBranch 'main' -Configuration @{} -RepositoryRoot $TestDrive
+        $githubWithRoot.Issues.Count | Should -Be 0
+        $azdo = Get-AzDoDashboardSnapshot -Organization 'contoso' -Project 'app' -Repository @{ id = 'repo-id'; name = 'app' } -AccessToken 'token' -Configuration @{}
+        $azdo.Issues.Count | Should -Be 0
+        $azdoWithRoot = Get-AzDoDashboardSnapshot -Organization 'contoso' -Project 'app' -Repository @{ id = 'repo-id'; name = 'app' } -AccessToken 'token' -Configuration @{} -RepositoryRoot $TestDrive
+        $azdoWithRoot.Issues.Count | Should -Be 0
+        (Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @() -Issues $null).Issues.Count | Should -Be 0
+    }
+
     It 'maps warning rules to the setup step that edits them' {
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-001' | Should -Be 'Configure plug-ins, Code Apps and web resources'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-017' | Should -Be 'Configure Copilot Managed Runtime apps'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-020' | Should -Be 'Configure UI tests'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-032' | Should -Be 'Choose branches and environments'
-        Get-SetupConfigurationWarningSetupStep -Code 'ALM-042' | Should -Be 'Configure Dataverse requirement'
+        Get-SetupConfigurationWarningSetupStep -Code 'ALM-042' | Should -Be 'Advanced'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-100' | Should -Be 'Advanced'
         Get-SetupConfigurationWarningSummary -Issues @() | Should -Be ''
         Get-SetupConfigurationWarningSummary -Issues @(
@@ -125,6 +139,28 @@ Describe 'setup dashboard' {
         (Get-SetupMenuRowAction -Selection ([pscustomobject]@{ Kind = 'RowAction'; Index = '0'; Action = 'Suppress' })).Action | Should -Be 'Suppress'
     }
 
+    It 'overlays pending suppressions and removed warning errors over the saved configuration' {
+        $settings = [ordered]@{ warningErrors = @('ALM-004') }
+        $savedConfiguration = @{ branches = @{}; requiresDataverse = $true; solutions = @(); warningErrors = @('ALM-004') }
+        $warningRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm4d-dashboard-overlay-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $warningRoot -Force | Out-Null
+        try {
+            (Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'global' -Reason 'Accepted for this repository.') | Should -BeTrue
+            $merged = Merge-SetupWarningConfiguration -Configuration $savedConfiguration -ConfigurationSettings $settings
+
+            $merged.Contains('warningErrors') | Should -BeFalse
+            $merged['warningSuppressions'][0].id | Should -Be 'ALM-004'
+            @(Get-SetupConfigurationWarningIssue -Configuration $merged -RepositoryRoot $warningRoot).Count | Should -Be 0
+
+            $savedSuppressionOnly = @{ warningSuppressions = @(@{ id = 'ALM-001'; scope = 'global'; reason = 'Old.' }) }
+            $cleared = Merge-SetupWarningConfiguration -Configuration $savedSuppressionOnly -ConfigurationSettings ([ordered]@{})
+            $cleared.Contains('warningSuppressions') | Should -BeFalse
+        }
+        finally {
+            Remove-Item -LiteralPath $warningRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'lists dashboard warnings with a suppress row action and opens the selected setup step' {
         $script:reviewItems = [System.Collections.Generic.List[object]]::new()
         $script:reviewSections = [System.Collections.Generic.List[object]]::new()
@@ -159,6 +195,28 @@ Describe 'setup dashboard' {
         $script:reviewSections[0][0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
         $script:reviewSections[0][1].StartIndex | Should -Be 2
         $script:reviewSections[0][1].IsAction | Should -BeTrue
+    }
+
+    It 'omits suppression actions when warning suppression is unavailable' {
+        $script:noSuppressItems = [System.Collections.Generic.List[object]]::new()
+        $script:noSuppressSections = [System.Collections.Generic.List[object]]::new()
+        $script:noSuppressAnswers = [System.Collections.Generic.Queue[int]]::new()
+        $script:noSuppressAnswers.Enqueue(0)
+        $script:noSuppressAnswers.Enqueue(1)
+        $script:noSuppressAnswers.Enqueue(1)
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections, $PromptGuidanceLines)
+            $null = $Title, $PromptGuidanceLines
+            [void]$script:noSuppressItems.Add(@($Items))
+            [void]$script:noSuppressSections.Add(@($MenuSections))
+            return $script:noSuppressAnswers.Dequeue()
+        }
+        $issue = [pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-001'; Message = 'Unmapped app.'; SetupStep = 'Configure plug-ins, Code Apps and web resources' }
+
+        Invoke-SetupConfigurationWarningReview -Issues @($issue) -OpenStep { param($StepName) $null = $StepName }
+
+        $script:noSuppressSections[0][0].Rows[0].Actions.Count | Should -Be 0
+        $script:noSuppressItems[1] | Should -Be @('Open setup step', 'Done')
     }
 
     It 'suppresses a warning directly from its table row action using the affected solution by default' {

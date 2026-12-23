@@ -176,7 +176,9 @@ scope (the default) and `global`, then enter a non-empty justification; warnings
 solution scope are suppressed globally. For an error-level warning it also confirms removal
 from `warningErrors`, because error escalation takes precedence over suppression. The
 suppression is kept in your setup changes and is written to `alm-config.psd1` only when
-setup previews or applies.
+setup previews or applies. If the selected ALM4Dataverse version does not support
+configuration warnings, the review still lists findings and setup steps but omits the
+suppression actions.
 Warnings shown as errors on the dashboard are the IDs listed in `warningErrors`; they are
 not validation failures from a running pipeline.
 

@@ -2650,27 +2650,10 @@ function Invoke-GitHubBranchAwareSetup {
         $dashboardWarningConfigurationCommand = Get-SetupCommandBinding -Name Get-AlmConfigForSetup
         $dashboardWarningIssueCommand = Get-SetupCommandBinding -Name Get-SetupConfigurationWarningIssue
         $dashboardWarningSuppressionCommand = Get-SetupCommandBinding -Name Add-SetupWarningSuppression
+        $dashboardWarningMergeCommand = Get-SetupCommandBinding -Name Merge-SetupWarningConfiguration
         $dashboardWarningConfiguration = {
             $warningConfiguration = & $dashboardWarningConfigurationCommand -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
-            if ($wizardState.ConfigurationSettings.Contains('warningSuppressions')) {
-                $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'] | Where-Object { $null -ne $_ })
-                if ($warningSuppressions.Count -gt 0) {
-                    $warningConfiguration['warningSuppressions'] = $warningSuppressions
-                }
-                elseif ($warningConfiguration.Contains('warningSuppressions')) {
-                    [void]$warningConfiguration.Remove('warningSuppressions')
-                }
-            }
-            if ($wizardState.ConfigurationSettings.Contains('warningErrors')) {
-                $warningErrors = @($wizardState.ConfigurationSettings['warningErrors'] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-                if ($warningErrors.Count -gt 0) {
-                    $warningConfiguration['warningErrors'] = $warningErrors
-                }
-                elseif ($warningConfiguration.Contains('warningErrors')) {
-                    [void]$warningConfiguration.Remove('warningErrors')
-                }
-            }
-            return $warningConfiguration
+            & $dashboardWarningMergeCommand -Configuration $warningConfiguration -ConfigurationSettings $wizardState.ConfigurationSettings
         }.GetNewClosure()
         $script:SetupDashboardGetWarningConfiguration = $dashboardWarningConfiguration
         $dashboardWarningRefresh = {
@@ -2695,14 +2678,17 @@ function Invoke-GitHubBranchAwareSetup {
             & $targetStep.Action | Out-Null
         }.GetNewClosure()
         $dashboardWarningReviewCommand = Get-SetupCommandBinding -Name Invoke-SetupConfigurationWarningReview
-        $dashboardWarningHelpRef = $documentationRef
+        $dashboardWarningReviewParameters = @{
+            Refresh             = $dashboardWarningRefresh
+            OpenStep            = $dashboardWarningOpenStep
+            HelpDocRelativePath = 'docs/config/configuration-warnings.md'
+            HelpRef             = $documentationRef
+        }
+        if ($null -eq $warningSuppressionsGate) {
+            $dashboardWarningReviewParameters['Suppress'] = $dashboardWarningSuppress
+        }
         $script:SetupDashboardOpenWarnings = {
-            & $dashboardWarningReviewCommand `
-                -Refresh $dashboardWarningRefresh `
-                -OpenStep $dashboardWarningOpenStep `
-                -Suppress $dashboardWarningSuppress `
-                -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
-                -HelpRef $dashboardWarningHelpRef
+            & $dashboardWarningReviewCommand @dashboardWarningReviewParameters
         }.GetNewClosure()
 
         $setupSteps = @($PrerequisiteSteps) +

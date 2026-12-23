@@ -8351,7 +8351,9 @@ $script:SetupWebUiJavaScript = @'
     var dashboardErrorHtml = prompt.error
       ? '<div class="field-error" role="alert">' + escapeHtml(prompt.error) + '</div>'
       : '';
-    var dashboardIssues = asArray(snapshot.Issues || snapshot.issues);
+    var dashboardIssues = asArray(snapshot.Issues || snapshot.issues).filter(function (issue) {
+      return issue !== null && issue !== undefined && typeof issue === 'object';
+    });
     var dashboardErrorCount = dashboardIssues.filter(function (issue) {
       return String(issue.Severity || issue.severity || '').toLowerCase() === 'error';
     }).length;

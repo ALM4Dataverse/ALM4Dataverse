@@ -671,6 +671,53 @@ function Add-SetupWarningSuppression {
     return $changed
 }
 
+function Merge-SetupWarningConfiguration {
+    <#
+    .SYNOPSIS
+        Applies pending warning settings over configuration read from disk.
+    .DESCRIPTION
+        Guided setup keeps warningSuppressions and warningErrors edits in the wizard
+        settings until Preview or Apply writes alm-config.psd1. The dashboard reads the
+        file again for each refresh, so this overlay replaces or removes both keys to
+        keep the warning review and dashboard bar aligned with pending edits, including
+        when suppressing removes the last warningErrors entry.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ConfigurationSettings
+    )
+
+    if ($ConfigurationSettings.Contains('warningSuppressions')) {
+        $warningSuppressions = @($ConfigurationSettings['warningSuppressions'] | Where-Object { $null -ne $_ })
+        if ($warningSuppressions.Count -gt 0) {
+            $Configuration['warningSuppressions'] = $warningSuppressions
+        }
+        elseif ($Configuration.Contains('warningSuppressions')) {
+            [void]$Configuration.Remove('warningSuppressions')
+        }
+    }
+    elseif ($Configuration.Contains('warningSuppressions')) {
+        [void]$Configuration.Remove('warningSuppressions')
+    }
+
+    if ($ConfigurationSettings.Contains('warningErrors')) {
+        $warningErrors = @($ConfigurationSettings['warningErrors'] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        if ($warningErrors.Count -gt 0) {
+            $Configuration['warningErrors'] = $warningErrors
+        }
+        elseif ($Configuration.Contains('warningErrors')) {
+            [void]$Configuration.Remove('warningErrors')
+        }
+    }
+    elseif ($Configuration.Contains('warningErrors')) {
+        [void]$Configuration.Remove('warningErrors')
+    }
+
+    return $Configuration
+}
+
 function Get-SetupConfigurationWarningSetupStep {
     <#
     .SYNOPSIS
@@ -690,7 +737,6 @@ function Get-SetupConfigurationWarningSetupStep {
         '^ALM-00[4-9]$|^ALM-01[0-6]$' { return 'Configure solutions' }
         '^ALM-017$|^ALM-018$|^ALM-019$' { return 'Configure Copilot Managed Runtime apps' }
         '^ALM-02[0-6]$' { return 'Configure UI tests' }
-        '^ALM-042$' { return 'Configure Dataverse requirement' }
         '^ALM-03[2-8]$' { return 'Choose branches and environments' }
         default { return 'Advanced' }
     }
@@ -877,11 +923,16 @@ function Invoke-SetupConfigurationWarningReview {
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
-        $guidance = @(
-            'Select a warning or error to open its actions, or use Suppress to hide an accepted warning with a justification.'
-            'Configured warningSuppressions and warningErrors rules are also edited under Advanced > Warning suppressions.'
-            'Warning details and fixes are documented in the configuration warnings guide.'
-        )
+        $guidance = [System.Collections.Generic.List[string]]::new()
+        if ($null -ne $Suppress) {
+            [void]$guidance.Add('Select a warning or error to open its actions, or use Suppress to hide an accepted warning with a justification.')
+        }
+        else {
+            [void]$guidance.Add('Select a warning or error to open its actions.')
+            [void]$guidance.Add('Warning suppression is unavailable for the selected ALM4Dataverse version.')
+        }
+        [void]$guidance.Add('Configured warningSuppressions and warningErrors rules are also edited under Advanced > Warning suppressions.')
+        [void]$guidance.Add('Warning details and fixes are documented in the configuration warnings guide.')
         $selection = Select-FromMenu `
             -Title 'Configuration warnings and errors' `
             -Items $items.ToArray() `
@@ -900,7 +951,7 @@ function Invoke-SetupConfigurationWarningReview {
                     IsAction   = $true
                 }
             ) `
-            -PromptGuidanceLines $guidance `
+            -PromptGuidanceLines $guidance.ToArray() `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ($null -eq $selection) { return }
@@ -945,6 +996,10 @@ function Invoke-SetupConfigurationWarningReview {
         }
         $detailItems.Add('Done')
         $detailActions.Add('Done')
+        $detailHelpParts = [System.Collections.Generic.List[string]]::new()
+        if ($null -ne $OpenStep) { [void]$detailHelpParts.Add('Choose Open setup step to fix the configuration.') }
+        if ($null -ne $Suppress) { [void]$detailHelpParts.Add('Choose Suppress warning to hide an accepted warning.') }
+        [void]$detailHelpParts.Add('Choose Done to return to the table.')
         $refreshAfterDetail = $false
         $removeAfterDetail = $false
         while ($true) {
@@ -962,7 +1017,7 @@ function Invoke-SetupConfigurationWarningReview {
                 -PromptGuidanceLines @(
                     "Finding: $message"
                     "Setup step: $stepName"
-                    'Choose Open setup step to fix the configuration, Suppress warning to hide an accepted warning, or Done to return to the table.'
+                    ($detailHelpParts -join ' ')
                 ) `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef

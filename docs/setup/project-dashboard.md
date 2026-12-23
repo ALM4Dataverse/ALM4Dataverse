@@ -51,7 +51,9 @@ solution scope, its suppression applies globally without a scope choice. Suppres
 error-level warning first asks you to stop treating it as an error by removing its
 `warningErrors` rule; the suppression is kept in your setup changes and is written when
 you preview or apply, so cancelling setup leaves `alm-config.psd1` unchanged. Closing the
-review with **Done** returns to the dashboard. The review is available when the dashboard is opened
+review with **Done** returns to the dashboard. When the selected ALM4Dataverse version does not
+support configuration warning suppressions, the review still lists findings and setup steps
+but omits the suppression actions. The review is available when the dashboard is opened
 from guided setup. A direct `-Dashboard` launch remains read-only and reports that guided
 setup is needed. The console dashboard shows the same bar as a summary above the branch
 list and offers **Review warnings and errors** in its menu.
