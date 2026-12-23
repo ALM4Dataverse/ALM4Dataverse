@@ -20,9 +20,11 @@ function Get-AlmDeploymentLookupId {
         }
         return $Value
     }
-    if ($Value -is [string] -or $Value -is [guid] -or $Value -is [ValueType]) { return $Value }
+    # DataverseEntityReference is a value type with an Id property, so inspect the
+    # property before the value-type shortcut would return the wrapper unchanged.
     $idProperty = $Value.PSObject.Properties['Id']
-    if ($null -ne $idProperty) { return $idProperty.Value }
+    if ($null -ne $idProperty -and $null -ne $idProperty.Value) { return $idProperty.Value }
+    if ($Value -is [string] -or $Value -is [guid] -or $Value -is [ValueType]) { return $Value }
     return $Value
 }
 
