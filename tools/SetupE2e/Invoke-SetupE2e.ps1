@@ -1075,6 +1075,7 @@ function Select-SetupE2eMenuItem {
     $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
     $targetPattern = '(?:^|\s)' + $escaped + $labelBoundary
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'
+    $upKeys = ConvertTo-SetupE2eInputText -Keys '{UP}'
     $backspaceKey = [string][char]127
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $navigated = 0
@@ -1135,7 +1136,14 @@ function Select-SetupE2eMenuItem {
             if ($navigated -ge $MaxSteps) {
                 throw "Menu item '$Text' was not highlighted after $navigated navigation steps."
             }
-            Send-SetupE2eInput -Session $Session -InputText $downKeys
+            $selectedIndex = -1
+            $targetIndex = -1
+            for ($lineIndex = 0; $lineIndex -lt $lines.Count; $lineIndex++) {
+                if ($selectedIndex -lt 0 -and $lines[$lineIndex] -match '^\s*>\s') { $selectedIndex = $lineIndex }
+                if ($targetIndex -lt 0 -and $lines[$lineIndex] -match $targetPattern) { $targetIndex = $lineIndex }
+            }
+            $navigationKeys = if ($targetIndex -ge 0 -and $selectedIndex -ge 0 -and $targetIndex -lt $selectedIndex) { $upKeys } else { $downKeys }
+            Send-SetupE2eInput -Session $Session -InputText $navigationKeys
             $navigated++
         }
 

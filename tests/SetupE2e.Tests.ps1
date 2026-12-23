@@ -563,7 +563,7 @@ Describe 'Setup E2E engine' {
         try {
             [void](Select-SetupE2eMenuItem -Session $session -Text $requested -SettleMilliseconds 0 -TimeoutSeconds 3)
 
-            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{DOWN}'), "`r")
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{UP}'), "`r")
         }
         finally {
             $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
