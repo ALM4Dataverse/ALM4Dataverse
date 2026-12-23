@@ -2644,6 +2644,53 @@ function Invoke-GitHubBranchAwareSetup {
             }.GetNewClosure()
         }
 
+        # The dashboard warning bar opens the guided setup steps that own the reported
+        # configuration settings, while keeping the dashboard available when they close.
+        # Suppressions stay in the in-memory wizard settings until Preview publishes the file.
+        $dashboardWarningConfigurationCommand = Get-SetupCommandBinding -Name Get-AlmConfigForSetup
+        $dashboardWarningIssueCommand = Get-SetupCommandBinding -Name Get-SetupConfigurationWarningIssue
+        $dashboardWarningSuppressionCommand = Get-SetupCommandBinding -Name Add-SetupWarningSuppression
+        $dashboardWarningMergeCommand = Get-SetupCommandBinding -Name Merge-SetupWarningConfiguration
+        $dashboardWarningConfiguration = {
+            $warningConfiguration = & $dashboardWarningConfigurationCommand -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+            & $dashboardWarningMergeCommand -Configuration $warningConfiguration -ConfigurationSettings $wizardState.ConfigurationSettings
+        }.GetNewClosure()
+        $script:SetupDashboardGetWarningConfiguration = $dashboardWarningConfiguration
+        $dashboardWarningRefresh = {
+            $warningConfiguration = & $dashboardWarningConfiguration
+            @(& $dashboardWarningIssueCommand -Configuration $warningConfiguration -RepositoryRoot $CloneRoot)
+        }.GetNewClosure()
+        $dashboardWarningSuppress = {
+            param($Issue, $Scope, $Reason)
+            & $dashboardWarningSuppressionCommand `
+                -ConfigurationSettings $wizardState.ConfigurationSettings `
+                -RuleId ([string]$Issue.RuleId) `
+                -Scope $Scope `
+                -Reason $Reason
+        }.GetNewClosure()
+        $dashboardWarningOpenStep = {
+            param($StepName)
+            $targetStep = @($branchSetupSteps | Where-Object { $_.Name -eq $StepName }) | Select-Object -First 1
+            if ($null -eq $targetStep) {
+                Write-Host "Setup step '$StepName' is not available in this setup flow." -ForegroundColor Yellow
+                return
+            }
+            & $targetStep.Action | Out-Null
+        }.GetNewClosure()
+        $dashboardWarningReviewCommand = Get-SetupCommandBinding -Name Invoke-SetupConfigurationWarningReview
+        $dashboardWarningReviewParameters = @{
+            Refresh             = $dashboardWarningRefresh
+            OpenStep            = $dashboardWarningOpenStep
+            HelpDocRelativePath = 'docs/config/configuration-warnings.md'
+            HelpRef             = $documentationRef
+        }
+        if ($null -eq $warningSuppressionsGate) {
+            $dashboardWarningReviewParameters['Suppress'] = $dashboardWarningSuppress
+        }
+        $script:SetupDashboardOpenWarnings = {
+            & $dashboardWarningReviewCommand @dashboardWarningReviewParameters
+        }.GetNewClosure()
+
         $setupSteps = @($PrerequisiteSteps) +
             @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
             @($publicationPlanStep)
@@ -2715,6 +2762,8 @@ function Invoke-GitHubBranchAwareSetup {
     }
     finally {
         Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'SetupDashboardOpenWarnings' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'SetupDashboardGetWarningConfiguration' -Scope Script -ErrorAction SilentlyContinue
         if ($upstreamClone -and (Test-Path -LiteralPath $upstreamClone)) {
             try { Remove-Item -LiteralPath $upstreamClone -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the upstream repository clone; continuing cleanup.' }
         }

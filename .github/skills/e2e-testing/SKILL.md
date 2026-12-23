@@ -14,14 +14,17 @@ Use the real harness only under the shared-resource lock. The full reference is 
 
 ## Non-negotiable rules
 
-- **Mandatory real E2E gate.** Any change affecting setup flows, Entra/identity
-  provisioning, generated callers, deployment/import/export/build/dependency runtime,
-  templates, GitHub actions, or shared scripts MUST be exercised against a real
+- **Mandatory real E2E gate and pull request.** Any change affecting setup flows,
+  Entra/identity provisioning, generated callers, deployment/import/export/build/dependency
+  runtime, templates, GitHub actions, or shared scripts MUST be exercised against a real
   application repository and real test environments before it is reported complete or
   merged. Offline Pester tests, mocks, analyzer checks, documentation checks, and CI are
   necessary but NOT sufficient. If live E2E is blocked (no credentials/access, lock held,
   unavailable service), report the PR as **LIVE E2E BLOCKED** with the exact reason and
-  do not claim completion; a maintainer must explicitly waive the gate.
+  do not claim completion; a maintainer must explicitly waive the gate. The protocol also
+  includes creating or updating the pull request for the branch: do not stop after local
+  checks and an E2E run. Commit, push and open or update the PR with the observed E2E
+  evidence and validation results, then wait for required checks to pass.
 - Re-run affected live E2E after code changes. If no rerun is needed, explain why the
   change is provably behavior-neutral.
 - Only **one pull request or operator** may use the shared test GitHub repositories,
@@ -41,10 +44,16 @@ Use the real harness only under the shared-resource lock. The full reference is 
 
 ## Procedure
 
-1. **Establish identity.** Use a branch and commit for the PR under test, and note its
-   pull request number. Ensure `tools/SetupE2e/config.local.psd1` exists and points at the
-   dedicated test resources. `lock.repository` may stay blank to use this checkout's
-   GitHub `origin`, or name a coordination repository shared by all operators.
+1. **Establish identity and open the PR.** Use a branch and commit for the PR under test,
+   commit and push the changes, and create or update the pull request if it does not exist
+   yet. Note the pull request number: the lock records it and the PR carries the E2E and
+   validation evidence. A draft PR is acceptable before the E2E run; update it to ready
+   only after the protocol passes. Ensure `tools/SetupE2e/config.local.psd1` exists and
+   points at the dedicated test resources. If the file is absent in a linked worktree,
+   copying it from the main worktree is acceptable because it is ignored by Git and is not
+   committed state; verify it still names the shared test resources and platform scope
+   before running. `lock.repository` may stay blank to use this checkout's GitHub
+   `origin`, or name a coordination repository shared by all operators.
 2. **Check the lock.** Use the coordination repository from `lock.repository` (or the
    GitHub origin) and the configured `lock.name` (default `shared`):
    ```powershell

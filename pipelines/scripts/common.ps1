@@ -8,6 +8,7 @@
 
 . (Join-Path $PSScriptRoot 'ci-output.ps1')
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
+. (Join-Path $PSScriptRoot 'environment-variable-validation.ps1')
 . (Join-Path $PSScriptRoot 'managed-identity.ps1')
 . (Join-Path $PSScriptRoot 'rest.ps1')
 . (Join-Path $PSScriptRoot 'deployment-order.ps1')

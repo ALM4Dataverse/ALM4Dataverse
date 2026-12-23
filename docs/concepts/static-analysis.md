@@ -109,6 +109,12 @@ justification, or promote chosen IDs to BUILD errors with `warningErrors`. See t
 [configuration warnings reference](../config/configuration-warnings.md) for the full
 catalogue and suppression controls.
 
+The same project discovery and `staticAnalysis.exclude` patterns also feed the
+project diagnostics `ALM-115` to `ALM-117`, which flag detected npm or .NET projects
+without apparent tests and detected technologies without enabled dependency update
+configuration. Those checks remain advisory heuristics; they do not replace running
+the project's tests or confirming that a dependency update tool is scheduled.
+
 ## Scope And Limits
 
 The recommendations complement, rather than replace, a project's compiler and lint

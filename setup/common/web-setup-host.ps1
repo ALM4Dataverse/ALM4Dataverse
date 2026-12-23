@@ -2067,17 +2067,19 @@ function Invoke-SetupDashboardWeb {
             $actionError = $null
             continue
         }
-        if ($null -ne $ActionHandler -and [string]$action.operation -ne 'refresh') {
-            try {
-                & $ActionHandler $action
-                $actionError = $null
+        if ($null -eq $ActionHandler) {
+            $actionError = 'This dashboard action is available from guided setup.'
+            continue
+        }
+        try {
+            & $ActionHandler $action
+            $actionError = $null
+        }
+        catch {
+            if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                throw
             }
-            catch {
-                if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
-                    throw
-                }
-                $actionError = $_.Exception.Message
-            }
+            $actionError = $_.Exception.Message
         }
     }
 }

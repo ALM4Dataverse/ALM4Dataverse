@@ -408,7 +408,53 @@ else {
     [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
 }
 $runtimeValueImpact = if ($requiresDataverse) {
-    Get-AnalysisRuntimeValueImpact -Connection $connection
+    $candidateEnvironmentVariableDefinitions = @()
+    $candidateUnreadableEnvironmentVariablePackages = @()
+    $candidateEnvironmentVariableMetadataReadError = ''
+    try {
+        $candidateEnvironmentVariableMetadata = Get-AlmArtifactEnvironmentVariableDefinition -ArtifactsPath $CandidateArtifactsPath -Config $candidateConfiguration -UseUnmanagedSolutions:$UseUnmanagedSolutions
+        $candidateEnvironmentVariableDefinitions = @($candidateEnvironmentVariableMetadata.Definitions)
+        $candidateUnreadableEnvironmentVariablePackages = @($candidateEnvironmentVariableMetadata.UnreadablePackages)
+    }
+    catch {
+        $candidateEnvironmentVariableMetadataReadError = [string]$_.Exception.Message
+        Write-AlmCiWarning "Environment-variable definitions could not be read from candidate solution packages: $($_.Exception.Message)"
+    }
+    $runtimeImpactResult = Get-AnalysisRuntimeValueImpact -Connection $connection -EnvironmentVariableDefinitions $candidateEnvironmentVariableDefinitions
+    $runtimeValueUnsupportedItems = [System.Collections.Generic.List[object]]::new()
+    foreach ($unsupportedItem in @($runtimeImpactResult.UnsupportedItems)) {
+        if ($null -ne $unsupportedItem) { $runtimeValueUnsupportedItems.Add($unsupportedItem) }
+    }
+    foreach ($unreadablePackage in @($candidateUnreadableEnvironmentVariablePackages)) {
+        $unreadableName = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('SolutionName'))
+        $unreadableFile = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('FileName'))
+        $unreadableReason = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('ErrorMessage'))
+        $label = if ([string]::IsNullOrWhiteSpace($unreadableName) -and [string]::IsNullOrWhiteSpace($unreadableFile)) { 'a candidate solution package' } elseif ([string]::IsNullOrWhiteSpace($unreadableName)) { "candidate solution package '$unreadableFile'" } else { "candidate solution '$unreadableName'" }
+        $itemName = if ([string]::IsNullOrWhiteSpace($unreadableName)) { $unreadableFile } else { $unreadableName }
+        $runtimeValueUnsupportedItems.Add([pscustomobject]@{
+                Type       = 'EnvironmentVariablePackage'
+                ConfigPath = "runtime.EnvironmentVariablePackage.$itemName"
+                Name       = $itemName
+                Reason     = "Environment-variable definitions could not be read from $label`: $unreadableReason"
+            })
+    }
+    if (-not [string]::IsNullOrWhiteSpace($candidateEnvironmentVariableMetadataReadError)) {
+        $runtimeValueUnsupportedItems.Add([pscustomobject]@{
+                Type       = 'EnvironmentVariablePackage'
+                ConfigPath = 'runtime.EnvironmentVariablePackages'
+                Name       = ''
+                Reason     = "Environment-variable definitions could not be read from candidate solution packages: $candidateEnvironmentVariableMetadataReadError"
+            })
+    }
+    if ($runtimeValueUnsupportedItems.Count -gt @($runtimeImpactResult.UnsupportedItems).Count) {
+        $runtimeValueStatus = if ($runtimeImpactResult.Status -in @('NotConfigured', 'Assessed')) { 'PartiallyAssessed' } else { [string]$runtimeImpactResult.Status }
+        $runtimeImpactResult = [pscustomobject]@{
+            Status           = $runtimeValueStatus
+            Operations       = @($runtimeImpactResult.Operations)
+            UnsupportedItems = @($runtimeValueUnsupportedItems.ToArray())
+        }
+    }
+    $runtimeImpactResult
 }
 else {
     [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }

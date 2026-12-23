@@ -58,6 +58,10 @@ the packed result:
 - [Recommended static analysis](../concepts/static-analysis.md) reports `ALM-100` to
   `ALM-114` when detected npm or .NET projects do not declare the expected analyzer
   packages, lint script, ESLint configuration, or MSBuild settings.
+- Project diagnostics report `ALM-115` and `ALM-116` when detected npm or .NET
+  projects do not appear to have tests, and `ALM-117` when a detected technology has
+  no enabled Dependabot or Renovate update configuration. These are file-based
+  heuristics, not proof that tests run or that update automation is active.
 - [PAC Solution Checker](building-releases.md#pac-solution-checker) analyzes the packed
   solution when enabled.
 - [BUILD validation](building-releases.md#build-validation) deploys the candidate, and
