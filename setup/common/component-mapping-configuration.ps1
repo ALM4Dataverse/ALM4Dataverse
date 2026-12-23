@@ -129,7 +129,9 @@ function Get-SetupDataverseRuntimeValueRequirement {
         Resolves solution component types 371 and 380 from the selected DEV
         environment. Environment variables with a default value are editable but
         do not block setup; secret-type variables are marked for provider secret
-        storage. Values themselves are never read from Dataverse.
+        storage. Values themselves are never read from Dataverse. Environment variable
+        definitions expose Required, hint, Learn more URL, input control type and
+        validation metadata when the environment provides those columns.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -170,11 +172,12 @@ function Get-SetupDataverseRuntimeValueRequirement {
                 }
             }
             elseif ($componentType -eq 380) {
-                $record = Get-DataverseRecord -Connection $Connection -TableName 'environmentvariabledefinition' -Columns @('environmentvariabledefinitionid', 'schemaname', 'displayname', 'defaultvalue', 'type') -FilterValues @{ environmentvariabledefinitionid = $objectId } | Select-Object -First 1
+                $record = Get-DataverseRecord -Connection $Connection -TableName 'environmentvariabledefinition' -Columns @('environmentvariabledefinitionid', 'schemaname', 'displayname', 'defaultvalue', 'type', 'isrequired', 'hint', 'learnmoreurl', 'inputcontrolconfig') -FilterValues @{ environmentvariabledefinitionid = $objectId } | Select-Object -First 1
                 $name = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'schemaname')
                 if (-not [string]::IsNullOrWhiteSpace($name)) {
                     $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'displayname')
                     $defaultValue = Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'defaultvalue'
+                    $definitionMetadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $record
                     $requirement = [pscustomobject]@{
                         Kind = 'Environment variable'
                         Name = $name
@@ -182,6 +185,13 @@ function Get-SetupDataverseRuntimeValueRequirement {
                         DisplayName = $(if ([string]::IsNullOrWhiteSpace($displayName)) { $name } else { $displayName })
                         IsSensitive = [int](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'type') -eq 100000005
                         HasDefaultValue = -not [string]::IsNullOrWhiteSpace([string]$defaultValue)
+                        IsRequired = [bool]$definitionMetadata.IsRequired
+                        Hint = [string]$definitionMetadata.Hint
+                        LearnMoreUrl = [string]$definitionMetadata.LearnMoreUrl
+                        InputControlType = [string]$definitionMetadata.InputControlType
+                        CustomErrorMessage = [string]$definitionMetadata.CustomErrorMessage
+                        InputControlConfig = [string]$definitionMetadata.InputControlConfig
+                        DefinitionMetadata = $definitionMetadata
                     }
                 }
             }

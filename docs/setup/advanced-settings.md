@@ -83,7 +83,7 @@ demands, and optional container images. When `usePackageDeployer` is enabled,
 BUILD and DEPLOY jobs must use Windows runners (and PowerShell 7 on `PATH`);
 generated GitHub workflows default to `windows-latest` unless you configure an
 explicit override there. Setup warns for non-Windows or unconfirmed BUILD/DEPLOY
-runners (ALM-042) and for settings limited by the preview (ALM-043).
+runners (ALM-118) and for settings limited by the preview (ALM-119).
 
 ![GitHub Advanced settings with runner configuration](./screenshots/github-advanced-settings.png)
 

@@ -46,7 +46,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Fabric and Power BI](../setup/fabric.md) | [`fabric.workspaces`](#power-bi-and-fabric-workspaces) | [fabric](../cli/fabric.md) | Check workspace, parameters and removal scope. |
 | [Runners](../setup/advanced-settings.md#job-runners) and [dependencies](../setup/runtime-dependencies.md) | [`runner`](#job-runners), [tool versions](#runtime-and-dependency-versions) | [runner](../cli/runner.md), [runtime](../cli/runtime.md) | Check resolved versions, time limits and ALM-003 or ALM-039. |
 | [Build and export tuning](../setup/build-export-tuning.md) | [`build`, `export`, `buildVersion`](#settings-at-a-glance) | [tuning](../cli/tuning.md) | Check parallelism and version rules before changing them. |
-| [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview) | [`usePackageDeployer`](#package-deployer-preview) | [tuning](../cli/tuning.md) | Preview only. Resolve ALM-042 and ALM-043 warnings before enabling it. |
+| [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview) | [`usePackageDeployer`](#package-deployer-preview) | [tuning](../cli/tuning.md) | Preview only. Resolve ALM-118 and ALM-119 warnings before enabling it. |
 | [Build workarounds](../setup/build-export-tuning.md#build-concurrency-workarounds-and-version-collision-guard) | [`workarounds`](#workarounds) | [workaround](../cli/workaround.md) | Confirm the PAC CLI issue and compare the workaround's effect before changing it. |
 | [Cloud selection](../setup/platform-limitations.md) | [`cloud`](#cloud-selection) | [cloud](../cli/cloud.md) | Check endpoint selection and tested support separately. |
 
@@ -1921,10 +1921,10 @@ are copied back to the outer artifact directory when it is available.
   MSI launcher. BUILD templates install the .NET SDK; deployment requires PowerShell 7
   (`pwsh.exe`) on `PATH`.
 - Guided setup and BUILD report runner settings that are not Windows or that cannot be
-  confirmed as Windows as [ALM-042](../config/warnings/alm-042-package-deployer-runner.md).
+  confirmed as Windows as [ALM-118](../config/warnings/alm-118-package-deployer-runner.md).
   They report unmanaged fallback, a missing solution, the unsupported `'prerelease'`
   PAC selector and BUILD/DEPLOY job containers as
-  [ALM-043](../config/warnings/alm-043-package-deployer-limitation.md). Resolve the
+  [ALM-119](../config/warnings/alm-119-package-deployer-limitation.md). Resolve the
   warnings or suppress an accepted one in `warningSuppressions`.
 - On Windows with `usePackageDeployer = $true`, `installdependencies.ps1` uses the
   official Power Platform CLI MSI launcher and its `pac install` command instead of the
@@ -1940,12 +1940,12 @@ are copied back to the outer artifact directory when it is available.
 - If `UseUnmanagedSolutions` is requested (IMPORT) or any solution sets
   `deployUnmanaged = $true`, deployment falls back to the script-based path. Inside the
   Package Deployer package itself, script-based deployment steps run without recursively
-  invoking package deploy. A configured `deployUnmanaged = $true` solution emits ALM-043
+  invoking package deploy. A configured `deployUnmanaged = $true` solution emits ALM-119
   in guided setup and BUILD.
 - Job containers are not validated for the Windows .NET Framework, PowerShell 7 and PAC
   MSI requirements, and GitHub-hosted Windows runners do not support container jobs.
   Remove `container.image` from BUILD and DEPLOY runners or validate a self-hosted
-  container; setup and BUILD emit ALM-043 when one is configured.
+  container; setup and BUILD emit ALM-119 when one is configured.
 - `requiresDataverse = $false` is rejected as a validation error when
   `usePackageDeployer` is enabled. BUILD needs at least one solution entry so it can
   package a managed solution.
@@ -2994,7 +2994,7 @@ pacCliVersion = '2.17.1'
 **Version Specifications:**
 
 - Empty string (`''`): Installs the latest stable version
-- `'prerelease'`: Installs the latest prerelease version with the .NET tool path. The Windows MSI path used when `usePackageDeployer = $true` does not support this selector and reports [ALM-043](warnings/alm-043-package-deployer-limitation.md)
+- `'prerelease'`: Installs the latest prerelease version with the .NET tool path. The Windows MSI path used when `usePackageDeployer = $true` does not support this selector and reports [ALM-119](warnings/alm-119-package-deployer-limitation.md)
 - Specific version (for example `'2.17.1'`): Installs that exact version
 
 For reproducible builds/deployments, pin an explicit version. On Windows with `usePackageDeployer = $true`, confirm the exact version is accepted by the Windows MSI launcher; use `''` for the latest stable release when a different full-framework CLI version is required.
@@ -3277,7 +3277,7 @@ staticAnalysis = @{
 
 | Setting | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip. `*` matches across folder separators, for example `'legacy/*'`. |
+| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip in static analysis and project diagnostics. `*` matches across folder separators, for example `'legacy/*'`. |
 | `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
 | `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | [`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/), `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
 | `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
@@ -3354,6 +3354,13 @@ When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-114`
 [configuration warning](configuration-warnings.md). Warnings link to their
 documentation page and can be suppressed or escalated with the shared warning
 controls.
+
+The same project discovery and `staticAnalysis.exclude` patterns feed two
+repository diagnostics reported by BUILD and guided setup: `ALM-115` and `ALM-116`
+warn when detected npm or .NET projects do not appear to have tests, and `ALM-117`
+warns when detected technologies have no enabled Dependabot or Renovate update
+configuration. See [configuration warnings](configuration-warnings.md) for their
+documentation links and suppression controls.
 
 ## Advanced - Fork Configuration
 

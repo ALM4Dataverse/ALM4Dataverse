@@ -271,7 +271,11 @@ Some comparisons need extra setup or permissions:
 - To compare environment variables and connection references, provide their values
   for the selected environment. The report does not use solution-package defaults to
   guess them. Store sensitive values as secrets; see the GitHub and Azure DevOps guidance
-  below.
+  below. Environment variable values are never included in the report; the report can
+  mark a proposed value as `Invalid` with the definition's validation error message, or
+  mark a required definition with no default and no supplied value as `Missing`.
+  Definitions with malformed or unrecognized validation metadata, and solution packages
+  whose definitions cannot be read, are shown as not assessed.
 - Comparing Power Platform settings requires the
   `EnvironmentManagement.Settings.Read` permission.
 - Configured Dynamics 365 app versions require

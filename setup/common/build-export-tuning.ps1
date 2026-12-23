@@ -789,7 +789,7 @@ function Get-SetupPackageDeployerWarning {
         Returns setup warnings for Package Deployer runner and feature limits.
     .DESCRIPTION
         Builds the current editable configuration from the wizard state and evaluates
-        the shared ALM-042 and ALM-043 rules so guided setup and BUILD agree. Callers
+        the shared ALM-118 and ALM-119 rules so guided setup and BUILD agree. Callers
         that only edit one area can filter to one rule ID. Returns an empty string when
         Package Deployer is disabled or every applicable check passes.
     #>
@@ -839,7 +839,7 @@ function Get-SetupPackageDeployerWarning {
             -Configuration $application `
             -RepositoryRoot '.' `
             -Facts @{ ApplicationConfiguration = $application } |
-            Where-Object { $_.Code -in @('ALM-042', 'ALM-043') })
+            Where-Object { $_.Code -in @('ALM-118', 'ALM-119') })
     if (@($Code).Count -gt 0) {
         $findings = @($findings | Where-Object { [string]$_.Code -in @($Code) })
     }
@@ -1482,7 +1482,7 @@ function New-SetupBuildExportTuningWizardStep {
     }
     if ($Scope -eq 'Build') {
         $step | Add-Member -NotePropertyName Warning -NotePropertyValue {
-            & $packageDeployerWarningCommand -WizardState $WizardState -Provider $Provider -Code 'ALM-043'
+            & $packageDeployerWarningCommand -WizardState $WizardState -Provider $Provider -Code 'ALM-119'
         }.GetNewClosure() -Force
     }
     return $step

@@ -160,11 +160,11 @@ directory for upload.
   both stages.
 - `UseUnmanagedSolutions` (IMPORT) and solutions with `deployUnmanaged = $true` fall back
   to the script-based deployment path. Guided setup and BUILD emit
-  [ALM-043](../config/warnings/alm-043-package-deployer-limitation.md) for this fallback,
+  [ALM-119](../config/warnings/alm-119-package-deployer-limitation.md) for this fallback,
   a missing solution, the unsupported `'prerelease'` PAC selector and BUILD/DEPLOY job
   containers.
 - Guided setup and BUILD emit
-  [ALM-042](../config/warnings/alm-042-package-deployer-runner.md) when a BUILD or DEPLOY
+  [ALM-118](../config/warnings/alm-118-package-deployer-runner.md) when a BUILD or DEPLOY
   runner is not Windows or cannot be confirmed as Windows from its labels, image or
   demand. The generated GitHub jobs use `windows-latest` and Azure DevOps defaults to
   `windows-2022` when no runner is configured.

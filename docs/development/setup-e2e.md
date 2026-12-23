@@ -61,7 +61,9 @@ The run protocol is:
    ```powershell
    ./tools/SetupE2e/e2e-lock.ps1 -Repository 'example-owner/example-repo' -Name shared -Status
    ```
-2. Pass the pull request number to the harness:
+2. Pass the pull request number to the harness. If the branch has no pull request yet,
+   commit and push the branch and open the pull request first so the lock and final
+   evidence reference it; a draft pull request is acceptable until the E2E run passes:
    ```powershell
    ./tools/SetupE2e/Invoke-SetupE2e.ps1 -Scenario azdo-new-repository -PullRequestNumber 310
    ```
@@ -102,9 +104,13 @@ the same `shared` lock. The reusable agent instructions are in the
 ## Configuration
 
 1. Copy [`config.example.psd1`](../../tools/SetupE2e/config.example.psd1) to
-   `tools/SetupE2e/config.local.psd1`. The local file is ignored by Git.
+   `tools/SetupE2e/config.local.psd1`. The local file is ignored by Git. When working in a
+   linked worktree, copying `tools/SetupE2e/config.local.psd1` from the main worktree is
+   acceptable because it is not committed state; each worktree keeps its own ignored
+   copy.
 2. Fill in the disposable organization, project, repository, environment names and
-   Dataverse URLs. Keep real tenant, environment or user identifiers out of committed
+   Dataverse URLs, or verify that a copied file still points at the shared test
+   resources. Keep real tenant, environment or user identifiers out of committed
    files.
 3. Optionally set `lock.repository` to the GitHub coordination repository holding the
    lock tag; leave it blank to use this checkout's GitHub origin. Keep

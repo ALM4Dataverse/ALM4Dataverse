@@ -99,8 +99,8 @@ configuration so generated GitHub workflows select `windows-latest` for BUILD an
 DEPLOY (unless you explicitly configured another runner; it must still be Windows).
 Azure DevOps jobs must also use Windows agents. Guided setup warns under **Advanced**
 and **Build concurrency, workarounds and version collision guard** for non-Windows or
-unconfirmed runners (ALM-042) and for unmanaged fallback, missing solutions, the
-`'prerelease'` PAC selector and job containers (ALM-043). Package Deployer is a preview
+unconfirmed runners (ALM-118) and for unmanaged fallback, missing solutions, the
+`'prerelease'` PAC selector and job containers (ALM-119). Package Deployer is a preview
 feature: review its limits in the [configuration
 reference](../config/alm-config.md#package-deployer-preview), see
 [deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)

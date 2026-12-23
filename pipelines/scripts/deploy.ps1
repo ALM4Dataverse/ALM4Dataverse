@@ -472,7 +472,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operat
     if ($mutationStage.Count -gt 0) {
         Set-AlmDeploymentStage -Context $assuranceContext -Name 'Mutate target' -Status 'Succeeded'
     }
-    $independentVerification = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions @() -ServiceAccountUsers $independentPreflight.ServiceAccountUsers -ConnectionReferences $independentPreflight.ConnectionReferences -EnvironmentVariables $independentPreflight.EnvironmentVariables)
+    $independentVerification = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions @() -ServiceAccountUsers $independentPreflight.ServiceAccountUsers -ConnectionReferences $independentPreflight.ConnectionReferences -EnvironmentVariables $independentPreflight.EnvironmentVariables -EnvironmentVariableDefinitions $independentPreflight.EnvironmentVariableDefinitions)
     foreach ($finding in @($independentVerification | Where-Object Status -ne 'Passed')) {
         Write-Host (Get-AlmDeploymentFindingLine -Finding $finding)
     }
@@ -1355,7 +1355,7 @@ $null = Invoke-AlmPlaywrightTestRun `
     -TimingScope $timingScope
 $verificationTiming = Start-AlmCiTimingPhase -Name 'Deployment verification' -Category 'Deployment' -Path $timingPath -Scope $timingScope
 try {
-$verificationFindings = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -ServiceAccountUsers $preflightResult.ServiceAccountUsers -ConnectionReferences $preflightResult.ConnectionReferences -EnvironmentVariables $preflightResult.EnvironmentVariables)
+$verificationFindings = @(Invoke-AlmDeploymentVerification -Context $assuranceContext -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions -ServiceAccountUsers $preflightResult.ServiceAccountUsers -ConnectionReferences $preflightResult.ConnectionReferences -EnvironmentVariables $preflightResult.EnvironmentVariables -EnvironmentVariableDefinitions $preflightResult.EnvironmentVariableDefinitions)
 }
 finally {
     $verificationSucceeded = $?

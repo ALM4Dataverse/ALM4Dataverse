@@ -1,4 +1,4 @@
-# ALM-043: Package Deployer preview limitation
+# ALM-119: Package Deployer preview limitation
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
@@ -20,7 +20,7 @@ finding names the affected setting:
 
 Additional requirements fail validation rather than warning: `usePackageDeployer`
 requires `requiresDataverse = $true`, and the selected runner must be Windows (see
-[ALM-042](alm-042-package-deployer-runner.md)). The deployment host also needs
+[ALM-118](alm-118-package-deployer-runner.md)). The deployment host also needs
 PowerShell 7 on `PATH`; setup cannot inspect that from repository configuration.
 
 Use guided setup or `alm-config.psd1` to resolve each finding: remove

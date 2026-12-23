@@ -2014,13 +2014,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $script:capturePackageDeployerWarnings = $false
         }
 
-        $script:advancedPackageDeployerWarning | Should -Match 'Review 4 Package Deployer warning\(s\): \[ALM-042\]'
+        $script:advancedPackageDeployerWarning | Should -Match 'Review 4 Package Deployer warning\(s\): \[ALM-118\]'
         $script:advancedPackageDeployerWarning | Should -Match '\(\+3 more\)'
         $script:advancedPackageDeployerWarning | Should -Match 'Windows'
-        $script:nestedPackageDeployerRunnerWarning | Should -Match 'ALM-042'
-        $script:nestedPackageDeployerRunnerWarning | Should -Not -Match 'ALM-043'
-        $script:nestedPackageDeployerBuildWarning | Should -Match 'ALM-043'
-        $script:nestedPackageDeployerBuildWarning | Should -Not -Match 'ALM-042'
+        $script:nestedPackageDeployerRunnerWarning | Should -Match 'ALM-118'
+        $script:nestedPackageDeployerRunnerWarning | Should -Not -Match 'ALM-119'
+        $script:nestedPackageDeployerBuildWarning | Should -Match 'ALM-119'
+        $script:nestedPackageDeployerBuildWarning | Should -Not -Match 'ALM-118'
     }
 
     It 'preloads configured solutions before the optional step is opened' {

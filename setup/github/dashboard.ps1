@@ -249,12 +249,17 @@ function Get-GitHubDashboardSnapshot {
     param(
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$DefaultBranch,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
+        [Parameter()][string]$RepositoryRoot = ''
     )
 
+    $issues = @()
+    if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        $issues = @(Get-SetupConfigurationWarningIssue -Configuration $Configuration -RepositoryRoot $RepositoryRoot)
+    }
     $branchConfigurationMap = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'branches'
     if ($branchConfigurationMap -isnot [System.Collections.IDictionary]) {
-        return Get-SetupDashboardSnapshotModel -Provider GitHub -Repository $Repository -Branches @()
+        return Get-SetupDashboardSnapshotModel -Provider GitHub -Repository $Repository -Branches @() -Issues $issues
     }
 
     $branches = [System.Collections.Generic.List[object]]::new()
@@ -445,7 +450,7 @@ function Get-GitHubDashboardSnapshot {
                 }
             }
         })
-    Get-SetupDashboardSnapshotModel -Provider GitHub -Repository $Repository -Branches $branches -PendingApprovals $approvals
+    Get-SetupDashboardSnapshotModel -Provider GitHub -Repository $Repository -Branches $branches -PendingApprovals $approvals -Issues $issues
 }
 
 function Get-GitHubDashboardEnvironment {
