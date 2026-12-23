@@ -857,6 +857,16 @@ Describe 'Shared repository configuration rules' {
         New-Item -ItemType Directory -Path (Join-Path $cleanRoot 'solutions/Clean') -Force | Out-Null
         $cleanFacts = Get-AlmRepositoryDiagnosticFact -Configuration $clean -RepositoryRoot $cleanRoot
         @(Get-AlmConfigurationDiagnostic -Configuration $clean -RepositoryRoot $cleanRoot -Facts $cleanFacts | Where-Object { $_.Code -in @('ALM-042', 'ALM-043') }).Count | Should -Be 0
+
+        $caseRoot = Join-Path $TestDrive 'environment-variable-case'
+        $caseSolution = Join-Path $caseRoot 'solutions/CaseSolution'
+        New-Item -ItemType Directory -Path (Join-Path $caseSolution 'Other') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $caseSolution 'Other/Customizations.xml') -Value '<ImportExportXml><Entities><EnvironmentVariableDefinition><schemaname>case_defined</schemaname><isrequired>0</isrequired></EnvironmentVariableDefinition><EnvironmentVariableValue><schemaname>case_defined</schemaname><value>secret-current-value</value></EnvironmentVariableValue></Entities></ImportExportXml>'
+        $caseConfiguration = @{ solutions = @(@{ name = 'CaseSolution'; mappings = @() }) }
+        $caseFacts = Get-AlmRepositoryDiagnosticFact -Configuration $caseConfiguration -RepositoryRoot $caseRoot
+        $caseFindings = @(Get-AlmConfigurationDiagnostic -Configuration $caseConfiguration -RepositoryRoot $caseRoot -Facts $caseFacts)
+        @($caseFindings | Where-Object Code -eq 'ALM-042').Count | Should -Be 1
+        @($caseFindings | Where-Object Code -eq 'ALM-043').Count | Should -Be 1
     }
 }
 

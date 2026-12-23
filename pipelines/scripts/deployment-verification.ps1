@@ -126,7 +126,16 @@ function Get-AlmDeploymentVerificationRuntimeValueCheck {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' does not have the configured value after deployment." -Remediation 'Check the solution import and environment-variable input value, then redeploy.'))
                 }
                 else {
-                    $validationMetadata = if ($packageDefinitionsByName.ContainsKey([string]$name)) { $packageDefinitionsByName[[string]$name] } else { Get-AlmEnvironmentVariableDefinitionMetadata -Definition $definition[0] }
+                    $targetMetadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $definition[0]
+                    $validationMetadata = if ($targetMetadata.Config.HasConfiguration) {
+                        $targetMetadata
+                    }
+                    elseif ($packageDefinitionsByName.ContainsKey([string]$name)) {
+                        $packageDefinitionsByName[[string]$name]
+                    }
+                    else {
+                        $targetMetadata
+                    }
                     $validation = Test-AlmEnvironmentVariableValue -Definition $validationMetadata -Value $actual -Name ([string]$name)
                     if ($validation.Status -eq 'Invalid') {
                         $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableValue.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' value is invalid: $($validation.Message)" -Remediation 'Correct the environment-variable definition validation or the supplied value, then redeploy.'))

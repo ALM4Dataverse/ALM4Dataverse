@@ -107,6 +107,7 @@ function ConvertFrom-AlmEnvironmentVariableInputControlConfig {
         Validation           = @{}
         HasValidationRules   = $false
         HasUnknownRules      = $false
+        UnknownRules         = @()
     }
     if ($null -eq $Value) { return $empty }
     $parsed = $null
@@ -156,16 +157,20 @@ function ConvertFrom-AlmEnvironmentVariableInputControlConfig {
     $validationRuleNames = @('minlength', 'maxlength', 'regex', 'minvalue', 'maxvalue', 'maxdecimalplaces')
     $hasValidationRules = $false
     $hasUnknownRules = $false
+    $unknownRules = [System.Collections.Generic.List[string]]::new()
     foreach ($ruleName in $validationRuleNames) {
         $ruleValue = Get-AlmEnvironmentVariableMetadataValue -InputObject $validation -Name @($ruleName)
         if ($null -ne $ruleValue -and -not [string]::IsNullOrWhiteSpace([string]$ruleValue)) {
             $hasValidationRules = $true
         }
     }
-    foreach ($key in @($validation.Keys)) {
+    foreach ($key in @($validation.Keys | Sort-Object)) {
         if ([string]$key -in @($validationRuleNames)) { continue }
         $ruleValue = $validation[$key]
-        if ($null -ne $ruleValue -and -not [string]::IsNullOrWhiteSpace([string]$ruleValue)) { $hasUnknownRules = $true }
+        if ($null -ne $ruleValue -and -not [string]::IsNullOrWhiteSpace([string]$ruleValue)) {
+            $hasUnknownRules = $true
+            [void]$unknownRules.Add([string]$key)
+        }
     }
     if ([string](Get-AlmEnvironmentVariableMetadataValue -InputObject $control -Name @('minvalue')) -ne '' -or
         [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $control -Name @('maxvalue')) -ne '') {
@@ -182,6 +187,7 @@ function ConvertFrom-AlmEnvironmentVariableInputControlConfig {
         Validation           = $validation
         HasValidationRules   = $hasValidationRules
         HasUnknownRules      = $hasUnknownRules
+        UnknownRules         = @($unknownRules.ToArray())
     }
 }
 
@@ -363,6 +369,7 @@ function Get-AlmEnvironmentVariableValidationSummary {
     $metadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $Definition
     $config = $metadata.Config
     if (-not $config.IsValid) { return "Validation settings are not readable: $($config.ParseError)" }
+    if ($config.HasUnknownRules) { return "Validation settings contain unrecognized rules: $($config.UnknownRules -join ', ')" }
     $parts = [System.Collections.Generic.List[string]]::new()
     if (-not [string]::IsNullOrWhiteSpace($config.InputControlType)) {
         $parts.Add("Input control type: $($config.InputControlType)")
@@ -429,6 +436,9 @@ function Test-AlmEnvironmentVariableValue {
         param([string]$Reason)
         $message = if ([string]::IsNullOrWhiteSpace($variableName)) { "The environment variable validation settings could not be assessed: $Reason" } else { "Environment variable '$variableName' validation settings could not be assessed: $Reason" }
         return (& $newResult 'Unassessable' '' $message $Reason)
+    }
+    if ($config.HasUnknownRules) {
+        return (& $unassessable "inputcontrolconfig contains unrecognized validation rules: $($config.UnknownRules -join ', ')")
     }
 
     $minLengthRule = Get-AlmEnvironmentVariableRuleValue -Config $config -RuleName 'minlength'
@@ -585,7 +595,7 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
                             InputControlConfig = ''
                             InputControlType   = ''
                             CustomErrorMessage = ''
-                            Config             = [pscustomobject]@{ HasConfiguration = $true; IsValid = $false; ParseError = 'Environment variable definition XML could not be parsed.'; InputControlType = ''; CustomErrorMessage = ''; Control = @{}; Validation = @{}; HasValidationRules = $false; HasUnknownRules = $false }
+                            Config             = [pscustomobject]@{ HasConfiguration = $true; IsValid = $false; ParseError = 'Environment variable definition XML could not be parsed.'; InputControlType = ''; CustomErrorMessage = ''; Control = @{}; Validation = @{}; HasValidationRules = $false; HasUnknownRules = $false; UnknownRules = @() }
                             HasValidationRules = $false
                             HasNewMetadata     = $false
                             SolutionName       = $SolutionName
@@ -699,8 +709,12 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionSource {
                 })
         }
     }
+    $seenCustomizationsPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($customizationsRelativePath in @('customizations.xml', 'Other/Customizations.xml', 'Other/customizations.xml')) {
-        $document = Get-AlmEnvironmentVariableXmlDocument -Path (Join-Path $SolutionPath $customizationsRelativePath)
+        $customizationsPath = Join-Path $SolutionPath $customizationsRelativePath
+        if (-not (Test-Path -LiteralPath $customizationsPath -PathType Leaf)) { continue }
+        if (-not $seenCustomizationsPaths.Add([System.IO.Path]::GetFullPath($customizationsPath))) { continue }
+        $document = Get-AlmEnvironmentVariableXmlDocument -Path $customizationsPath
         if ($null -eq $document) { continue }
         foreach ($definitionNode in @($document.SelectNodes("//*[local-name()='EnvironmentVariableDefinition']"))) {
             $relativePath = "$customizationsRelativePath#environmentvariabledefinition:$($definitions.Count + 1)"
@@ -740,12 +754,21 @@ function Get-AlmArtifactEnvironmentVariableDefinition {
 
     $definitions = [System.Collections.Generic.List[object]]::new()
     $valueComponents = [System.Collections.Generic.List[object]]::new()
+    $unreadablePackages = [System.Collections.Generic.List[object]]::new()
     if ($Config.Contains('solutions') -and $null -ne $Config['solutions']) {
         foreach ($solutionConfig in @($Config['solutions'])) {
             if ($solutionConfig -isnot [System.Collections.IDictionary]) { continue }
             $selection = Get-AlmSolutionPackageSelection -SolutionConfig $solutionConfig -UseUnmanagedSolutions:$UseUnmanagedSolutions
             $packagePath = Join-Path (Join-Path $ArtifactsPath 'solutions') $selection.FileName
             $result = Get-AlmEnvironmentVariableDefinitionFromSolutionPackage -Path $packagePath -SolutionName $selection.Name
+            if (-not $result.IsReadable) {
+                $unreadablePackages.Add([pscustomobject]@{
+                        SolutionName = [string]$selection.Name
+                        FileName     = [string]$selection.FileName
+                        ErrorMessage = [string]$result.ErrorMessage
+                    })
+                continue
+            }
             foreach ($definition in @($result.Definitions)) {
                 $definition | Add-Member -NotePropertyName SolutionName -NotePropertyValue $selection.Name -Force
                 $definitions.Add($definition)
@@ -754,7 +777,8 @@ function Get-AlmArtifactEnvironmentVariableDefinition {
         }
     }
     return [pscustomobject]@{
-        Definitions     = @($definitions.ToArray())
-        ValueComponents = @($valueComponents.ToArray())
+        Definitions        = @($definitions.ToArray())
+        ValueComponents    = @($valueComponents.ToArray())
+        UnreadablePackages = @($unreadablePackages.ToArray())
     }
 }

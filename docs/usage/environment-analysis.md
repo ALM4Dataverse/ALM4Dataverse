@@ -271,7 +271,8 @@ Some comparisons need extra setup or permissions:
   below. Environment variable values are never included in the report; the report can
   mark a proposed value as `Invalid` with the definition's validation error message, or
   mark a required definition with no default and no supplied value as `Missing`.
-  Definitions with malformed validation metadata are shown as not assessed.
+  Definitions with malformed or unrecognized validation metadata, and solution packages
+  whose definitions cannot be read, are shown as not assessed.
 - Comparing Power Platform settings requires the
   `EnvironmentManagement.Settings.Read` permission.
 - Configured Dynamics 365 app versions require

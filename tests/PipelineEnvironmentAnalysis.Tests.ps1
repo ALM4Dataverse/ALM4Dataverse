@@ -1687,6 +1687,38 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'reports unreadable candidate solution packages as unassessed environment-variable metadata' {
+        $savedEnvironmentVariable = [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_secret', 'Process')
+        try {
+            Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }, @{ name = 'Broken' }) }"
+            [Environment]::SetEnvironmentVariable('DataverseEnvVar_contoso_secret', 'candidate-secret-value', 'Process')
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'environmentvariabledefinition' { return [pscustomobject]@{ environmentvariabledefinitionid = 'env-definition-id'; schemaname = 'contoso_secret'; defaultvalue = ''; type = 100000000 } }
+                    'environmentvariablevalue' { return @() }
+                    'connectionreference' { return @() }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'PartiallyAssessed'
+            $report.UnsupportedConfiguredComponents.Type | Should -Contain 'EnvironmentVariablePackage'
+            $packageItem = $report.UnsupportedConfiguredComponents | Where-Object Type -eq 'EnvironmentVariablePackage' | Select-Object -First 1
+            $packageItem.Name | Should -Be 'Broken'
+            $packageItem.Reason | Should -Match 'could not be read'
+            $reportText | Should -Not -Match 'candidate-secret-value'
+        }
+        finally {
+            if ($null -eq $savedEnvironmentVariable) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_secret' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_contoso_secret = $savedEnvironmentVariable }
+        }
+    }
+
     It 'compares connection-reference lookup wrappers using their IDs' {
         $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
         $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS

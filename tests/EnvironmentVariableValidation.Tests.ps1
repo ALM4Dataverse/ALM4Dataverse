@@ -88,6 +88,12 @@ Describe 'Environment variable definition metadata and validation' {
         $toggle.Config.HasUnknownRules | Should -BeFalse
         (Get-AlmEnvironmentVariableValidationSummary -Definition $toggle) | Should -Match 'Input control type: toggle'
 
+        $unknownRuleDefinition = @{ schemaname = 'contoso_unknown'; inputcontrolconfig = '{"validation":{"minlenght":30}}' }
+        $unknownRule = Test-AlmEnvironmentVariableValue -Definition $unknownRuleDefinition -Value 'x'
+        $unknownRule.Status | Should -Be 'Unassessable'
+        $unknownRule.Reason | Should -Match 'unrecognized validation rules: minlenght'
+        (Get-AlmEnvironmentVariableValidationSummary -Definition $unknownRuleDefinition) | Should -Match 'unrecognized rules: minlenght'
+
         $badRegex = Test-AlmEnvironmentVariableValue -Definition @{ schemaname = 'contoso_bad'; inputcontrolconfig = '{"validation":{"regex":"("}}' } -Value 'x'
         $badRegex.Status | Should -Be 'Unassessable'
         $badRegex.Reason | Should -Match 'regular expression'
@@ -152,6 +158,13 @@ Describe 'Environment variable definition metadata and validation' {
         $fromArtifact.Definitions.Count | Should -Be 1
         $fromArtifact.Definitions[0].SolutionName | Should -Be 'Example'
 
+        $missingArtifact = Join-Path $TestDrive 'artifact-missing'
+        New-Item -ItemType Directory -Path (Join-Path $missingArtifact 'solutions') -Force | Out-Null
+        $missingArtifactResult = Get-AlmArtifactEnvironmentVariableDefinition -ArtifactsPath $missingArtifact -Config @{ solutions = @(@{ name = 'Missing' }) }
+        $missingArtifactResult.UnreadablePackages.Count | Should -Be 1
+        $missingArtifactResult.UnreadablePackages[0].SolutionName | Should -Be 'Missing'
+        $missingArtifactResult.UnreadablePackages[0].ErrorMessage | Should -Match 'not found'
+
         $sourceRoot = Join-Path $TestDrive 'source'
         $sourceSolution = Join-Path $sourceRoot 'solutions/Example'
         New-Item -ItemType Directory -Path (Join-Path $sourceSolution 'Entities/environmentvariabledefinition/joh_testText') -Force | Out-Null
@@ -166,5 +179,12 @@ Describe 'Environment variable definition metadata and validation' {
         $legacy.HasNewMetadata | Should -BeFalse
         $missingSource = Get-AlmEnvironmentVariableDefinitionFromSolutionSource -SolutionPath (Join-Path $TestDrive 'no-solution')
         $missingSource.Definitions.Count | Should -Be 0
+
+        $caseSolution = Join-Path $sourceRoot 'solutions/CaseTest'
+        New-Item -ItemType Directory -Path (Join-Path $caseSolution 'Other') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $caseSolution 'Other/Customizations.xml') -Value '<ImportExportXml><Entities><EnvironmentVariableDefinition><schemaname>case_defined</schemaname><isrequired>0</isrequired></EnvironmentVariableDefinition><EnvironmentVariableValue><schemaname>case_defined</schemaname><value>secret</value></EnvironmentVariableValue></Entities></ImportExportXml>'
+        $caseSource = Get-AlmEnvironmentVariableDefinitionFromSolutionSource -SolutionPath $caseSolution -SolutionName 'CaseTest'
+        $caseSource.Definitions.Count | Should -Be 1
+        $caseSource.ValueComponents.Count | Should -Be 1
     }
 }

@@ -211,6 +211,8 @@ function Invoke-AlmDeploymentPreflight {
     $installedSolutions = @{}
     $environmentVariableDefinitions = [System.Collections.Generic.List[object]]::new()
     $environmentVariableValueComponents = [System.Collections.Generic.List[object]]::new()
+    $unreadableEnvironmentVariablePackages = [System.Collections.Generic.List[object]]::new()
+    $environmentVariableMetadataReadError = ''
     $addFinding = {
         param($Id, $Category, $Status, $Message, $Remediation = '')
         $findings.Add((New-AlmDeploymentFinding -Id $Id -Category $Category -Status $Status -Message $Message -Remediation $Remediation))
@@ -222,6 +224,14 @@ function Invoke-AlmDeploymentPreflight {
         $packagePath = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $solution -Name @('File', 'file'))
         if ([string]::IsNullOrWhiteSpace($packagePath)) { continue }
         $package = Get-AlmEnvironmentVariableDefinitionFromSolutionPackage -Path $packagePath -SolutionName $solutionName
+        if (-not $package.IsReadable) {
+            $unreadableEnvironmentVariablePackages.Add([pscustomobject]@{
+                    SolutionName = $solutionName
+                    FileName     = [System.IO.Path]::GetFileName($packagePath)
+                    ErrorMessage = [string]$package.ErrorMessage
+                })
+            continue
+        }
         foreach ($definition in @($package.Definitions)) {
             if ([string]::IsNullOrWhiteSpace($definition.SolutionName) -and -not [string]::IsNullOrWhiteSpace($solutionName)) {
                 $definition | Add-Member -NotePropertyName SolutionName -NotePropertyValue $solutionName -Force
@@ -235,8 +245,10 @@ function Invoke-AlmDeploymentPreflight {
             $artifactMetadata = Get-AlmArtifactEnvironmentVariableDefinition -ArtifactsPath $ArtifactsPath -Config $Config -UseUnmanagedSolutions:([bool]$Context.UseUnmanagedSolutions)
             foreach ($definition in @($artifactMetadata.Definitions)) { $environmentVariableDefinitions.Add($definition) }
             foreach ($valueComponent in @($artifactMetadata.ValueComponents)) { $environmentVariableValueComponents.Add($valueComponent) }
+            foreach ($unreadablePackage in @($artifactMetadata.UnreadablePackages)) { $unreadableEnvironmentVariablePackages.Add($unreadablePackage) }
         }
         catch {
+            $environmentVariableMetadataReadError = [string]$_.Exception.Message
             Write-Verbose "Environment-variable definitions could not be read from artifact packages: $($_.Exception.Message)"
         }
     }
@@ -322,6 +334,17 @@ function Invoke-AlmDeploymentPreflight {
             catch {
                 & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Unassessable' "Target connection-reference metadata could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Verify the connection references exist in the target environment.'
             }
+        }
+        foreach ($unreadablePackage in @($unreadableEnvironmentVariablePackages)) {
+            $unreadableName = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('SolutionName'))
+            $unreadableFile = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('FileName'))
+            $unreadableReason = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $unreadablePackage -Name @('ErrorMessage'))
+            $label = if ([string]::IsNullOrWhiteSpace($unreadableName) -and [string]::IsNullOrWhiteSpace($unreadableFile)) { 'a selected solution package' } elseif ([string]::IsNullOrWhiteSpace($unreadableName)) { "solution package '$unreadableFile'" } else { "solution '$unreadableName'" }
+            $findingSuffix = if ([string]::IsNullOrWhiteSpace($unreadableName)) { if ([string]::IsNullOrWhiteSpace($unreadableFile)) { 'unknown' } else { $unreadableFile } } else { $unreadableName }
+            & $addFinding "preflight.environmentVariablePackage.$findingSuffix" 'Runtime values' 'Unassessable' "Environment-variable definitions could not be read from $label`: $unreadableReason" 'Confirm the solution package file is present and readable, then retry.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($environmentVariableMetadataReadError)) {
+            & $addFinding 'preflight.environmentVariablePackages' 'Runtime values' 'Unassessable' "Environment-variable definitions could not be read from artifact packages: $(ConvertTo-AlmDeploymentSafeText -Text $environmentVariableMetadataReadError)" 'Confirm the solution package files are present and readable, then retry.'
         }
         $targetEnvironmentVariableDefinitions = @()
         $targetEnvironmentVariableMetadataAvailable = $false

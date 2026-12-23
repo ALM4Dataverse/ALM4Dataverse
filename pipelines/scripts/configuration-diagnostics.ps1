@@ -3077,8 +3077,12 @@ function Get-AlmDiagnosticSolutionEnvironmentVariableFact {
                     })
             }
         }
+        $seenCustomizationsPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($customizationsRelativePath in @('customizations.xml', 'Other/Customizations.xml', 'Other/customizations.xml')) {
-            $document = Get-AlmDiagnosticXmlDocument -Path (Join-Path $solutionPath $customizationsRelativePath)
+            $customizationsPath = Join-Path $solutionPath $customizationsRelativePath
+            if (-not (Test-Path -LiteralPath $customizationsPath -PathType Leaf)) { continue }
+            if (-not $seenCustomizationsPaths.Add([System.IO.Path]::GetFullPath($customizationsPath))) { continue }
+            $document = Get-AlmDiagnosticXmlDocument -Path $customizationsPath
             if ($null -eq $document) { continue }
             $definitionNodes = @($document.SelectNodes("//*[local-name()='EnvironmentVariableDefinition']"))
             foreach ($node in $definitionNodes) {

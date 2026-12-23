@@ -41,8 +41,8 @@ selected solution packages and the target. It validates each supplied
 `DataverseEnvVar_*` value against the definition's input control and validation
 settings, using the definition's custom error message or a readable generated message.
 It blocks when a definition marked Required has no default value and no non-empty
-override, and it reports malformed validation metadata as unassessable. Actual values
-are never written to findings, receipts or logs.
+override, and it reports malformed validation metadata or unreadable solution packages as
+unassessable. Actual values are never written to findings, receipts or logs.
 
 Post-deployment verification is also off by default; set
 `deploymentAssurance.verification = $true` to enable it. After deployment,
