@@ -1959,11 +1959,12 @@ BUILD writes `Deploy-Package.ps1`, `deployment-context.example.json` and `DEPLOY
 beside the package for customer or external-recipient deployments, listing the exact
 connection references and environment variables found in the packaged solutions and
 configured features. The recipient wrapper uses `DefaultAzureCredential` for the Azure
-identity (for example an Azure CLI sign-in, environment credentials or managed identity),
-surfaces the credential error and falls back to PAC's interactive sign-in prompt when
-needed (skipped in CI or with `-NonInteractive`), creates a temporary PAC authentication
-profile for the target environment, runs `pac package deploy`, and removes the temporary
-profile afterwards while restoring any previous PAC selection. See
+identity (for example an Azure CLI sign-in, environment credentials or managed identity)
+and shows the detected Azure login. In interactive sessions it falls back to the Azure
+CLI `az login` prompt when no non-interactive credential is available; CI and
+`-NonInteractive` runs use only non-interactive credential types and fail clearly when
+none are available. It creates a temporary PAC profile for the target environment, runs
+`pac package deploy`, and restores the original PAC auth and token state afterwards. See
 [deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
 and the advanced
 [standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command).

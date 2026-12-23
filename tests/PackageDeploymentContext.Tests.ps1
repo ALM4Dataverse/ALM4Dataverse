@@ -39,7 +39,10 @@ BeforeAll {
     }
 
     function Initialize-TestFakePacDirectory {
-        param([Parameter(Mandatory)][string]$Root)
+        param(
+            [Parameter(Mandatory)][string]$Root,
+            [switch]$WithoutAzureCli
+        )
         New-Item -ItemType Directory -Path $Root -Force | Out-Null
         $logPath = Join-Path $Root 'pac-call.jsonl'
         $scriptPath = Join-Path $Root 'fake-pac.ps1'
@@ -61,6 +64,12 @@ if ($arguments.Count -ge 2 -and $arguments[0] -eq 'auth') {
     $nameIndex = [Array]::IndexOf($arguments, '--name')
     if ($nameIndex -ge 0 -and $arguments.Count -gt ($nameIndex + 1)) { $profileName = [string]$arguments[$nameIndex + 1] }
     switch ($arguments[1]) {
+        'who' {
+            Write-Output 'Connected as Managed Identity'
+            Write-Output 'Type: AzureIdentity'
+            Write-Output 'User: user@contoso.example'
+            exit 0
+        }
         'list' {
             $leftoverProfiles = @()
             if (Test-Path -LiteralPath $stateFile -PathType Leaf) { $leftoverProfiles = @(Get-Content -LiteralPath $stateFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) }
@@ -82,22 +91,25 @@ if ($arguments.Count -ge 2 -and $arguments[0] -eq 'auth') {
         'create' {
             $isManagedIdentity = $arguments -contains '--managedIdentity'
             if ($isManagedIdentity) {
-                if ($env:FAKE_PAC_MANAGED_IDENTITY_EXIT -eq 'fail') {
+                $shouldFail = $env:FAKE_PAC_MANAGED_IDENTITY_EXIT -eq 'fail'
+                if ($env:FAKE_PAC_MANAGED_IDENTITY_EXIT -eq 'fail-once') {
+                    $failureMarker = "$env:FAKE_PAC_LOG.managed-failed-once"
+                    if (-not (Test-Path -LiteralPath $failureMarker -PathType Leaf)) {
+                        Set-Content -LiteralPath $failureMarker -Value '1' -Encoding utf8
+                        $shouldFail = $true
+                    }
+                }
+                if ($shouldFail) {
                     if ($env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL -eq 'yes' -and $profileName) { Add-Content -LiteralPath $stateFile -Value $profileName -Encoding utf8 }
                     Write-Output 'fake DefaultAzureCredential failure'
                     exit 9
                 }
+                if ($env:FAKE_PAC_TOKEN_CACHE_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_TOKEN_CACHE_FILE -Value 'fake interactive token cache' -Encoding utf8 }
+                if ($env:FAKE_PAC_AUTH_PROFILES_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_AUTH_PROFILES_FILE -Value 'fake interactive auth profiles' -Encoding utf8 }
                 Write-Output 'fake default Azure credential sign-in output'
             }
             else {
-                if ($env:FAKE_PAC_INTERACTIVE_EXIT -eq 'fail') {
-                    if ($env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL -eq 'yes' -and $profileName) { Add-Content -LiteralPath $stateFile -Value $profileName -Encoding utf8 }
-                    Write-Output 'fake interactive sign-in failure'
-                    exit 10
-                }
-                if ($env:FAKE_PAC_TOKEN_CACHE_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_TOKEN_CACHE_FILE -Value 'fake interactive token cache' -Encoding utf8 }
-                if ($env:FAKE_PAC_AUTH_PROFILES_FILE) { Set-Content -LiteralPath $env:FAKE_PAC_AUTH_PROFILES_FILE -Value 'fake interactive auth profiles' -Encoding utf8 }
-                Write-Output 'fake interactive Power Platform CLI sign-in prompt'
+                Write-Output 'fake Power Platform CLI sign-in prompt'
             }
             exit 0
         }
@@ -126,6 +138,22 @@ Write-Output 'fake pac command output'
 exit 0
 '@
         Initialize-TestFakeExecutable -Root $Root -Name 'pac' -ScriptPath $scriptPath
+        if (-not $WithoutAzureCli) {
+            $azScriptPath = Join-Path $Root 'fake-az.ps1'
+            Set-Content -LiteralPath $azScriptPath -Value @'
+$arguments = @($args)
+$record = [ordered]@{ Tool = 'az'; Arguments = $arguments }
+Add-Content -LiteralPath $env:FAKE_PAC_LOG -Value ($record | ConvertTo-Json -Depth 5 -Compress) -Encoding utf8
+if ($arguments.Count -ge 1 -and $arguments[0] -eq 'login') {
+    if ($env:FAKE_AZ_LOGIN_EXIT -eq 'fail') { Write-Output 'fake Azure CLI login failure'; exit 11 }
+    Write-Output 'fake Azure CLI interactive sign-in prompt'
+    exit 0
+}
+Write-Output 'fake az command output'
+exit 0
+'@
+            Initialize-TestFakeExecutable -Root $Root -Name 'az' -ScriptPath $azScriptPath
+        }
         return [pscustomobject]@{ Directory = $Root; LogPath = $logPath }
     }
 
@@ -348,6 +376,7 @@ Describe 'Customer package deployment wrapper' {
         $script:savedFakeManagedIdentityExit = $env:FAKE_PAC_MANAGED_IDENTITY_EXIT
         $script:savedFakeInteractiveExit = $env:FAKE_PAC_INTERACTIVE_EXIT
         $script:savedFakeLeaveProfile = $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL
+        $script:savedFakeAzLoginExit = $env:FAKE_AZ_LOGIN_EXIT
         $script:savedFakeTokenCacheFile = $env:FAKE_PAC_TOKEN_CACHE_FILE
         $script:savedFakeAuthProfilesFile = $env:FAKE_PAC_AUTH_PROFILES_FILE
         $script:savedFakeDeleteExit = $env:FAKE_PAC_DELETE_EXIT
@@ -366,6 +395,7 @@ Describe 'Customer package deployment wrapper' {
         $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'ok'
         $env:FAKE_PAC_INTERACTIVE_EXIT = 'ok'
         $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL = 'no'
+        $env:FAKE_AZ_LOGIN_EXIT = 'ok'
         Remove-Item -LiteralPath 'Env:FAKE_PAC_TOKEN_CACHE_FILE' -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath 'Env:FAKE_PAC_AUTH_PROFILES_FILE' -ErrorAction SilentlyContinue
         $env:FAKE_PAC_DELETE_EXIT = 'ok'
@@ -388,6 +418,7 @@ Describe 'Customer package deployment wrapper' {
                 @{ Name = 'FAKE_PAC_MANAGED_IDENTITY_EXIT'; Value = $script:savedFakeManagedIdentityExit },
                 @{ Name = 'FAKE_PAC_INTERACTIVE_EXIT'; Value = $script:savedFakeInteractiveExit },
                 @{ Name = 'FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL'; Value = $script:savedFakeLeaveProfile },
+                @{ Name = 'FAKE_AZ_LOGIN_EXIT'; Value = $script:savedFakeAzLoginExit },
                 @{ Name = 'FAKE_PAC_TOKEN_CACHE_FILE'; Value = $script:savedFakeTokenCacheFile },
                 @{ Name = 'FAKE_PAC_AUTH_PROFILES_FILE'; Value = $script:savedFakeAuthProfilesFile },
                 @{ Name = 'FAKE_PAC_DELETE_EXIT'; Value = $script:savedFakeDeleteExit },
@@ -416,8 +447,9 @@ Describe 'Customer package deployment wrapper' {
             environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+        $wrapperOutput = & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath 6>&1 | Out-String
 
+        $wrapperOutput | Should -Match 'Detected an existing Azure login: Managed Identity \(type: AzureIdentity, user: user@contoso\.example\)'
         $createRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create'
         $createRecord | Should -Not -BeNullOrEmpty
         $createRecord['Arguments'] | Should -Contain '--managedIdentity'
@@ -436,7 +468,7 @@ Describe 'Customer package deployment wrapper' {
     }
 
     It 'restores the PAC profiles and token cache after sign-in' {
-        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail-once'
         $nestedRoot = Join-Path (Join-Path $script:root 'PowerAppsCLI') 'tools'
         $nestedFakePac = Initialize-TestFakePacDirectory -Root $nestedRoot
         $stateDirectory = Split-Path -Parent $nestedRoot
@@ -464,8 +496,8 @@ Describe 'Customer package deployment wrapper' {
         Get-FakePacRecord -LogPath $nestedFakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
     }
 
-    It 'falls back to interactive PAC sign-in when DefaultAzureCredential is unavailable' {
-        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+    It 'falls back to the Azure CLI sign-in prompt when DefaultAzureCredential is unavailable' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail-once'
         $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
         @{
             environmentUrl       = 'https://customer-test.crm.dynamics.com'
@@ -474,14 +506,21 @@ Describe 'Customer package deployment wrapper' {
             environmentVariables = @{ contoso_Endpoint = 'https://api.example.com' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath
+        $wrapperOutput = & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath 6>&1 | Out-String
 
+        $wrapperOutput | Should -Match 'No existing non-interactive Azure login was detected\. Starting Azure CLI sign-in'
+        $wrapperOutput | Should -Match 'fake Azure CLI interactive sign-in prompt'
+        $azRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
+                $_.Tool -eq 'az' -and @($_.Arguments).Count -ge 1 -and $_.Arguments[0] -eq 'login'
+            })
+        $azRecords.Count | Should -Be 1
+        $azRecords[0]['Arguments'] | Should -Contain '--allow-no-subscriptions'
         $createRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
                 $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
             })
         $createRecords.Count | Should -Be 2
         $createRecords[0]['Arguments'] | Should -Contain '--managedIdentity'
-        $createRecords[1]['Arguments'] | Should -Not -Contain '--managedIdentity'
+        $createRecords[1]['Arguments'] | Should -Contain '--managedIdentity'
         $createRecords[1]['Arguments'] | Should -Contain '--name'
         $createRecords[1]['Arguments'] | Should -Contain 'https://customer-test.crm.dynamics.com'
         Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -Not -BeNullOrEmpty
@@ -534,9 +573,8 @@ Describe 'Customer package deployment wrapper' {
         { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*temporary PAC authentication cleanup failed*Could not remove temporary PAC authentication profile*'
     }
 
-    It 'cleans up a profile left behind by a failed PAC sign-in and restores the previous selection' {
+    It 'cleans up a profile left behind by failed PAC sign-in attempts' {
         $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
-        $env:FAKE_PAC_INTERACTIVE_EXIT = 'fail'
         $env:FAKE_PAC_LEAVE_PROFILE_ON_CREATE_FAIL = 'yes'
         $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
         @{
@@ -545,11 +583,13 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Interactive Power Platform CLI sign-in did not complete (exit code 10)*'
-        $createRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth create'
-        $createRecord | Should -Not -BeNullOrEmpty
-        $profileNameIndex = [Array]::IndexOf(@($createRecord['Arguments']), '--name') + 1
-        $profileName = [string]$createRecord['Arguments'][$profileNameIndex]
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Azure CLI sign-in completed, but DefaultAzureCredential still could not authenticate Power Platform CLI*'
+        $createRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
+                $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
+            })
+        $createRecords.Count | Should -Be 2
+        $profileNameIndex = [Array]::IndexOf(@($createRecords[0]['Arguments']), '--name') + 1
+        $profileName = [string]$createRecords[0]['Arguments'][$profileNameIndex]
         $deleteRecord = Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete'
         $deleteRecord | Should -Not -BeNullOrEmpty
         $deleteRecord['Arguments'] | Should -Contain $profileName
@@ -570,25 +610,27 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath -NonInteractive } | Should -Throw '*Could not authenticate to Power Platform CLI using DefaultAzureCredential*fake DefaultAzureCredential failure*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath -NonInteractive } | Should -Throw '*Could not authenticate to Power Platform CLI using non-interactive Azure credentials*'
         $firstCreateRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
                 $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
             })
         $firstCreateRecords.Count | Should -Be 1
+        @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object { $_.Tool -eq 'az' }).Count | Should -Be 0
         Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -BeNullOrEmpty
 
         Remove-Item -LiteralPath $script:fakePac.LogPath -Force -ErrorAction SilentlyContinue
         $env:CI = 'true'
-        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Could not authenticate to Power Platform CLI using DefaultAzureCredential*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Could not authenticate to Power Platform CLI using non-interactive Azure credentials*'
         $ciCreateRecords = @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object {
                 $_.Tool -eq 'pac' -and @($_.Arguments).Count -ge 2 -and $_.Arguments[0] -eq 'auth' -and $_.Arguments[1] -eq 'create'
             })
         $ciCreateRecords.Count | Should -Be 1
+        @(Get-FakeCommandRecord -LogPath $script:fakePac.LogPath | Where-Object { $_.Tool -eq 'az' }).Count | Should -Be 0
     }
 
     It 'reports authentication failures without running deployment' {
         $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
-        $env:FAKE_PAC_INTERACTIVE_EXIT = 'fail'
+        $env:FAKE_AZ_LOGIN_EXIT = 'fail'
         $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
         @{
             environmentUrl    = 'https://customer.crm.dynamics.com'
@@ -596,9 +638,25 @@ Describe 'Customer package deployment wrapper' {
             serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
 
-        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Interactive Power Platform CLI sign-in did not complete (exit code 10)*'
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Azure CLI interactive sign-in did not complete (exit code 11)*'
         Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'package deploy' | Should -BeNullOrEmpty
         Get-FakePacRecord -LogPath $script:fakePac.LogPath -Command 'auth delete' | Should -BeNullOrEmpty
+    }
+
+    It 'reports missing Azure CLI when interactive sign-in is needed' {
+        $env:FAKE_PAC_MANAGED_IDENTITY_EXIT = 'fail'
+        $toolsWithoutAz = Initialize-TestFakePacDirectory -Root (Join-Path $script:root 'tools-without-az') -WithoutAzureCli
+        $env:PATH = $toolsWithoutAz.Directory
+        $env:FAKE_PAC_LOG = $toolsWithoutAz.LogPath
+        $contextPath = Join-Path $script:artifactRoot 'deployment-context.json'
+        @{
+            environmentUrl    = 'https://customer.crm.dynamics.com'
+            serviceAccountUpn = 'svc-app@contoso.example'
+            serviceAccounts   = @{ AltOwner = 'owner@contoso.example' }
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $contextPath -Encoding utf8
+
+        { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile $contextPath } | Should -Throw '*Azure CLI (az) was not found on PATH*az login prompt*'
+        Get-FakePacRecord -LogPath $toolsWithoutAz.LogPath -Command 'package deploy' | Should -BeNullOrEmpty
     }
 
     It 'maps a friendly context file to package deployment environment and preserves secrets from environment' {
@@ -701,7 +759,7 @@ Describe 'Customer package deployment wrapper' {
         $helpOutput | Should -Match 'PackageRoot'
         $helpOutput | Should -Match 'az login'
         $helpOutput | Should -Match 'DefaultAzureCredential'
-        $helpOutput | Should -Match 'interactive sign-in prompt'
+        $helpOutput | Should -Match 'Azure CLI interactive sign-in prompt'
         $helpOutput | Should -Match 'NonInteractive'
         { & $script:wrapper -PackageRoot $script:artifactRoot -ContextFile (Join-Path $script:artifactRoot 'missing.json') } | Should -Throw '*was not found*'
         { & $script:wrapper -PackageRoot $script:artifactRoot } | Should -Throw '*environment URL is required*'

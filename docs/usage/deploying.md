@@ -182,10 +182,11 @@ files beside `ALM4Dataverse.PackageDeployer.pdpkg.zip`:
 
 - `Deploy-Package.ps1` - the supported wrapper script. It validates a friendly JSON
   context file, authenticates a temporary PAC profile with `DefaultAzureCredential`
-  (falling back to PAC's interactive sign-in prompt when needed), passes the values into
-  the package through environment variables, runs `pac package deploy`, writes receipts
-  and test reports to a stable `deployment-output` folder, and removes the temporary PAC
-  profile while restoring any previous PAC selection.
+  (showing the detected Azure login, falling back to the Azure CLI `az login` prompt
+  when needed in interactive sessions), passes the values into the package through
+  environment variables, runs `pac package deploy`, writes receipts and test reports to
+  a stable `deployment-output` folder, and restores the original PAC auth and token
+  state afterwards.
 - `deployment-context.example.json` — an editable template containing the exact keys this
   build needs, including each configured solution's service-account key, every connection
   reference and Dataverse environment variable found in the packaged solutions, and the
@@ -212,27 +213,26 @@ environment.
 
 The recipient needs a Windows computer with PowerShell 7 (`pwsh`), Power Platform CLI
 installed with its Windows installer, an Azure identity available to
-`DefaultAzureCredential` or a browser session for the interactive sign-in prompt,
-network access, and permission to import the packaged solutions and use the configured
+`DefaultAzureCredential` (or Azure CLI installed for the `az login` prompt), network
+access, and permission to import the packaged solutions and use the configured
 features. For example, sign in with Azure CLI first:
 
 ```powershell
 az login
 ```
 
-The wrapper tries `DefaultAzureCredential` first. That supports Azure CLI sign-in,
-environment credentials, managed identity and other ambient Azure credentials without
-a prompt. If `DefaultAzureCredential` sign-in fails and the session is interactive, the
-wrapper shows the error and starts Power Platform CLI's interactive sign-in and presents
-its browser or console prompt; it then creates a temporary PAC authentication profile for
-the target environment, uses it for the deployment, and removes it while restoring the
-previous PAC selection. In CI environments or when `-NonInteractive` is supplied, the
-wrapper fails instead of prompting. The recipient does not sign in to Power Platform CLI
-separately, and existing PAC profiles are not changed. Interactive sign-in covers the
-PAC/Dataverse connection; other Azure-backed features in the package still need a
-`DefaultAzureCredential` identity, such as an Azure CLI sign-in, service principal
-environment credentials or workload identity. Features listed under **Additional access
-requirements** in the generated guide may also need their own identity or federation
+The wrapper tries `DefaultAzureCredential` first and reports the detected Azure login.
+That supports Azure CLI sign-in, environment credentials, managed identity and other
+non-interactive Azure credentials without a prompt. If no non-interactive credential is
+available and the session is interactive, the wrapper shows the error, opens Azure CLI's
+interactive sign-in prompt (`az login`) and retries; it then creates a temporary PAC
+profile from the detected Azure identity, uses it for the deployment, and restores the
+original PAC auth and token state afterwards. In CI environments or when
+`-NonInteractive` is supplied, the wrapper uses only non-interactive credential types
+and fails clearly instead of prompting. The recipient does not sign in to Power Platform
+CLI separately. The Azure CLI sign-in also supplies `DefaultAzureCredential` for other
+Azure-backed features in the package; features listed under **Additional access
+requirements** in the generated guide may still need their own identity or federation
 configuration.
 
 The recipient then copies `deployment-context.example.json` to

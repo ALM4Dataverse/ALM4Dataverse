@@ -6,12 +6,14 @@
     Runs the Package Deployer package beside this script using Microsoft Power
     Platform CLI (pac). The script creates a temporary PAC authentication profile
     using DefaultAzureCredential, which supports an Azure CLI sign-in, environment
-    credentials, managed identity and other ambient Azure credentials. If no
-    credential is available, it presents Power Platform CLI's interactive sign-in
-    prompt. The temporary profile is removed and any previous PAC selection is
-    restored before exiting. Supply target values in deployment-context.json or by
-    overriding them with parameters. Values can reference process environment
-    variables as ${env:NAME} so secrets do not need to be stored in the JSON file.
+    credentials, managed identity and other ambient Azure credentials. When
+    DefaultAzureCredential cannot sign in during an interactive session, the script
+    opens Azure CLI's interactive sign-in prompt and retries; non-interactive runs
+    use only non-interactive credential types and fail when none are available. The
+    temporary profile is removed and the PAC auth and token state is restored before
+    exiting. Supply target values in deployment-context.json or by overriding them
+    with parameters. Values can reference process environment variables as
+    ${env:NAME} so secrets do not need to be stored in the JSON file.
 .PARAMETER ContextFile
     Path to the JSON context file. Defaults to deployment-context.json beside this
     script when that file exists.
@@ -78,10 +80,12 @@ Before running, install Power Platform CLI with its Windows installer. Make an A
 identity available to DefaultAzureCredential, for example with an Azure CLI sign-in:
   az login
 
-If no stored credential is available in an interactive session, the script shows the
-credential error and presents Power Platform CLI's interactive sign-in prompt. It
-creates a temporary PAC authentication profile, uses it for the deployment, and
-removes it afterwards without changing your existing PAC profiles or selection.
+If no non-interactive credential is available in an interactive session, the script
+shows the credential error and opens the Azure CLI interactive sign-in prompt
+(az login), then retries. In non-interactive sessions it uses only non-interactive
+credential types and fails when none are available. It creates a temporary PAC
+authentication profile, uses it for the deployment, and restores the original PAC
+auth and token state afterwards.
 
 Values in the context file may use ${env:NAME} to read a secret from the process environment.
 '@ | Write-Host
@@ -381,6 +385,38 @@ function Restore-PackagePacStateSnapshot {
     return @($issues.ToArray())
 }
 
+function Show-PackagePacProfileDetection {
+    $whoResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'who')
+    if ($whoResult.ExitCode -ne 0) {
+        Write-Host 'Detected an existing Azure login through DefaultAzureCredential.'
+        return
+    }
+    $connectionType = ''
+    $details = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in @($whoResult.Lines)) {
+        $trimmed = ([string]$line).Trim()
+        if ([string]::IsNullOrWhiteSpace($connectionType) -and $trimmed -match '^Connected as (?<type>.+)$') {
+            $connectionType = $Matches['type'].Trim()
+            continue
+        }
+        if ($trimmed -match '^(?<key>User|Type):\s*(?<value>.+)$') {
+            $details.Add("$($Matches['key'].ToLowerInvariant()): $($Matches['value'].Trim())")
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($connectionType) -and $details.Count -gt 0) {
+        Write-Host "Detected an existing Azure login: $connectionType ($($details -join ', '))."
+    }
+    elseif ($details.Count -gt 0) {
+        Write-Host "Detected an existing Azure login ($($details -join ', '))."
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($connectionType)) {
+        Write-Host "Detected an existing Azure login: $connectionType."
+    }
+    else {
+        Write-Host 'Detected an existing Azure login through DefaultAzureCredential.'
+    }
+}
+
 function Test-PackageInteractiveSignInAvailable {
     if ($NonInteractive) {
         return $false
@@ -545,24 +581,35 @@ try {
             throw "DefaultAzureCredential sign-in failed and the temporary PAC state cleanup failed:$defaultCredentialDetail`n$($partialCleanupIssues -join "`n")"
         }
         if (-not (Test-PackageInteractiveSignInAvailable)) {
-            throw "Could not authenticate to Power Platform CLI using DefaultAzureCredential. Configure an Azure identity such as an 'az login' session, environment credentials or a managed identity.$defaultCredentialDetail"
+            throw "Could not authenticate to Power Platform CLI using non-interactive Azure credentials from DefaultAzureCredential. Configure environment credentials, workload identity, managed identity or an Azure CLI sign-in, or run interactively for the Azure CLI sign-in prompt.$defaultCredentialDetail"
         }
         Write-Host "DefaultAzureCredential sign-in did not succeed.$defaultCredentialDetail"
-        Write-Host 'Starting interactive Power Platform CLI sign-in...'
-        $interactivePreviousNativePreference = $PSNativeCommandUseErrorActionPreference
+        $azCommand = Get-Command -Name 'az' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -eq $azCommand -or [string]::IsNullOrWhiteSpace([string]$azCommand.Source)) {
+            throw "No existing Azure login was detected and Azure CLI (az) was not found on PATH. Install Azure CLI and retry so the wrapper can open the az login prompt."
+        }
+        Write-Host 'No existing non-interactive Azure login was detected. Starting Azure CLI sign-in...'
+        $azPreviousNativePreference = $PSNativeCommandUseErrorActionPreference
         try {
             $PSNativeCommandUseErrorActionPreference = $false
-            & $pacExecutable auth create --name $temporaryPacProfileName --environment $resolvedEnvironmentUrl
-            $interactiveExitCode = $LASTEXITCODE
+            & ([string]$azCommand.Source) login --allow-no-subscriptions
+            $azLoginExitCode = $LASTEXITCODE
         }
         finally {
-            $PSNativeCommandUseErrorActionPreference = $interactivePreviousNativePreference
+            $PSNativeCommandUseErrorActionPreference = $azPreviousNativePreference
         }
-        if ($interactiveExitCode -ne 0) {
-            throw "Interactive Power Platform CLI sign-in did not complete (exit code $interactiveExitCode)."
+        if ($azLoginExitCode -ne 0) {
+            throw "Azure CLI interactive sign-in did not complete (exit code $azLoginExitCode)."
+        }
+        Write-Host 'Azure CLI sign-in completed. Retrying Power Platform CLI authentication with the detected Azure login...'
+        $retryResult = Invoke-PackageCapturedCommand -FilePath $pacExecutable -Arguments @('auth', 'create', '--managedIdentity', '--name', $temporaryPacProfileName, '--environment', $resolvedEnvironmentUrl)
+        if ($retryResult.ExitCode -ne 0) {
+            $retryDetail = if ([string]::IsNullOrWhiteSpace($retryResult.Text)) { '' } else { "`n$($retryResult.Text)" }
+            throw "Azure CLI sign-in completed, but DefaultAzureCredential still could not authenticate Power Platform CLI for '$resolvedEnvironmentUrl'.$retryDetail"
         }
     }
     $temporaryPacProfileCreated = $true
+    Show-PackagePacProfileDetection
 
     $savedEnvironment = @{}
     foreach ($name in @($environmentVariables.Keys)) {

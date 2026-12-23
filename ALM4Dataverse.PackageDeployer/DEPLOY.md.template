@@ -18,24 +18,24 @@ intended target, and make sure no other solution import is running against it.
   az login
   ```
 
-  Environment credentials, managed identity and other ambient Azure credentials can
-  also supply the sign-in. If `DefaultAzureCredential` sign-in fails and the session is
-  interactive, the wrapper shows the error and starts Power Platform CLI's interactive
-  sign-in prompt so you can sign in through the browser. Pass `-NonInteractive` for
-  unattended runs so the wrapper fails instead of prompting; CI environments skip the
-  prompt automatically.
+  Environment credentials, managed identity and other non-interactive Azure
+  credentials can also supply the sign-in. If `DefaultAzureCredential` sign-in fails
+  and the session is interactive, the wrapper shows the error and opens Azure CLI's
+  interactive sign-in prompt (`az login`), then retries. Pass `-NonInteractive` for
+  unattended runs so the wrapper uses only non-interactive credential types and fails
+  if none are available; CI environments skip the prompt automatically.
 
 - Network access while the package restores its locked dependencies and installs
   any configured tools and browser support.
 - Permission to import the packaged solutions and use the configured features in the
   target environment.
 
-The wrapper tries `DefaultAzureCredential` first, then falls back to Power Platform
-CLI's interactive sign-in when needed. It surfaces the credential error before prompting.
-It creates a temporary Power Platform CLI profile for the target environment, runs the
-deployment with it, and removes it afterwards. You do not need to sign in to Power
-Platform CLI separately, and your existing Power Platform CLI profiles and selection
-are left unchanged.
+The wrapper tries `DefaultAzureCredential` first and reports the Azure login it
+detected. If no non-interactive credential is available in an interactive session, it
+surfaces the credential error, starts `az login`, and retries. It uses the detected
+Azure identity to create a temporary Power Platform CLI profile for the target
+environment, runs the deployment with it, then restores the original PAC auth and token
+state. You do not need to sign in to Power Platform CLI separately.
 
 ## Fill in the context file
 
@@ -97,11 +97,12 @@ pwsh .\Deploy-Package.ps1 -ContextFile .\deployment-context.json -EnvironmentUrl
 ```
 
 Run `pwsh .\Deploy-Package.ps1 -Help` for all parameters. The script uses
-`DefaultAzureCredential` first and presents Power Platform CLI's interactive sign-in
-prompt if needed. It creates a temporary Power Platform CLI profile for the target
-environment, passes the context to the standard `pac package deploy` command, and
-removes the temporary profile afterwards. It keeps the supplied values out of the
-package archive.
+`DefaultAzureCredential` first and reports the detected Azure login. If no
+non-interactive credential is available in an interactive session, it opens the Azure
+CLI sign-in prompt (`az login`) and retries. It creates a temporary Power Platform CLI
+profile for the target environment, passes the context to the standard
+`pac package deploy` command, and restores the original PAC auth and token state
+afterwards. It keeps the supplied values out of the package archive.
 
 ## Outputs and failures
 
@@ -119,10 +120,10 @@ running again. Ask the package author before retrying if you are unsure.
 ## Advanced: running PAC directly
 
 The supported entry point is `Deploy-Package.ps1`. It uses `DefaultAzureCredential`
-first, presents Power Platform CLI's interactive sign-in prompt when needed, creates a
-temporary Power Platform CLI profile for the deployment, runs the standard
-`pac package deploy` command with the supplied context, and removes the temporary
-profile afterwards. Running `pac` directly requires your own PAC sign-in and does not
-provide the wrapper's context mapping, interactive fallback or cleanup. Do not edit or
-repack `ALM4Dataverse.PackageDeployer.pdpkg.zip`; if you need to change the deployed
-content, request a new package from its author.
+first, opens the Azure CLI sign-in prompt when needed in an interactive session,
+creates a temporary Power Platform CLI profile for the deployment, runs the standard
+`pac package deploy` command with the supplied context, and restores the original PAC
+auth and token state afterwards. Running `pac` directly requires your own PAC sign-in
+and does not provide the wrapper's context mapping, Azure sign-in handling or cleanup.
+Do not edit or repack `ALM4Dataverse.PackageDeployer.pdpkg.zip`; if you need to change
+the deployed content, request a new package from its author.
