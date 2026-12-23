@@ -2076,6 +2076,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $null = & $Wizard @script:wizardParameters
 
         foreach ($stepName in @(
+                'Configure Dataverse requirement',
                 'Configure Dynamics 365 apps',
                 'Configure Solution Checker',
                 'Configure SharePoint PnP templates',

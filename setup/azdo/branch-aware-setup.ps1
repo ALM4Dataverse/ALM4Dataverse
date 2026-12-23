@@ -1454,6 +1454,7 @@ function Invoke-AzDoBranchAwareSetup {
     $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
     $staticAnalysisGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('static-analysis') -FeatureName 'Static analysis' -Configuration $setupVersionConfiguration
     $deploymentOrderGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-order') -FeatureName 'Configure deployment order' -Configuration $setupVersionConfiguration
+    $dataverseRequirementGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('dataverse-requirement') -FeatureName 'Configure Dataverse requirement' -Configuration $setupVersionConfiguration
 
 
     $existingSetupState = Invoke-WithSpectreStatus -Status 'Inspecting existing Azure DevOps branch setup state...' -ScriptBlock {
@@ -1568,6 +1569,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure Dataverse requirement'
             HelpDocRelativePath = 'docs/setup/dataverse-requirement.md'
             IsComplete = $true
+            UnavailableReason = $dataverseRequirementGate.Reason
+            UnavailableWarning = $dataverseRequirementGate.Warning
             InputSignature = { Get-SetupDataverseRequirementSummary -Configuration $wizardState.DataverseRequirement }
             Summary = { Get-SetupDataverseRequirementSummary -Configuration $wizardState.DataverseRequirement }
             Warning = {

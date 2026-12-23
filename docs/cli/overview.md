@@ -184,7 +184,7 @@ groups are:
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
 | Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
-| Configuration | `branch`, `environment`, `identity`, `value`, `value-source`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `fabric`, `playwright`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
+| Configuration | `branch`, `environment`, `identity`, `value`, `value-source`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `fabric`, `playwright`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `dataverse-requirement`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 

@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '14'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'dataverse-requirement')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -161,7 +161,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(tuning|build-tuning)(\s|$)') { return 'build-tuning' }
     if ($command -match '^(workaround|workarounds)(\s|$)') { return 'workarounds' }
     if ($command -match '^(runtime|runtime-dependencies)(\s|$)') { return 'runtime-dependencies' }
-    if ($command -match '^(dataverse-requirement|dataverse requirement)(\s|$)') { return 'runtime-dependencies' }
+    if ($command -match '^(dataverse-requirement|dataverse requirement)(\s|$)') { return 'dataverse-requirement' }
     if ($command -match '^(asset|assets)(\s|$)') { return 'assets' }
     if ($command -match '^(hook|hooks)(\s|$)') { return 'hooks' }
     if ($command -match '^(runner)(\s|$)') { return 'runner-configuration' }
@@ -194,7 +194,8 @@ function Get-AlmConfigKeyCapability {
         '^(data|dataJobs)$' { return 'configuration-data' }
         '^(buildVersion|export|build|buildValidation)$' { return 'build-tuning' }
         '^(workarounds)$' { return 'workarounds' }
-        '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|requiresDataverse|dataverseDependentModules|dataverseDependentPowerShellModules|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
+        '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
+        '^(requiresDataverse|dataverseDependentModules|dataverseDependentPowerShellModules)$' { return 'dataverse-requirement' }
         '^(assets)$' { return 'assets' }
         '^(hooks)$' { return 'hooks' }
         '^(runner)$' { return 'runner-configuration' }
@@ -383,6 +384,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'configuration-warnings' { return 'configuration warning suppressions' }
         'static-analysis' { return 'static analysis checks' }
         'deployment-order' { return 'deployment ordering' }
+        'dataverse-requirement' { return 'Dataverse requirement' }
         'environments-identities' { return 'environments and identities' }
         'deployment' { return 'deployment strategy' }
         'solutions' { return 'solutions' }
@@ -406,7 +408,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'dataverse-requirement'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -685,7 +687,14 @@ function Test-AlmSetupFeatureConfigured {
             foreach ($key in @('scriptDependencies', 'nugetDependencies')) {
                 if ($Configuration.Contains($key) -and $Configuration[$key] -is [System.Collections.IDictionary] -and $Configuration[$key].Count -gt 0) { return $true }
             }
-            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'requiresDataverse', 'dataverseDependentModules', 'dataverseDependentPowerShellModules', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion', 'fabricCliVersion')) {
+            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion', 'fabricCliVersion')) {
+                if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
+            }
+            return $false
+        }
+        'dataverse-requirement' {
+            if ($Configuration.Contains('requiresDataverse') -and $null -ne $Configuration['requiresDataverse'] -and $Configuration['requiresDataverse'] -ne $true) { return $true }
+            foreach ($key in @('dataverseDependentModules', 'dataverseDependentPowerShellModules')) {
                 if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
             }
             return $false

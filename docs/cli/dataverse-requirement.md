@@ -4,8 +4,10 @@ Show or change whether every configured Power Platform environment includes Data
 
 When the requirement is **No**, EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
 support Dataverse-independent features such as CMR apps, SharePoint PnP template sets,
-assets and hooks. Configured Dataverse-dependent settings are reported as `ALM-042` and
-rejected by those operations until they are removed or the requirement is **Yes**.
+assets and hooks. If Dataverse-dependent settings remain configured, EXPORT, BUILD,
+DEPLOY and IMPORT reject the configuration, while setup and BUILD report `ALM-042`.
+Environment Analysis marks Dataverse-backed surfaces that it cannot compare as
+unassessed.
 
 ## Commands
 
@@ -20,6 +22,15 @@ rejected by those operations until they are removed or the requirement is **Yes*
 | --- | --- | --- |
 | `alm4d dataverse-requirement set` | `<value>` (required): `yes` or `no`, or another accepted on/off boolean value. | none |
 | `alm4d dataverse-requirement show` | none | none |
+
+## Apply The Change
+
+The commands update `requiresDataverse` in `alm-config.psd1`. Generated workflows and
+pipelines embed the requirement, and platform environment resources are managed by
+guided setup, so commit the configuration change and regenerate generated files with
+[`setup --apply-config`](../setup/apply-committed-config.md) or re-run guided setup.
+When switching to **No**, reopen **Choose branches and environments** in guided setup
+to review Power Platform environment selections and service connections.
 
 ## Shared Options And Behavior
 

@@ -1543,7 +1543,12 @@ function Invoke-Alm4dConfigRead {
     }
     if ($command -eq 'dataverse-requirement show') {
         $target = Get-Alm4dTargetForContext -Context $Context
-        $requirement = Get-SetupDataverseRequirementConfiguration -Config $target.Config
+        try {
+            $requirement = Get-SetupDataverseRequirementConfiguration -Config $target.Config
+        }
+        catch {
+            Stop-Alm4d -ExitCode 2 -Code 'config_invalid' -Message $_.Exception.Message -Hint "Fix requiresDataverse in alm-config.psd1, then run 'alm4d config validate'."
+        }
         $requiresDataverse = [bool]$requirement.RequiresDataverse
         $display = if ($requiresDataverse) { 'Yes' } else { 'No' }
         return New-Alm4dResult -Data ([ordered]@{ requiresDataverse = $requiresDataverse; display = $display }) -Human @("Requires Dataverse: $display")

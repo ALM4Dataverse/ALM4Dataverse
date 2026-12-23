@@ -70,7 +70,12 @@ The same setting is available without guided setup through the
 ```
 
 The CLI validates the Boolean value and writes `requiresDataverse` to `alm-config.psd1`.
-Set it back to `yes` before configuring Dataverse-dependent features.
+Commit the change, then run
+[`./alm4d.ps1 setup --apply-config`](apply-committed-config.md) to regenerate workflows
+and pipelines from committed configuration, or re-run guided setup to review environment
+resources. When switching to **No**, reopen **Choose branches and environments** in
+guided setup to review Power Platform environment selections and service connections.
+Set the requirement back to `yes` before configuring Dataverse-dependent features.
 
 ## Related guides
 
