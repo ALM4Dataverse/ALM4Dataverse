@@ -900,7 +900,13 @@ $existingSetupState = $script:githubRepositoryContext.ExistingSetupState
 $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
 
 $dashboardRefresh = {
-    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
+    $warningConfigurationHandler = Get-Variable -Name 'SetupDashboardGetWarningConfiguration' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $dashboardConfig = if ($null -ne $warningConfigurationHandler) {
+        & $warningConfigurationHandler
+    }
+    else {
+        Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
+    }
     Get-GitHubDashboardSnapshot -Repository $repoFullName -DefaultBranch $defaultBranch -Configuration $dashboardConfig -RepositoryRoot $cloneRoot
 }
 $dashboardAction = {

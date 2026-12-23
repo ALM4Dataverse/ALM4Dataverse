@@ -993,7 +993,13 @@ else {
 }
 
 $dashboardRefresh = {
-    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+    $warningConfigurationHandler = Get-Variable -Name 'SetupDashboardGetWarningConfiguration' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $dashboardConfig = if ($null -ne $warningConfigurationHandler) {
+        & $warningConfigurationHandler
+    }
+    else {
+        Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+    }
     $dashboardDefaultBranch = [string]$mainRepo.defaultBranch -replace '^refs/heads/', ''
     if ([string]::IsNullOrWhiteSpace($dashboardDefaultBranch)) { $dashboardDefaultBranch = 'main' }
     Get-AzDoDashboardSnapshot `

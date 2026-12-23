@@ -93,10 +93,42 @@ Describe 'setup dashboard' {
         ) | Should -Be '1 error and 2 warnings'
     }
 
-    It 'lists dashboard warnings and opens the selected setup step' {
+    It 'adds warning suppressions and removes the matching error rule from setup settings' {
+        $settings = [ordered]@{ warningErrors = @('ALM-004', 'ALM-007') }
+
+        (Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'global' -Reason 'Accepted for this repository.') | Should -BeTrue
+        $settings['warningSuppressions'][0].id | Should -Be 'ALM-004'
+        $settings['warningSuppressions'][0].scope | Should -Be 'global'
+        $settings['warningSuppressions'][0].reason | Should -Be 'Accepted for this repository.'
+        $settings['warningErrors'] | Should -Be @('ALM-007')
+
+        (Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'global' -Reason 'Accepted for this repository.') | Should -BeFalse
+        (Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'solutions/Contoso' -Reason 'Accepted for Contoso.') | Should -BeTrue
+        $settings['warningSuppressions'].Count | Should -Be 2
+        ConvertTo-SetupWarningSuppressionScope -Scope 'solutions/Contoso' | Should -Be 'solutions/Contoso'
+        ConvertTo-SetupWarningSuppressionScope -Scope 'bad/scope' | Should -Be ''
+        { Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'bad/scope' -Reason 'Reason.' } | Should -Throw '*Scope must be global*'
+        { Add-SetupWarningSuppression -ConfigurationSettings $settings -RuleId 'ALM-004' -Scope 'global' -Reason '   ' } | Should -Throw '*justification is required*'
+        $section = Resolve-SetupMenuSection `
+            -Items @('Warning ALM-001') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Warnings'
+                    StartIndex = 0
+                    ItemCount = 1
+                    Columns = @('Rule', 'Finding')
+                    Rows = @([pscustomobject]@{ Cells = @('ALM-001', 'Unmapped app.'); Actions = @([pscustomobject]@{ Name = 'Suppress' }) })
+                }
+            )
+        $section[0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
+        (Get-SetupMenuRowAction -Selection ([pscustomobject]@{ Kind = 'RowAction'; Index = '0'; Action = 'Suppress' })).Action | Should -Be 'Suppress'
+    }
+
+    It 'lists dashboard warnings with a suppress row action and opens the selected setup step' {
         $script:reviewItems = [System.Collections.Generic.List[object]]::new()
         $script:reviewSections = [System.Collections.Generic.List[object]]::new()
         $script:reviewAnswers = [System.Collections.Generic.Queue[int]]::new()
+        $script:reviewAnswers.Enqueue(0)
         $script:reviewAnswers.Enqueue(0)
         $script:reviewAnswers.Enqueue(2)
         $script:reviewOpenedSteps = [System.Collections.Generic.List[string]]::new()
@@ -112,7 +144,7 @@ Describe 'setup dashboard' {
             [pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-001'; Message = 'Unmapped app.'; SetupStep = 'Configure plug-ins, Code Apps and web resources' }
         )
 
-        Invoke-SetupConfigurationWarningReview -Issues $issues -OpenStep {
+        Invoke-SetupConfigurationWarningReview -Issues $issues -Suppress { return $true } -OpenStep {
             param($StepName)
             [void]$script:reviewOpenedSteps.Add($StepName)
         }
@@ -120,10 +152,97 @@ Describe 'setup dashboard' {
         $script:reviewOpenedSteps | Should -Be @('Configure solutions')
         $script:reviewItems[0][0] | Should -Be 'Error ALM-007 - Missing name.'
         $script:reviewItems[0][2] | Should -Be 'Done'
+        $script:reviewItems[1] | Should -Be @('Open setup step', 'Suppress warning', 'Done')
         $script:reviewSections[0][0].Columns | Should -Be @('Severity', 'Rule', 'Finding', 'Setup step')
         $script:reviewSections[0][0].Rows[0].Cells | Should -Be @('Error', 'ALM-007', 'Missing name.', 'Configure solutions')
+        $script:reviewSections[0][0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
         $script:reviewSections[0][1].StartIndex | Should -Be 2
         $script:reviewSections[0][1].IsAction | Should -BeTrue
+    }
+
+    It 'suppresses a warning directly from its table row action' {
+        $script:suppressReviewItems = [System.Collections.Generic.List[object]]::new()
+        $script:suppressReviewSections = [System.Collections.Generic.List[object]]::new()
+        $script:suppressReviewState = @{
+            Issues       = @([pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-001'; Message = 'Unmapped app.'; SetupStep = 'Configure plug-ins, Code Apps and web resources' })
+            Suppressions = [System.Collections.Generic.List[object]]::new()
+        }
+        $script:suppressReviewPrompts = [System.Collections.Generic.List[string]]::new()
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections, $PromptGuidanceLines)
+            $null = $Title, $PromptGuidanceLines
+            [void]$script:suppressReviewItems.Add(@($Items))
+            [void]$script:suppressReviewSections.Add(@($MenuSections))
+            return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Suppress' }
+        }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue)
+            [void]$script:suppressReviewPrompts.Add([string]$Prompt)
+            if ($Prompt -eq 'Suppression scope') { return $DefaultValue }
+            return 'Accepted for this repository.'
+        }
+
+        Invoke-SetupConfigurationWarningReview `
+            -Issues $script:suppressReviewState.Issues `
+            -Refresh { @($script:suppressReviewState.Issues) } `
+            -Suppress {
+                param($Issue, $Scope, $Reason)
+                [void]$script:suppressReviewState.Suppressions.Add([pscustomobject]@{ Issue = $Issue; Scope = $Scope; Reason = $Reason })
+                $script:suppressReviewState.Issues = @()
+                return $true
+            }
+
+        $script:suppressReviewSections[0][0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
+        $script:suppressReviewPrompts | Should -Be @('Suppression scope', 'Justification for suppressing this warning')
+        $script:suppressReviewState.Suppressions.Count | Should -Be 1
+        $script:suppressReviewState.Suppressions[0].Issue.RuleId | Should -Be 'ALM-001'
+        $script:suppressReviewState.Suppressions[0].Scope | Should -Be 'global'
+        $script:suppressReviewState.Suppressions[0].Reason | Should -Be 'Accepted for this repository.'
+    }
+
+    It 'confirms removing the error rule before suppressing an error-level warning' {
+        $script:errorSuppressSettings = [ordered]@{ warningErrors = @('ALM-004') }
+        $script:errorSuppressStep = 0
+        $script:errorSuppressConfirmed = $false
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections, $PromptGuidanceLines)
+            $null = $Title, $Items, $MenuSections, $PromptGuidanceLines
+            if ($script:errorSuppressStep -eq 0) {
+                $script:errorSuppressStep = 1
+                return 0
+            }
+            if ($script:errorSuppressStep -eq 1) {
+                $script:errorSuppressStep = 2
+                return 1
+            }
+            return 1
+        }
+        Mock Read-YesNo {
+            $script:errorSuppressConfirmed = $true
+            return $true
+        }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue)
+            if ($Prompt -eq 'Suppression scope') { return $DefaultValue }
+            return 'Accepted error.'
+        }
+        $issue = [pscustomobject]@{ Severity = 'error'; SeverityLabel = 'Error'; RuleId = 'ALM-004'; Message = 'No solution.'; SetupStep = 'Configure solutions' }
+        $script:errorSuppressActive = $true
+
+        Invoke-SetupConfigurationWarningReview `
+            -Issues @($issue) `
+            -Refresh { if ($script:errorSuppressActive) { @($issue) } else { @() } } `
+            -OpenStep { param($StepName) $null = $StepName } `
+            -Suppress {
+                param($Issue, $Scope, $Reason)
+                $changed = Add-SetupWarningSuppression -ConfigurationSettings $script:errorSuppressSettings -RuleId ([string]$Issue.RuleId) -Scope $Scope -Reason $Reason
+                $script:errorSuppressActive = $false
+                return $changed
+            }
+
+        $script:errorSuppressConfirmed | Should -BeTrue
+        $script:errorSuppressSettings['warningSuppressions'][0].id | Should -Be 'ALM-004'
+        $script:errorSuppressSettings.Contains('warningErrors') | Should -BeFalse
     }
 
     It 'reads scheduled analysis participation case-insensitively' {

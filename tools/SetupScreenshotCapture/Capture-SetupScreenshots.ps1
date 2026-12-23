@@ -273,6 +273,20 @@ function Get-CaptureScene {
             WebWaitText = 'Warnings and errors'
         },
         [pscustomobject]@{
+            Name = 'dashboard-warning-suppress'
+            Provider = 'common'
+            ExpectedText = 'Suppression scope'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Up/Down=move'; Input = "$enter" }
+                [pscustomobject]@{ WaitForText = 'Suppress warning'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickSelector = '[data-row-action="Suppress"]' }
+            )
+            WebWaitText = 'Suppression scope'
+        },
+        [pscustomobject]@{
             Name = 'azdo-authentication'
             Provider = 'azdo'
             ExpectedText = 'Use existing Azure login: automation@example.invalid'
@@ -3794,7 +3808,7 @@ switch ($scene) {
                 -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
         }
     }
-    'dashboard-warning-review' {
+    { $_ -in @('dashboard-warning-review', 'dashboard-warning-suppress') } {
         $reviewIssues = @((Get-SetupDashboardDemoSnapshot).Issues)
         Set-SetupWizardContext `
             -Title 'GitHub Actions ALM4Dataverse setup' `
@@ -3802,6 +3816,7 @@ switch ($scene) {
             -CurrentStepIndex 0
         Invoke-SetupConfigurationWarningReview `
             -Issues $reviewIssues `
+            -Suppress { return $true } `
             -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
             -HelpRef $script:ALM4DataverseRef
     }

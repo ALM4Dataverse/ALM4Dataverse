@@ -579,6 +579,98 @@ function Get-SetupWarningSuppressionWizardStep {
     }
 }
 
+function ConvertTo-SetupWarningSuppressionScope {
+    <#
+    .SYNOPSIS
+        Normalizes a warning suppression scope entered by the user.
+    .DESCRIPTION
+        Accepts global, *, or solutions/<solution name>. Returns an empty string for
+        anything else so callers can reject the value without writing a partial entry.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Scope)
+
+    $text = if ($null -eq $Scope) { '' } else { $Scope.Trim() }
+    if ([string]::IsNullOrWhiteSpace($text) -or $text -ieq 'global' -or $text -eq '*') {
+        return 'global'
+    }
+    if ($text -match '^(?i:solutions/)([^/\\]+)$') {
+        $solutionName = [string]$Matches[1]
+        if ($solutionName -eq $solutionName.Trim() -and -not [string]::IsNullOrWhiteSpace($solutionName)) {
+            return "solutions/$solutionName"
+        }
+    }
+    return ''
+}
+
+function Add-SetupWarningSuppression {
+    <#
+    .SYNOPSIS
+        Adds a justified warning suppression to the in-memory setup settings.
+    .DESCRIPTION
+        Preserves existing suppression entries, updates a matching warning ID and
+        scope, and removes the same warning ID from warningErrors because error
+        escalation takes precedence over suppression. Returns whether the settings
+        changed. Invalid scope or blank justification throws without changing state.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ConfigurationSettings,
+        [Parameter(Mandatory)][string]$RuleId,
+        [Parameter(Mandatory)][string]$Scope,
+        [Parameter(Mandatory)][string]$Reason
+    )
+
+    $rule = $RuleId.Trim()
+    if ([string]::IsNullOrWhiteSpace($rule)) { throw 'A warning ID is required to suppress a warning.' }
+    $normalizedScope = ConvertTo-SetupWarningSuppressionScope -Scope $Scope
+    if ([string]::IsNullOrWhiteSpace($normalizedScope)) { throw 'Scope must be global or solutions/<name>.' }
+    $normalizedReason = if ($null -eq $Reason) { '' } else { $Reason.Trim() }
+    if ([string]::IsNullOrWhiteSpace($normalizedReason)) { throw 'A justification is required to suppress a warning.' }
+
+    $changed = $false
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $found = $false
+    $existingSuppressions = if ($ConfigurationSettings.Contains('warningSuppressions')) { @($ConfigurationSettings['warningSuppressions']) } else { @() }
+    foreach ($entry in $existingSuppressions) {
+        if ($null -eq $entry) { continue }
+        $entryId = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'id')
+        $entryScope = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'scope')
+        $entryReason = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'reason')
+        if ($entryId -ieq $rule -and $entryScope -ieq $normalizedScope) {
+            if ($found) { $changed = $true; continue }
+            $found = $true
+            if ($entryReason -cne $normalizedReason) {
+                $entryReason = $normalizedReason
+                $changed = $true
+            }
+        }
+        $entries.Add([ordered]@{ id = $entryId; scope = $entryScope; reason = $entryReason })
+    }
+    if (-not $found) {
+        $entries.Add([ordered]@{ id = $rule; scope = $normalizedScope; reason = $normalizedReason })
+        $changed = $true
+    }
+    if ($changed) {
+        $ConfigurationSettings['warningSuppressions'] = @($entries.ToArray())
+    }
+
+    $existingErrors = if ($ConfigurationSettings.Contains('warningErrors')) { @($ConfigurationSettings['warningErrors']) } else { @() }
+    $remainingErrors = @($existingErrors | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) -and [string]$_ -ine $rule })
+    if ($remainingErrors.Count -ne @($existingErrors | Where-Object { $null -ne $_ }).Count) {
+        if ($remainingErrors.Count -gt 0) {
+            $ConfigurationSettings['warningErrors'] = @($remainingErrors)
+        }
+        else {
+            [void]$ConfigurationSettings.Remove('warningErrors')
+        }
+        $changed = $true
+    }
+    return $changed
+}
+
 function Get-SetupConfigurationWarningSetupStep {
     <#
     .SYNOPSIS
@@ -690,9 +782,52 @@ function Invoke-SetupConfigurationWarningReview {
         [Parameter()][AllowEmptyCollection()][object[]]$Issues = @(),
         [Parameter()][scriptblock]$Refresh,
         [Parameter()][scriptblock]$OpenStep,
+        [Parameter()][scriptblock]$Suppress,
         [Parameter()][string]$HelpDocRelativePath = 'docs/config/configuration-warnings.md',
         [Parameter()][string]$HelpRef
     )
+
+    $suppressIssue = {
+        param([object]$SelectedIssue)
+        $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $SelectedIssue -PropertyName 'RuleId')
+        if ([string](Get-OptionalObjectPropertyValue -InputObject $SelectedIssue -PropertyName 'Severity') -ieq 'error') {
+            $confirmed = Read-YesNo `
+                -Prompt "Warning '$ruleId' is currently treated as an error by warningErrors. Stop treating it as an error and suppress it?" `
+                -PromptGuidanceLines @('Suppressing an error-level warning requires removing its warningErrors rule; otherwise the error still fails BUILD.') `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef `
+                -DefaultNo
+            if (-not $confirmed) { return $false }
+        }
+        $scope = Read-TextWithDefault `
+            -Prompt 'Suppression scope' `
+            -DefaultValue 'global' `
+            -PromptGuidanceLines @('Enter global, or solutions/<name> to limit the suppression to one solution.') `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        $normalizedScope = ConvertTo-SetupWarningSuppressionScope -Scope ([string]$scope)
+        if ([string]::IsNullOrWhiteSpace($normalizedScope)) {
+            Write-Host 'Scope must be global or solutions/<name>.' -ForegroundColor Yellow
+            return $false
+        }
+        $reason = Read-TextWithDefault `
+            -Prompt 'Justification for suppressing this warning' `
+            -DefaultValue '' `
+            -PromptGuidanceLines @('A non-empty justification is required and is supplied with the suppression.') `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ([string]::IsNullOrWhiteSpace([string]$reason)) {
+            Write-Host 'A justification is required; the suppression was not added.' -ForegroundColor Yellow
+            return $false
+        }
+        $changedResult = & $Suppress $SelectedIssue $normalizedScope ([string]$reason).Trim()
+        if (-not [bool]$changedResult) {
+            Write-Host "Warning '$ruleId' is already suppressed for scope '$normalizedScope'." -ForegroundColor Yellow
+            return $false
+        }
+        Write-Host "Warning '$ruleId' is now suppressed for scope '$normalizedScope'." -ForegroundColor Green
+        return $true
+    }
 
     while ($true) {
         $currentIssues = if ($null -ne $Refresh) { @(& $Refresh) } else { @($Issues) }
@@ -718,14 +853,24 @@ function Invoke-SetupConfigurationWarningReview {
             }
             $items.Add("$severityLabel $ruleId - $message")
             $actions.Add([pscustomobject]@{ Kind = 'Issue'; Index = $index })
+            $rowActions = @()
+            if ($null -ne $Suppress) {
+                $rowActions = @([pscustomobject]@{ Name = 'Suppress'; Disabled = $false })
+            }
             $rows.Add([pscustomobject]@{
-                    Cells = @($severityLabel, $ruleId, $message, $setupStep)
+                    Cells   = @($severityLabel, $ruleId, $message, $setupStep)
+                    Actions = $rowActions
                 })
         }
         $actionStart = $items.Count
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
+        $guidance = @(
+            'Select a warning or error to open its actions, or use Suppress to hide an accepted warning with a justification.'
+            'Configured warningSuppressions and warningErrors rules are also edited under Advanced > Warning suppressions.'
+            'Warning details and fixes are documented in the configuration warnings guide.'
+        )
         $selection = Select-FromMenu `
             -Title 'Configuration warnings and errors' `
             -Items $items.ToArray() `
@@ -744,25 +889,95 @@ function Invoke-SetupConfigurationWarningReview {
                     IsAction   = $true
                 }
             ) `
-            -PromptGuidanceLines @(
-                'Select a warning or error to open the setup step that can resolve it.'
-                'Configured warningSuppressions and warningErrors rules are edited under Advanced > Warning suppressions.'
-                'Warning details and fixes are documented in the configuration warnings guide.'
-            ) `
+            -PromptGuidanceLines $guidance `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ($null -eq $selection) { return }
+
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $rowIssue = $currentIssues[[int]$rowAction.Index]
+            $rowChanged = & $suppressIssue $rowIssue
+            if ($rowChanged -and $null -eq $Refresh) {
+                $remaining = [System.Collections.Generic.List[object]]::new()
+                for ($index = 0; $index -lt $currentIssues.Count; $index++) {
+                    if ($index -ne [int]$rowAction.Index) { $remaining.Add($currentIssues[$index]) }
+                }
+                $Issues = @($remaining.ToArray())
+            }
+            continue
+        }
 
         $action = $actions[[int]$selection]
         if ($action.Kind -eq 'Done') { return }
 
         $selectedIssue = $currentIssues[$action.Index]
-        if ($null -eq $OpenStep) { return $selectedIssue }
+        $severityLabel = [string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'SeverityLabel')
+        if ([string]::IsNullOrWhiteSpace($severityLabel)) {
+            $severityLabel = if ([string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'Severity') -ieq 'error') { 'Error' } else { 'Warning' }
+        }
+        $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'RuleId')
+        $message = ([string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'Message') -replace '\s+', ' ').Trim()
         $stepName = [string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'SetupStep')
         if ([string]::IsNullOrWhiteSpace($stepName)) {
-            $stepName = Get-SetupConfigurationWarningSetupStep -Code ([string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'RuleId'))
+            $stepName = Get-SetupConfigurationWarningSetupStep -Code $ruleId
         }
-        & $OpenStep $stepName
+        $detailItems = [System.Collections.Generic.List[string]]::new()
+        $detailActions = [System.Collections.Generic.List[string]]::new()
+        if ($null -ne $OpenStep) {
+            $detailItems.Add('Open setup step')
+            $detailActions.Add('OpenStep')
+        }
+        if ($null -ne $Suppress) {
+            $detailItems.Add('Suppress warning')
+            $detailActions.Add('Suppress')
+        }
+        $detailItems.Add('Done')
+        $detailActions.Add('Done')
+        $refreshAfterDetail = $false
+        $removeAfterDetail = $false
+        while ($true) {
+            $detailSelection = Select-FromMenu `
+                -Title "Warning $ruleId ($severityLabel)" `
+                -Items $detailItems.ToArray() `
+                -MenuSections @(
+                    [pscustomobject]@{
+                        Title      = 'Actions'
+                        StartIndex = 0
+                        ItemCount  = $detailItems.Count
+                        IsAction   = $true
+                    }
+                ) `
+                -PromptGuidanceLines @(
+                    "Finding: $message"
+                    "Setup step: $stepName"
+                    'Choose Open setup step to fix the configuration, Suppress warning to hide an accepted warning, or Done to return to the table.'
+                ) `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            if ($null -eq $detailSelection) { break }
+            $detailAction = $detailActions[[int]$detailSelection]
+            if ($detailAction -eq 'Done') { break }
+            if ($detailAction -eq 'OpenStep') {
+                & $OpenStep $stepName
+                $refreshAfterDetail = $true
+                break
+            }
+            if ($detailAction -eq 'Suppress') {
+                if (& $suppressIssue $selectedIssue) {
+                    $refreshAfterDetail = $true
+                    $removeAfterDetail = $true
+                    break
+                }
+            }
+        }
+        if ($refreshAfterDetail -and $removeAfterDetail -and $null -eq $Refresh) {
+            $remaining = [System.Collections.Generic.List[object]]::new()
+            for ($index = 0; $index -lt $currentIssues.Count; $index++) {
+                if ($index -ne [int]$action.Index) { $remaining.Add($currentIssues[$index]) }
+            }
+            $Issues = @($remaining.ToArray())
+        }
     }
 }
 

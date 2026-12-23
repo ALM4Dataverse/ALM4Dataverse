@@ -6895,6 +6895,9 @@ $script:SetupWebUiJavaScript = @'
       if (action === 'MoveUp') {
         return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 9 4-4 4 4"></path></svg>';
       }
+      if (action === 'Suppress') {
+        return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5"></circle><path d="M4.1 11.9 11.9 4.1"></path></svg>';
+      }
       return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 7 4 4 4-4"></path></svg>';
     }
 
@@ -6907,7 +6910,8 @@ $script:SetupWebUiJavaScript = @'
         Edit: 'Edit ' + item.label,
         Remove: 'Remove ' + item.label,
         MoveUp: 'Move ' + item.label + ' up',
-        MoveDown: 'Move ' + item.label + ' down'
+        MoveDown: 'Move ' + item.label + ' down',
+        Suppress: 'Suppress ' + item.label
       };
       var classes = 'menu-table-row-action' + (isEdit ? ' menu-table-row-action-primary' : '') +
         (action === 'Remove' ? ' menu-table-row-action-destructive' : '');

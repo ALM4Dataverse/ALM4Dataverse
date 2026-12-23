@@ -169,7 +169,12 @@ The [project dashboard](../setup/project-dashboard.md) shows active configuratio
 warnings and errors in a bar above its branch board using the same catalogue, suppressions
 and `warningErrors` severity as BUILD and guided setup. Choose **Review warnings and
 errors** to open the guided setup warning review, where each finding shows its severity,
-warning ID, message and responsible setup step, and selecting a row opens that step.
+warning ID, message and responsible setup step. Select a row to open its actions, including
+opening the responsible setup step or suppressing the warning, or use the row's secondary
+**Suppress** action directly. Suppressing asks for a scope and non-empty justification;
+for an error-level warning it also confirms removal from `warningErrors`, because error
+escalation takes precedence over suppression. The suppression is kept in your setup
+changes and is written to `alm-config.psd1` only when setup previews or applies.
 Warnings shown as errors on the dashboard are the IDs listed in `warningErrors`; they are
 not validation failures from a running pipeline.
 

@@ -41,17 +41,25 @@ rules that cannot be assessed from repository files are not counted.
 
 Choose **Review warnings and errors** from the bar to open the configuration warnings
 review in guided setup. It lists each finding's severity, warning ID, message and the
-setup step that edits it. Select a row to jump into that part of setup; closing the editor
-returns to the review list, and **Done** returns to the dashboard. The review is available
-when the dashboard is opened from guided setup. A direct `-Dashboard` launch remains
-read-only and reports that guided setup is needed. The console dashboard shows the same
-bar as a summary above the branch list and offers **Review warnings and errors** in its
-menu.
+setup step that edits it. Select a row to open its actions: **Open setup step** jumps into
+that part of setup, **Suppress warning** hides an accepted warning, and **Done** returns
+to the table. The row's secondary **Suppress** action opens the same suppression prompt
+directly from the table. Enter the scope (`global` or `solutions/<name>`) and a
+non-empty justification, then the finding disappears from the review and the dashboard bar
+updates. Suppressing an error-level warning first asks you to stop treating it as an error
+by removing its `warningErrors` rule; the suppression is kept in your setup changes and is
+written when you preview or apply, so cancelling setup leaves `alm-config.psd1` unchanged.
+Closing the review with **Done** returns to the dashboard. The review is available when the dashboard is opened
+from guided setup. A direct `-Dashboard` launch remains read-only and reports that guided
+setup is needed. The console dashboard shows the same bar as a summary above the branch
+list and offers **Review warnings and errors** in its menu.
 
 See [configuration warnings](../config/configuration-warnings.md) for the rule catalogue,
 suppressions and error-level rules.
 
-![Configuration warnings review listing severity, rule, finding and setup step](./screenshots/dashboard-warning-review.png)
+![Configuration warnings review listing severity, rule, finding and setup step with edit and suppress actions](./screenshots/dashboard-warning-review.png)
+
+![Suppression scope prompt opened from the warnings table](./screenshots/dashboard-warning-suppress.png)
 
 ## Actions
 

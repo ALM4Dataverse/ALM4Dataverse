@@ -2291,11 +2291,44 @@ function Invoke-AzDoBranchAwareSetup {
 
     # The dashboard warning bar opens the guided setup steps that own the reported
     # configuration settings, while keeping the dashboard available when they close.
+    # Suppressions stay in the in-memory wizard settings until Preview publishes the file.
     $dashboardWarningConfigurationCommand = Get-SetupCommandBinding -Name Get-AlmConfigForSetup
     $dashboardWarningIssueCommand = Get-SetupCommandBinding -Name Get-SetupConfigurationWarningIssue
-    $dashboardWarningRefresh = {
+    $dashboardWarningSuppressionCommand = Get-SetupCommandBinding -Name Add-SetupWarningSuppression
+    $dashboardWarningConfiguration = {
         $warningConfiguration = & $dashboardWarningConfigurationCommand -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+        if ($wizardState.ConfigurationSettings.Contains('warningSuppressions')) {
+            $warningSuppressions = @($wizardState.ConfigurationSettings['warningSuppressions'] | Where-Object { $null -ne $_ })
+            if ($warningSuppressions.Count -gt 0) {
+                $warningConfiguration['warningSuppressions'] = $warningSuppressions
+            }
+            elseif ($warningConfiguration.Contains('warningSuppressions')) {
+                [void]$warningConfiguration.Remove('warningSuppressions')
+            }
+        }
+        if ($wizardState.ConfigurationSettings.Contains('warningErrors')) {
+            $warningErrors = @($wizardState.ConfigurationSettings['warningErrors'] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+            if ($warningErrors.Count -gt 0) {
+                $warningConfiguration['warningErrors'] = $warningErrors
+            }
+            elseif ($warningConfiguration.Contains('warningErrors')) {
+                [void]$warningConfiguration.Remove('warningErrors')
+            }
+        }
+        return $warningConfiguration
+    }.GetNewClosure()
+    $script:SetupDashboardGetWarningConfiguration = $dashboardWarningConfiguration
+    $dashboardWarningRefresh = {
+        $warningConfiguration = & $dashboardWarningConfiguration
         @(& $dashboardWarningIssueCommand -Configuration $warningConfiguration -RepositoryRoot $MainRepoWorkingRoot)
+    }.GetNewClosure()
+    $dashboardWarningSuppress = {
+        param($Issue, $Scope, $Reason)
+        & $dashboardWarningSuppressionCommand `
+            -ConfigurationSettings $wizardState.ConfigurationSettings `
+            -RuleId ([string]$Issue.RuleId) `
+            -Scope $Scope `
+            -Reason $Reason
     }.GetNewClosure()
     $dashboardWarningOpenStep = {
         param($StepName)
@@ -2312,6 +2345,7 @@ function Invoke-AzDoBranchAwareSetup {
         & $dashboardWarningReviewCommand `
             -Refresh $dashboardWarningRefresh `
             -OpenStep $dashboardWarningOpenStep `
+            -Suppress $dashboardWarningSuppress `
             -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
             -HelpRef $dashboardWarningHelpRef
     }.GetNewClosure()
@@ -2382,5 +2416,6 @@ function Invoke-AzDoBranchAwareSetup {
     } -IsNewRepository:$IsNewRepository
     Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
     Remove-Variable -Name 'SetupDashboardOpenWarnings' -Scope Script -ErrorAction SilentlyContinue
+    Remove-Variable -Name 'SetupDashboardGetWarningConfiguration' -Scope Script -ErrorAction SilentlyContinue
     return $setupResult
 }
