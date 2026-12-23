@@ -197,6 +197,14 @@ Describe 'setup dashboard' {
         $script:reviewSections[0][1].IsAction | Should -BeTrue
     }
 
+    It 'treats only a non-empty version gate reason as unavailable for suppression' {
+        Test-SetupWarningSuppressionAvailable -Gate $null | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = ''; Warning = '' } | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = ''; Warning = '' }) | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = 'Unsupported version.'; Warning = '' } | Should -BeFalse
+        Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = 'Unsupported version.'; Warning = '' }) | Should -BeFalse
+    }
+
     It 'omits suppression actions when warning suppression is unavailable' {
         $script:noSuppressItems = [System.Collections.Generic.List[object]]::new()
         $script:noSuppressSections = [System.Collections.Generic.List[object]]::new()
