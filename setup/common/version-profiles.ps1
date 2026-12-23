@@ -936,13 +936,13 @@ function Invoke-SetupVersionPreflight {
     }
     if ([string]::IsNullOrWhiteSpace($Ref)) {
         # A repository without an existing configuration has no configured version yet.
-        # Treat it as the running setup version so setup can continue to the shared
-        # repository selection instead of asking the user to upgrade an empty value.
-        $unconfiguredState = Resolve-AlmSetupVersionState -Ref 'current' -CallerTemplateVersion $CallerTemplateVersion
+        # Use the default shared branch so setup can continue to shared repository
+        # selection instead of asking the user to upgrade an empty value.
+        $unconfiguredState = Resolve-AlmSetupVersionState -Ref 'main' -CallerTemplateVersion $CallerTemplateVersion
         $unconfiguredState.Warnings = @()
         return @{
-            Ref                   = ''
-            Changed               = $false
+            Ref                   = 'main'
+            Changed               = $true
             Action                = 'Keep'
             VersionState          = $unconfiguredState
             CallerTemplateVersion = $CallerTemplateVersion

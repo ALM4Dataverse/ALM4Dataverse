@@ -353,8 +353,8 @@ Describe 'alm4d configuration helpers' {
         It 'does not prompt for a configured version when the repository has no configuration yet' {
             Mock Select-FromMenu { throw 'Unexpected version prompt.' }
             $unconfigured = Invoke-SetupVersionPreflight -Ref ''
-            $unconfigured.Changed | Should -BeFalse
-            $unconfigured.Ref | Should -Be ''
+            $unconfigured.Changed | Should -BeTrue
+            $unconfigured.Ref | Should -Be 'main'
             $unconfigured.VersionState.Supported | Should -BeTrue
             $unconfigured.VersionState.Warnings.Count | Should -Be 0
         }
