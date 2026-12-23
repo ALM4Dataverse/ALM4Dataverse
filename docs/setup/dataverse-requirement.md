@@ -42,9 +42,10 @@ the setting to change it, or choose **Done** to return without changing it.
 With **No**, EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis support
 Dataverse-independent features such as CMR apps, SharePoint PnP template sets, assets
 and hooks. Dataverse-dependent settings such as solutions, Dynamics 365 apps and
-configuration data are rejected with a clear error until you remove them or set
-**Requires Dataverse** back to **Yes**. If any are still configured, setup and BUILD
-show the shared
+configuration data are rejected by EXPORT, BUILD, DEPLOY and IMPORT until you remove
+them or set **Requires Dataverse** back to **Yes**. Environment Analysis marks
+Dataverse-backed surfaces that it cannot compare as unassessed. If any dependent
+settings are still configured, setup and BUILD show the shared
 [`ALM-042`](../config/warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md)
 warning naming them. See
 [Dataverse requirement](../config/alm-config.md#dataverse-requirement) for the complete

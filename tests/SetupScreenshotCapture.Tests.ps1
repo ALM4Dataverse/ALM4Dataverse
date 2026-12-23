@@ -102,6 +102,8 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'setup-version-floating-choice'
         $scenes.Name | Should -Contain 'github-menu-version-gated'
         $scenes.Name | Should -Contain 'azdo-menu-version-gated'
+        $captureSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -Raw
+        $captureSource | Should -Match "(?s)Summary = 'Requires Dataverse: Yes'.*?UnavailableReason = \(& \`$gatedStepReason 'Configure Dataverse requirement' @\('dataverse-requirement'\)\)"
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
         $scenes.Name | Should -Contain 'github-menu-unavailable-shared-repository'

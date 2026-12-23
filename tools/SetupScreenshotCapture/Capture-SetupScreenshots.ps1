@@ -3472,6 +3472,7 @@ switch ($scene) {
             [pscustomobject]@{
                 Name = 'Configure Dataverse requirement'
                 Summary = 'Requires Dataverse: Yes'
+                UnavailableReason = (& $gatedStepReason 'Configure Dataverse requirement' @('dataverse-requirement'))
                 Action = {}
                 IsComplete = $true
             }
