@@ -1365,7 +1365,7 @@ function Update-SetupDataverseRuntimeValueRequirementState {
     $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentFriendlyName' -Value '' -Force
 
     if ($developmentEnvironments.Count -eq 0) {
-        $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
+        $warningSource = "Environment values for solution(s) '$($solutionNames -join "', '")' could not be checked because no configured branch has a DEV environment."
         $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
         $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
                 Where-Object { $_.Code -eq 'ALM-033' })
@@ -1428,11 +1428,11 @@ function Update-SetupDataverseRuntimeValueRequirementState {
             if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
                 throw
             }
-            $discoveryFailures.Add("$branchName could not be checked: $($_.Exception.Message)")
+            $discoveryFailures.Add("Values for branch '$branchName' could not be read: $($_.Exception.Message)")
         }
     }
 
-    $warningSource = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
+    $warningSource = "Environment values for solution(s) '$($solutionNames -join "', '")' could not be checked. $($discoveryFailures -join ' ')"
     $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
     $diagnosticFindings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ RuntimeValueAssessmentFailure = $warningSource } |
             Where-Object { $_.Code -eq 'ALM-033' })

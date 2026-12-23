@@ -356,6 +356,15 @@ Describe 'alm4d configuration helpers' {
             $keepChoice.Changed | Should -BeFalse
         }
 
+        It 'does not prompt for a configured version when the repository has no configuration yet' {
+            Mock Select-FromMenu { throw 'Unexpected version prompt.' }
+            $unconfigured = Invoke-SetupVersionPreflight -Ref ''
+            $unconfigured.Changed | Should -BeTrue
+            $unconfigured.Ref | Should -Be 'main'
+            $unconfigured.VersionState.Supported | Should -BeTrue
+            $unconfigured.VersionState.Warnings.Count | Should -Be 0
+        }
+
         It 'computes effective config and file hashes deterministically' {
             $effective = Get-Alm4dEffectiveConfig -Config @{ provider = 'GitHub'; solutions = @(@{ name = 'Core' }) }
             $effective.ContainsKey('provider') | Should -BeTrue

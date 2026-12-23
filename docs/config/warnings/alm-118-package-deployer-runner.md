@@ -1,4 +1,4 @@
-# ALM-118: Package Deployer runner is unsupported or unconfirmed
+# ALM-118: Package Deployer needs a Windows runner
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
@@ -12,9 +12,19 @@ BUILD or DEPLOY scope is not a Windows runner, or its configuration does not pro
 it is Windows. Package Deployer BUILD and DEPLOY require Windows because the package
 project targets .NET Framework 4.7.2, the deployment host runs PowerShell 7
 (`pwsh.exe`) and `pac package deploy` needs the Windows Power Platform CLI MSI launcher.
-Package Deployer deployment applies to DEPLOY and BUILD validation operations;
-IMPORT skips Package Deployer package generation and always uses the script deployment
-path.
+Package Deployer deployment applies to DEPLOY and BUILD validation operations; IMPORT
+skips Package Deployer package generation and always uses the script deployment path.
+
+## Potential impact
+
+BUILD validation and DEPLOY cannot run Package Deployer on the configured runner, so the package-based deployment path fails or cannot be used. A non-Windows or unconfirmed runner leaves the deployment without the Windows tools that Package Deployer requires.
+
+## Solution
+
+In guided setup, open **Advanced > Configure job runners** and set the effective runner for both the BUILD and DEPLOY scopes to a Windows runner. Alternatively edit `runner` in `alm-config.psd1`:
+
+- For GitHub, use `runsOn = @('windows-latest')` or a self-hosted Windows label set such as `@('self-hosted', 'windows', 'x64')` without Linux or macOS labels.
+- For Azure DevOps, use a Microsoft-hosted `windows-*` image such as `windows-2022`, or a self-hosted pool that includes the demand `Agent.OS -equals Windows_NT`.
 
 The warning is reported when the effective runner for BUILD or DEPLOY:
 
@@ -26,17 +36,8 @@ The warning is reported when the effective runner for BUILD or DEPLOY:
 - Contains conflicting Windows and non-Windows platform labels or demands.
 
 When no runner is configured, setup generates `windows-latest` for GitHub BUILD and
-DEPLOY jobs and uses `windows-2022` for Azure DevOps, so no warning is reported.
-
-Set the effective runner for both scopes to a Windows runner in `runner` or in guided
-setup under **Advanced > Configure job runners**:
-
-- For GitHub, use `runsOn = @('windows-latest')` or a self-hosted Windows label set such
-  as `@('self-hosted', 'windows', 'x64')` without Linux or macOS labels.
-- For Azure DevOps, use a Microsoft-hosted `windows-*` image such as `windows-2022`, or a
-  self-hosted pool that includes the demand `Agent.OS -equals Windows_NT`.
-
-An override for the `build` or `deployment` job scope replaces the matching provider
+DEPLOY jobs and uses `windows-2022` for Azure DevOps, so no warning is reported. An
+override for the `build` or `deployment` job scope replaces the matching platform
 default. Check both scopes after editing. See [job runners](../alm-config.md#job-runners)
 and [Package Deployer preview](../alm-config.md#package-deployer-preview).
 

@@ -1,22 +1,23 @@
-# ALM-114: Static analysis legacy .NET analyzer package missing
+# ALM-114: Legacy .NET project is missing analyzer packages
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A legacy .NET Framework project does not reference the legacy analyzer package.
+A legacy .NET Framework project does not reference the legacy analyzer package configured by `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage`, normally `Microsoft.CodeAnalysis.NetAnalyzers`, in addition to `ALM4Dataverse.DataverseAnalyzers`.
 
-## Why it appears
+## Potential impact
 
-In addition to `ALM4Dataverse.DataverseAnalyzers` (reported by `ALM-105`), the legacy project does not reference `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage` (by default `Microsoft.CodeAnalysis.NetAnalyzers`) through `PackageReference`, an `Analyzer` item, or `packages.config`. The built-in .NET analyzers are not available in the legacy framework project type.
+The built-in .NET analyzers are not available in the legacy framework project, so quality and security findings the baseline expects are not produced.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the legacy analyzer package setting, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Add the `Microsoft.CodeAnalysis.NetAnalyzers` analyzer package reference to the legacy project. If it uses `packages.config`, ensure the package appears there; otherwise add a private `PackageReference` or explicit `Analyzer` item.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-114` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Add the `Microsoft.CodeAnalysis.NetAnalyzers` analyzer package reference to the legacy project through `PackageReference`, an explicit `Analyzer` item or `packages.config`. Edit `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage` to use a different package.
 
 **Verify the fix.** Restore the legacy project's packages and confirm the compiler loads the analyzer from the expected location. Recheck after clearing local build output.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

@@ -2071,7 +2071,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a mapping'
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
-        $script:optionalSolutionWarning | Should -Match '^\[ALM-004\] Recommended'
+        $script:optionalSolutionWarning | Should -Match '^\[ALM-004\] No solution is selected'
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps') |
@@ -2219,7 +2219,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $branchMenuItems = $script:setupWizardStepSubItems['Choose branches and environments']
 
         $script:solutionDiscoveryCalls | Should -Be @('https://dev.example.com')
-        $script:runtimeRequirementWarning | Should -Not -Match 'Could not assess runtime values'
+        $script:runtimeRequirementWarning | Should -Not -Match 'Environment values for solution\(s\) .* could not be checked'
         $script:runtimeValueRequirementCalls.Count | Should -Be 1
         ($branchMenuItems | Where-Object {
                 $_.Target.Kind -eq 'DevEnvironment'

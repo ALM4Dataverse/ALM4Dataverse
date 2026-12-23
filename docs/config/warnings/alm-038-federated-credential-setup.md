@@ -1,24 +1,20 @@
-# ALM-038: Entra federated credential setup warning
+# ALM-038: Federated credential could not be added or verified
 
 [Configuration warnings](../configuration-warnings.md) | Reported by guided setup only.
 
-Guided setup could not add or verify an Entra ID federated credential for a deployment
-identity. Typical causes are an unresolved application object ID, a GitHub environment
-credential lookup failure, or an Azure DevOps service connection that does not expose its
-workload identity issuer and subject. The deployment identity then needs its federated
-credential added manually.
+Guided setup could not add or verify a Microsoft Entra ID federated credential for a deployment identity. Typical causes are an unresolved application object ID, a lookup failure in the GitHub environment, or an Azure DevOps service connection that does not expose its workload identity issuer and subject. The deployment identity then needs its federated credential added manually.
 
-Verify the application object ID and add the federated credential with the issuer and
-subject from the repository environment or service connection, or ask an Entra
-administrator to add it.
+## Potential impact
 
-**Why BUILD cannot assess this offline:** adding or verifying the credential requires
-live Microsoft Graph access to the application object and live GitHub or Azure DevOps
-service connection properties for the issuer and subject. None of those live identities
-are stored in the repository, so BUILD marks the rule unassessed.
+Workload identity federation sign-in fails for the deployment identity, so deployment or import cannot authenticate until the credential exists. The required issuer and subject must match the platform exactly, or sign-in is rejected.
 
-See [GitHub federated credential setup](../github-secrets.md#entra-id-federated-credential-setup)
-and [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
-accepted warning.
+## Solution
+
+In guided setup, open **Choose branches and environments** and verify the Entra ID application object ID. Add the federated credential using the issuer and subject for the repository environment or service connection, or ask a Microsoft Entra administrator to add it. Alternatively configure the federated credential directly in Microsoft Entra ID.
+
+**Why BUILD cannot assess this offline:** adding or verifying the credential requires live Microsoft Graph access to the application object and live GitHub or Azure DevOps service connection properties for the issuer and subject. None of those live identities are stored in the repository, so BUILD marks the rule unassessed.
+
+See [GitHub federated credential setup](../github-secrets.md#entra-id-federated-credential-setup) and
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an accepted warning.
 
 **Verify the fix.** Compare issuer, subject and audience with the intended platform configuration. Verify sign-in from the intended job and confirm it selects the correct environment.

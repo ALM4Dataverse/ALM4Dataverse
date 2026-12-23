@@ -264,8 +264,8 @@ function Get-SetupDashboardDemoSnapshot {
             Severity         = 'warning'
             SeverityLabel    = 'Warning'
             RuleId           = 'ALM-001'
-            Title            = 'Unmapped solution component'
-            Message          = "Solution 'ContosoApp' includes Code App 'Customer Portal', but no codeApps entry points to a project whose power.config.json appDisplayName matches it."
+            Title            = 'Solution component has no mapped source code'
+            Message          = "Code App 'Customer Portal' in solution 'ContosoApp' does not have source code mapped."
             SetupStep        = 'Configure plug-ins, Code Apps and web resources'
             SolutionName     = 'ContosoApp'
             DocumentationUrl = ''
@@ -274,8 +274,8 @@ function Get-SetupDashboardDemoSnapshot {
             Severity         = 'warning'
             SeverityLabel    = 'Warning'
             RuleId           = 'ALM-040'
-            Title            = 'Unmapped JavaScript web resource'
-            Message          = "Solution 'ContosoApp' includes JavaScript web resource 'contoso_/scripts/customer.js', but no mappings entry covers it."
+            Title            = 'JavaScript web resource has no mapped source code'
+            Message          = "JavaScript web resource 'contoso_/scripts/customer.js' in solution 'ContosoApp' does not have source code mapped."
             SetupStep        = 'Configure plug-ins, Code Apps and web resources'
             SolutionName     = 'ContosoApp'
             DocumentationUrl = ''
@@ -284,8 +284,8 @@ function Get-SetupDashboardDemoSnapshot {
             Severity         = 'error'
             SeverityLabel    = 'Error'
             RuleId           = 'ALM-007'
-            Title            = 'Managed identity name missing'
-            Message          = "A managed identity entry in solution 'contoso_core' has no name."
+            Title            = 'Managed identity entry has no name'
+            Message          = "A managed identity entry for solution 'contoso_core' has no name."
             SetupStep        = 'Configure solutions'
             SolutionName     = 'contoso_core'
             DocumentationUrl = ''

@@ -1,22 +1,23 @@
-# ALM-107: Invalid static analysis packages.config
+# ALM-107: Legacy packages.config cannot be read
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A legacy NuGet packages.config file is not valid XML.
+A legacy NuGet `packages.config` file is not valid XML, so analyzer package references in it cannot be read.
 
-## Why it appears
+## Potential impact
 
-BUILD could not parse the project `packages.config` file, so legacy analyzer package evidence is unavailable for the project.
+Legacy analyzer package evidence is unavailable for the project, and package restore may fail. The project may be reported as missing analyzers even when they are intended.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Fix the XML syntax in `packages.config`, or remove the malformed file if the project no longer uses legacy NuGet packages.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-107` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Fix the XML in `packages.config`, or remove the malformed file if the project no longer uses legacy NuGet packages. Edit `staticAnalysis.exclude` to skip a folder that should not be analysed.
 
 **Verify the fix.** Parse `packages.config` and restore the legacy project from a clean checkout. Check the resolved analyzer package version.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

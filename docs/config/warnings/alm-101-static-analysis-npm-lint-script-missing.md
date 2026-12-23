@@ -1,22 +1,23 @@
-# ALM-101: Static analysis npm lint script missing
+# ALM-101: npm project has no lint script
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-An npm project does not define the configured lint script.
+An npm project does not define a usable lint script in `package.json` for the configured `staticAnalysis.ecosystems.npm.lintScriptName` and `lintScriptPattern`.
 
-## Why it appears
+## Potential impact
 
-The project `package.json` has no script matching `staticAnalysis.ecosystems.npm.lintScriptName` and `lintScriptPattern`, so the recommended lint command is not attached to the project.
+Developers and pipelines have no standard `npm run lint` command for the project, so the recommended ESLint check is not attached to the project and lint problems may go unnoticed.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the npm lint script name and pattern, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Add a script such as `"lint": "eslint ."` to `package.json`, or adjust the configured script name and pattern if the project uses a different lint command.
+Add a script such as `"lint": "eslint ."` to `package.json`, or edit `staticAnalysis.ecosystems.npm.lintScriptName` and `lintScriptPattern` to match the project's existing lint command.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-101` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+**Verify the fix.** Run the configured lint script directly. A matching script name alone does not prove the script runs ESLint against your source.
 
-**Verify the fix.** Run the configured lint script directly. A matching script name alone doesn't prove that the script runs ESLint against your source.
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

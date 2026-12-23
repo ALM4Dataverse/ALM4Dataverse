@@ -1,22 +1,23 @@
-# ALM-112: Static analysis .NET analysis level insufficient
+# ALM-112: .NET analysis level is too low
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A .NET project uses an analysis level outside the accepted baseline.
+A .NET project sets `AnalysisLevel` without setting `AnalysisMode`, and the level does not end with an accepted mode suffix such as `-Recommended`.
 
-## Why it appears
+## Potential impact
 
-The project sets `AnalysisLevel` without setting `AnalysisMode`, and the level does not end with an accepted mode suffix such as `-Recommended`.
+The analysis level selects an analyzer set below the recommended baseline, so fewer warnings and findings are produced than expected.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the accepted analysis modes, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Change `AnalysisLevel` to a compound value ending in `-Recommended`, `-All`, or `-AllEnabledByDefault`, or set `AnalysisMode` directly.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-112` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Change `AnalysisLevel` in the project or a shared props file to a compound value ending in `-Recommended`, `-All` or `-AllEnabledByDefault`, or set `AnalysisMode` directly. Edit `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes` to change the accepted modes.
 
 **Verify the fix.** Compare the effective analysis level with the required level for the selected SDK. Rebuild and inspect newly enabled findings.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

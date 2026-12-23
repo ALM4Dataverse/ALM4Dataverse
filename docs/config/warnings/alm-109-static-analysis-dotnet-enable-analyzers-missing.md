@@ -1,22 +1,23 @@
-# ALM-109: Static analysis .NET EnableNETAnalyzers missing
+# ALM-109: .NET analyzers are not enabled
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A .NET project targets an older framework without enabling analyzers.
+A .NET project targets .NET Framework, .NET Standard, older .NET Core or multiple frameworks without setting `EnableNETAnalyzers` to `true`. Analyzers are not enabled by default in those target configurations.
 
-## Why it appears
+## Potential impact
 
-The project targets .NET Framework, .NET Standard, older .NET Core, or multiple frameworks and does not set `EnableNETAnalyzers` to `true`. Analyzers are not enabled by default in those target configurations.
+The recommended .NET analyzers do not run for the project, so code-quality and security findings are missing from the build output.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Set `<EnableNETAnalyzers>true</EnableNETAnalyzers>` in the project or its shared `Directory.Build.props` file.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-109` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Set `<EnableNETAnalyzers>true</EnableNETAnalyzers>` in the project or an ancestor `Directory.Build.props` file. Edit `staticAnalysis.ecosystems.dotnet.enableAnalyzersProperty` to check a different property, or edit `staticAnalysis.exclude` to skip the project.
 
 **Verify the fix.** Verify the effective `EnableNETAnalyzers` value for the target framework and build configuration. Check an actual compiler diagnostic as well as the declaration.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

@@ -48,70 +48,70 @@ review it. A suppression hides a finding; it doesn't repair the target.
 
 | ID | Summary | Assessed by | Details |
 | --- | --- | --- | --- |
-| ALM-001 | A solution component is not represented by the configured source mapping or project path. | BUILD and setup | [Unmapped solution component](warnings/alm-001-unmapped-solution-component.md) |
-| ALM-002 | A configuration key or hook stage is not understood by setup or the runtime. | BUILD and setup | [Unsupported configuration setting](warnings/alm-002-unsupported-configuration-setting.md) |
-| ALM-003 | A tool, module or NuGet setting differs from, floats away from, or is missing from the shared defaults. | BUILD and setup | [Runtime dependency advisory](warnings/alm-003-runtime-dependency-advisory.md) |
-| ALM-004 | No solution is configured while Dataverse deployment is required. | BUILD and setup | [No solution configured for Dataverse deployment](warnings/alm-004-missing-dataverse-solution.md) |
-| ALM-005 | The solution source has managed identities but the solution entry has no managed identity setting. | BUILD and setup | [Managed identity setting missing](warnings/alm-005-managed-identity-setting-missing.md) |
-| ALM-006 | The solution asserts no managed identities while the solution source contains records. | BUILD and setup | [Managed identity assertion failed](warnings/alm-006-managed-identity-assertion-failed.md) |
-| ALM-007 | A managed identity entry has no name. | BUILD and setup | [Managed identity name missing](warnings/alm-007-managed-identity-name-missing.md) |
-| ALM-008 | A managed identity uses a literal application ID shared by every environment. | BUILD and setup | [Managed identity application ID shared across environments](warnings/alm-008-managed-identity-shared-application-id.md) |
-| ALM-009 | A managed identity application ID is not a GUID or single placeholder. | BUILD and setup | [Managed identity application ID invalid](warnings/alm-009-managed-identity-application-id-invalid.md) |
-| ALM-010 | Federated credential error checking is enabled without a certificate. | BUILD and setup | [Managed identity federated credential check without certificate](warnings/alm-010-managed-identity-error-check-without-certificate.md) |
-| ALM-011 | A configured managed identity record is not in the solution source. | BUILD and setup | [Managed identity record missing from solution source](warnings/alm-011-managed-identity-record-missing.md) |
-| ALM-012 | A managed identity is not bound to its configured component in the solution source. | BUILD and setup | [Managed identity component not bound](warnings/alm-012-managed-identity-component-unbound.md) |
-| ALM-013 | A managed identity is also bound to a plug-in assembly with the same name. | BUILD and setup | [Managed identity also bound to plug-in assembly](warnings/alm-013-managed-identity-assembly-binding.md) |
-| ALM-014 | A solution source managed identity has no configuration entry. | BUILD and setup | [Managed identity record not configured](warnings/alm-014-managed-identity-record-unconfigured.md) |
-| ALM-015 | Managed identities are configured but the solution source folder is missing. | BUILD and setup | [Managed identity solution source missing](warnings/alm-015-managed-identity-source-missing.md) |
-| ALM-016 | Managed identity variables must be set in the configured environments. | Guided setup (live) | [Managed identity environment variable required](warnings/alm-016-managed-identity-environment-variable.md) |
-| ALM-017 | A CMR app has no exported source metadata file. | BUILD and setup | [CMR source metadata missing](warnings/alm-017-cmr-source-metadata-missing.md) |
-| ALM-018 | A CMR app source metadata file cannot be read as a JSON object. | BUILD and setup | [CMR source metadata unreadable](warnings/alm-018-cmr-source-metadata-unreadable.md) |
-| ALM-019 | A CMR app configuration file source path does not exist. | BUILD and setup | [CMR configuration file missing](warnings/alm-019-cmr-configuration-file-missing.md) |
-| ALM-020 | Playwright UI tests are enabled without account slots. | BUILD and setup | [Playwright UI tests without account slots](warnings/alm-020-playwright-no-account-slots.md) |
-| ALM-021 | Playwright UI tests select no environments in opt-in mode. | BUILD and setup | [Playwright UI tests without selected environments](warnings/alm-021-playwright-no-environments.md) |
-| ALM-022 | The Playwright test path is absolute or contains parent segments. | BUILD and setup | [Playwright test path invalid](warnings/alm-022-playwright-invalid-path.md) |
-| ALM-023 | The configured Playwright test folder does not exist. | BUILD and setup | [Playwright test folder missing](warnings/alm-023-playwright-folder-missing.md) |
-| ALM-024 | The Playwright test folder has no package.json. | BUILD and setup | [Playwright test project has no package.json](warnings/alm-024-playwright-package-missing.md) |
-| ALM-025 | Playwright UI tests select no stages to run. | BUILD and setup | [Playwright UI tests without stages](warnings/alm-025-playwright-no-stages.md) |
-| ALM-026 | A selected UI test environment lacks an account value for a slot. | Guided setup (live) | [Playwright environment account value missing](warnings/alm-026-playwright-environment-account-value-missing.md) |
-| ALM-027 | Security assignments exclude every environment with the `*` pattern. | BUILD and setup | [Security assignments exclude every environment](warnings/alm-027-security-assignment-global-exclusion.md) |
-| ALM-028 | A security assignment targets a system-managed or default team. | BUILD and setup | [Security assignment targets system-managed team](warnings/alm-028-security-assignment-system-managed-team.md) |
-| ALM-029 | A `Replace` security role rule removes other direct roles. | BUILD and setup | [Security assignment Replace mode removes other roles](warnings/alm-029-security-assignment-replace-mode.md) |
-| ALM-030 | A repository variables file uses the current branch. | BUILD and setup | [Environment values file uses the current branch](warnings/alm-030-environment-values-current-branch.md) |
-| ALM-031 | A repository variables file is configured on another branch than the publication branch. | Guided setup (live) | [Environment values file is on another branch](warnings/alm-031-environment-values-publication-branch-mismatch.md) |
-| ALM-032 | Required environment variables or connection reference values are missing from GitHub or Azure DevOps storage. | Guided setup (live) | [Required runtime value missing](warnings/alm-032-runtime-values-missing.md) |
-| ALM-033 | Guided setup could not discover the solution runtime value requirements. | Guided setup (live) | [Runtime value requirements could not be assessed](warnings/alm-033-runtime-values-not-assessed.md) |
-| ALM-034 | The default branch requires pull requests, so direct export and deployment commits are blocked. | Guided setup (live) | [Pull-request-required branch blocks direct commits](warnings/alm-034-branch-protection-requires-pull-requests.md) |
-| ALM-035 | Multiple environments share a deployment service principal or service account. | Guided setup (live) | [Deployment identity shared across environments](warnings/alm-035-environment-identity-shared.md) |
-| ALM-036 | A deployment service principal authenticates with a client secret instead of WIF. | Guided setup (live) | [Deployment service principal uses a client secret](warnings/alm-036-environment-identity-client-secret.md) |
-| ALM-037 | A service account may not be enabled or eligible in the target environment. | Guided setup (live) | [Service account eligibility could not be confirmed](warnings/alm-037-service-account-validation.md) |
-| ALM-038 | Guided setup could not add or verify an Entra ID federated credential. | Guided setup (live) | [Entra federated credential setup warning](warnings/alm-038-federated-credential-setup.md) |
-| ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
-| ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
-| ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
-| ALM-042 | An environment variable definition in checked-in solution source has none of the new Required, hint, Learn more URL or validation metadata. | BUILD and setup | [Environment variable definition missing validation metadata](warnings/alm-042-environment-variable-definition-metadata-missing.md) |
-| ALM-043 | A solution includes an environment variable current value that should be supplied per environment. | BUILD and setup | [Environment variable definition includes current value](warnings/alm-043-environment-variable-current-value-included.md) |
-| ALM-044 | Dataverse-dependent settings are configured while `requiresDataverse` is `$false`. | BUILD and setup | [Dataverse-dependent settings with Dataverse disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
-| ALM-100 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
-| ALM-101 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
-| ALM-102 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-102-static-analysis-eslint-config-missing.md) |
-| ALM-103 | An npm project ESLint config does not reference the recommended preset. | BUILD | [Static analysis ESLint preset not imported](warnings/alm-103-static-analysis-eslint-preset-not-imported.md) |
-| ALM-104 | A detected npm project has invalid package.json content. | BUILD | [Invalid static analysis package.json](warnings/alm-104-static-analysis-invalid-package-json.md) |
-| ALM-105 | A .NET project does not reference a required analyzer package. | BUILD | [Static analysis .NET analyzer package missing](warnings/alm-105-static-analysis-dotnet-analyzer-package-missing.md) |
-| ALM-106 | A .NET project file could not be read as MSBuild XML. | BUILD | [Invalid static analysis .NET project file](warnings/alm-106-static-analysis-invalid-project-file.md) |
-| ALM-107 | A legacy NuGet packages.config file is not valid XML. | BUILD | [Invalid static analysis packages.config](warnings/alm-107-static-analysis-invalid-packages-config.md) |
-| ALM-108 | A .NET project explicitly disables .NET analyzers. | BUILD | [Static analysis .NET analyzers disabled](warnings/alm-108-static-analysis-dotnet-analyzers-disabled.md) |
-| ALM-109 | A .NET project targets an older framework without enabling analyzers. | BUILD | [Static analysis .NET EnableNETAnalyzers missing](warnings/alm-109-static-analysis-dotnet-enable-analyzers-missing.md) |
-| ALM-110 | A .NET project uses an analysis mode outside the accepted baseline. | BUILD | [Static analysis .NET analysis mode insufficient](warnings/alm-110-static-analysis-dotnet-analysis-mode-insufficient.md) |
-| ALM-111 | A .NET project does not set an accepted analysis mode. | BUILD | [Static analysis .NET analysis mode missing](warnings/alm-111-static-analysis-dotnet-analysis-mode-missing.md) |
-| ALM-112 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
-| ALM-113 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
-| ALM-114 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |
-| ALM-115 | An npm project has no detected test files or usable test script. | BUILD and setup | [npm project tests not detected](warnings/alm-115-npm-project-tests-missing.md) |
-| ALM-116 | A .NET project has no detected test project reference or test attributes. | BUILD and setup | [.NET project tests not detected](warnings/alm-116-dotnet-project-tests-missing.md) |
-| ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency update configuration missing](warnings/alm-117-dependency-update-configuration-missing.md) |
-| ALM-118 | A Package Deployer BUILD or DEPLOY runner is not Windows or cannot be confirmed as Windows. | BUILD and setup | [Package Deployer runner is unsupported or unconfirmed](warnings/alm-118-package-deployer-runner.md) |
-| ALM-119 | A configured setting is unsupported or limited when Package Deployer is enabled. | BUILD and setup | [Package Deployer preview limitation](warnings/alm-119-package-deployer-limitation.md) |
+| ALM-001 | A solution component has no mapped source code in the solution configuration. | BUILD and setup | [Solution component has no mapped source code](warnings/alm-001-unmapped-solution-component.md) |
+| ALM-002 | A configuration key or hook stage is not recognized and has no effect. | BUILD and setup | [Configuration setting is not recognized](warnings/alm-002-unsupported-configuration-setting.md) |
+| ALM-003 | A tool or package version differs from the shared default or is not pinned. | BUILD and setup | [Tool or package version differs from the shared default](warnings/alm-003-runtime-dependency-advisory.md) |
+| ALM-004 | No solution is selected while Dataverse deployment is required. | BUILD and setup | [No solution selected for Dataverse deployment](warnings/alm-004-missing-dataverse-solution.md) |
+| ALM-005 | A solution contains managed identities but the solution has no managed identity configuration. | BUILD and setup | [Solution managed identities are not configured](warnings/alm-005-managed-identity-setting-missing.md) |
+| ALM-006 | The configuration excludes managed identities that are still in the solution. | BUILD and setup | [Managed identities in the solution are excluded by configuration](warnings/alm-006-managed-identity-assertion-failed.md) |
+| ALM-007 | A managed identity entry has no name. | BUILD and setup | [Managed identity entry has no name](warnings/alm-007-managed-identity-name-missing.md) |
+| ALM-008 | A managed identity uses one fixed application ID in every environment. | BUILD and setup | [One managed identity is shared across environments](warnings/alm-008-managed-identity-shared-application-id.md) |
+| ALM-009 | A managed identity application ID is not a GUID or a single placeholder. | BUILD and setup | [Managed identity application ID is invalid](warnings/alm-009-managed-identity-application-id-invalid.md) |
+| ALM-010 | The federated credential check is set to error without a certificate. | BUILD and setup | [Managed identity credential check requires a certificate](warnings/alm-010-managed-identity-error-check-without-certificate.md) |
+| ALM-011 | A configured managed identity is not in the exported solution. | BUILD and setup | [Configured managed identity is not in the solution](warnings/alm-011-managed-identity-record-missing.md) |
+| ALM-012 | A managed identity is not linked to its configured component in the solution. | BUILD and setup | [Managed identity is not linked to its component](warnings/alm-012-managed-identity-component-unbound.md) |
+| ALM-013 | A managed identity is also linked to a plug-in assembly with the same name. | BUILD and setup | [Managed identity is also linked to a plug-in assembly](warnings/alm-013-managed-identity-assembly-binding.md) |
+| ALM-014 | A solution contains a managed identity with no configuration entry. | BUILD and setup | [Solution managed identity has no configuration entry](warnings/alm-014-managed-identity-record-unconfigured.md) |
+| ALM-015 | Managed identities are configured but the solution source folder is missing. | BUILD and setup | [Managed identity solution source is missing](warnings/alm-015-managed-identity-source-missing.md) |
+| ALM-016 | A managed identity variable required by an environment is not set there. | Guided setup (live) | [Managed identity variable is not set for an environment](warnings/alm-016-managed-identity-environment-variable.md) |
+| ALM-017 | A Copilot Managed Runtime app has no exported source metadata file. | BUILD and setup | [Copilot Managed Runtime app source metadata is missing](warnings/alm-017-cmr-source-metadata-missing.md) |
+| ALM-018 | A Copilot Managed Runtime app source metadata file cannot be read as JSON. | BUILD and setup | [Copilot Managed Runtime app source metadata cannot be read](warnings/alm-018-cmr-source-metadata-unreadable.md) |
+| ALM-019 | A Copilot Managed Runtime app configuration file listed in configuration is missing. | BUILD and setup | [Copilot Managed Runtime app configuration file is missing](warnings/alm-019-cmr-configuration-file-missing.md) |
+| ALM-020 | UI tests are enabled without test account slots. | BUILD and setup | [UI tests have no test account slots](warnings/alm-020-playwright-no-account-slots.md) |
+| ALM-021 | UI tests are enabled but no environments are selected. | BUILD and setup | [UI tests have no selected environments](warnings/alm-021-playwright-no-environments.md) |
+| ALM-022 | The UI test folder path is absolute or contains parent segments. | BUILD and setup | [UI test folder path is invalid](warnings/alm-022-playwright-invalid-path.md) |
+| ALM-023 | The configured UI test folder does not exist. | BUILD and setup | [UI test folder does not exist](warnings/alm-023-playwright-folder-missing.md) |
+| ALM-024 | The UI test folder has no package.json. | BUILD and setup | [UI test project has no package.json](warnings/alm-024-playwright-package-missing.md) |
+| ALM-025 | UI tests are enabled without selected run stages. | BUILD and setup | [UI tests have no stages selected](warnings/alm-025-playwright-no-stages.md) |
+| ALM-026 | A UI test environment is missing account values for a slot. | Guided setup (live) | [UI test environment is missing account values](warnings/alm-026-playwright-environment-account-value-missing.md) |
+| ALM-027 | Security assignments exclude every environment with the `*` pattern. | BUILD and setup | [Security assignments apply to no environments](warnings/alm-027-security-assignment-global-exclusion.md) |
+| ALM-028 | A security assignment targets a system-managed team. | BUILD and setup | [Security assignment targets a system team](warnings/alm-028-security-assignment-system-managed-team.md) |
+| ALM-029 | A Replace security role rule removes other direct roles. | BUILD and setup | [Security assignment removes other roles](warnings/alm-029-security-assignment-replace-mode.md) |
+| ALM-030 | A repository variables file uses the current branch. | BUILD and setup | [Environment values file points at the current branch](warnings/alm-030-environment-values-current-branch.md) |
+| ALM-031 | A repository variables file is on a different branch than publication. | Guided setup (live) | [Environment values file is on a different branch than publication](warnings/alm-031-environment-values-publication-branch-mismatch.md) |
+| ALM-032 | Required environment values are missing for a target environment. | Guided setup (live) | [Required environment value is missing](warnings/alm-032-runtime-values-missing.md) |
+| ALM-033 | Guided setup could not check environment value requirements. | Guided setup (live) | [Environment values could not be checked](warnings/alm-033-runtime-values-not-assessed.md) |
+| ALM-034 | Branch protection blocks direct exports or deployments. | Guided setup (live) | [Branch protection blocks direct updates](warnings/alm-034-branch-protection-requires-pull-requests.md) |
+| ALM-035 | One deployment identity is shared across environments. | Guided setup (live) | [One deployment identity is shared across environments](warnings/alm-035-environment-identity-shared.md) |
+| ALM-036 | A deployment service principal uses a client secret instead of WIF. | Guided setup (live) | [Deployment service principal uses a client secret](warnings/alm-036-environment-identity-client-secret.md) |
+| ALM-037 | The service account eligibility was not confirmed. | Guided setup (live) | [Service account eligibility was not confirmed](warnings/alm-037-service-account-validation.md) |
+| ALM-038 | A federated credential could not be added or verified. | Guided setup (live) | [Federated credential could not be added or verified](warnings/alm-038-federated-credential-setup.md) |
+| ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults are unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
+| ALM-040 | A JavaScript web resource in a solution has no mapped source code. | BUILD and setup | [JavaScript web resource has no mapped source code](warnings/alm-040-unmapped-javascript-web-resource.md) |
+| ALM-041 | An HTML web resource in a solution has no mapped source code. | BUILD and setup | [HTML web resource has no mapped source code](warnings/alm-041-unmapped-html-web-resource.md) |
+| ALM-042 | An environment variable has no input or validation settings. | BUILD and setup | [Environment variable has no input or validation settings](warnings/alm-042-environment-variable-definition-metadata-missing.md) |
+| ALM-043 | A solution stores an environment-specific environment variable value. | BUILD and setup | [Environment variable includes an environment-specific value](warnings/alm-043-environment-variable-current-value-included.md) |
+| ALM-044 | Settings that need Dataverse are configured while Dataverse is disabled. | BUILD and setup | [Settings that need Dataverse are configured while Dataverse is disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
+| ALM-100 | An npm project is missing required analysis packages. | BUILD | [npm project is missing required analysis packages](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
+| ALM-101 | An npm project has no usable lint script. | BUILD | [npm project has no lint script](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
+| ALM-102 | An npm project has no ESLint configuration file. | BUILD | [npm project has no ESLint configuration](warnings/alm-102-static-analysis-eslint-config-missing.md) |
+| ALM-103 | An npm project ESLint configuration does not use the recommended preset. | BUILD | [ESLint configuration does not use the recommended preset](warnings/alm-103-static-analysis-eslint-preset-not-imported.md) |
+| ALM-104 | A detected npm project has an unreadable package.json. | BUILD | [package.json cannot be read](warnings/alm-104-static-analysis-invalid-package-json.md) |
+| ALM-105 | A .NET project is missing required analyzer packages. | BUILD | [.NET project is missing required analyzer packages](warnings/alm-105-static-analysis-dotnet-analyzer-package-missing.md) |
+| ALM-106 | A .NET project file cannot be read as MSBuild XML. | BUILD | [Project file cannot be read](warnings/alm-106-static-analysis-invalid-project-file.md) |
+| ALM-107 | A legacy NuGet packages.config cannot be read as XML. | BUILD | [Legacy packages.config cannot be read](warnings/alm-107-static-analysis-invalid-packages-config.md) |
+| ALM-108 | A .NET project disables .NET analyzers. | BUILD | [.NET analyzers are disabled](warnings/alm-108-static-analysis-dotnet-analyzers-disabled.md) |
+| ALM-109 | A .NET project does not enable .NET analyzers for its target framework. | BUILD | [.NET analyzers are not enabled](warnings/alm-109-static-analysis-dotnet-enable-analyzers-missing.md) |
+| ALM-110 | A .NET project uses an analysis mode below the recommended baseline. | BUILD | [.NET analysis mode is too low](warnings/alm-110-static-analysis-dotnet-analysis-mode-insufficient.md) |
+| ALM-111 | A .NET project does not set an accepted analysis mode. | BUILD | [.NET analysis mode is not set](warnings/alm-111-static-analysis-dotnet-analysis-mode-missing.md) |
+| ALM-112 | A .NET project uses an analysis level below the recommended baseline. | BUILD | [.NET analysis level is too low](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
+| ALM-113 | A legacy .NET Framework project does not set its analysis level. | BUILD | [Legacy .NET project analysis level is not set](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
+| ALM-114 | A legacy .NET Framework project is missing the legacy analyzer package. | BUILD | [Legacy .NET project is missing analyzer packages](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |
+| ALM-115 | An npm project has no detected tests. | BUILD and setup | [npm project has no tests](warnings/alm-115-npm-project-tests-missing.md) |
+| ALM-116 | A .NET project has no detected tests. | BUILD and setup | [.NET project has no tests](warnings/alm-116-dotnet-project-tests-missing.md) |
+| ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency updates are not configured](warnings/alm-117-dependency-update-configuration-missing.md) |
+| ALM-118 | Package Deployer is enabled but a BUILD or DEPLOY runner is not Windows or cannot be confirmed as Windows. | BUILD and setup | [Package Deployer needs a Windows runner](warnings/alm-118-package-deployer-runner.md) |
+| ALM-119 | Package Deployer is enabled with a setting it does not support or a setting that limits deployment. | BUILD and setup | [Package Deployer is enabled with settings it does not support](warnings/alm-119-package-deployer-limitation.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
 

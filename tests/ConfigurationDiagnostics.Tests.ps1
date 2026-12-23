@@ -348,8 +348,8 @@ Describe 'Shared configuration diagnostic rules' {
                 -Facts @{ ComponentCandidates = @(); ApplicationConfiguration = $application; SharedDefaults = $defaults }) |
             Where-Object Code -eq 'ALM-003'
 
-        @($findings | Where-Object Message -Match 'PAC CLI is overridden').Count | Should -Be 1
-        @($findings | Where-Object Message -Match 'ContosoModule.*overrides').Count | Should -Be 1
+        @($findings | Where-Object Message -Match 'PAC CLI is set to').Count | Should -Be 1
+        @($findings | Where-Object Message -Match "ContosoModule.*differs from the shared default").Count | Should -Be 1
         @($findings | Where-Object Message -Match 'FloatingModule.*floating').Count | Should -Be 1
         $findings[0].DocumentationUrl | Should -Match 'warnings/alm-003-runtime-dependency-advisory\.md$'
     }
@@ -373,8 +373,8 @@ Describe 'Shared configuration diagnostic rules' {
                 -Facts @{ ComponentCandidates = @(); ApplicationConfiguration = $application; SharedDefaults = $defaults }) |
             Where-Object Code -eq 'ALM-003'
 
-        @($findings | Where-Object Message -Match "PAC CLI is overridden to '' \(latest stable\)").Count | Should -Be 1
-        @($findings | Where-Object Message -Match "PreviewModule.*floating selector 'prerelease'").Count | Should -Be 1
+        @($findings | Where-Object Message -Match "PAC CLI is set to '' \(latest stable\)").Count | Should -Be 1
+        @($findings | Where-Object Message -Match "PreviewModule.*floating version 'prerelease'").Count | Should -Be 1
     }
 
     It 'suppresses matching warnings only when a justification is present' {
@@ -547,7 +547,7 @@ Describe 'Shared repository configuration rules' {
                 Where-Object Code -eq 'ALM-044')
 
         $findings.Count | Should -Be 1
-        $findings[0].Title | Should -Be 'Dataverse-dependent settings with Dataverse disabled'
+        $findings[0].Title | Should -Be 'Settings that need Dataverse are configured while Dataverse is disabled'
         $findings[0].ComponentKind | Should -Be 'Dataverse requirement'
         $findings[0].ComponentName | Should -Be 'requiresDataverse'
         $findings[0].Message | Should -Match 'solutions, d365Apps, data, organizationSettings'
@@ -755,7 +755,7 @@ Describe 'Shared repository configuration rules' {
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
         @($findings | Where-Object Code -eq 'ALM-017').Message | Should -Match 'cmr-apps/missing/ms.config.json'
         @($findings | Where-Object Code -eq 'ALM-018').Message | Should -Match 'could not be read'
-        @($findings | Where-Object Code -eq 'ALM-019').Message | Should -Match "configurationFiles source path 'public/missing.json' does not exist"
+        @($findings | Where-Object Code -eq 'ALM-019').Message | Should -Match "lists configuration file 'public/missing.json', but cmr-apps/ok/public/missing.json does not exist"
         @($findings | Where-Object { $_.Code -in @('ALM-017', 'ALM-018', 'ALM-019') -and $_.ComponentName -eq 'good' }).Count | Should -Be 0
     }
 
@@ -809,7 +809,7 @@ Describe 'Shared repository configuration rules' {
         @($findings | Where-Object Code -eq 'ALM-027').Count | Should -Be 1
         @($findings | Where-Object Code -eq 'ALM-028').Count | Should -Be 3
         @($findings | Where-Object Code -eq 'ALM-029').Count | Should -Be 1
-        ($findings | Where-Object Code -eq 'ALM-029').Message | Should -Match 'Replace removes'
+        ($findings | Where-Object Code -eq 'ALM-029').Message | Should -Match 'Replace security role rule removes'
 
         $suppressed = @{
             securityAssignments   = $configuration['securityAssignments']
@@ -947,7 +947,7 @@ Describe 'Shared repository configuration rules' {
         $metadataFindings = @($findings | Where-Object Code -eq 'ALM-042')
         $metadataFindings.Count | Should -Be 1
         $metadataFindings[0].ComponentName | Should -Be 'contoso_old'
-        $metadataFindings[0].Message | Should -Match 'does not carry any of the new'
+        $metadataFindings[0].Message | Should -Match 'has no Required, hint, Learn more URL, input control or validation settings'
         $valueFindings = @($findings | Where-Object Code -eq 'ALM-043')
         $valueFindings.Count | Should -Be 1
         $valueFindings[0].ComponentName | Should -Be 'contoso_old'

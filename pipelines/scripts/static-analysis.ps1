@@ -553,7 +553,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
         $issues.Add([pscustomobject]@{
             Project = $Project.Name
             Code    = 'ALM-106'
-            Message = "Dotnet project '$($Project.Name)' could not be read as MSBuild XML: $($_.Exception.Message)"
+            Message = "Project '$($Project.Name)' could not be read as a project file: $($_.Exception.Message)"
         })
         return @($issues.ToArray())
     }
@@ -583,7 +583,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-107'
-                Message = "Dotnet project '$($Project.Name)' $($Rules.legacyPackageConfigFile) is not valid XML: $($_.Exception.Message)"
+                Message = "Project '$($Project.Name)' legacy package file $($Rules.legacyPackageConfigFile) cannot be read: $($_.Exception.Message)"
             })
         }
     }
@@ -592,7 +592,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-105'
-                Message = "Dotnet project '$($Project.Name)' must reference required analyzer package '$requiredPackage' through PackageReference, an Analyzer item or $($Rules.legacyPackageConfigFile)."
+                Message = "Project '$($Project.Name)' is missing required analyzer package '$requiredPackage'."
             })
         }
     }
@@ -603,7 +603,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-108'
-                Message = "Dotnet project '$($Project.Name)' sets $enableProperty to false. Remove the setting or set it to true."
+                Message = "Project '$($Project.Name)' disables .NET analyzers ($enableProperty is false)."
             })
         }
         elseif ($enableValue -ine 'true') {
@@ -628,7 +628,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
                     Code    = 'ALM-109'
-                    Message = "Dotnet project '$($Project.Name)' must set $enableProperty to true for .NET Framework, .NET Standard or multi-target projects so .NET analyzers run."
+                    Message = "Project '$($Project.Name)' does not enable .NET analyzers for this target framework ($enableProperty is not true)."
                 })
             }
         }
@@ -638,7 +638,7 @@ function Get-AlmStaticAnalysisDotnetCompliance {
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
                     Code    = 'ALM-110'
-                    Message = "Dotnet project '$($Project.Name)' sets $modeProperty to '$modeValue'. Use one of: $($acceptedModes -join ', ')."
+                    Message = "Project '$($Project.Name)' uses analysis mode '$modeValue', which is below the recommended baseline."
                 })
             }
         }
@@ -652,10 +652,16 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             }
             if (-not $acceptedLevel) {
                 $code = if ([string]::IsNullOrWhiteSpace($levelValue)) { 'ALM-111' } else { 'ALM-112' }
+                $message = if ([string]::IsNullOrWhiteSpace($levelValue)) {
+                    "Project '$($Project.Name)' does not set an analysis mode."
+                }
+                else {
+                    "Project '$($Project.Name)' uses analysis level '$levelValue', which does not select a recommended analysis mode."
+                }
                 $issues.Add([pscustomobject]@{
                     Project = $Project.Name
                     Code    = $code
-                    Message = "Dotnet project '$($Project.Name)' must set $modeProperty to one of $($acceptedModes -join ', ') or set $levelProperty to a compound value ending in one of those modes, for example latest-Recommended."
+                    Message = $message
                 })
             }
         }
@@ -666,28 +672,28 @@ function Get-AlmStaticAnalysisDotnetCompliance {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-113'
-                Message = "Legacy .NET Framework project '$($Project.Name)' must set $legacyLevelProperty, for example 9."
+                Message = "Project '$($Project.Name)' does not set $legacyLevelProperty (for example 9)."
             })
         }
         if (-not (Test-AlmStaticAnalysisDotnetAnalyzerReference -Model $model -PackageName $legacyPackage -PackageConfigIds @($packageConfigIds.ToArray()))) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-114'
-                Message = "Legacy .NET Framework project '$($Project.Name)' must reference the $legacyPackage NuGet package through PackageReference, an Analyzer item or $($Rules.legacyPackageConfigFile)."
+                Message = "Project '$($Project.Name)' is missing required legacy analyzer package '$legacyPackage'."
             })
         }
         if (-not $props.ContainsKey($modeProperty) -or [string]::IsNullOrWhiteSpace([string]$props[$modeProperty])) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-111'
-                Message = "Legacy .NET Framework project '$($Project.Name)' must set $modeProperty to one of: $($acceptedModes -join ', ')."
+                Message = "Project '$($Project.Name)' does not set $modeProperty."
             })
         }
         elseif ($acceptedModes -notcontains ([string]$props[$modeProperty]).Trim()) {
             $issues.Add([pscustomobject]@{
                 Project = $Project.Name
                 Code    = 'ALM-110'
-                Message = "Legacy .NET Framework project '$($Project.Name)' sets $modeProperty to '$(([string]$props[$modeProperty]).Trim())'. Use one of: $($acceptedModes -join ', ')."
+                Message = "Project '$($Project.Name)' uses analysis mode '$(([string]$props[$modeProperty]).Trim())', which is below the recommended baseline."
             })
         }
     }
@@ -767,7 +773,7 @@ function Get-AlmStaticAnalysisCompliance {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
                     Code    = 'ALM-104'
-                    Message = "Project '$($project.Name)' package.json must contain a JSON object."
+                    Message = "Project '$($project.Name)' package.json must be a JSON object."
                 })
             }
         }
@@ -775,7 +781,7 @@ function Get-AlmStaticAnalysisCompliance {
             $projectIssues.Add([pscustomobject]@{
                 Project = $project.Name
                 Code    = 'ALM-104'
-                Message = "Project '$($project.Name)' package.json is invalid JSON: $($_.Exception.Message)"
+                Message = "Project '$($project.Name)' package.json is not valid JSON: $($_.Exception.Message)"
             })
         }
 
@@ -815,7 +821,7 @@ function Get-AlmStaticAnalysisCompliance {
                     $projectIssues.Add([pscustomobject]@{
                         Project = $project.Name
                         Code    = 'ALM-100'
-                        Message = "Project '$($project.Name)' must declare required static analysis dependency '$dependencyName' in package.json or a workspace ancestor."
+                        Message = "Project '$($project.Name)' is missing required analysis package '$dependencyName'."
                     })
                 }
             }
@@ -828,7 +834,7 @@ function Get-AlmStaticAnalysisCompliance {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
                     Code    = 'ALM-101'
-                    Message = "Project '$($project.Name)' must define package.json scripts.$lintScriptName matching '$lintScriptPattern'."
+                    Message = "Project '$($project.Name)' has no usable scripts.$lintScriptName lint script in package.json."
                 })
             }
         }
@@ -845,7 +851,7 @@ function Get-AlmStaticAnalysisCompliance {
             $projectIssues.Add([pscustomobject]@{
                 Project = $project.Name
                 Code    = 'ALM-102'
-                Message = "Project '$($project.Name)' needs one of these flat ESLint config files: $($configFileNames -join ', ')."
+                Message = "Project '$($project.Name)' has no ESLint configuration file (expected one of: $($configFileNames -join ', '))."
             })
         }
         else {
@@ -854,7 +860,7 @@ function Get-AlmStaticAnalysisCompliance {
                 $projectIssues.Add([pscustomobject]@{
                     Project = $project.Name
                     Code    = 'ALM-103'
-                    Message = "Project '$($project.Name)' ESLint config '$([System.IO.Path]::GetFileName($configPath))' must import the recommended preset '$($npmRules.presetImport)'."
+                    Message = "Project '$($project.Name)' ESLint configuration '$([System.IO.Path]::GetFileName($configPath))' does not use the recommended preset '$($npmRules.presetImport)'."
                 })
             }
         }

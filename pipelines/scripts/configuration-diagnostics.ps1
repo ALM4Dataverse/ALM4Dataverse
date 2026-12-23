@@ -1127,13 +1127,13 @@ function Get-AlmEnvironmentIdentityReuseFinding {
         $environmentNames = @($identity.Environments.Values) -join ', '
         $findings.Add([pscustomobject]@{
                 Code             = 'ALM-035'
-                Title            = 'Deployment identity shared across environments'
+                Title            = 'One deployment identity is shared across environments'
                 Severity         = 'Warning'
                 SolutionName     = ''
                 ComponentKind    = 'Deployment identity'
                 ComponentName    = $identity.Text
-                Message          = "The $($identity.Text) is shared by environments $environmentNames. Best practice is a different deployment service principal and a different service account for each environment."
-                Fix              = 'Configure a separate deployment service principal and service account for each environment.'
+                Message          = "The $($identity.Text) is used for more than one environment ($environmentNames). Use a separate deployment identity for each environment."
+                Fix              = 'In guided setup, open Choose branches and environments and give each environment its own deployment service principal or service account, or update the GitHub environment or Azure DevOps service connection credentials; alternatively configure separate credentials for each environment.'
                 Source           = 'Environment'
                 DocumentationUrl = Get-AlmConfigurationWarningDocumentationUrl -Code 'ALM-035'
             })
@@ -1147,8 +1147,8 @@ function Get-AlmEnvironmentIdentityReuseFinding {
                 SolutionName     = ''
                 ComponentKind    = 'Deployment identity'
                 ComponentName    = $principal.ApplicationId
-                Message          = "The deployment service principal $($principal.ApplicationId) authenticates with a client secret for environments $environmentNames. Workload identity federation (WIF) is strongly recommended because it avoids storing a secret that can leak or expire."
-                Fix              = 'Switch the deployment service principal to workload identity federation instead of a client secret.'
+                Message          = "The deployment service principal $($principal.ApplicationId) for $environmentNames uses a client secret instead of workload identity federation, so a stored credential can leak or expire."
+                Fix              = 'In guided setup, open Choose branches and environments and switch the deployment identity credential to workload identity federation, then add the matching Entra ID federated credential; alternatively update the platform credential and Entra ID configuration.'
                 Source           = 'Environment'
                 DocumentationUrl = Get-AlmConfigurationWarningDocumentationUrl -Code 'ALM-036'
             })
@@ -1296,10 +1296,10 @@ function Get-AlmPackageDeployerRunnerFinding {
             if ($hasOther -and -not $hasWindows) { $status = 'Unsupported' }
             else { $status = 'Unknown' }
             if ($status -eq 'Unsupported') {
-                $fix = "Set $settingPath to @('windows-latest') or self-hosted Windows labels such as 'self-hosted', 'windows' without Linux or macOS labels."
+                $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows runner; alternatively set it to @('windows-latest') or self-hosted Windows labels such as 'self-hosted', 'windows' without Linux or macOS labels."
             }
             else {
-                $fix = "Add a Windows label such as 'windows' to $settingPath or use @('windows-latest') so the runner platform is confirmed."
+                $fix = "In guided setup, open Advanced > Configure job runners and add a Windows label such as 'windows' to $settingPath, or use @('windows-latest'); alternatively edit $settingPath in alm-config.psd1 so the runner platform is confirmed."
             }
         }
         else {
@@ -1317,10 +1317,10 @@ function Get-AlmPackageDeployerRunnerFinding {
                 if ($platform -eq 'Windows') { continue }
                 $status = if ($platform -eq 'Other') { 'Unsupported' } else { 'Unknown' }
                 if ($status -eq 'Unsupported') {
-                    $fix = "Set $settingPath to a windows-* image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT'."
+                    $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT'; alternatively edit $settingPath in alm-config.psd1."
                 }
                 else {
-                    $fix = "Set $settingPath to a windows-* image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT' so the runner platform is confirmed."
+                    $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows image such as 'windows-2022', or use a self-hosted pool with the demand 'Agent.OS -equals Windows_NT' so the runner platform is confirmed; alternatively edit $settingPath in alm-config.psd1."
                 }
             }
             elseif ($pool.Contains('name')) {
@@ -1335,10 +1335,10 @@ function Get-AlmPackageDeployerRunnerFinding {
                 if ($hasWindows -and -not $hasOther) { continue }
                 if ($hasOther -and -not $hasWindows) { $status = 'Unsupported' } else { $status = 'Unknown' }
                 if ($status -eq 'Unsupported') {
-                    $fix = "Remove the non-Windows Agent.OS demand from $poolPath.demands and use 'Agent.OS -equals Windows_NT', or set pool.vmImage to a windows-* image."
+                    $fix = "In guided setup, open Advanced > Configure job runners and remove the non-Windows Agent.OS demand from $poolPath.demands and use 'Agent.OS -equals Windows_NT', or set pool.vmImage to a Windows image; alternatively edit the runner in alm-config.psd1."
                 }
                 else {
-                    $fix = "Add the demand 'Agent.OS -equals Windows_NT' to $poolPath.demands or set pool.vmImage to a windows-* image so the runner platform is confirmed."
+                    $fix = "In guided setup, open Advanced > Configure job runners and add the demand 'Agent.OS -equals Windows_NT' to $poolPath.demands or set pool.vmImage to a Windows image so the runner platform is confirmed; alternatively edit the runner in alm-config.psd1."
                 }
             }
             else { continue }
@@ -1346,7 +1346,7 @@ function Get-AlmPackageDeployerRunnerFinding {
         if ($status -eq 'Supported') { continue }
 
         $reasonText = if ($status -eq 'Unsupported') { 'which is not Windows' } else { 'which cannot be confirmed as Windows' }
-        $message = "The $providerLabel $scope runner uses $display, $reasonText. Package Deployer BUILD and DEPLOY require a Windows runner with PowerShell 7 and the Power Platform CLI MSI launcher."
+        $message = "Package Deployer needs a Windows runner, but the $providerLabel $scope runner uses $display, $reasonText."
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runner' -ComponentName $settingPath `
                     -Message $message -Fix $fix -ExtraProperties @{ RunnerStatus = $status; RunnerProvider = $provider; RunnerScope = $scope }))
     }
@@ -1374,24 +1374,24 @@ function Get-AlmPackageDeployerFeatureFinding {
         $name = Get-AlmDiagnosticSolutionName -Solution $solution
         if ([string]::IsNullOrWhiteSpace($name)) { $name = 'unnamed solution' }
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $name -ComponentKind 'Package Deployer' -ComponentName $name `
-                    -Message "Solution '$name' sets deployUnmanaged = `$true. Package Deployer only deploys managed packages, so DEPLOY and BUILD validation fall back to the script-based deployment path." `
-                    -Fix "Set deployUnmanaged to `$false to use Package Deployer, or accept script-based deployment for this repository." `
+                    -Message "Package Deployer only deploys managed packages, but solution '$name' has deployUnmanaged set to `$true, so DEPLOY and BUILD validation fall back to script-based deployment." `
+                    -Fix "In guided setup, open Configure solutions, edit this solution and turn off unmanaged package deployment; alternatively set deployUnmanaged = `$false in alm-config.psd1 or set usePackageDeployer = `$false." `
                     -ExtraProperties @{ Scope = "solutions/$name" }))
     }
 
     $requiresDataverse = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'requiresDataverse'
     if ($solutions.Count -eq 0 -and ($requiresDataverse -isnot [bool] -or $requiresDataverse)) {
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Package Deployer' -ComponentName 'solutions' `
-                    -Message 'usePackageDeployer is enabled but no solution is configured. BUILD creates the Package Deployer package from managed solution packages and fails when none exist.' `
-                    -Fix 'Add at least one solution under solutions in alm-config.psd1, or set usePackageDeployer to $false.' `
+                    -Message 'Package Deployer is enabled, but no solution is configured, so BUILD cannot create the package.' `
+                    -Fix 'In guided setup, open Configure solutions and add the managed solution to deploy; alternatively add at least one solution under solutions in alm-config.psd1, or set usePackageDeployer = $false.' `
                     -ExtraProperties @{ Scope = 'solutions' }))
     }
 
     $pacCliVersion = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'pacCliVersion'
     if ($pacCliVersion -is [string] -and $pacCliVersion.Trim() -ieq 'prerelease') {
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runtime dependency' -ComponentName 'pacCliVersion' `
-                    -Message "pacCliVersion is 'prerelease'. Package Deployer runs on Windows and uses the Power Platform CLI MSI launcher, which does not support the prerelease selector." `
-                    -Fix "Set pacCliVersion to '' for the latest stable release or to an exact version such as '2.17.1', or set usePackageDeployer to `$false." `
+                    -Message "Package Deployer uses pacCliVersion 'prerelease', but the Windows Power Platform CLI MSI launcher does not support prerelease versions." `
+                    -Fix "In guided setup, open Advanced > Runtime dependencies and set PAC CLI to the latest stable release or an exact version; alternatively set pacCliVersion to '' or an exact version such as '2.17.1' in alm-config.psd1, or set usePackageDeployer = `$false." `
                     -ExtraProperties @{ Scope = 'pacCliVersion' }))
     }
 
@@ -1409,8 +1409,8 @@ function Get-AlmPackageDeployerFeatureFinding {
         else { "$basePath.container.image" }
         $containerNote = if ($provider -eq 'GitHub') { ' GitHub-hosted Windows runners do not support job containers.' } else { '' }
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runner' -ComponentName $settingPath `
-                    -Message "The $providerLabel $scope runner uses job container '$image'. Package Deployer requires a Windows host with .NET Framework 4.7.2, PowerShell 7 and the Power Platform CLI MSI launcher; job containers are not validated for these tools.$containerNote" `
-                    -Fix "Remove $settingPath for BUILD and DEPLOY, or verify the job container provides the required Windows tools on a supported self-hosted runner." `
+                    -Message "Package Deployer needs a Windows host, but the $providerLabel $scope runner uses job container '$image'.$containerNote" `
+                    -Fix "In guided setup, open Advanced > Configure job runners and remove the container for BUILD and DEPLOY; alternatively remove $settingPath in alm-config.psd1, or verify the job container provides the required Windows tools on a supported self-hosted runner." `
                     -ExtraProperties @{ Scope = $settingPath; RunnerProvider = $provider; RunnerScope = $scope }))
     }
 
@@ -1711,13 +1711,13 @@ function Get-AlmRuntimeDependencyWarningFinding {
         param([string]$Key, [string]$Message)
         $findings.Add([pscustomobject]@{
                 Code              = 'ALM-003'
-                Title             = 'Runtime dependency advisory'
+                Title             = 'Tool or package version differs from the shared default'
                 Severity          = 'Warning'
                 SolutionName      = ''
                 ComponentKind     = 'Runtime dependency'
                 ComponentName     = $Key
                 Message           = $Message
-                Fix               = "Review $Key in alm-config.psd1 or reset it to inherit the shared default in guided setup."
+                Fix               = "In guided setup, open Advanced > Runtime dependencies and reset this value to use the shared default, or update $Key in alm-config.psd1."
                 Source            = 'Configuration'
                 DocumentationUrl  = Get-AlmConfigurationWarningDocumentationUrl -Code 'ALM-003' -Ref $documentationRef
             })
@@ -1738,23 +1738,23 @@ function Get-AlmRuntimeDependencyWarningFinding {
             if ($value.Trim() -ne $defaultValue.Trim()) {
                 $overrideDisplay = if ([string]::IsNullOrWhiteSpace($value)) { "'' (latest stable)" } else { "'$value'" }
                 $message = if ($tool.Kind -eq 'NodeVersion') {
-                    "Node.js is overridden to $overrideDisplay instead of inheriting the shared default '$defaultValue'. Only BUILD and IMPORT install it when solutions configure Code Apps, and the first job may download it when the tools cache misses."
+                    "Node.js is set to $overrideDisplay, which differs from the shared default '$defaultValue'. Only BUILD and IMPORT install it when solutions use Code Apps, and the first job may download it when the tools cache misses."
                 }
                 elseif ($tool.Kind -eq 'PacCliVersion') {
-                    "PAC CLI is overridden to $overrideDisplay instead of inheriting the shared default '$defaultValue'. BUILD records the installed version in scriptDependencies.lock.json, and every job that runs the dependency installer may download it when the tools cache misses."
+                    "PAC CLI is set to $overrideDisplay, which differs from the shared default '$defaultValue'. BUILD records the installed version in scriptDependencies.lock.json, and jobs that install dependencies may download it when the tools cache misses."
                 }
                 else {
-                    "$($tool.Label) is overridden to $overrideDisplay instead of inheriting the shared default '$defaultValue'. Every job that runs the dependency installer uses this override and BUILD records the resolved version in scriptDependencies.lock.json."
+                    "$($tool.Label) is set to $overrideDisplay, which differs from the shared default '$defaultValue'. Every job that installs dependencies uses this version, and BUILD records the resolved version in scriptDependencies.lock.json."
                 }
                 & $add $tool.Key $message
             }
         }
         elseif (($tool.Kind -in @('PacCliVersion', 'NodeVersion')) -and (-not $SharedDefaults.Contains($tool.Key) -or [string]::IsNullOrWhiteSpace([string]$SharedDefaults[$tool.Key]))) {
             $message = if ($tool.Kind -eq 'NodeVersion') {
-                'Neither the application configuration nor the shared defaults set nodeVersion. BUILD and IMPORT fail when a solution configures Code Apps, and UI tests that require Node.js cannot run.'
+                'No Node.js version is set in the configuration or shared defaults. BUILD and IMPORT fail when a solution uses Code Apps, and UI tests that need Node.js cannot run.'
             }
             else {
-                'Neither the application configuration nor the shared defaults pin PAC CLI, so each job resolves the latest stable release.'
+                'No PAC CLI version is set in the configuration or shared defaults, so each job uses the latest stable release.'
             }
             & $add $tool.Key $message
         }
@@ -1773,10 +1773,10 @@ function Get-AlmRuntimeDependencyWarningFinding {
             if ($null -ne (Get-AlmRuntimeDependencyVersionError -Kind $mapEntry.Kind -Value $value)) { continue }
             if (-not $defaults.Contains($entryName)) {
                 $message = if ($mapEntry.Kind -eq 'ScriptDependency') {
-                    "PowerShell module '$entryName' is not provided by the shared defaults. Every job that runs the dependency installer downloads or installs it, and BUILD records the resolved version in scriptDependencies.lock.json."
+                    "PowerShell module '$entryName' is not in the shared defaults. Every job that installs dependencies downloads or installs it, and BUILD records the resolved version in scriptDependencies.lock.json."
                 }
                 else {
-                    "NuGet package '$entryName' is not provided by the shared defaults. Every job downloads it unless the tools cache has that exact version."
+                    "NuGet package '$entryName' is not in the shared defaults. Every job downloads it unless the tools cache already has that exact version."
                 }
                 & $add $mapEntry.Key $message
                 continue
@@ -1784,15 +1784,15 @@ function Get-AlmRuntimeDependencyWarningFinding {
             $sharedValue = [string]$defaults[$entryName]
             if ($mapEntry.Kind -eq 'ScriptDependency' -and ($value.Trim() -eq '' -or $value.Trim() -eq 'prerelease' -or $null -eq (ConvertTo-AlmRuntimeDependencyNumericVersion -Value $value))) {
                 $selectorDisplay = if ([string]::IsNullOrWhiteSpace($value)) { "''" } else { "'$($value.Trim())'" }
-                & $add $mapEntry.Key "PowerShell module '$entryName' uses the floating selector $selectorDisplay; the selected release must still meet the shared minimum '$sharedValue', and the exact version is recorded only when BUILD writes scriptDependencies.lock.json."
+                & $add $mapEntry.Key "PowerShell module '$entryName' uses the floating version $selectorDisplay. The selected release must still meet the shared minimum '$sharedValue', and the exact version is recorded only when BUILD writes scriptDependencies.lock.json."
                 continue
             }
             if ($value.Trim() -ne $sharedValue.Trim()) {
                 $message = if ($mapEntry.Kind -eq 'ScriptDependency') {
-                    "PowerShell module '$entryName' overrides the shared default '$sharedValue' with '$value'. Every job that runs the dependency installer uses it; the tools cache is keyed by version."
+                    "PowerShell module '$entryName' is set to '$value', which differs from the shared default '$sharedValue'. Every job that installs dependencies uses this version, and the tools cache is keyed by version."
                 }
                 else {
-                    "NuGet package '$entryName' overrides the shared default '$sharedValue' with '$value'. The tools cache is keyed by version, so the first job with the new version downloads it."
+                    "NuGet package '$entryName' is set to '$value', which differs from the shared default '$sharedValue'. The first job with the new version downloads it because the tools cache is keyed by version."
                 }
                 & $add $mapEntry.Key $message
             }
@@ -1983,7 +1983,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
     $rules.AddRange([object[]]@(
         [pscustomobject]@{
             Code          = 'ALM-001'
-            Title         = 'Unmapped solution component'
+            Title         = 'Solution component has no mapped source code'
             RequiredFacts = @('ComponentCandidates')
             Evaluate      = {
                 param($Context)
@@ -2007,14 +2007,14 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = 'unknown component' }
 
                     $message = switch ($kind) {
-                        'Code App' { "Solution '$solutionName' includes Code App '$name', but no codeApps entry points to a project whose power.config.json appDisplayName matches it." }
-                        'Code Site' { "Solution '$solutionName' includes Code Site '$name', but no codeSites entry points to a project whose powerpages.config.json siteName matches it." }
-                        default { "Solution '$solutionName' includes $kind '$name', but no mappings entry covers it." }
+                        'Code App' { "Code App '$name' in solution '$solutionName' does not have source code mapped." }
+                        'Code Site' { "Code Site '$name' in solution '$solutionName' does not have source code mapped." }
+                        default { "$kind '$name' in solution '$solutionName' does not have source code mapped." }
                     }
                     $fix = switch ($kind) {
-                        'Code App' { "Add the Code App project to solutions[].codeApps in guided setup (Configure plug-ins, Code Apps and web resources) or alm-config.psd1." }
-                        'Code Site' { "Add the Code Site project to solutions[].codeSites in guided setup or alm-config.psd1." }
-                        default { "Add a mappings entry for the component in guided setup or alm-config.psd1." }
+                        'Code App' { "In guided setup, open Configure plug-ins, Code Apps and web resources and add the Code App source project to the solution; alternatively add its path to the solution's codeApps in alm-config.psd1." }
+                        'Code Site' { "In guided setup, open Configure plug-ins, Code Apps and web resources and add the Code Site source project to the solution; alternatively add its path to the solution's codeSites in alm-config.psd1." }
+                        default { "In guided setup, open Configure plug-ins, Code Apps and web resources and map the component to its source; alternatively add a mappings entry in alm-config.psd1." }
                     }
                     $findings.Add([pscustomobject]@{
                             Code           = $Context.Rule.Code
@@ -2034,7 +2034,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-002'
-            Title         = 'Unsupported configuration setting'
+            Title         = 'Configuration setting is not recognized'
             RequiredFacts = @()
             Evaluate      = {
                 param($Context)
@@ -2052,8 +2052,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                             SolutionName     = ''
                             ComponentKind    = 'Configuration'
                             ComponentName    = $keyName
-                            Message          = "Configuration setting '$keyName' is not understood by setup or the runtime and is preserved unchanged."
-                            Fix              = "Remove '$keyName' from alm-config.psd1, or correct its spelling so the intended supported setting takes effect."
+                            Message          = "Configuration setting '$keyName' is not recognized, so it has no effect."
+                            Fix              = "Correct or remove '$keyName' in alm-config.psd1. Guided setup preserves unrecognized settings unchanged."
                             Source           = 'Configuration'
                             DocumentationUrl = Get-AlmConfigurationWarningDocumentationUrl -Code $Context.Rule.Code -Ref ([string](Get-AlmDiagnosticPropertyValue -InputObject (Get-AlmDiagnosticApplicationConfiguration -Configuration $Context.Configuration) -PropertyName 'ref'))
                         })
@@ -2075,8 +2075,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                                 SolutionName     = ''
                                 ComponentKind    = 'Hook stage'
                                 ComponentName    = $stageName
-                                Message          = "Hook stage 'hooks.$stageName' is not invoked by the runtime and is preserved unchanged."
-                                Fix              = "Remove hooks.$stageName from alm-config.psd1 or rename it to a supported hook stage."
+                                Message          = "Hook stage 'hooks.$stageName' is not recognized, so it never runs."
+                                Fix              = "Correct or remove hooks.$stageName in alm-config.psd1 so it matches a supported hook stage. Guided setup preserves unrecognized hook stages unchanged."
                                 Source           = 'Configuration'
                                 DocumentationUrl = Get-AlmConfigurationWarningDocumentationUrl -Code $Context.Rule.Code -Ref ([string](Get-AlmDiagnosticPropertyValue -InputObject (Get-AlmDiagnosticApplicationConfiguration -Configuration $Context.Configuration) -PropertyName 'ref'))
                             })
@@ -2087,7 +2087,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-003'
-            Title         = 'Runtime dependency advisory'
+            Title         = 'Tool or package version differs from the shared default'
             RequiredFacts = @('ApplicationConfiguration', 'SharedDefaults')
             Evaluate      = {
                 param($Context)
@@ -2098,7 +2098,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-004'
-            Title         = 'No solution configured for Dataverse deployment'
+            Title         = 'No solution selected for Dataverse deployment'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2109,13 +2109,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context `
                         -ComponentKind 'Solution selection' `
                         -ComponentName 'solutions' `
-                        -Message 'Recommended: add at least one solution.' `
-                        -Fix 'Add a solution in guided setup or alm-config.psd1, or set requiresDataverse = $false when this repository does not need Dataverse.')
+                        -Message 'No solution is selected for Dataverse deployment, so BUILD has nothing to package or deploy.' `
+                        -Fix 'In guided setup, open Configure solutions and add the solutions this repository deploys; alternatively edit solutions in alm-config.psd1, or set requiresDataverse = $false when this repository does not need Dataverse.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-005'
-            Title         = 'Managed identity setting missing'
+            Title         = 'Solution managed identities are not configured'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentitySettingMissing'
             Evaluate      = {
@@ -2124,10 +2124,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 foreach ($entry in @($Context.Facts['ManagedIdentityCatalog'])) {
                     if ($null -eq $entry -or -not [bool]$entry.Source.Exists -or @($entry.Source.Records).Count -eq 0 -or [bool]$entry.HasSetting) { continue }
                     $recordNames = @($entry.Source.Records | ForEach-Object { [string]$_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                    $message = 'Solution ''{0}'' contains managed identity ''{1}'' but managedIdentities is not configured. Add an entry or set managedIdentities = @() to assert none.' -f $entry.SolutionName, ($recordNames -join ''', ''')
+                    $message = 'Solution ''{0}'' contains managed identity ''{1}'', but the solution has no managed identity configuration.' -f $entry.SolutionName, ($recordNames -join ''', ''')
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                 -ComponentKind 'Managed identity' -ComponentName ($recordNames -join ', ') -Message $message `
-                                -Fix 'Add a managedIdentities entry for each solution record in guided setup or alm-config.psd1, or set managedIdentities = @() to assert none.' `
+                                -Fix 'In guided setup, open Configure solutions, edit this solution and add each exported managed identity; alternatively add a managedIdentities entry for each record in alm-config.psd1. Set managedIdentities = @() only when the solution should contain none.' `
                                 -ExtraProperties @{ IdentityName = '' }))
                 }
                 return @($findings.ToArray())
@@ -2135,7 +2135,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-006'
-            Title         = 'Managed identity assertion failed'
+            Title         = 'Managed identities in the solution are excluded by configuration'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityAssertionFailed'
             Evaluate      = {
@@ -2145,10 +2145,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ($null -eq $entry -or -not [bool]$entry.Source.Exists -or @($entry.Source.Records).Count -eq 0) { continue }
                     if (-not [bool]$entry.HasSetting -or @($entry.Identities).Count -gt 0) { continue }
                     $recordNames = @($entry.Source.Records | ForEach-Object { [string]$_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                    $message = 'managedIdentities asserts no identities, but the solution source contains ''{0}''. BUILD will fail.' -f ($recordNames -join ''', ''')
+                    $message = 'The configuration says the solution has no managed identities, but it contains ''{0}''.' -f ($recordNames -join ''', ''')
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                 -ComponentKind 'Managed identity' -ComponentName ($recordNames -join ', ') -Message $message `
-                                -Fix 'Configure a managedIdentities entry for each solution record, or remove the stale managed identity record from the exported solution.' `
+                                -Fix 'In guided setup, open Configure solutions, edit this solution and add a managed identities entry for each listed record; alternatively update managedIdentities in alm-config.psd1. Remove the stale managed identity record in DEV and export the solution again if it is no longer needed.' `
                                 -ExtraProperties @{ IdentityName = '' }))
                 }
                 return @($findings.ToArray())
@@ -2156,7 +2156,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-007'
-            Title         = 'Managed identity name missing'
+            Title         = 'Managed identity entry has no name'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityNameMissing'
             Evaluate      = {
@@ -2168,8 +2168,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         if (-not [string]::IsNullOrWhiteSpace($identityName)) { continue }
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName 'unnamed identity' `
-                                    -Message ('A managedIdentities entry for solution ''{0}'' has no name.' -f $entry.SolutionName) `
-                                    -Fix 'Give the managedIdentities entry the name of its managedidentity record from the exported solution.' `
+                                    -Message ('A managed identity entry for solution ''{0}'' has no name.' -f $entry.SolutionName) `
+                                    -Fix 'In guided setup, open Configure solutions, edit this solution and give the managed identity entry the name of its record under solutions/<name>/managedidentities; alternatively set name in alm-config.psd1.' `
                                     -ExtraProperties @{ IdentityName = '' }))
                     }
                 }
@@ -2178,7 +2178,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-008'
-            Title         = 'Managed identity application ID shared across environments'
+            Title         = 'One managed identity is shared across environments'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentitySharedApplicationId'
             Evaluate      = {
@@ -2191,10 +2191,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         $applicationId = [string](Get-AlmDiagnosticPropertyValue -InputObject $identity -PropertyName 'applicationId')
                         $parsedGuid = [guid]::Empty
                         if (-not [guid]::TryParse($applicationId, [ref]$parsedGuid)) { continue }
-                        $message = 'Managed identity ''{0}'' uses a literal application ID. Every environment will use the same identity; use $(VARIABLE_NAME) for a separate identity per environment.' -f $identityLabel
+                        $message = 'Managed identity ''{0}'' uses one fixed application ID, so every environment shares the same identity.' -f $identityLabel
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityLabel -Message $message `
-                                    -Fix 'Replace applicationId with a single $(VARIABLE_NAME) placeholder and set a different application ID for each environment.' `
+                                    -Fix 'In guided setup, open Configure solutions, edit this solution and replace applicationId with a single $(VARIABLE_NAME) placeholder; alternatively edit applicationId in alm-config.psd1. Set a different application ID for each environment.' `
                                     -ExtraProperties @{ IdentityName = $identityLabel }))
                     }
                 }
@@ -2203,7 +2203,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-009'
-            Title         = 'Managed identity application ID invalid'
+            Title         = 'Managed identity application ID is invalid'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityApplicationIdInvalid'
             Evaluate      = {
@@ -2217,10 +2217,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         $parsedGuid = [guid]::Empty
                         if ([guid]::TryParse($applicationId, [ref]$parsedGuid)) { continue }
                         if (Test-AlmDiagnosticManagedIdentityIdentifierShape -Value $applicationId) { continue }
-                        $message = 'Managed identity ''{0}'' applicationId must be a GUID or a single $(ENV_VAR) placeholder.' -f $identityLabel
+                        $message = 'Managed identity ''{0}'' has an invalid application ID. Use a GUID or a single $(VARIABLE_NAME) placeholder.' -f $identityLabel
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityLabel -Message $message `
-                                    -Fix 'Set applicationId to a GUID for one environment or a single $(VARIABLE_NAME) placeholder for per-environment values.' `
+                                    -Fix 'In guided setup, open Configure solutions, edit this solution and set applicationId to a GUID for one environment or a single $(VARIABLE_NAME) placeholder for per-environment values; alternatively edit applicationId in alm-config.psd1.' `
                                     -ExtraProperties @{ IdentityName = $identityLabel }))
                     }
                 }
@@ -2229,7 +2229,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-010'
-            Title         = 'Managed identity federated credential check without certificate'
+            Title         = 'Managed identity credential check requires a certificate'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityErrorCheckWithoutCertificate'
             Evaluate      = {
@@ -2243,10 +2243,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         if ([string]::IsNullOrWhiteSpace($checkMode)) { $checkMode = 'warn' }
                         $certificatePath = [string](Get-AlmDiagnosticPropertyValue -InputObject $identity -PropertyName 'certificatePath')
                         if ($checkMode -ne 'error' -or -not [string]::IsNullOrWhiteSpace($certificatePath)) { continue }
-                        $message = 'Managed identity ''{0}'' uses federatedCredentialCheck = ''error'' but has no certificatePath. Deployment will fail because the FIC cannot be computed or verified.' -f $identityLabel
+                        $message = 'Managed identity ''{0}'' will fail its federated credential check because no certificate is configured.' -f $identityLabel
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityLabel -Message $message `
-                                    -Fix 'Add the public certificatePath for the managed identity or change federatedCredentialCheck to warn or off.' `
+                                    -Fix 'In guided setup, open Configure solutions, edit this solution and add the public certificatePath, or change federatedCredentialCheck to warn or off; alternatively make the same change in alm-config.psd1.' `
                                     -ExtraProperties @{ IdentityName = $identityLabel }))
                     }
                 }
@@ -2255,7 +2255,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-011'
-            Title         = 'Managed identity record missing from solution source'
+            Title         = 'Configured managed identity is not in the solution'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityRecordMissing'
             Evaluate      = {
@@ -2267,10 +2267,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         $identityName = ([string](Get-AlmDiagnosticPropertyValue -InputObject $identity -PropertyName 'name')).Trim()
                         if ([string]::IsNullOrWhiteSpace($identityName)) { continue }
                         if (@($entry.Source.Records | Where-Object { [string]$_.Name -ieq $identityName }).Count -gt 0) { continue }
-                        $message = 'Managed identity ''{0}'' is not in the solution source. Add the managedidentity record to solution ''{1}'' in DEV and export again.' -f $identityName, $entry.SolutionName
+                        $message = 'Managed identity ''{0}'' is not in the exported solution ''{1}''.' -f $identityName, $entry.SolutionName
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityName -Message $message `
-                                    -Fix 'Create the managed identity record in DEV, bind it and export the solution source again.' `
+                                    -Fix 'In guided setup, open Configure solutions and correct the entry name if it is wrong; otherwise create the managed identity record in DEV, bind it to the intended component and export the solution again. Alternatively edit the entry name in alm-config.psd1.' `
                                     -ExtraProperties @{ IdentityName = $identityName }))
                     }
                 }
@@ -2279,7 +2279,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-012'
-            Title         = 'Managed identity component not bound'
+            Title         = 'Managed identity is not linked to its component'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityComponentUnbound'
             Evaluate      = {
@@ -2304,15 +2304,15 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                                     ([string]$_.Name -ieq $componentName -or [string]$_.SimpleName -ieq $componentName)
                                 })
                             if ($componentMatches.Count -gt 0) { continue }
-                            $message = 'Managed identity ''{0}'' is not bound to {1} ''{2}'' in the solution source. Bind it in DEV and export again.' -f $identityName, $componentType, $componentName
+                            $message = 'Managed identity ''{0}'' is not linked to {1} ''{2}'' in the solution.' -f $identityName, $componentType, $componentName
                         }
                         elseif ($bound.Count -eq 0) {
-                            $message = 'Managed identity ''{0}'' is not bound to any plug-in package or assembly in the solution source. Bind it in DEV and export again.' -f $identityName
+                            $message = 'Managed identity ''{0}'' is not linked to any plug-in package or assembly in the solution.' -f $identityName
                         }
                         else { continue }
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityName -Message $message `
-                                    -Fix 'Bind the managed identity to its plug-in package or assembly in DEV and export the solution source again.' `
+                                    -Fix 'In guided setup, open Configure solutions and correct the component type or name if it is wrong; otherwise bind the managed identity to its plug-in package or assembly in DEV and export the solution again. Alternatively edit the component entry in alm-config.psd1.' `
                                     -ExtraProperties @{ IdentityName = $identityName }))
                     }
                 }
@@ -2321,7 +2321,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-013'
-            Title         = 'Managed identity also bound to plug-in assembly'
+            Title         = 'Managed identity is also linked to a plug-in assembly'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityAssemblyBinding'
             Evaluate      = {
@@ -2346,10 +2346,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                                 [string]$_.IdentityId -eq $identityId
                             })
                         if ($assemblyMatches.Count -eq 0) { continue }
-                        $message = 'Managed identity ''{0}'' is also bound to plug-in assembly ''{1}''. Keep the binding on the package; the link does not carry between component types.' -f $identityName, $componentName
+                        $message = 'Managed identity ''{0}'' is also linked to plug-in assembly ''{1}'', but the link does not carry from the plug-in package to the assembly.' -f $identityName, $componentName
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $identityName -Message $message `
-                                    -Fix 'Keep the managed identity binding on the plug-in package and remove the unintended plug-in assembly binding.' `
+                                    -Fix 'In DEV, keep the managed identity link on the plug-in package, remove the unintended plug-in assembly link and export the solution again. No guided setup or alm-config.psd1 change is normally needed.' `
                                     -ExtraProperties @{ IdentityName = $identityName }))
                     }
                 }
@@ -2358,7 +2358,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-014'
-            Title         = 'Managed identity record not configured'
+            Title         = 'Solution managed identity has no configuration entry'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentityRecordUnconfigured'
             Evaluate      = {
@@ -2374,10 +2374,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     foreach ($record in @($entry.Source.Records)) {
                         $recordName = [string]$record.Name
                         if ([string]::IsNullOrWhiteSpace($recordName) -or $configuredNames.Contains($recordName)) { continue }
-                        $message = 'Solution ''{0}'' contains managed identity ''{1}'' with no managedIdentities entry. Add one so deployment cannot use the development application ID.' -f $entry.SolutionName, $recordName
+                        $message = 'Solution ''{0}'' contains managed identity ''{1}'', but no configuration entry describes it, so deployment would keep the development application ID.' -f $entry.SolutionName, $recordName
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $recordName -Message $message `
-                                    -Fix 'Add a managedIdentities entry for the record so each environment receives its own application ID.' `
+                                    -Fix 'In guided setup, open Configure solutions, edit this solution and add a managed identities entry for this record, including its component and per-environment application ID; alternatively add it to managedIdentities in alm-config.psd1. If the record is stale, remove it from the solution in DEV and export again.' `
                                     -ExtraProperties @{ IdentityName = $recordName }))
                     }
                 }
@@ -2386,7 +2386,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-015'
-            Title         = 'Managed identity solution source missing'
+            Title         = 'Managed identity solution source is missing'
             RequiredFacts = @('ManagedIdentityCatalog')
             SetupCode     = 'ManagedIdentitySourceMissing'
             Evaluate      = {
@@ -2394,10 +2394,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $findings = [System.Collections.Generic.List[object]]::new()
                 foreach ($entry in @($Context.Facts['ManagedIdentityCatalog'])) {
                     if ([bool]$entry.Source.Exists -or -not [bool]$entry.HasSetting -or @($entry.Identities).Count -eq 0) { continue }
-                    $message = 'Solution source folder ''solutions/{0}'' was not found. Export the solution before BUILD.' -f $entry.SolutionName
+                    $message = 'The source folder for solution ''{0}'' is missing, so its managed identities cannot be checked or deployed.' -f $entry.SolutionName
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                 -ComponentKind 'Managed identity' -ComponentName $entry.SolutionName -Message $message `
-                                -Fix 'Export the solution from DEV so its managed identity records and bindings are available in the repository.' `
+                                -Fix 'Export the solution from DEV so its source is committed under solutions/<name>. If the configuration entry is out of date, rename or remove it in guided setup (Configure solutions) or alm-config.psd1.' `
                                 -ExtraProperties @{ IdentityName = '' }))
                 }
                 return @($findings.ToArray())
@@ -2405,7 +2405,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-016'
-            Title         = 'Managed identity environment variable required'
+            Title         = 'Managed identity variable is not set for an environment'
             RequiredFacts = @('ManagedIdentityCatalog', 'ManagedIdentityEnvironmentNames')
             SetupCode     = 'ManagedIdentityEnvironmentVariable'
             LiveOnly      = $true
@@ -2441,10 +2441,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         else {
                             'managed identities {0}' -f (@($identityLabels | ForEach-Object { '''{0}''' -f $_ }) -join ', ')
                         }
-                        $message = 'Set {0} in {1} for {2}.' -f $variableName, $targetText, $identityText
+                        $message = '{0} is required for {2} in {1} and must be set there.' -f $variableName, $targetText, $identityText
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $entry.SolutionName `
                                     -ComponentKind 'Managed identity' -ComponentName $variableName -Message $message `
-                                    -Fix ('Set {0} in the configured environments or environment value source.' -f $variableName) `
+                                    -Fix ('In guided setup, open Choose branches and environments and set {0} for each listed environment; alternatively set it in the configured environment value source or add it to the platform environment values.' -f $variableName) `
                                     -ExtraProperties @{ IdentityName = ($identityLabels -join ', ') }))
                     }
                 }
@@ -2453,39 +2453,39 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-017'
-            Title         = 'CMR source metadata missing'
+            Title         = 'Copilot Managed Runtime app source metadata is missing'
             RequiredFacts = @('CmrMetadata')
             Evaluate      = {
                 param($Context)
                 $findings = [System.Collections.Generic.List[object]]::new()
                 foreach ($app in @($Context.Facts['CmrMetadata'])) {
                     if ($null -eq $app -or $app.MetadataState -ne 'Missing') { continue }
-                    $message = 'CMR app ''{0}'' has no exported source metadata at ''{1}'' yet, so setup cannot check its CMR connection reference prerequisites. Export the app first.' -f $app.DisplayName, $app.MetadataRelativePath
+                    $message = 'Copilot Managed Runtime app ''{0}'' has no exported source metadata at ''{1}'', so its connection reference requirements cannot be checked.' -f $app.DisplayName, $app.MetadataRelativePath
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'CMR app' -ComponentName $app.AppKey -Message $message `
-                                -Fix ('Export the CMR app source so {0} is present in the repository.' -f $app.MetadataRelativePath) -Source 'Repository'))
+                                -Fix ('In guided setup, open Configure Copilot Managed Runtime apps and confirm the app entry; export the app from DEV so cmr-apps/<key>/ms.config.json is committed, or remove the stale entry in guided setup or cmrApps in alm-config.psd1. Expected path: {0}' -f $app.MetadataRelativePath) -Source 'Repository'))
                 }
                 return @($findings.ToArray())
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-018'
-            Title         = 'CMR source metadata unreadable'
+            Title         = 'Copilot Managed Runtime app source metadata cannot be read'
             RequiredFacts = @('CmrMetadata')
             Evaluate      = {
                 param($Context)
                 $findings = [System.Collections.Generic.List[object]]::new()
                 foreach ($app in @($Context.Facts['CmrMetadata'])) {
                     if ($null -eq $app -or $app.MetadataState -ne 'Unreadable') { continue }
-                    $message = 'CMR app ''{0}'' exported source metadata at ''{1}'' could not be read, so setup cannot check its CMR connection reference prerequisites. Export the app again.' -f $app.DisplayName, $app.MetadataRelativePath
+                    $message = 'Source metadata for Copilot Managed Runtime app ''{0}'' at ''{1}'' could not be read, so its connection reference requirements cannot be checked.' -f $app.DisplayName, $app.MetadataRelativePath
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'CMR app' -ComponentName $app.AppKey -Message $message `
-                                -Fix ('Re-export the CMR app so {0} is valid JSON object metadata.' -f $app.MetadataRelativePath) -Source 'Repository'))
+                                -Fix ('Re-export the app from DEV so {0} is valid JSON, or repair the checked-in file. In guided setup, use Configure Copilot Managed Runtime apps to confirm or remove the app entry; alternatively edit cmrApps in alm-config.psd1.' -f $app.MetadataRelativePath) -Source 'Repository'))
                 }
                 return @($findings.ToArray())
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-019'
-            Title         = 'CMR configuration file missing'
+            Title         = 'Copilot Managed Runtime app configuration file is missing'
             RequiredFacts = @('CmrMetadata')
             Evaluate      = {
                 param($Context)
@@ -2493,9 +2493,9 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 foreach ($app in @($Context.Facts['CmrMetadata'])) {
                     if ($null -eq $app) { continue }
                     foreach ($relativePath in @($app.MissingConfigurationFiles)) {
-                        $message = 'CMR app ''{0}'' configurationFiles source path ''{1}'' does not exist at ''cmr-apps/{2}/{1}'' yet, so setup cannot check its placeholder prerequisites. Export or add the file first.' -f $app.DisplayName, $relativePath, $app.AppKey
+                        $message = 'Copilot Managed Runtime app ''{0}'' lists configuration file ''{1}'', but cmr-apps/{2}/{1} does not exist.' -f $app.DisplayName, $relativePath, $app.AppKey
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'CMR app' -ComponentName $app.AppKey -Message $message `
-                                    -Fix ('Add or export cmr-apps/{0}/{1} in the repository.' -f $app.AppKey, $relativePath) -Source 'Repository'))
+                                    -Fix ('In guided setup, open Configure Copilot Managed Runtime apps and correct or remove the configuration file entry; alternatively edit configurationFiles in alm-config.psd1. Export the app from DEV or add the missing file at cmr-apps/{0}/{1}.' -f $app.AppKey, $relativePath) -Source 'Repository'))
                     }
                 }
                 return @($findings.ToArray())
@@ -2503,7 +2503,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-020'
-            Title         = 'Playwright UI tests without account slots'
+            Title         = 'UI tests have no test account slots'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2512,13 +2512,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $settings = Get-AlmPlaywrightDiagnosticConfiguration -Configuration $raw
                 if (-not $settings.Enabled -or @($settings.Accounts).Count -gt 0) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'accounts' `
-                        -Message 'No account slots are configured, so UI tests cannot start.' `
-                        -Fix 'Add at least one account slot and its environment values in guided setup or alm-config.psd1.')
+                        -Message 'UI tests are enabled but no test account slots are configured, so the tests cannot sign in.' `
+                        -Fix 'In guided setup, open Configure UI tests and add at least one account slot with its environment values; alternatively add playwright.accounts in alm-config.psd1, or set playwright.enabled to $false.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-021'
-            Title         = 'Playwright UI tests without selected environments'
+            Title         = 'UI tests have no selected environments'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2527,13 +2527,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $settings = Get-AlmPlaywrightDiagnosticConfiguration -Configuration $raw
                 if (-not $settings.Enabled -or $settings.EnvironmentMode -ne 'OptIn' -or @($settings.Environments).Count -gt 0) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'environments' `
-                        -Message 'UI tests are enabled but no environments are selected. Choose at least one environment or switch to All.' `
-                        -Fix 'Select at least one environment or switch playwright.environmentMode to All, or disable UI tests.')
+                        -Message 'UI tests are enabled, but no environments are selected to run them.' `
+                        -Fix 'In guided setup, open Configure UI tests and select at least one environment or choose All; alternatively set playwright.environments or environmentMode in alm-config.psd1, or disable UI tests.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-022'
-            Title         = 'Playwright test path invalid'
+            Title         = 'UI test folder path is invalid'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2545,13 +2545,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $unsafe = [System.IO.Path]::IsPathRooted($path) -or @($path.Split('/') | Where-Object { $_ -in @('.', '..') }).Count -gt 0
                 if (-not $unsafe) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'path' `
-                        -Message ('The Playwright test path ''{0}'' must be repository-relative without ''.'' or ''..'' segments.' -f $path) `
-                        -Fix 'Set playwright.path to a repository-relative folder inside the application repository.')
+                        -Message ('The UI test folder path ''{0}'' must be a relative path inside the repository.' -f $path) `
+                        -Fix 'In guided setup, open Configure UI tests and set the test folder to a repository-relative folder such as tests/playwright; alternatively edit playwright.path in alm-config.psd1.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-023'
-            Title         = 'Playwright test folder missing'
+            Title         = 'UI test folder does not exist'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2566,13 +2566,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $testPath = Join-Path $repositoryRoot ($path -replace '/', [System.IO.Path]::DirectorySeparatorChar)
                 if (Test-Path -LiteralPath $testPath -PathType Container) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'path' `
-                        -Message ('The Playwright test folder ''{0}'' does not exist yet. Use Scaffold Playwright project to create a starter.' -f $path) `
-                        -Fix 'Scaffold the Playwright project or set playwright.path to an existing project folder.' -Source 'Repository')
+                        -Message ('The UI test folder ''{0}'' does not exist in the repository.' -f $path) `
+                        -Fix 'In guided setup, open Configure UI tests and choose Scaffold Playwright project to create a starter, or set the folder to an existing project; alternatively edit playwright.path in alm-config.psd1.' -Source 'Repository')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-024'
-            Title         = 'Playwright test project has no package.json'
+            Title         = 'UI test project has no package.json'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2587,13 +2587,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $testPath = Join-Path $repositoryRoot ($path -replace '/', [System.IO.Path]::DirectorySeparatorChar)
                 if (-not (Test-Path -LiteralPath $testPath -PathType Container) -or (Test-Path -LiteralPath (Join-Path $testPath 'package.json') -PathType Leaf)) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'package.json' `
-                        -Message ('The Playwright test folder ''{0}'' has no package.json.' -f $path) `
-                        -Fix 'Scaffold the Playwright project or add package.json to the configured test folder.' -Source 'Repository')
+                        -Message ('The UI test folder ''{0}'' has no package.json.' -f $path) `
+                        -Fix 'In guided setup, open Configure UI tests and choose Scaffold Playwright project, or add package.json to the configured folder; alternatively edit playwright.path in alm-config.psd1.' -Source 'Repository')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-025'
-            Title         = 'Playwright UI tests without stages'
+            Title         = 'UI tests have no stages selected'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2602,13 +2602,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $settings = Get-AlmPlaywrightDiagnosticConfiguration -Configuration $raw
                 if (-not $settings.Enabled -or @($settings.RunOn).Count -gt 0) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName 'runOn' `
-                        -Message 'No UI test stages are selected, so tests will not run during EXPORT or DEPLOY.' `
-                        -Fix 'Select at least one UI test stage or disable Playwright UI tests.')
+                        -Message 'UI tests are enabled, but no run stages are selected. The runtime falls back to preExport and preDeploy, which do not test the newly imported version.' `
+                        -Fix 'In guided setup, open Configure UI tests and select at least one stage (preExport, preDeploy or postDeploy); alternatively edit playwright.runOn in alm-config.psd1, or disable UI tests.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-026'
-            Title         = 'Playwright environment account value missing'
+            Title         = 'UI test environment is missing account values'
             RequiredFacts = @('ApplicationConfiguration', 'PlaywrightEnvironmentAccountState')
             LiveOnly      = $true
             LiveReason    = 'UI test account values and secrets are stored in GitHub environments or Azure DevOps variable groups, not in the repository; whether each environment already has them cannot be decided offline.'
@@ -2636,9 +2636,9 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         foreach ($kind in $requiredKinds) {
                             $runtimeName = 'ALM_TEST_{0}_{1}' -f $account.ToUpperInvariant(), $suffixByKind[$kind]
                             if (@($configuredNames | Where-Object { $_ -ieq $runtimeName }).Count -gt 0) { continue }
-                            $message = 'Environment ''{0}'' has no {1} for account slot ''{2}''.' -f $environmentName, $kind, $account
+                            $message = 'The UI test environment ''{0}'' is missing the {1} value for account slot ''{2}''.' -f $environmentName, $kind, $account
                             $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Playwright UI tests' -ComponentName $runtimeName -Message $message `
-                                        -Fix ('Set {0} for environment {1} in guided setup or platform storage.' -f $runtimeName, $environmentName) `
+                                        -Fix ('In guided setup, open Configure UI tests or Choose branches and environments and set {0} for environment {1}; alternatively set it in the environment value source or edit playwright in alm-config.psd1.' -f $runtimeName, $environmentName) `
                                         -Source 'Environment' -ExtraProperties @{ EnvironmentName = $environmentName }))
                         }
                     }
@@ -2648,7 +2648,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-027'
-            Title         = 'Security assignments exclude every environment'
+            Title         = 'Security assignments apply to no environments'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2659,14 +2659,14 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $exclude = @($excludeValue | ForEach-Object { [string]$_ })
                 if (@($exclude | Where-Object { $_ -eq '*' }).Count -eq 0) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Security assignments' -ComponentName 'excludeEnvironments' `
-                        -Message "The '*' pattern excludes every environment. Security assignments will never run." `
-                        -Fix 'Remove the global * exclusion pattern or narrow it to the environments that should be skipped.' `
+                        -Message 'Security assignments are excluded for every environment, so no security assignment rule will run.' `
+                        -Fix 'In guided setup, open Advanced > Security assignments and remove the * exclusion or narrow it to the environments that should be skipped; alternatively edit securityAssignments.excludeEnvironments in alm-config.psd1.' `
                         -ExtraProperties @{ Scope = 'Excluded environments' })
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-028'
-            Title         = 'Security assignment targets system-managed team'
+            Title         = 'Security assignment targets a system team'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2682,8 +2682,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     $systemManaged = [bool](Get-AlmDiagnosticPropertyValue -InputObject $principal -PropertyName 'systemManaged')
                     if ($type -ne 'Team' -or -not $systemManaged) { return }
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Security assignments' -ComponentName $scope `
-                                -Message 'Targets a system-managed/default team. Role or profile assignments affect every user in that business unit.' `
-                                -Fix 'Use a regular owner team or an Entra ID group team unless every user in the business unit should receive the assignment.' `
+                                -Message 'A security assignment targets a system-managed team, so it affects every user in that team''s business unit.' `
+                                -Fix 'In guided setup, open Advanced > Security assignments and choose a regular owner team or an Entra ID group team unless every user in the business unit should receive the assignment; alternatively edit the principal in securityAssignments in alm-config.psd1.' `
                                 -ExtraProperties @{ Scope = $scope }))
                 }
                 foreach ($collectionName in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships')) {
@@ -2701,7 +2701,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-029'
-            Title         = 'Security assignment Replace mode removes other roles'
+            Title         = 'Security assignment removes other roles'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2719,8 +2719,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         if ($mode -eq 'Replace') {
                             $scope = "securityRoles[$index]"
                             $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Security assignments' -ComponentName $scope `
-                                        -Message 'Replace removes every other direct role for this principal in the selected business unit. Include Basic User if it should stay.' `
-                                        -Fix 'Confirm the replacement is intentional and include Basic User or any other required role in the rule.' `
+                                        -Message 'A Replace security role rule removes every other direct role for this principal in the selected business unit, including Basic User unless it is listed.' `
+                                        -Fix 'In guided setup, open Advanced > Security assignments, edit this rule and include every role that must remain, or change the mode to Add; alternatively edit mode and roles in securityAssignments in alm-config.psd1.' `
                                         -ExtraProperties @{ Scope = $scope }))
                         }
                     }
@@ -2731,7 +2731,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-030'
-            Title         = 'Environment values file uses the current branch'
+            Title         = 'Environment values file points at the current branch'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -2747,8 +2747,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ($file -is [System.Collections.IDictionary]) { $branch = [string](Get-AlmDiagnosticPropertyValue -InputObject $file -PropertyName 'branch') }
                     if ($mode -eq 'repository' -and [string]::IsNullOrWhiteSpace($branch)) {
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Environment values' -ComponentName 'variables' `
-                                    -Message 'Variables source uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels.' `
-                                    -Fix 'Set environmentValueSources.variables.file.branch to a branch separate from the artifact branches.' `
+                                    -Message 'The variables file uses the current branch. A value change on that branch can invalidate artifact versions and labels.' `
+                                    -Fix 'In guided setup, open Advanced > Configure environment value sources, edit the variables source and choose a branch separate from the artifact branches; alternatively set environmentValueSources.variables.file.branch in alm-config.psd1.' `
                                     -ExtraProperties @{ Scope = 'environmentValueSources.variables' }))
                     }
                 }
@@ -2783,8 +2783,8 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         if ($mode -ne 'repository' -or -not [string]::IsNullOrWhiteSpace($branch)) { continue }
                         $scope = "environmentValueSources.environments.$environmentName.variables"
                         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Environment values' -ComponentName ([string]$environmentName) `
-                                    -Message ('Variables source for ''{0}'' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels.' -f $environmentName) `
-                                    -Fix ('Set environmentValueSources.environments.{0}.variables.file.branch to a branch separate from the artifact branches.' -f $environmentName) `
+                                    -Message ('The variables file for environment ''{0}'' uses the current branch. A value change on that branch can invalidate artifact versions and labels.' -f $environmentName) `
+                                    -Fix ('In guided setup, open Advanced > Configure environment value sources and give this environment a variables branch separate from the artifact branches; alternatively set environmentValueSources.environments.{0}.variables.file.branch in alm-config.psd1.' -f $environmentName) `
                                     -ExtraProperties @{ Scope = $scope; EnvironmentName = [string]$environmentName }))
                     }
                 }
@@ -2793,7 +2793,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-031'
-            Title         = 'Environment values file is on another branch'
+            Title         = 'Environment values file is on a different branch than publication'
             RequiredFacts = @('EnvironmentValuePublicationBranchState')
             LiveOnly      = $true
             LiveReason    = 'The target publication branch and pull request target come from the live setup publication context, not from repository configuration files.'
@@ -2807,9 +2807,9 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     $branch = [string](Get-AlmDiagnosticPropertyValue -InputObject $entry -PropertyName 'Branch')
                     $publishBranch = [string](Get-AlmDiagnosticPropertyValue -InputObject $entry -PropertyName 'PublishBranch')
                     if ([string]::IsNullOrWhiteSpace($branch) -or [string]::IsNullOrWhiteSpace($publishBranch) -or $branch -ieq $publishBranch) { continue }
-                    $message = 'Environment variables file ''{0}'' for ''{1}'' is configured on branch ''{2}'', not the publication branch ''{3}''. Update that branch separately; setup did not overwrite it.' -f $path, $environmentName, $branch, $publishBranch
+                    $message = 'The variables file ''{0}'' for environment ''{1}'' is on branch ''{2}'', not the branch setup published to (''{3}''), so setup left it unchanged.' -f $path, $environmentName, $branch, $publishBranch
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Environment values' -ComponentName $path -Message $message `
-                                -Fix ('Update the variables file on branch ''{0}'' separately or move it to the publication branch.' -f $branch) `
+                                -Fix ('In guided setup, open Advanced > Configure environment value sources and point this environment to the publication branch, or update the variables file on branch ''{0}'' separately; alternatively edit environmentValueSources.environments.{1}.variables.file.branch in alm-config.psd1.' -f $branch, $environmentName) `
                                 -Source 'Environment' -ExtraProperties @{ EnvironmentName = $environmentName; Scope = "environmentValueSources.environments.$environmentName.variables" }))
                 }
                 return @($findings.ToArray())
@@ -2817,7 +2817,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-032'
-            Title         = 'Required runtime value missing'
+            Title         = 'Required environment value is missing'
             RequiredFacts = @('RuntimeValueRequirementState')
             LiveOnly      = $true
             LiveReason    = 'GitHub or Azure DevOps environment variables, connection reference values and secrets live in platform storage and are not present in the repository, so their presence can only be checked with a live connection.'
@@ -2851,14 +2851,14 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                         '{0}: {1}' -f $entry.Key, ($entry.Value -join ', ')
                     }
                 )
-                $message = 'Required environment variable and connection reference values are missing from GitHub or Azure DevOps environment storage ({0}). Select each environment''s values item to edit them.' -f ($summaries -join '; ')
+                $message = 'Required environment values are missing: {0}.' -f ($summaries -join '; ')
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Environment value' -ComponentName 'Runtime values' `
-                        -Message $message -Fix 'Set the missing values for each environment in guided setup or the configured environment value source.' -Source 'Environment')
+                        -Message $message -Fix 'In guided setup, open Choose branches and environments and select each environment''s values item to add the missing values; alternatively set them in the configured environment value source.' -Source 'Environment')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-033'
-            Title         = 'Runtime value requirements could not be assessed'
+            Title         = 'Environment values could not be checked'
             RequiredFacts = @('RuntimeValueAssessmentFailure')
             LiveOnly      = $true
             LiveReason    = 'Runtime value requirements come from solution components discovered in the DEV Dataverse environment; assessing them requires a live Dataverse connection and DEV environment.'
@@ -2867,12 +2867,12 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 $message = [string]$Context.Facts['RuntimeValueAssessmentFailure']
                 if ([string]::IsNullOrWhiteSpace($message)) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Environment value' -ComponentName 'Runtime values' `
-                        -Message $message -Fix 'Configure a DEV environment and resolve the Dataverse discovery connection, then review runtime values.' -Source 'Environment')
+                        -Message $message -Fix 'In guided setup, open Choose branches and environments, confirm a working DEV environment is configured and your account can read its solutions, then review the environment values again.' -Source 'Environment')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-034'
-            Title         = 'Pull-request-required branch blocks direct commits'
+            Title         = 'Branch protection blocks direct updates'
             RequiredFacts = @('BranchProtectionState')
             LiveOnly      = $true
             LiveReason    = 'Whether the repository default branch requires pull requests is a GitHub branch protection or Azure DevOps branch policy setting read through the live platform API, not a repository file.'
@@ -2890,22 +2890,22 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 # default. A develop-only layout leaves the protected default branch unmanaged.
                 $onlyManagedBranch = if ($states.Count -eq 1) { [string](Get-AlmDiagnosticPropertyValue -InputObject $states[0] -PropertyName 'BranchName') } else { '' }
                 if (-not [string]::IsNullOrWhiteSpace($defaultBranch) -and $onlyManagedBranch -ieq $defaultBranch) {
-                    $message = 'Pull requests are required for ''{0}'', but setup only manages that branch. Exports and deployments commit directly to it, so they will be blocked. Add a second branch such as develop and keep ''{0}'' for releases.' -f $defaultBranch
+                    $message = 'Branch ''{0}'' requires pull requests, but setup only manages that branch. Exports and deployments commit directly to it and will be blocked.' -f $defaultBranch
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Branch configuration' -ComponentName $defaultBranch `
-                                -Message $message -Fix ('Add a second branch such as develop and use it for DEV and deployments while keeping {0} for releases.' -f $defaultBranch) -Source 'Environment'))
+                                -Message $message -Fix ('In guided setup, open Choose branches and environments and add a second branch such as develop for DEV and deployments while keeping {0} for releases; alternatively edit branches in alm-config.psd1.' -f $defaultBranch) -Source 'Environment'))
                 }
                 $defaultState = $states | Where-Object { [string](Get-AlmDiagnosticPropertyValue -InputObject $_ -PropertyName 'BranchName') -ieq $defaultBranch } | Select-Object -First 1
                 if ($null -ne $defaultState -and [bool](Get-AlmDiagnosticPropertyValue -InputObject $defaultState -PropertyName 'HasDevEnvironment')) {
-                    $message = 'Pull requests are required for ''{0}'', but it has a DEV environment. Exports from DEV commit directly to the branch, so they will be blocked. Use a different branch for DEV, such as develop.' -f $defaultBranch
+                    $message = 'Branch ''{0}'' requires pull requests but has a DEV environment. Exports from DEV commit directly to the branch and will be blocked.' -f $defaultBranch
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Branch configuration' -ComponentName $defaultBranch `
-                                -Message $message -Fix ('Move the DEV environment to a different branch such as develop.' -f $defaultBranch) -Source 'Environment'))
+                                -Message $message -Fix ('In guided setup, open Choose branches and environments and move the DEV environment to a different branch such as develop; alternatively edit branches in alm-config.psd1.' -f $defaultBranch) -Source 'Environment'))
                 }
                 return @($findings.ToArray())
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-035'
-            Title         = 'Deployment identity shared across environments'
+            Title         = 'One deployment identity is shared across environments'
             RequiredFacts = @('EnvironmentDeploymentConfigurations')
             LiveOnly      = $true
             LiveReason    = 'Deployment service principal and service account allocations come from the live GitHub environment or Azure DevOps service connection credentials; the repository does not store which identity each environment uses.'
@@ -2929,7 +2929,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-037'
-            Title         = 'Service account eligibility could not be confirmed'
+            Title         = 'Service account eligibility was not confirmed'
             RequiredFacts = @('ServiceAccountValidationIssues')
             LiveOnly      = $true
             LiveReason    = 'Service account eligibility needs live Microsoft Entra ID, licence and environment security-group data from Microsoft Graph and the Power Platform API; none of that tenant state is available in the repository.'
@@ -2941,7 +2941,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ([string]::IsNullOrWhiteSpace([string]$issue)) { continue }
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Service account' -ComponentName $userPrincipalName `
                                 -Message ([string]$issue) `
-                                -Fix 'Confirm the account is enabled, holds an eligible licence or per-app plan and, when the environment has a security group, is a direct member; continue if the finding does not apply.' `
+                                -Fix 'In guided setup, open Choose branches and environments and confirm the service account is enabled, has an eligible licence or per-app plan and is a direct member of any environment security group; alternatively fix those settings in Microsoft Entra ID and the environment. Continue if the finding does not apply.' `
                                 -Source 'Environment'))
                 }
                 return @($findings.ToArray())
@@ -2949,7 +2949,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-038'
-            Title         = 'Entra federated credential setup warning'
+            Title         = 'Federated credential could not be added or verified'
             RequiredFacts = @('FederatedCredentialSetupIssues')
             LiveOnly      = $true
             LiveReason    = 'Adding or verifying the Entra ID federated credential requires live Microsoft Graph access to the application object and live GitHub or Azure DevOps service connection issuer and subject properties.'
@@ -2960,7 +2960,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     if ([string]::IsNullOrWhiteSpace([string]$issue)) { continue }
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Federated credential' -ComponentName '' `
                                 -Message ([string]$issue) `
-                                -Fix 'Verify the Entra ID application object ID and add the federated credential for the repository environment or service connection issuer and subject, or ask an Entra administrator.' `
+                                -Fix 'In guided setup, open Choose branches and environments and verify the Entra ID application object ID; add the federated credential using the issuer and subject for the repository environment or service connection, or ask an Entra administrator; alternatively configure it directly in Microsoft Entra ID.' `
                                 -Source 'Environment'))
                 }
                 return @($findings.ToArray())
@@ -2968,19 +2968,19 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-039'
-            Title         = 'Shared dependency defaults unavailable'
+            Title         = 'Shared dependency defaults are unavailable'
             RequiredFacts = @('SharedDefaultsAvailable')
             Evaluate      = {
                 param($Context)
                 if ([bool]$Context.Facts['SharedDefaultsAvailable']) { return @() }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runtime dependency' -ComponentName 'sharedDefaults' `
-                        -Message 'The shared alm-config-defaults.psd1 could not be read. Omitted values will not inherit a shared default, and reset actions remove the application override.' `
-                        -Fix 'Restore alm-config-defaults.psd1 in the ALM4Dataverse checkout or shared runtime artifact.' -Source 'Setup')
+                        -Message 'The shared alm-config-defaults.psd1 could not be read, so shared dependency defaults are unavailable.' `
+                        -Fix 'Restore the ALM4Dataverse shared runtime (including alm-config-defaults.psd1) or reinstall it, then reload guided setup. This file ships with the shared runtime and has no alm-config.psd1 setting.' -Source 'Setup')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-040'
-            Title         = 'Unmapped JavaScript web resource'
+            Title         = 'JavaScript web resource has no mapped source code'
             RequiredFacts = @('ScriptWebResourceCandidates')
             Evaluate      = {
                 param($Context)
@@ -2996,10 +2996,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     }
                     $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'DisplayName')
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'Name') }
-                    $message = 'Solution ''{0}'' includes JavaScript web resource ''{1}'', but no mappings entry covers it. Its source code may only exist in the solution package.' -f $solutionName, $name
+                    $message = 'JavaScript web resource ''{1}'' in solution ''{0}'' does not have source code mapped.' -f $solutionName, $name
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
                                 -ComponentKind 'JavaScript web resource' -ComponentName $name -Message $message `
-                                -Fix 'Add a mappings entry for the JavaScript web resource in guided setup (Configure plug-ins, Code Apps and web resources) or alm-config.psd1, or remove it from the solution if it is not maintained here.' `
+                                -Fix 'In guided setup, open Configure plug-ins, Code Apps and web resources and map this web resource to its source; alternatively add a mappings entry in alm-config.psd1, or remove the resource from the solution if it is not maintained here.' `
                                 -Source 'SolutionFile'))
                 }
                 return @($findings.ToArray())
@@ -3007,7 +3007,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-041'
-            Title         = 'Unmapped HTML web resource'
+            Title         = 'HTML web resource has no mapped source code'
             RequiredFacts = @('ScriptWebResourceCandidates')
             Evaluate      = {
                 param($Context)
@@ -3023,10 +3023,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     }
                     $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'DisplayName')
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $candidate -PropertyName 'Name') }
-                    $message = 'Solution ''{0}'' includes HTML web resource ''{1}'', but no mappings entry covers it. Its source code may only exist in the solution package.' -f $solutionName, $name
+                    $message = 'HTML web resource ''{1}'' in solution ''{0}'' does not have source code mapped.' -f $solutionName, $name
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
                                 -ComponentKind 'HTML web resource' -ComponentName $name -Message $message `
-                                -Fix 'Add a mappings entry for the HTML web resource in guided setup (Configure plug-ins, Code Apps and web resources) or alm-config.psd1, or remove it from the solution if it is not maintained here.' `
+                                -Fix 'In guided setup, open Configure plug-ins, Code Apps and web resources and map this web resource to its source; alternatively add a mappings entry in alm-config.psd1, or remove the resource from the solution if it is not maintained here.' `
                                 -Source 'SolutionFile'))
                 }
                 return @($findings.ToArray())
@@ -3034,7 +3034,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-042'
-            Title         = 'Environment variable definition missing validation metadata'
+            Title         = 'Environment variable has no input or validation settings'
             RequiredFacts = @('EnvironmentVariableDefinitions')
             Evaluate      = {
                 param($Context)
@@ -3045,10 +3045,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     $solutionName = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'SolutionName')
                     $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'SchemaName')
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'RelativePath') }
-                    $message = 'Solution ''{0}'' environment variable definition ''{1}'' does not carry any of the new Required, hint, Learn more URL, input control or validation settings. Re-export it from a maker portal that supports these options and review the definition.' -f $solutionName, $name
+                    $message = 'Environment variable ''{1}'' in solution ''{0}'' has no Required, hint, Learn more URL, input control or validation settings.' -f $solutionName, $name
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
                                 -ComponentKind 'Environment variable definition' -ComponentName $name -Message $message `
-                                -Fix 'Open the environment variable in the maker portal, set Required, hint text, Learn more URL and any input control or validation rules you need, then export the solution again.' `
+                                -Fix 'In the maker portal, open the environment variable, set the Required, hint text, Learn more URL, input control and validation options you need, then export the solution again. Setup reads these settings from the solution; there is no alm-config.psd1 setting for them.' `
                                 -Source 'SolutionFile'))
                 }
                 return @($findings.ToArray())
@@ -3056,7 +3056,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-043'
-            Title         = 'Environment variable definition includes current value'
+            Title         = 'Environment variable includes an environment-specific value'
             RequiredFacts = @('EnvironmentVariableValueComponents')
             Evaluate      = {
                 param($Context)
@@ -3067,10 +3067,10 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $component -PropertyName 'SchemaName')
                     $relativePath = [string](Get-AlmDiagnosticPropertyValue -InputObject $component -PropertyName 'RelativePath')
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = $relativePath }
-                    $message = 'Solution ''{0}'' includes a current environment variable value for ''{1}'' at ''{2}''. Environment-specific values must not be stored in the solution.' -f $solutionName, $name, $relativePath
+                    $message = 'Solution ''{0}'' stores an environment-specific current value for environment variable ''{1}'' at ''{2}''.' -f $solutionName, $name, $relativePath
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
                                 -ComponentKind 'Environment variable value' -ComponentName $name -Message $message `
-                                -Fix 'Remove the environment variable value from the solution source or disable exporting the current value, then provide each target value as DataverseEnvVar_<schema-name>.' `
+                                -Fix 'Remove the environment variable value from DEV or turn off exporting current values, then export the solution again. In guided setup, open Choose branches and environments and set each environment''s value; alternatively provide DataverseEnvVar_<schema-name> through the configured environment value source.' `
                                 -Source 'SolutionFile'))
                 }
                 return @($findings.ToArray())
@@ -3078,7 +3078,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-044'
-            Title         = 'Dataverse-dependent settings with Dataverse disabled'
+            Title         = 'Settings that need Dataverse are configured while Dataverse is disabled'
             RequiredFacts = @('ApplicationConfiguration', 'SharedDefaults')
             Evaluate      = {
                 param($Context)
@@ -3093,13 +3093,13 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context `
                         -ComponentKind 'Dataverse requirement' `
                         -ComponentName 'requiresDataverse' `
-                        -Message "requiresDataverse is `$false, but Dataverse-dependent settings are configured: $settingList. EXPORT, BUILD and DEPLOY will reject this configuration until these settings are removed or Dataverse is required." `
-                        -Fix 'Remove the listed settings from alm-config.psd1, or set Requires Dataverse to Yes in Configure Dataverse requirement (guided setup) or set requiresDataverse = $true.')
+                        -Message "Dataverse is disabled (requiresDataverse = `$false), but settings that need Dataverse are still configured: $settingList." `
+                        -Fix 'In guided setup, open Configure Dataverse requirement and set Requires Dataverse to Yes if this repository needs Dataverse; alternatively remove the listed settings from alm-config.psd1 or set requiresDataverse = $true.')
             }
         }
         [pscustomobject]@{
             Code          = 'ALM-118'
-            Title         = 'Package Deployer runner is unsupported or unconfirmed'
+            Title         = 'Package Deployer needs a Windows runner'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -3108,7 +3108,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         }
         [pscustomobject]@{
             Code          = 'ALM-119'
-            Title         = 'Package Deployer preview limitation'
+            Title         = 'Package Deployer is enabled with settings it does not support'
             RequiredFacts = @('ApplicationConfiguration')
             Evaluate      = {
                 param($Context)
@@ -3118,21 +3118,21 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
     ))
 
     $staticAnalysisRules = @(
-        @{ Code = 'ALM-100'; Title = 'Static analysis npm dependency missing'; Fix = 'Add the missing packages such as @alm4dataverse/dataverse-analyzers, eslint and typescript to package.json or an ancestor workspace package.json, or update staticAnalysis.ecosystems.npm.requiredPackages.' }
-        @{ Code = 'ALM-101'; Title = 'Static analysis npm lint script missing'; Fix = 'Add a package.json lint script matching staticAnalysis.ecosystems.npm.lintScriptPattern, for example "lint": "eslint .".' }
-        @{ Code = 'ALM-102'; Title = 'Static analysis ESLint config missing'; Fix = 'Add one of the configured flat ESLint config files such as eslint.config.mjs at the project root.' }
-        @{ Code = 'ALM-103'; Title = 'Static analysis ESLint preset not imported'; Fix = 'Import the configured recommended ESLint preset (staticAnalysis.ecosystems.npm.presetImport, default @alm4dataverse/dataverse-analyzers) in the project ESLint config.' }
-        @{ Code = 'ALM-104'; Title = 'Invalid static analysis package.json'; Fix = 'Fix the JSON syntax in package.json and ensure the root value is a JSON object.' }
-        @{ Code = 'ALM-105'; Title = 'Static analysis .NET analyzer package missing'; Fix = 'Reference every package in staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages (default ALM4Dataverse.DataverseAnalyzers) through PackageReference, an Analyzer item, or packages.config.' }
-        @{ Code = 'ALM-106'; Title = 'Invalid static analysis .NET project file'; Fix = 'Fix the MSBuild XML in the project file and ensure it has a Project root element.' }
-        @{ Code = 'ALM-107'; Title = 'Invalid static analysis packages.config'; Fix = 'Fix the XML syntax in packages.config or remove the malformed legacy package file.' }
-        @{ Code = 'ALM-108'; Title = 'Static analysis .NET analyzers disabled'; Fix = 'Remove EnableNETAnalyzers=false from the project or an ancestor Directory.Build.props, or set it to true.' }
-        @{ Code = 'ALM-109'; Title = 'Static analysis .NET EnableNETAnalyzers missing'; Fix = 'Set EnableNETAnalyzers to true for .NET Framework, .NET Standard, or multi-target SDK-style projects.' }
-        @{ Code = 'ALM-110'; Title = 'Static analysis .NET analysis mode insufficient'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault, or use an accepted compound AnalysisLevel.' }
-        @{ Code = 'ALM-111'; Title = 'Static analysis .NET analysis mode missing'; Fix = 'Set AnalysisMode to Recommended, All, or AllEnabledByDefault. An SDK-style project can also set AnalysisLevel to a compound value ending in an accepted mode; a legacy .NET Framework project must set AnalysisMode.' }
-        @{ Code = 'ALM-112'; Title = 'Static analysis .NET analysis level insufficient'; Fix = 'Use a compound AnalysisLevel ending in Recommended, All, or AllEnabledByDefault, or set AnalysisMode directly.' }
-        @{ Code = 'ALM-113'; Title = 'Static analysis legacy .NET analysis level missing'; Fix = 'Set EffectiveAnalysisLevel on the legacy .NET Framework project, for example to 9.' }
-        @{ Code = 'ALM-114'; Title = 'Static analysis legacy .NET analyzer package missing'; Fix = 'Reference the legacy analyzer package through PackageReference, an Analyzer item, or packages.config.' }
+        @{ Code = 'ALM-100'; Title = 'npm project is missing required analysis packages'; Fix = 'In guided setup, open Advanced > Static analysis and review the required npm packages or exclude the project; alternatively add the missing packages to package.json or a workspace package.json, or edit staticAnalysis.ecosystems.npm.requiredPackages in alm-config.psd1.' }
+        @{ Code = 'ALM-101'; Title = 'npm project has no lint script'; Fix = 'In guided setup, open Advanced > Static analysis and review the npm lint script settings or exclude the project; alternatively add a lint script to package.json or edit staticAnalysis.ecosystems.npm.lintScriptName and lintScriptPattern in alm-config.psd1.' }
+        @{ Code = 'ALM-102'; Title = 'npm project has no ESLint configuration'; Fix = 'In guided setup, open Advanced > Static analysis and review the ESLint config file list or exclude the project; alternatively add a flat ESLint config such as eslint.config.mjs at the project root or edit staticAnalysis.ecosystems.npm.eslintConfigFiles in alm-config.psd1.' }
+        @{ Code = 'ALM-103'; Title = 'ESLint configuration does not use the recommended preset'; Fix = 'In guided setup, open Advanced > Static analysis and review the preset import or exclude the project; alternatively import the configured preset in the project ESLint config or edit staticAnalysis.ecosystems.npm.presetImport in alm-config.psd1.' }
+        @{ Code = 'ALM-104'; Title = 'package.json cannot be read'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively fix the JSON syntax in package.json so the root is a JSON object.' }
+        @{ Code = 'ALM-105'; Title = '.NET project is missing required analyzer packages'; Fix = 'In guided setup, open Advanced > Static analysis and review the required analyzer packages or exclude the project; alternatively add the analyzer package reference to the project or edit staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages in alm-config.psd1.' }
+        @{ Code = 'ALM-106'; Title = 'Project file cannot be read'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively fix the MSBuild XML in the project file so it has a Project root element.' }
+        @{ Code = 'ALM-107'; Title = 'Legacy packages.config cannot be read'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively fix the XML in packages.config or remove the malformed legacy package file.' }
+        @{ Code = 'ALM-108'; Title = '.NET analyzers are disabled'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively remove EnableNETAnalyzers=false from the project or an ancestor Directory.Build.props, or set it to true.' }
+        @{ Code = 'ALM-109'; Title = '.NET analyzers are not enabled'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively set EnableNETAnalyzers to true in the project or an ancestor Directory.Build.props.' }
+        @{ Code = 'ALM-110'; Title = '.NET analysis mode is too low'; Fix = 'In guided setup, open Advanced > Static analysis and review the accepted analysis modes or exclude the project; alternatively set AnalysisMode to Recommended, All, or AllEnabledByDefault, or use an accepted compound AnalysisLevel, or edit staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes in alm-config.psd1.' }
+        @{ Code = 'ALM-111'; Title = '.NET analysis mode is not set'; Fix = 'In guided setup, open Advanced > Static analysis and review the accepted analysis modes or exclude the project; alternatively set AnalysisMode in the project or a Directory.Build.props file. An SDK-style project can use a compound AnalysisLevel ending in an accepted mode; a legacy .NET Framework project must set AnalysisMode. Edit staticAnalysis.ecosystems.dotnet in alm-config.psd1 to change defaults.' }
+        @{ Code = 'ALM-112'; Title = '.NET analysis level is too low'; Fix = 'In guided setup, open Advanced > Static analysis and review the accepted analysis modes or exclude the project; alternatively use a compound AnalysisLevel ending in Recommended, All, or AllEnabledByDefault, or set AnalysisMode directly, or edit staticAnalysis.ecosystems.dotnet in alm-config.psd1.' }
+        @{ Code = 'ALM-113'; Title = 'Legacy .NET project analysis level is not set'; Fix = 'In guided setup, open Advanced > Static analysis and exclude the project if it should not be checked; alternatively set EffectiveAnalysisLevel in the project or its shared props file, or edit staticAnalysis.ecosystems.dotnet.legacyAnalysisLevelProperty in alm-config.psd1.' }
+        @{ Code = 'ALM-114'; Title = 'Legacy .NET project is missing analyzer packages'; Fix = 'In guided setup, open Advanced > Static analysis and review the legacy analyzer package or exclude the project; alternatively add the analyzer package to the project, or edit staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage in alm-config.psd1.' }
     )
 
     foreach ($definition in $staticAnalysisRules) {
@@ -3159,7 +3159,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
 
     $rules.Add([pscustomobject]@{
             Code          = 'ALM-115'
-            Title         = 'npm project tests not detected'
+            Title         = 'npm project has no tests'
             RequiredFacts = @('ProjectTestFacts')
             Evaluate      = {
                 param($Context)
@@ -3167,12 +3167,12 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 foreach ($fact in @($Context.Facts['ProjectTestFacts'])) {
                     if ($null -eq $fact -or [string]$fact.Type -ne 'npm' -or [bool]$fact.HasTests) { continue }
                     $project = [string]$fact.Project
-                    $message = "npm project '$project' has no detected tests. No test files or non-placeholder package.json scripts.test command were found."
+                    $message = "npm project '$project' has no tests."
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
                                 -ComponentKind 'npm project' `
                                 -ComponentName $project `
                                 -Message $message `
-                                -Fix 'Add tests and a test command to the project, or suppress this warning if the project is not expected to have tests.' `
+                                -Fix 'In guided setup, open Advanced > Static analysis and exclude this project folder if it is not expected to have tests; alternatively add tests and a scripts.test command to package.json, edit staticAnalysis.exclude in alm-config.psd1, or suppress ALM-115 with a justification.' `
                                 -Source 'Repository'))
                 }
                 return @($findings.ToArray())
@@ -3180,7 +3180,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         })
     $rules.Add([pscustomobject]@{
             Code          = 'ALM-116'
-            Title         = '.NET project tests not detected'
+            Title         = '.NET project has no tests'
             RequiredFacts = @('ProjectTestFacts')
             Evaluate      = {
                 param($Context)
@@ -3188,12 +3188,12 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 foreach ($fact in @($Context.Facts['ProjectTestFacts'])) {
                     if ($null -eq $fact -or [string]$fact.Type -ne 'dotnet' -or [bool]$fact.HasTests) { continue }
                     $project = [string]$fact.Project
-                    $message = ".NET project '$project' has no detected tests. No test project references it and no test attributes were found in its source files."
+                    $message = ".NET project '$project' has no tests."
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
                                 -ComponentKind '.NET project' `
                                 -ComponentName $project `
                                 -Message $message `
-                                -Fix 'Add a test project that references this project, or suppress this warning if the project is not expected to have tests.' `
+                                -Fix 'In guided setup, open Advanced > Static analysis and exclude this project folder if it is not expected to have tests; alternatively add a test project that references this project, edit staticAnalysis.exclude in alm-config.psd1, or suppress ALM-116 with a justification.' `
                                 -Source 'Repository'))
                 }
                 return @($findings.ToArray())
@@ -3201,7 +3201,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
         })
     $rules.Add([pscustomobject]@{
             Code          = 'ALM-117'
-            Title         = 'Dependency update configuration missing'
+            Title         = 'Dependency updates are not configured'
             RequiredFacts = @('DependencyUpdateCoverage')
             Evaluate      = {
                 param($Context)
@@ -3213,12 +3213,12 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                     $reason = [string]$coverage.Reason
                     $otherCount = [int]$coverage.UncoveredCount - 1
                     $otherText = if ($otherCount -gt 0) { " and $otherCount other location$(if ($otherCount -gt 1) { 's' })" } else { '' }
-                    $message = "Repository uses $displayName ($evidence$otherText), but $reason"
+                    $message = "Dependency updates are not configured for $displayName ($evidence$otherText): $reason"
                     $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
                                 -ComponentKind 'Dependency update' `
                                 -ComponentName $displayName `
                                 -Message $message `
-                                -Fix "Add or enable Dependabot or Renovate updates for $displayName in the repository's dependency update configuration, or suppress this warning when updates are managed elsewhere." `
+                                -Fix "In guided setup, open Advanced > Static analysis and exclude this project folder if dependency updates are not expected here; alternatively add or enable Dependabot or Renovate updates for $displayName in the repository's dependency update configuration, or suppress ALM-117 with a justification." `
                                 -Source 'Repository'))
                 }
                 return @($findings.ToArray())

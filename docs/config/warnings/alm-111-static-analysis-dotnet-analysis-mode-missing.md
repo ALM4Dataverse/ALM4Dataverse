@@ -1,30 +1,26 @@
-# ALM-111: Static analysis .NET analysis mode missing
+# ALM-111: .NET analysis mode is not set
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A .NET project does not set an analysis mode that the recommended baseline accepts.
+A .NET project does not set an analysis mode that the recommended baseline accepts. An SDK-style project has neither a configured `AnalysisMode` nor an accepted compound `AnalysisLevel`; a legacy non-SDK .NET Framework project has no `AnalysisMode`.
 
-## Why it appears
+## Potential impact
 
-An SDK-style project has neither a configured `AnalysisMode` nor an accepted compound
-`AnalysisLevel`, so its analyzer breadth is not controlled by the baseline. A legacy
-non-SDK .NET Framework project has no `AnalysisMode`; `AnalysisLevel` is not an
-accepted substitute for legacy projects.
+The project's analyzer breadth is not controlled by the recommended baseline, so analyzer rules may not run or may differ from other projects.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the accepted analysis modes, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Set `AnalysisMode` to `Recommended`, `All`, or `AllEnabledByDefault`.
+- In an SDK-style project, set `AnalysisMode` to `Recommended`, `All` or `AllEnabledByDefault`, or set `AnalysisLevel` to a compound value ending in one of those modes, for example `latest-Recommended`, in the project or a shared props file.
+- A legacy .NET Framework project must set `AnalysisMode` in the project or a shared props file; setting `AnalysisLevel` alone does not satisfy the baseline.
 
-- In an SDK-style project you can instead set `AnalysisLevel` to a compound value
-  ending in one of those modes, for example `latest-Recommended`.
-- A legacy .NET Framework project must set `AnalysisMode`; setting `AnalysisLevel`
-  alone does not clear this warning.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-111` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Edit `staticAnalysis.ecosystems.dotnet` in `alm-config.psd1` to change the defaults.
 
 **Verify the fix.** Check whether a shared props file supplies the analysis mode. Compare what the build evaluates with what the repository check can read.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

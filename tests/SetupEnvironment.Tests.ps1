@@ -1862,7 +1862,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         It 'warns about a shared service principal and a shared service account' {
             $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envB, $script:envC))
             $warnings.Count | Should -Be 2
-            ($warnings -join "`n") | Should -Match 'service principal app1 is shared by environments (TEST, PROD|PROD, TEST)'
+            ($warnings -join "`n") | Should -Match 'service principal app1 is used for more than one environment \(TEST, PROD|PROD, TEST\)'
             ($warnings -join "`n") | Should -Match 'service account'
             @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envB, $script:envC) -Suppressions @(
                     @{ id = 'ALM-035'; scope = 'global'; reason = 'Accepted sharing.' }
@@ -1879,8 +1879,8 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             $script:envC.Credentials | Add-Member -NotePropertyName AuthType -NotePropertyValue 'WIF'
             $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envC))
             $warnings.Count | Should -Be 1
-            $warnings[0] | Should -Match 'app1 authenticates with a client secret for environments TEST'
-            $warnings[0] | Should -Match 'WIF'
+            $warnings[0] | Should -Match 'deployment service principal app1 for TEST uses a client secret'
+            $warnings[0] | Should -Match 'workload identity federation'
         }
 
         It 'flattens every role of each branch state' {

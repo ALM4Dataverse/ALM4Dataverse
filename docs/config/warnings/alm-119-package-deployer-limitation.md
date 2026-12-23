@@ -1,4 +1,4 @@
-# ALM-119: Package Deployer preview limitation
+# ALM-119: Package Deployer is enabled with settings it does not support
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
@@ -18,17 +18,24 @@ finding names the affected setting:
   Power Platform CLI MSI launcher; job containers are not validated for these tools, and
   GitHub-hosted Windows runners do not support job containers.
 
+## Potential impact
+
+The Package Deployer package may not build, may fail during deployment, or may silently fall back to script-based deployment instead of using Package Deployer. The deployment path can also differ between environments, making verification and troubleshooting harder.
+
+## Solution
+
+Use guided setup to resolve each finding:
+
+- **Unmanaged solution:** open **Configure solutions**, edit the solution and turn off unmanaged package deployment. Alternatively set `deployUnmanaged = $false` in `alm-config.psd1` or set `usePackageDeployer = $false`.
+- **No solution:** open **Configure solutions** and add the managed solution, or set `usePackageDeployer = $false`.
+- **Prerelease PAC CLI:** open **Advanced > Runtime dependencies** and set PAC CLI to the latest stable release or an exact version. Alternatively edit `pacCliVersion` (`''` for latest stable or an exact version) or set `usePackageDeployer = $false`.
+- **Job container:** open **Advanced > Configure job runners** and remove `container.image` from the BUILD and DEPLOY runners. Alternatively remove it in `alm-config.psd1` or verify a self-hosted container provides the required Windows tools.
+
 Additional requirements fail validation rather than warning: `usePackageDeployer`
 requires `requiresDataverse = $true`, and the selected runner must be Windows (see
 [ALM-118](alm-118-package-deployer-runner.md)). The deployment host also needs
 PowerShell 7 on `PATH`; setup cannot inspect that from repository configuration.
-
-Use guided setup or `alm-config.psd1` to resolve each finding: remove
-`deployUnmanaged = $true` (or accept the script fallback), add at least one solution,
-set `pacCliVersion` to `''` for the latest stable release or an exact version, and
-remove `container.image` from BUILD and DEPLOY runners or verify a self-hosted container
-provides the required tools. See
-[Package Deployer preview](../alm-config.md#package-deployer-preview).
+See [Package Deployer preview](../alm-config.md#package-deployer-preview).
 
 **Verify the fix.** Confirm the warning is absent under **Advanced** in guided setup and
 during BUILD. Confirm BUILD produces
