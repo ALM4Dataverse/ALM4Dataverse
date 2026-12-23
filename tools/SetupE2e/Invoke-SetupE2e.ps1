@@ -1068,8 +1068,9 @@ function Select-SetupE2eMenuItem {
     $escaped = [regex]::Escape($Text)
     # Match from the item label, not anywhere in it; "Preview changes" is also
     # present in the disabled "Apply changes (preview changes first)" label.
-    $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + '(?:\s|$)'
-    $targetPattern = '(?:^|\s)' + $escaped + '(?:\s|$)'
+    $labelBoundary = '(?![\p{L}\p{N}_])'
+    $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
+    $targetPattern = '(?:^|\s)' + $escaped + $labelBoundary
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'
     $backspaceKey = [string][char]127
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
