@@ -2198,6 +2198,50 @@ Describe 'Setup selector state transitions' {
         Should -Invoke Read-SecretText -Times 1 -Exactly
     }
 
+    It 'shows environment-variable metadata in the editor and rejects a value that breaks the rules' {
+        $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
+        $script:runtimeValueEditorSelections.Enqueue(0)
+        $script:runtimeValueEditorSelections.Enqueue(1)
+        $script:runtimeValueEditorAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:runtimeValueEditorAnswers.Enqueue('short')
+        $script:runtimeValueEditorAnswers.Enqueue('https://contoso.sharepoint.com/sites/hr')
+        $script:runtimeValueGuidance = [System.Collections.Generic.List[object]]::new()
+        Mock Select-FromMenu { return $script:runtimeValueEditorSelections.Dequeue() }
+        Mock Read-TextWithDefault {
+            $script:runtimeValueGuidance.Add(@($PromptGuidanceLines))
+            return $script:runtimeValueEditorAnswers.Dequeue()
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+        $definition = Get-AlmEnvironmentVariableDefinitionMetadata -Definition @{
+            schemaname         = 'contoso_url'
+            isrequired         = 1
+            hint               = 'https://contoso.sharepoint.com/sites/hr'
+            learnmoreurl       = 'https://example.invalid/runbook'
+            inputcontrolconfig = '{"control":{"customerrormessage":"Enter the full site URL"},"validation":{"minlength":30}}'
+        }
+        $requirement = [pscustomobject]@{
+            Kind               = 'Environment variable'
+            Name               = 'contoso_url'
+            RuntimeName        = 'DataverseEnvVar_contoso_url'
+            DisplayName        = 'Site URL'
+            IsSensitive        = $false
+            HasDefaultValue    = $false
+            IsRequired         = $true
+            Hint               = 'https://contoso.sharepoint.com/sites/hr'
+            LearnMoreUrl       = 'https://example.invalid/runbook'
+            DefinitionMetadata = $definition
+        }
+
+        Invoke-SetupDataverseRuntimeValueEditor -EnvironmentConfiguration $environment -Requirements @($requirement)
+
+        $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'DataverseEnvVar_contoso_url'
+        $state.Value | Should -Be 'https://contoso.sharepoint.com/sites/hr'
+        Should -Invoke Read-TextWithDefault -Times 2 -Exactly
+        ($script:runtimeValueGuidance[0] -join "`n") | Should -Match 'Hint or example: https://contoso\.sharepoint\.com/sites/hr'
+        ($script:runtimeValueGuidance[0] -join "`n") | Should -Match 'Learn more: https://example\.invalid/runbook'
+        ($script:runtimeValueGuidance[0] -join "`n") | Should -Match 'Minimum length: 30'
+    }
+
     It 'opens the selected DEV environment editor directly from the setup menu' {
         $initial = [pscustomobject]@{
             BranchName = 'main'
@@ -11956,7 +12000,7 @@ Describe 'Setup Dataverse requirement' {
         $cancelled.Configuration.RequiresDataverse | Should -BeTrue
     }
 
-    It 'builds a draft configuration and reports the ALM-042 warning for configured dependent settings' {
+    It 'builds a draft configuration and reports the ALM-044 warning for configured dependent settings' {
         $defaults = [pscustomobject]@{
             DataverseDependentModules = @('solutions', 'd365Apps', 'data', 'organizationSettings', 'modules', 'securityAssignments')
         }
@@ -11986,14 +12030,14 @@ Describe 'Setup Dataverse requirement' {
 
         $draft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
         $warning = Get-SetupDataverseRequirementWarning -Configuration $draft -Defaults $defaults
-        $warning | Should -Match '^\[ALM-042\]'
+        $warning | Should -Match '^\[ALM-044\]'
         $warning | Should -Match 'solutions, d365Apps, organizationSettings'
         $warning | Should -Not -Match 'securityAssignments'
         $warning | Should -Not -Match 'cmrApps'
 
         $suppressed = Get-SetupDataverseRequirementWarning `
             -Configuration $draft `
-            -Suppressions @(@{ id = 'ALM-042'; scope = 'global'; reason = 'Accepted.' }) `
+            -Suppressions @(@{ id = 'ALM-044'; scope = 'global'; reason = 'Accepted.' }) `
             -Defaults $defaults
         $suppressed | Should -Be ''
 

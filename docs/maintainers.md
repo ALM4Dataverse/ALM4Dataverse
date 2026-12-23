@@ -282,8 +282,9 @@ layout before writing the editor:
   records or catalogues, including long choice lists such as warning IDs. Give each row
   useful columns rather than a single label (for example ID plus summary, or ID, scope and
   justification), and attach actions to the row. Supported row actions are `Remove`,
-  `MoveUp` and `MoveDown`; use them where suitable, and confirm destructive row actions
-  with `Read-YesNo -DefaultNo`. Selecting the row itself opens its editor or picker. The
+  `MoveUp`, `MoveDown` and the warning-review-only `Suppress`; use them where suitable, and
+  confirm destructive row actions with `Read-YesNo -DefaultNo`. Selecting the row itself
+  opens its editor, actions or picker. The
   solution order screen in
   [solution-configuration.ps1](../setup/common/solution-configuration.ps1) and the warning
   suppression editor in

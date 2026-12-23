@@ -859,7 +859,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:dataverseStepSummaryAfter | Should -Be 'Requires Dataverse: No'
     }
 
-    It 'shows the ALM-042 warning when Dataverse is disabled with dependent settings configured' {
+    It 'shows the ALM-044 warning when Dataverse is disabled with dependent settings configured' {
         $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
         Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value @'
 @{
@@ -877,7 +877,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $null = & $Wizard @script:wizardParameters
 
-        $script:dataverseStepWarning | Should -Match '^\[ALM-042\]'
+        $script:dataverseStepWarning | Should -Match '^\[ALM-044\]'
         $script:dataverseStepWarning | Should -Match 'solutions, d365Apps'
     }
 

@@ -188,12 +188,12 @@ Describe 'Setup E2E scenarios' {
         $committed.Contains('github-dataverse-requirement') | Should -BeTrue
     }
 
-    It 'keeps the Dataverse requirement scenario non-mutating and verifies ALM-042' {
+    It 'keeps the Dataverse requirement scenario non-mutating and verifies ALM-044' {
         $committed = Get-SetupE2eScenarioSet
         $scenario = Resolve-SetupE2eScenario -Name 'github-dataverse-requirement' -ScenarioSet $committed
         $steps = @($scenario.Steps)
 
-        @($steps | Where-Object { $_.Action -eq 'Assert' -and $_.Text -eq '[ALM-042]' }).Count | Should -Be 1
+        @($steps | Where-Object { $_.Action -eq 'Assert' -and $_.Text -eq '[ALM-044]' }).Count | Should -Be 1
         @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Configure Dataverse requirement' }).Count | Should -Be 2
         @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Apply changes' }).Count | Should -Be 0
         @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Exit without applying changes' }).Count | Should -Be 1

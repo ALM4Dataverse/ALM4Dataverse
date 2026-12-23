@@ -189,10 +189,10 @@
 
     # Requires the configured application repository to exist with a Dataverse solution
     # and Dataverse required. Toggles the requirement without applying changes so the
-    # ALM-042 warning can be verified and the repository stays unchanged.
+    # ALM-044 warning can be verified and the repository stays unchanged.
     'github-dataverse-requirement' = @{
         Provider       = 'github'
-        Description    = 'Toggles Configure Dataverse requirement off and back on without applying, verifying the ALM-042 warning and the separate requirement step.'
+        Description    = 'Toggles Configure Dataverse requirement off and back on without applying, verifying the ALM-044 warning and the separate requirement step.'
         SetupArguments = @('-ALM4DataverseRef', 'main')
         Steps          = @(
             @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
@@ -219,7 +219,7 @@
             @{ Action = 'Wait'; Text = 'Requires Dataverse | No'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
-            @{ Action = 'Assert'; Text = '[ALM-042]'; TimeoutSeconds = 60 }
+            @{ Action = 'Assert'; Text = '[ALM-044]'; TimeoutSeconds = 60 }
             @{ Action = 'Capture'; Label = 'dataverse-requirement-warning' }
             @{ Action = 'Select'; Text = 'Configure Dataverse requirement' }
             @{ Action = 'Wait'; Text = 'Dataverse requirement'; TimeoutSeconds = 30 }

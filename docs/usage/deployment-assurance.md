@@ -36,12 +36,23 @@ disabled, COMPARE omits that section. COMPARE does not create a backup, receipt,
 tag or deployment record, and a passing result does not replace the preflight
 that DEPLOY runs again immediately before mutation.
 
+When preflight is enabled, DEPLOY also reads environment variable definitions from the
+selected solution packages and the target. It validates each supplied
+`DataverseEnvVar_*` value against the definition's input control and validation
+settings, using the definition's custom error message or a readable generated message.
+It blocks when a definition marked Required has no default value and no non-empty
+override, and it reports malformed validation metadata or unreadable solution packages as
+unassessable. Actual values are never written to findings, receipts or logs.
+
 Post-deployment verification is also off by default; set
 `deploymentAssurance.verification = $true` to enable it. After deployment,
 built-in verification checks installed solution versions, applied
-environment-variable and connection-reference values, process activation and
+environment-variable and connection-reference values, required environment-variable
+definitions that were not supplied as overrides, process activation and
 ownership, and configuration data where feasible, then runs any
-`postDeployVerification` hooks. Verification failures report that changes
+`postDeployVerification` hooks. It validates effective values against definition
+input control and validation settings so an empty required value, which Dataverse does
+not reject, fails verification instead of passing silently. Verification failures report that changes
 were applied but verification failed and prevent success tags from moving.
 Managed-identity deployment assertions remain a separate mandatory gate after
 post-deployment hooks regardless of the verification setting; their failures are

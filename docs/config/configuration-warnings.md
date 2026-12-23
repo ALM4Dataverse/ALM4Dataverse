@@ -89,7 +89,9 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
 | ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
 | ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
-| ALM-042 | Dataverse-dependent settings are configured while `requiresDataverse` is `$false`. | BUILD and setup | [Dataverse-dependent settings with Dataverse disabled](warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md) |
+| ALM-042 | An environment variable definition in checked-in solution source has none of the new Required, hint, Learn more URL or validation metadata. | BUILD and setup | [Environment variable definition missing validation metadata](warnings/alm-042-environment-variable-definition-metadata-missing.md) |
+| ALM-043 | A solution includes an environment variable current value that should be supplied per environment. | BUILD and setup | [Environment variable definition includes current value](warnings/alm-043-environment-variable-current-value-included.md) |
+| ALM-044 | Dataverse-dependent settings are configured while `requiresDataverse` is `$false`. | BUILD and setup | [Dataverse-dependent settings with Dataverse disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
 | ALM-100 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
 | ALM-101 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
 | ALM-102 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-102-static-analysis-eslint-config-missing.md) |
@@ -105,8 +107,18 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-112 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
 | ALM-113 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
 | ALM-114 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |
+| ALM-115 | An npm project has no detected test files or usable test script. | BUILD and setup | [npm project tests not detected](warnings/alm-115-npm-project-tests-missing.md) |
+| ALM-116 | A .NET project has no detected test project reference or test attributes. | BUILD and setup | [.NET project tests not detected](warnings/alm-116-dotnet-project-tests-missing.md) |
+| ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency update configuration missing](warnings/alm-117-dependency-update-configuration-missing.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
+
+Project diagnostics (`ALM-115` to `ALM-117`) report npm and .NET projects without
+detected tests and detected technologies without enabled Dependabot or Renovate
+updates. BUILD and guided setup both assess them from checked-in repository files
+using the same project discovery and `staticAnalysis.exclude` patterns. They are
+advisory heuristics and can be suppressed or escalated like any other configuration
+warning.
 
 ## Suppressing warnings
 
@@ -161,6 +173,25 @@ warningErrors = @('ALM-007', 'ALM-040')
 - Guided setup's **Advanced > Warning suppressions** editor adds and removes error-level
   warnings alongside suppressions, and the [`alm4d warning error` commands](../cli/warning.md)
   read and edit `warningErrors` without hand-editing `alm-config.psd1`.
+
+## Dashboard warning bar
+
+The [project dashboard](../setup/project-dashboard.md) shows active configuration
+warnings and errors in a bar above its branch board using the same catalogue, suppressions
+and `warningErrors` severity as BUILD and guided setup. Choose **Review warnings and
+errors** to open the guided setup warning review, where each finding shows its severity,
+warning ID, message and responsible setup step. Select a row to open its actions, including
+opening the responsible setup step or suppressing the warning, or use the row's secondary
+**Suppress** action directly. Suppressing asks you to choose between the affected solution
+scope (the default) and `global`, then enter a non-empty justification; warnings without a
+solution scope are suppressed globally. For an error-level warning it also confirms removal
+from `warningErrors`, because error escalation takes precedence over suppression. The
+suppression is kept in your setup changes and is written to `alm-config.psd1` only when
+setup previews or applies. If the selected ALM4Dataverse version does not support
+configuration warnings, the review still lists findings and setup steps but omits the
+suppression actions.
+Warnings shown as errors on the dashboard are the IDs listed in `warningErrors`; they are
+not validation failures from a running pipeline.
 
 ## Setup validation and operational messages
 

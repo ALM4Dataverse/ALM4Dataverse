@@ -5,7 +5,7 @@ Show or change whether every configured Power Platform environment includes Data
 When the requirement is **No**, EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
 support Dataverse-independent features such as CMR apps, SharePoint PnP template sets,
 assets and hooks. If Dataverse-dependent settings remain configured, EXPORT, BUILD,
-DEPLOY and IMPORT reject the configuration, while setup and BUILD report `ALM-042`.
+DEPLOY and IMPORT reject the configuration, while setup and BUILD report `ALM-044`.
 Environment Analysis marks Dataverse-backed surfaces that it cannot compare as
 unassessed.
 

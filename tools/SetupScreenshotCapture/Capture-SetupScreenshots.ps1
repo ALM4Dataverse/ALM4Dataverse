@@ -234,7 +234,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebWaitText = 'Demo Contoso-ALM dashboard'
         },
@@ -242,7 +242,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard-builds'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebActions = @(
                 [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
@@ -254,7 +254,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard-builds-expanded'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebActions = @(
                 [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
@@ -263,6 +263,28 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = '2 older releases hidden' }
             )
             WebWaitText = 'Hide '
+        },
+        [pscustomobject]@{
+            Name = 'dashboard-warning-review'
+            Provider = 'common'
+            ExpectedText = 'Warnings and errors'
+            Rows = 28
+            Interactions = @()
+            WebWaitText = 'Warnings and errors'
+        },
+        [pscustomobject]@{
+            Name = 'dashboard-warning-suppress'
+            Provider = 'common'
+            ExpectedText = "Only solution 'ContosoApp'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Up/Down=move'; Input = "$enter" }
+                [pscustomobject]@{ WaitForText = 'Suppress warning'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickSelector = '[data-row-action="Suppress"]' }
+            )
+            WebWaitText = "Only solution 'ContosoApp'"
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
@@ -3814,6 +3836,18 @@ switch ($scene) {
                 -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
         }
     }
+    { $_ -in @('dashboard-warning-review', 'dashboard-warning-suppress') } {
+        $reviewIssues = @((Get-SetupDashboardDemoSnapshot).Issues)
+        Set-SetupWizardContext `
+            -Title 'GitHub Actions ALM4Dataverse setup' `
+            -StepNames @('PREVIEW: Show project dashboard') `
+            -CurrentStepIndex 0
+        Invoke-SetupConfigurationWarningReview `
+            -Issues $reviewIssues `
+            -Suppress { return $true } `
+            -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+            -HelpRef $script:ALM4DataverseRef
+    }
     'github-application-repository' {
         Select-FromMenu `
             -Title 'Select the repository to set up ALM4Dataverse in' `
@@ -7048,7 +7082,11 @@ IsOptional = $true
                 RuntimeName = 'DataverseEnvVar_contoso_APIEndpoint'
                 DisplayName = 'API endpoint'
                 IsSensitive = $false
-                HasDefaultValue = $false
+                HasDefaultValue = $true
+                IsRequired = $true
+                Hint = 'https://api.test.example.invalid'
+                LearnMoreUrl = 'https://contoso.example.invalid/docs/api-endpoint'
+                InputControlConfig = '{"control":{"customerrormessage":"Enter the API endpoint URL"},"validation":{"regex":"^https://[a-z0-9.-]+/v1$"}}'
             }
             [pscustomobject]@{
                 Kind = 'Environment variable'

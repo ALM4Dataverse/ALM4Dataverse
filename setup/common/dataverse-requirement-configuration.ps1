@@ -184,7 +184,7 @@ function Get-SetupDataverseRequirementDiagnosticConfiguration {
         Starts from the committed application configuration and overlays the current
         wizard selections, including the edited requirement, settings maps, solutions,
         Dynamics 365 apps, data, classic Power Pages sites, modules and security
-        assignments. This lets guided setup report the shared ALM-042 warning before
+        assignments. This lets guided setup report the shared ALM-044 warning before
         the draft is published.
     .PARAMETER BaseConfiguration
         Committed application configuration from Get-OptionalAlmConfigForSetup.
@@ -256,7 +256,7 @@ function Get-SetupDataverseRequirementDiagnosticConfiguration {
 function Get-SetupDataverseRequirementWarning {
     <#
     .SYNOPSIS
-        Returns the shared ALM-042 warning for the current Dataverse requirement draft.
+        Returns the shared ALM-044 warning for the current Dataverse requirement draft.
     .DESCRIPTION
         Delegates to the shared diagnostics catalogue so guided setup and BUILD report
         the same warning, setting list and suppression behavior when requiresDataverse
@@ -297,7 +297,7 @@ function Get-SetupDataverseRequirementWarning {
         SharedDefaults           = @{ dataverseDependentModules = @($dependentModules) }
     }
     $findings = @(Get-AlmConfigurationDiagnostic -Configuration $effectiveConfiguration -RepositoryRoot '.' -Facts $facts |
-            Where-Object { $_.Code -eq 'ALM-042' })
+            Where-Object { $_.Code -eq 'ALM-044' })
     if ($findings.Count -eq 0) { return '' }
     return (@($findings | ForEach-Object { "[$($_.Code)] $([string]$_.Message)" }) -join ' ')
 }

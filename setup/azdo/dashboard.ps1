@@ -536,14 +536,19 @@ function Get-AzDoDashboardSnapshot {
         [Parameter(Mandatory)][object]$Repository,
         [Parameter(Mandatory)][string]$AccessToken,
         [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
-        [Parameter()][string]$DefaultBranch = 'main'
+        [Parameter()][string]$DefaultBranch = 'main',
+        [Parameter()][string]$RepositoryRoot = ''
     )
 
     $repoId = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'id')
     $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'name')
+    $issues = @()
+    if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        $issues = @(Get-SetupConfigurationWarningIssue -Configuration $Configuration -RepositoryRoot $RepositoryRoot)
+    }
     $branchConfigurationMap = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'branches'
     if ($branchConfigurationMap -isnot [System.Collections.IDictionary]) {
-        return Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches @()
+        return Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches @() -Issues $issues
     }
 
     $branches = [System.Collections.Generic.List[object]]::new()
@@ -801,7 +806,7 @@ function Get-AzDoDashboardSnapshot {
                 }
             }
         })
-    Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches $branches -PendingApprovals $approvals
+    Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches $branches -PendingApprovals $approvals -Issues $issues
 }
 
 function Assert-AzDoDashboardApprovalIdentity {

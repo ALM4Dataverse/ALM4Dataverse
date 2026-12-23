@@ -40,7 +40,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Security assignments](../setup/security-assignments.md) | [`securityAssignments`](#security-assignments) | [Inspect configuration](../cli/config.md) | Verify principals and removals after deployment. See ALM-027 to ALM-029. |
 | [Dynamics 365 apps](../setup/d365-apps.md) | [`d365Apps`](#dynamics-365-apps) | [d365-app](../cli/d365-app.md) | Check required versions and installation time. |
 | [Power Pages](../setup/classic-power-pages.md) | [`classicPowerPagesSites`](#classic-power-pages-sites) or [solution code sites](#power-pages-code-sites) | [classic-pages](../cli/classic-pages.md), [solution](../cli/solution.md) | Identify the site model before choosing an upload route. |
-| [Dataverse requirement](../setup/dataverse-requirement.md) | [`requiresDataverse`](#dataverse-requirement) | [dataverse-requirement](../cli/dataverse-requirement.md) | Confirm whether every Power Platform environment includes Dataverse. See ALM-042 when dependent settings remain configured. |
+| [Dataverse requirement](../setup/dataverse-requirement.md) | [`requiresDataverse`](#dataverse-requirement) | [dataverse-requirement](../cli/dataverse-requirement.md) | Confirm whether every Power Platform environment includes Dataverse. See ALM-044 when dependent settings remain configured. |
 | [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
 | [Azure resources](../setup/infrastructure-modules.md) | [`modules`](#bicep-and-terraform-modules) | [infrastructure-module](../cli/infrastructure-module.md) | Verify scope and Terraform state before automatic apply. |
 | [SharePoint](../setup/sharepoint-pnp.md) | [`sharepointpnp`](#sharepoint-pnp-template-sets) | [sharepoint](../cli/sharepoint.md) | Confirm the site grant and which content can change. |
@@ -250,7 +250,7 @@ environments do not include Dataverse. In guided setup, see
   requires Dataverse: `solutions`, `d365Apps`, `data`, `classicPowerPagesSites`,
   `modules`, `securityAssignments` and the organization/Power Platform setting maps.
   Any non-empty value for a listed module is reported as warning
-  [`ALM-042`](warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md)
+  [`ALM-044`](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md)
   in guided setup and BUILD and fails EXPORT, BUILD and DEPLOY with an error naming the
   incompatible settings. Empty `securityAssignments` defaults written by guided setup
   (empty rule and exclusion arrays and `maxParallel = 1`) do not count as configured. Add new
@@ -3192,7 +3192,7 @@ staticAnalysis = @{
 
 | Setting | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip. `*` matches across folder separators, for example `'legacy/*'`. |
+| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip in static analysis and project diagnostics. `*` matches across folder separators, for example `'legacy/*'`. |
 | `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
 | `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | [`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/), `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
 | `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
@@ -3269,6 +3269,13 @@ When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-114`
 [configuration warning](configuration-warnings.md). Warnings link to their
 documentation page and can be suppressed or escalated with the shared warning
 controls.
+
+The same project discovery and `staticAnalysis.exclude` patterns feed two
+repository diagnostics reported by BUILD and guided setup: `ALM-115` and `ALM-116`
+warn when detected npm or .NET projects do not appear to have tests, and `ALM-117`
+warns when detected technologies have no enabled Dependabot or Renovate update
+configuration. See [configuration warnings](configuration-warnings.md) for their
+documentation links and suppression controls.
 
 ## Advanced - Fork Configuration
 

@@ -184,7 +184,7 @@ function Resolve-SetupMenuSection {
                 $rowActionsValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Actions'
                 foreach ($rowAction in @($rowActionsValue | Where-Object { $null -ne $_ })) {
                     $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Name')
-                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown')) {
+                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown', 'Suppress')) {
                         throw "Menu table section '$title' contains an unsupported row action '$actionName'."
                     }
                     $rowActions.Add([pscustomobject]@{
@@ -227,7 +227,7 @@ function Resolve-SetupMenuSection {
                 $rowActionsValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Actions'
                 foreach ($rowAction in @($rowActionsValue | Where-Object { $null -ne $_ })) {
                     $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Name')
-                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown')) {
+                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown', 'Suppress')) {
                         throw "Menu tree section '$title' contains an unsupported row action '$actionName'."
                     }
                     $rowActions.Add([pscustomobject]@{
@@ -305,7 +305,7 @@ function Get-SetupMenuRowAction {
     $indexValue = Get-OptionalObjectPropertyValue -InputObject $Selection -PropertyName 'Index'
     $action = [string](Get-OptionalObjectPropertyValue -InputObject $Selection -PropertyName 'Action')
     if ($null -eq $indexValue -or -not [int]::TryParse([string]$indexValue, [ref]$index) -or $index -lt 0 -or
-        $action -notin @('Remove', 'MoveUp', 'MoveDown')) {
+        $action -notin @('Remove', 'MoveUp', 'MoveDown', 'Suppress')) {
         throw 'A table row action result must include a valid index and supported action.'
     }
 
@@ -383,9 +383,9 @@ function Select-FromMenu {
         ConsoleLabel, CanEdit and Actions properties to render nested choices. ConsoleLabel
         can shorten long console rows while browser labels keep their full detail. Set
         CanEdit to false when a row has no edit callback; the browser omits its Edit
-        affordance. Tree and table rows may define Remove, MoveUp or MoveDown actions; the
-        browser renders these beside the primary row edit action. Set Layout to Form for
-        read-only fields.
+        affordance. Tree and table rows may define Remove, MoveUp, MoveDown or Suppress
+        actions; the browser renders these beside the primary row edit action. Set Layout
+        to Form for read-only fields.
     .PARAMETER ItemStyles
         Optional map from original item text to a Spectre style applied after escaping.
         Use it to distinguish nested menu levels. Top-level choices render in bright

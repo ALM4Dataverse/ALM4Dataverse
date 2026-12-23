@@ -46,7 +46,7 @@ configuration data are rejected by EXPORT, BUILD, DEPLOY and IMPORT until you re
 them or set **Requires Dataverse** back to **Yes**. Environment Analysis marks
 Dataverse-backed surfaces that it cannot compare as unassessed. If any dependent
 settings are still configured, setup and BUILD show the shared
-[`ALM-042`](../config/warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md)
+[`ALM-044`](../config/warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md)
 warning naming them. See
 [Dataverse requirement](../config/alm-config.md#dataverse-requirement) for the complete
 behavior and hooks.

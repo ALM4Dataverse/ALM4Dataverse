@@ -544,7 +544,7 @@ Describe 'Shared repository configuration rules' {
         }
         $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts |
-                Where-Object Code -eq 'ALM-042')
+                Where-Object Code -eq 'ALM-044')
 
         $findings.Count | Should -Be 1
         $findings[0].Title | Should -Be 'Dataverse-dependent settings with Dataverse disabled'
@@ -553,7 +553,7 @@ Describe 'Shared repository configuration rules' {
         $findings[0].Message | Should -Match 'solutions, d365Apps, data, organizationSettings'
         $findings[0].Message | Should -Not -Match 'cmrApps'
         $findings[0].Fix | Should -Match 'Remove the listed settings'
-        $findings[0].DocumentationUrl | Should -Match 'warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled\.md$'
+        $findings[0].DocumentationUrl | Should -Match 'warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled\.md$'
 
         $emptyDependentConfiguration = @{
             requiresDataverse    = $false
@@ -569,7 +569,7 @@ Describe 'Shared repository configuration rules' {
         }
         $emptyFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyDependentConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $emptyDependentConfiguration -RepositoryRoot $root -Facts $emptyFacts |
-                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+                Where-Object Code -eq 'ALM-044').Count | Should -Be 0
 
         $emptyNormalizedConfiguration = @{
             requiresDataverse   = $false
@@ -584,7 +584,7 @@ Describe 'Shared repository configuration rules' {
         }
         $emptyNormalizedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyNormalizedConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $emptyNormalizedConfiguration -RepositoryRoot $root -Facts $emptyNormalizedFacts |
-                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+                Where-Object Code -eq 'ALM-044').Count | Should -Be 0
 
         $excludedConfiguration = @{
             requiresDataverse   = $false
@@ -599,7 +599,7 @@ Describe 'Shared repository configuration rules' {
         }
         $excludedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $excludedConfiguration -RepositoryRoot $root
         $excludedFindings = @(Get-AlmConfigurationDiagnostic -Configuration $excludedConfiguration -RepositoryRoot $root -Facts $excludedFacts |
-                Where-Object Code -eq 'ALM-042')
+                Where-Object Code -eq 'ALM-044')
         $excludedFindings.Count | Should -Be 1
         $excludedFindings[0].Message | Should -Match 'securityAssignments'
 
@@ -609,14 +609,14 @@ Describe 'Shared repository configuration rules' {
         }
         $enabledFacts = Get-AlmRepositoryDiagnosticFact -Configuration $enabledConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $enabledConfiguration -RepositoryRoot $root -Facts $enabledFacts |
-                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+                Where-Object Code -eq 'ALM-044').Count | Should -Be 0
 
         $suppressedConfiguration = @{}
         foreach ($key in $configuration.Keys) { $suppressedConfiguration[$key] = $configuration[$key] }
-        $suppressedConfiguration['warningSuppressions'] = @(@{ id = 'ALM-042'; scope = 'global'; reason = 'Accepted for this check.' })
+        $suppressedConfiguration['warningSuppressions'] = @(@{ id = 'ALM-044'; scope = 'global'; reason = 'Accepted for this check.' })
         $suppressedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $suppressedConfiguration -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $suppressedConfiguration -RepositoryRoot $root -Facts $suppressedFacts |
-                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+                Where-Object Code -eq 'ALM-044').Count | Should -Be 0
     }
 
     It 'reads managed identity records and bindings from unpacked solution files' {
@@ -904,6 +904,416 @@ Describe 'Shared repository configuration rules' {
         }
         $mappedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $mapped -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $mapped -RepositoryRoot $root -Facts $mappedFacts | Where-Object { $_.Code -in @('ALM-040', 'ALM-041') }).Count | Should -Be 0
+    }
+
+    It 'warns about environment variable definitions without new metadata and with current values' {
+        $root = Join-Path $TestDrive 'environment-variable-files'
+        $solution = Join-Path $root 'solutions/Example'
+        $definitionPath = Join-Path $solution 'Entities/environmentvariabledefinition/contoso_old'
+        $valuePath = Join-Path $solution 'Entities/environmentvariablevalue/contoso_old'
+        New-Item -ItemType Directory -Path $definitionPath, $valuePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $definitionPath 'environmentvariabledefinition.xml') -Value @'
+<environmentvariabledefinition schemaname="contoso_old">
+  <displayname default="Old" />
+  <isrequired>0</isrequired>
+</environmentvariabledefinition>
+'@
+        Set-Content -LiteralPath (Join-Path $definitionPath 'environmentvariabledefinition.md') -Value 'ignore'
+        $updatedPath = Join-Path $solution 'Entities/environmentvariabledefinition/contoso_new'
+        New-Item -ItemType Directory -Path $updatedPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $updatedPath 'environmentvariabledefinition.xml') -Value @'
+<environmentvariabledefinition schemaname="contoso_new">
+  <hint default="Example value" />
+  <isrequired>1</isrequired>
+  <learnmoreurl>https://example.invalid/runbook</learnmoreurl>
+</environmentvariabledefinition>
+'@
+        Set-Content -LiteralPath (Join-Path $valuePath 'environmentvariablevalue.xml') -Value '<environmentvariablevalue><schemaname>contoso_old</schemaname><value>secret-current-value</value></environmentvariablevalue>'
+        $configuration = @{ solutions = @(@{ name = 'Example'; mappings = @() }) }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
+        $metadataFindings = @($findings | Where-Object Code -eq 'ALM-042')
+        $metadataFindings.Count | Should -Be 1
+        $metadataFindings[0].ComponentName | Should -Be 'contoso_old'
+        $metadataFindings[0].Message | Should -Match 'does not carry any of the new'
+        $valueFindings = @($findings | Where-Object Code -eq 'ALM-043')
+        $valueFindings.Count | Should -Be 1
+        $valueFindings[0].ComponentName | Should -Be 'contoso_old'
+        $valueFindings[0].Message | Should -Not -Match 'secret-current-value'
+
+        $clean = @{ solutions = @(@{ name = 'Clean'; mappings = @() }) }
+        $cleanRoot = Join-Path $TestDrive 'environment-variable-clean'
+        New-Item -ItemType Directory -Path (Join-Path $cleanRoot 'solutions/Clean') -Force | Out-Null
+        $cleanFacts = Get-AlmRepositoryDiagnosticFact -Configuration $clean -RepositoryRoot $cleanRoot
+        @(Get-AlmConfigurationDiagnostic -Configuration $clean -RepositoryRoot $cleanRoot -Facts $cleanFacts | Where-Object { $_.Code -in @('ALM-042', 'ALM-043') }).Count | Should -Be 0
+
+        $caseRoot = Join-Path $TestDrive 'environment-variable-case'
+        $caseSolution = Join-Path $caseRoot 'solutions/CaseSolution'
+        New-Item -ItemType Directory -Path (Join-Path $caseSolution 'Other') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $caseSolution 'Other/Customizations.xml') -Value '<ImportExportXml><Entities><EnvironmentVariableDefinition><schemaname>case_defined</schemaname><isrequired>0</isrequired></EnvironmentVariableDefinition><EnvironmentVariableValue><schemaname>case_defined</schemaname><value>secret-current-value</value></EnvironmentVariableValue></Entities></ImportExportXml>'
+        $caseConfiguration = @{ solutions = @(@{ name = 'CaseSolution'; mappings = @() }) }
+        $caseFacts = Get-AlmRepositoryDiagnosticFact -Configuration $caseConfiguration -RepositoryRoot $caseRoot
+        $caseFindings = @(Get-AlmConfigurationDiagnostic -Configuration $caseConfiguration -RepositoryRoot $caseRoot -Facts $caseFacts)
+        @($caseFindings | Where-Object Code -eq 'ALM-042').Count | Should -Be 1
+        @($caseFindings | Where-Object Code -eq 'ALM-043').Count | Should -Be 1
+    }
+}
+
+Describe 'Shared repository project diagnostics' {
+    BeforeAll {
+        function Initialize-DiagnosticProjectRoot {
+            param([Parameter()][string]$Prefix = "project-$([guid]::NewGuid().ToString('N'))")
+
+            $root = Join-Path $TestDrive $Prefix
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            return $root
+        }
+
+        function Add-DiagnosticNpmProject {
+            param(
+                [Parameter(Mandatory)][string]$Root,
+                [Parameter()][string]$RelativePath = '.',
+                [Parameter()][string]$PackageJson = '{"name":"fixture","private":true}',
+                [Parameter()][string[]]$Files = @()
+            )
+
+            $projectPath = if ($RelativePath -eq '.') { $Root } else { Join-Path $Root $RelativePath }
+            New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $projectPath 'package.json') -Value $PackageJson -Encoding utf8
+            foreach ($relativeFile in @($Files)) {
+                $filePath = Join-Path $projectPath ($relativeFile -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+                New-Item -ItemType Directory -Path (Split-Path -Parent $filePath) -Force | Out-Null
+                Set-Content -LiteralPath $filePath -Value 'fixture' -Encoding utf8
+            }
+            return $projectPath
+        }
+
+        function Add-DiagnosticDotnetProject {
+            param(
+                [Parameter(Mandatory)][string]$Root,
+                [Parameter(Mandatory)][string]$RelativePath,
+                [Parameter()][string]$ProjectXml = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>',
+                [Parameter()][string[]]$Files = @()
+            )
+
+            $projectPath = Join-Path $Root ($RelativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+            $projectDirectory = Split-Path -Parent $projectPath
+            New-Item -ItemType Directory -Path $projectDirectory -Force | Out-Null
+            Set-Content -LiteralPath $projectPath -Value $ProjectXml -Encoding utf8
+            foreach ($relativeFile in @($Files)) {
+                $filePath = Join-Path $projectDirectory ($relativeFile -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+                New-Item -ItemType Directory -Path (Split-Path -Parent $filePath) -Force | Out-Null
+                Set-Content -LiteralPath $filePath -Value 'fixture' -Encoding utf8
+            }
+            return $projectPath
+        }
+    }
+
+    It 'reports npm projects without test files or a usable test script' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'placeholder' -PackageJson '{"name":"placeholder","scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}' | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'scripted' -PackageJson '{"name":"scripted","scripts":{"test":"vitest run"}}' | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'spec-file' -Files @('src/example.spec.ts') | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'directory-test' -Files @('tests/example.js') | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'workspace' -PackageJson '{"name":"workspace","private":true,"workspaces":["packages/*"]}' | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'workspace/packages/child' | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'ignored-dep' -Files @('node_modules/runner/example.test.js') | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'invalid' -PackageJson '{ invalid json' | Out-Null
+
+        $configuration = @{ provider = 'GitHub'; solutions = @(); staticAnalysis = @{ exclude = @('excluded/*') } }
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'excluded/legacy' | Out-Null
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-115')
+
+        @($findings.ComponentName | Sort-Object) | Should -Be @('ignored-dep', 'placeholder', 'workspace/packages/child')
+        $findings[0].ComponentKind | Should -Be 'npm project'
+        $findings[0].Source | Should -Be 'Repository'
+        $findings[0].DocumentationUrl | Should -Match 'warnings/alm-115-npm-project-tests-missing\.md$'
+    }
+
+    It 'reports production dotnet projects without test projects or in-project tests' {
+        $root = Initialize-DiagnosticProjectRoot
+        $libraryXml = @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+</Project>
+'@
+        $testProjectXml = @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" />
+    <PackageReference Include="xunit" Version="2.0.0" />
+    <ProjectReference Include="..\..\src\Tested\Tested.csproj" />
+  </ItemGroup>
+</Project>
+'@
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Library/Library.csproj' -ProjectXml $libraryXml | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Tested/Tested.csproj' -ProjectXml $libraryXml | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/InProject/InProject.csproj' -ProjectXml $libraryXml | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'src/InProject/Tests.cs') -Value '[Fact] public void Works() {}' -Encoding utf8
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'tests/Tested.Tests/Tested.Tests.csproj' -ProjectXml $testProjectXml | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'tests/PropsTest/PropsTest.csproj' -ProjectXml $libraryXml | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'tests/PropsTest/Directory.Build.props') -Value '<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>' -Encoding utf8
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'tests/PackageConfig/PackageConfig.csproj' -ProjectXml $libraryXml | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'tests/PackageConfig/packages.config') -Value '<packages><package id="NUnit" version="4.0.0" /></packages>' -Encoding utf8
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Broken/Broken.csproj' -ProjectXml '<Project>' | Out-Null
+
+        $configuration = @{ provider = 'GitHub'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-116')
+
+        @($findings.ComponentName | Sort-Object) | Should -Be @('src/Library/Library.csproj')
+        $findings[0].ComponentKind | Should -Be '.NET project'
+        $findings[0].DocumentationUrl | Should -Match 'warnings/alm-116-dotnet-project-tests-missing\.md$'
+    }
+
+    It 'recognizes Dependabot coverage for every detected technology' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' -Files @('src/app.test.ts') | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Plugins/Plugins.csproj' | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'src/Plugins/Tests.cs') -Value '[Fact] public void Works() {}' -Encoding utf8
+        New-Item -ItemType Directory -Path (Join-Path $root '.github/workflows'), (Join-Path $root '.github/actions/build'), (Join-Path $root '.devcontainer'), (Join-Path $root 'infra') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.github/workflows/build.yml') -Value 'name: build'
+        Set-Content -LiteralPath (Join-Path $root '.github/actions/build/action.yml') -Value 'name: build'
+        Set-Content -LiteralPath (Join-Path $root '.devcontainer/devcontainer.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $root 'Dockerfile') -Value 'FROM scratch'
+        Set-Content -LiteralPath (Join-Path $root 'infra/main.tf') -Value 'terraform {}'
+        New-Item -ItemType Directory -Path (Join-Path $root '.github') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.github/dependabot.yml') -Value @'
+version: 2
+updates:
+  - package-ecosystem: "npm" # root manifest
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: 'nuget'
+    directory: "/src/Plugins"
+    schedule:
+      interval: daily
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/build"]
+    schedule:
+      interval: weekly
+  - package-ecosystem: devcontainers
+    directory: "/"
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: terraform
+    directory: "/infra"
+    schedule:
+      interval: weekly
+'@
+
+        $configuration = @{ provider = 'GitHub'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-117')
+
+        $findings.Count | Should -Be 0
+        @($facts.DependencyUpdateCoverage).Count | Should -Be 6
+        @($facts.DependencyUpdateCoverage | Where-Object { -not $_.IsCovered }).Count | Should -Be 0
+    }
+
+    It 'reports missing or disabled Dependabot coverage and requires an Azure DevOps pipeline task' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' -Files @('src/app.test.ts') | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Libs/Libs.csproj' | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'src/Libs/Tests.cs') -Value '[Fact] public void Works() {}' -Encoding utf8
+        New-Item -ItemType Directory -Path (Join-Path $root '.github') -Force | Out-Null
+        $dependabotPath = Join-Path $root '.github/dependabot.yml'
+        Set-Content -LiteralPath $dependabotPath -Value @'
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+'@
+        $configuration = @{ provider = 'GitHub'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-117')
+
+        ($findings | Where-Object ComponentName -eq 'npm').Message | Should -Match 'open-pull-requests-limit'
+        ($findings | Where-Object ComponentName -eq '.NET / NuGet').Message | Should -Match "has no 'nuget' update entry"
+
+        $azdoConfiguration = @{ provider = 'azDO'; solutions = @() }
+        $inactiveFacts = Get-AlmRepositoryDiagnosticFact -Configuration $azdoConfiguration -RepositoryRoot $root
+        ($inactiveFacts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').Reason | Should -Match 'not active.*dependabot task'
+
+        New-Item -ItemType Directory -Path (Join-Path $root 'pipelines') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'pipelines/deps.yml') -Value "- task: dependabot@2`n  inputs:`n    mergeStrategy: squash"
+        $activeFacts = Get-AlmRepositoryDiagnosticFact -Configuration $azdoConfiguration -RepositoryRoot $root
+        ($activeFacts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').Reason | Should -Match 'open-pull-requests-limit'
+        ($activeFacts.DependencyUpdateCoverage | Where-Object Key -eq 'nuget').IsCovered | Should -BeFalse
+    }
+
+    It 'evaluates Renovate JSONC, managers, enablement and ignored paths' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' -Files @('src/app.test.ts') | Out-Null
+        Add-DiagnosticDotnetProject -Root $root -RelativePath 'src/Libs/Libs.csproj' | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'src/Libs/Tests.cs') -Value '[Fact] public void Works() {}' -Encoding utf8
+        Set-Content -LiteralPath (Join-Path $root 'renovate.json') -Value @'
+{
+  // JSONC comment
+  "enabled": true,
+  "enabledManagers": [
+    "npm",
+    "nuget",
+  ],
+  "ignorePaths": ["legacy/**"],
+}
+'@
+        $configuration = @{ provider = 'GitHub'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        @($facts.DependencyUpdateCoverage | Where-Object { -not $_.IsCovered }).Count | Should -Be 0
+
+        Set-Content -LiteralPath (Join-Path $root 'renovate.json') -Value "{ enabled: false, }"
+        $disabledFacts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        ($disabledFacts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').Reason | Should -Match 'sets enabled = false'
+
+        Set-Content -LiteralPath (Join-Path $root 'renovate.json') -Value "{ enabledManagers: ['npm',], ignorePaths: ['app/**'], }"
+        $limitedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        ($limitedFacts.DependencyUpdateCoverage | Where-Object Key -eq 'nuget').Reason | Should -Match "does not enable the 'nuget' manager"
+        ($limitedFacts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').Reason | Should -Match "ignores 'app/package.json'"
+
+        Set-Content -LiteralPath (Join-Path $root 'renovate.json') -Value '{ invalid'
+        $invalidFacts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        ($invalidFacts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').Reason | Should -Match 'could not be read'
+    }
+
+    It 'recognizes Renovate configuration in package.json and workspace root coverage' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath '.' -PackageJson '{"name":"root","private":true,"workspaces":["packages/*"],"renovate":{"enabledManagers":["npm"]}}' -Files @('package.test.js') | Out-Null
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'packages/child' -Files @('child.spec.ts') | Out-Null
+        $configuration = @{ provider = 'GitHub'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $coverage = @($facts.DependencyUpdateCoverage | Where-Object Key -eq 'npm')
+
+        $coverage.Count | Should -Be 1
+        $coverage[0].IsCovered | Should -BeTrue
+
+        $renovate = Get-AlmRenovateConfiguration -RepositoryRoot $root
+        $renovate.Path | Should -Be 'package.json'
+        @($renovate.EnabledManagers) | Should -Be @('npm')
+
+        Remove-Item -LiteralPath (Join-Path $root 'renovate.json') -ErrorAction SilentlyContinue
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'other' -Files @('other.test.ts') | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'renovate.json') -Value '{"enabledManagers":[]}'
+        $rootCoverage = @((Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root).DependencyUpdateCoverage | Where-Object Key -eq 'npm')
+        $rootCoverage.IsCovered | Should -BeTrue
+    }
+
+    It 'parses unindented Dependabot update sequences and finds pipeline tasks in custom folders' {
+        $parsed = ConvertFrom-AlmDependabotConfiguration -Content @'
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /
+  schedule:
+    interval: weekly
+- package-ecosystem: nuget
+  directory: /src
+  schedule:
+    interval: weekly
+'@
+        $parsed.ParseError | Should -Be ''
+        @($parsed.Updates).Count | Should -Be 2
+        @($parsed.Updates | ForEach-Object Ecosystem) | Should -Contain 'npm'
+        @($parsed.Updates | ForEach-Object Ecosystem) | Should -Contain 'nuget'
+
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' -Files @('src/app.test.ts') | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $root '.github') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.github/dependabot.yml') -Value @'
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /app
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 5
+'@
+        $customPipeline = Join-Path $root 'custom/ci/dependency-updates.yml'
+        New-Item -ItemType Directory -Path (Split-Path $customPipeline -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $customPipeline -Value "- task: dependabot@2`n  inputs:`n    mergeStrategy: squash"
+        $azdoConfiguration = @{ provider = 'azDO'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $azdoConfiguration -RepositoryRoot $root
+        Test-AlmRepositoryDependabotPipelineTask -RepositoryRoot $root | Should -BeTrue
+        ($facts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').IsCovered | Should -BeTrue
+    }
+
+    It 'parses Dependabot entries and reports unusable update entries' {
+        $empty = ConvertFrom-AlmDependabotConfiguration -Content "version: 2`nupdates: []"
+        $empty.ParseError | Should -Be ''
+        @($empty.Updates).Count | Should -Be 0
+
+        $missing = ConvertFrom-AlmDependabotConfiguration -Content "version: 2`nregistries: {}`n"
+        $missing.ParseError | Should -Match 'updates key was not found'
+        $inline = ConvertFrom-AlmDependabotConfiguration -Content "updates: [{ package-ecosystem: npm }]`n"
+        $inline.ParseError | Should -Match 'block list'
+
+        $parsed = ConvertFrom-AlmDependabotConfiguration -Content @'
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "nuget"
+    directory: "/src"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+  - package-ecosystem: "terraform"
+    directory: "/infra"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: invalid
+  - package-ecosystem: "# not-a-comment"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+'@
+        $byEcosystem = @{}
+        foreach ($update in @($parsed.Updates)) { $byEcosystem[$update.Ecosystem] = $update }
+        $byEcosystem['npm'].Enabled | Should -BeFalse
+        $byEcosystem['npm'].DisableReason | Should -Be 'has no directory'
+        $byEcosystem['nuget'].DisableReason | Should -Be 'has no schedule.interval'
+        $byEcosystem['docker'].DisableReason | Should -Match 'open-pull-requests-limit'
+        $byEcosystem['terraform'].DisableReason | Should -Match "sets open-pull-requests-limit to 'invalid'"
+        $byEcosystem.ContainsKey('# not-a-comment') | Should -BeTrue
+    }
+
+    It 'reports malformed metadata as unavailable and applies suppressions and escalation' {
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' | Out-Null
+        $configuration = @{
+            provider           = 'GitHub'
+            solutions          = @()
+            warningSuppressions = @(@{ id = 'ALM-115'; scope = 'global'; reason = 'Tests live in another repository.' })
+        }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-115').Count | Should -Be 0
+        @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts -IncludeSuppressed | Where-Object { $_.Code -eq 'ALM-115' -and $_.Suppressed }).Count | Should -Be 1
+
+        $configuration['warningErrors'] = @('ALM-115')
+        $configuration.Remove('warningSuppressions')
+        $errorFinding = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts | Where-Object Code -eq 'ALM-115')
+        $errorFinding.Count | Should -Be 1
+        $errorFinding[0].Severity | Should -Be 'Error'
+        $errorFinding[0].Escalated | Should -BeTrue
+
+        $result = @(Get-AlmConfigurationDiagnosticResult -Configuration @{ solutions = @() } -RepositoryRoot $root -Facts @{ ApplicationConfiguration = @{} })
+        foreach ($code in @('ALM-115', 'ALM-116', 'ALM-117')) {
+            ($result | Where-Object Code -eq $code).Status | Should -Be 'NotAssessed' -Because $code
+        }
     }
 }
 

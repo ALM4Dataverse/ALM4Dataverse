@@ -1,5 +1,6 @@
 @{
     Common = @(
+        '../pipelines/scripts/environment-variable-validation.ps1'
         '../pipelines/scripts/configuration-diagnostics.ps1'
         '../pipelines/scripts/static-analysis.ps1'
         'common/shared-template-version.ps1'

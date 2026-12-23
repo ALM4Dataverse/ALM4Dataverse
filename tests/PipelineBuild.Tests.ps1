@@ -549,11 +549,11 @@ hooks = @{}
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
     }
 
-    It 'reports ALM-042 before rejecting Dataverse-dependent settings in a Dataverse-independent build' {
+    It 'reports ALM-044 before rejecting Dataverse-dependent settings in a Dataverse-independent build' {
         $warnings = [System.Collections.Generic.List[string]]::new()
         Mock Write-AlmCiWarning {
             param($Message)
-            if ($Message -match 'ALM-042') { $warnings.Add($Message) }
+            if ($Message -match 'ALM-044') { $warnings.Add($Message) }
         }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
@@ -569,16 +569,16 @@ hooks = @{}
         } | Should -Throw '*requiresDataverse is `$false, so BUILD supports only Dataverse-independent features*Remove or move these Dataverse-dependent settings*: solutions, d365Apps*'
 
         $warnings.Count | Should -Be 1
-        $warnings[0] | Should -Match '^\[ALM-042\]'
+        $warnings[0] | Should -Match '^\[ALM-044\]'
         $warnings[0] | Should -Match 'solutions, d365Apps'
-        $warnings[0] | Should -Match 'warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled\.md'
+        $warnings[0] | Should -Match 'warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled\.md'
     }
 
     It 'accepts normalized empty securityAssignments defaults in a Dataverse-independent build' {
         $warnings = [System.Collections.Generic.List[string]]::new()
         Mock Write-AlmCiWarning {
             param($Message)
-            if ($Message -match 'ALM-042') { $warnings.Add($Message) }
+            if ($Message -match 'ALM-044') { $warnings.Add($Message) }
         }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{

@@ -1,4 +1,4 @@
-# ALM-042: Dataverse-dependent settings with Dataverse disabled
+# ALM-044: Dataverse-dependent settings with Dataverse disabled
 
 [Configuration warnings](../configuration-warnings.md) | This warning is reported by
 BUILD and guided setup.
@@ -40,7 +40,7 @@ To fix the warning, remove the listed settings from `alm-config.psd1`, or set
 `requiresDataverse = $true`. See
 [Dataverse requirement](../alm-config.md#dataverse-requirement) for the full behavior.
 
-**Verify the fix.** Reopen the setup step or rebuild and confirm the `ALM-042` warning is
+**Verify the fix.** Reopen the setup step or rebuild and confirm the `ALM-044` warning is
 gone and the incompatible settings are absent from `alm-config.psd1`.
 
 To hide an accepted warning, add a `warningSuppressions` entry as described in

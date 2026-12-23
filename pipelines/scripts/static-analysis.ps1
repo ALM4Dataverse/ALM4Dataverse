@@ -198,6 +198,152 @@ function Get-AlmStaticAnalysisSettings {
     return $settings
 }
 
+function Get-AlmSourceDirectoryProject {
+    <#
+    .SYNOPSIS
+        Walks a repository for npm and dotnet source projects.
+    .DESCRIPTION
+        Shared directory walker for project discovery. Skip-list dependency,
+        output and generated directories, linked or reparse directories and
+        repository-relative exclude patterns. Callers decide which ecosystems
+        are enabled; npm projects report their directory and dotnet projects
+        report the matching project file path.
+    .PARAMETER SourceDirectory
+        Repository root to inspect.
+    .PARAMETER ExcludePatterns
+        Repository-relative directory wildcard patterns to skip.
+    .PARAMETER DotnetProjectFilePattern
+        File name wildcard used to find dotnet project files when IncludeDotnet
+        is set.
+    .PARAMETER IncludeNpm
+        Include directories that contain package.json.
+    .PARAMETER IncludeDotnet
+        Include files matching DotnetProjectFilePattern.
+    .OUTPUTS
+        Objects with Name, RelativePath, Path, Directory and Type (npm or dotnet).
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$SourceDirectory,
+        [Parameter()][AllowEmptyCollection()][string[]]$ExcludePatterns = @(),
+        [Parameter()][AllowEmptyString()][string]$DotnetProjectFilePattern = '',
+        [Parameter()][bool]$IncludeNpm = $true,
+        [Parameter()][bool]$IncludeDotnet = $true
+    )
+
+    $root = [System.IO.Path]::GetFullPath($SourceDirectory)
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        throw "Static analysis source directory was not found: $root"
+    }
+
+    $ignoredDirectories = @(
+        '.alm4dataverse', '.git', '.terraform', 'TestResults', 'artifacts',
+        'bin', 'build', 'coverage', 'dist', 'node_modules', 'obj', 'out'
+    )
+    $normalizedExcludePatterns = @($ExcludePatterns | ForEach-Object { (([string]$_).Trim() -replace '\\', '/') })
+    $dotnetPattern = if ($IncludeDotnet -and -not [string]::IsNullOrWhiteSpace($DotnetProjectFilePattern)) { $DotnetProjectFilePattern } else { '' }
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($root)
+    $projects = [System.Collections.Generic.List[object]]::new()
+
+    while ($stack.Count -gt 0) {
+        $directory = $stack.Pop()
+        $relativeDirectory = [System.IO.Path]::GetRelativePath($root, $directory) -replace '\\', '/'
+        if ([string]::IsNullOrWhiteSpace($relativeDirectory) -or $relativeDirectory -eq '.') {
+            $relativeDirectory = '.'
+        }
+        $excluded = $false
+        foreach ($pattern in $normalizedExcludePatterns) {
+            if ($relativeDirectory -like $pattern) {
+                $excluded = $true
+                break
+            }
+        }
+
+        if (-not $excluded) {
+            if ($IncludeNpm -and (Test-Path -LiteralPath (Join-Path $directory 'package.json') -PathType Leaf)) {
+                $projects.Add([pscustomobject]@{
+                    Name         = $relativeDirectory
+                    RelativePath = $relativeDirectory
+                    Path         = $directory
+                    Directory    = $directory
+                    Type         = 'npm'
+                })
+            }
+            if (-not [string]::IsNullOrWhiteSpace($dotnetPattern)) {
+                foreach ($projectFile in @(Get-ChildItem -LiteralPath $directory -File -Filter $dotnetPattern -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                    $projectRelativePath = if ($relativeDirectory -eq '.') { $projectFile.Name } else { "$relativeDirectory/$($projectFile.Name)" }
+                    $projects.Add([pscustomobject]@{
+                        Name         = $projectRelativePath
+                        RelativePath = $projectRelativePath
+                        Path         = $projectFile.FullName
+                        Directory    = $directory
+                        Type         = 'dotnet'
+                    })
+                }
+            }
+        }
+
+        foreach ($child in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($child.Name -in $ignoredDirectories) { continue }
+            $stack.Push($child.FullName)
+        }
+    }
+
+    return @($projects.ToArray() | Sort-Object RelativePath, Type)
+}
+
+function Get-AlmRepositoryProject {
+    <#
+    .SYNOPSIS
+        Discovers npm and dotnet projects regardless of static analysis toggles.
+    .DESCRIPTION
+        Repository diagnostics use this discovery so test and dependency update
+        warnings still evaluate when one static analysis ecosystem is disabled.
+        Reads staticAnalysis.exclude and the dotnet project file pattern when
+        that configuration is valid; otherwise uses the default '*.csproj'
+        pattern and no exclusions. Dependency and output directories are always
+        skipped.
+    .PARAMETER Config
+        Merged alm-config.psd1 configuration hashtable, or null.
+    .PARAMETER SourceDirectory
+        Repository root to inspect.
+    .OUTPUTS
+        Objects with Name, RelativePath, Path, Directory and Type (npm or dotnet).
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$SourceDirectory
+    )
+
+    $excludePatterns = @()
+    $dotnetPattern = '*.csproj'
+    if ($null -ne $Config -and $Config -is [System.Collections.IDictionary]) {
+        try {
+            $settings = Get-AlmStaticAnalysisSettings -Config $Config
+            $excludePatterns = @($settings.exclude)
+            if ($settings.ecosystems.ContainsKey('dotnet')) {
+                $dotnetPattern = [string]$settings.ecosystems.dotnet.projectFilePattern
+            }
+        }
+        catch {
+            # Configuration validation reports malformed staticAnalysis settings;
+            # keep repository diagnostics usable with defaults and no exclusions.
+            $null = $_
+        }
+    }
+    return Get-AlmSourceDirectoryProject `
+        -SourceDirectory $SourceDirectory `
+        -ExcludePatterns $excludePatterns `
+        -DotnetProjectFilePattern $dotnetPattern `
+        -IncludeNpm $true `
+        -IncludeDotnet $true
+}
+
 function Get-AlmStaticAnalysisProject {
     <#
     .SYNOPSIS
@@ -223,69 +369,15 @@ function Get-AlmStaticAnalysisProject {
     )
 
     $settings = Get-AlmStaticAnalysisSettings -Config $Config
-    $root = [System.IO.Path]::GetFullPath($SourceDirectory)
-    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
-        throw "Static analysis source directory was not found: $root"
-    }
-
-    $ignoredDirectories = @(
-        '.alm4dataverse', '.git', '.terraform', 'TestResults', 'artifacts',
-        'bin', 'build', 'coverage', 'dist', 'node_modules', 'obj', 'out'
-    )
-    $excludePatterns = @($settings.exclude | ForEach-Object { (([string]$_).Trim() -replace '\\', '/') })
     $npmEnabled = $settings.ecosystems.ContainsKey('npm') -and [bool]$settings.ecosystems.npm.enabled
     $dotnetEnabled = $settings.ecosystems.ContainsKey('dotnet') -and [bool]$settings.ecosystems.dotnet.enabled
     $dotnetPattern = if ($dotnetEnabled) { [string]$settings.ecosystems.dotnet.projectFilePattern } else { '' }
-    $stack = [System.Collections.Generic.Stack[string]]::new()
-    $stack.Push($root)
-    $projects = [System.Collections.Generic.List[object]]::new()
-
-    while ($stack.Count -gt 0) {
-        $directory = $stack.Pop()
-        $relativeDirectory = [System.IO.Path]::GetRelativePath($root, $directory) -replace '\\', '/'
-        if ([string]::IsNullOrWhiteSpace($relativeDirectory) -or $relativeDirectory -eq '.') {
-            $relativeDirectory = '.'
-        }
-        $excluded = $false
-        foreach ($pattern in $excludePatterns) {
-            if ($relativeDirectory -like $pattern) {
-                $excluded = $true
-                break
-            }
-        }
-
-        if (-not $excluded) {
-            if ($npmEnabled -and (Test-Path -LiteralPath (Join-Path $directory 'package.json') -PathType Leaf)) {
-                $projects.Add([pscustomobject]@{
-                    Name         = $relativeDirectory
-                    RelativePath = $relativeDirectory
-                    Path         = $directory
-                    Directory    = $directory
-                    Type         = 'npm'
-                })
-            }
-            if ($dotnetEnabled) {
-                foreach ($projectFile in @(Get-ChildItem -LiteralPath $directory -File -Filter $dotnetPattern -ErrorAction SilentlyContinue | Sort-Object Name)) {
-                    $projectRelativePath = if ($relativeDirectory -eq '.') { $projectFile.Name } else { "$relativeDirectory/$($projectFile.Name)" }
-                    $projects.Add([pscustomobject]@{
-                        Name         = $projectRelativePath
-                        RelativePath = $projectRelativePath
-                        Path         = $projectFile.FullName
-                        Directory    = $directory
-                        Type         = 'dotnet'
-                    })
-                }
-            }
-        }
-
-        foreach ($child in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue)) {
-            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-            if ($child.Name -in $ignoredDirectories) { continue }
-            $stack.Push($child.FullName)
-        }
-    }
-
-    return @($projects.ToArray() | Sort-Object RelativePath, Type)
+    return Get-AlmSourceDirectoryProject `
+        -SourceDirectory $SourceDirectory `
+        -ExcludePatterns @($settings.exclude) `
+        -DotnetProjectFilePattern $dotnetPattern `
+        -IncludeNpm $npmEnabled `
+        -IncludeDotnet $dotnetEnabled
 }
 
 function Get-AlmStaticAnalysisMsBuildModel {
@@ -295,8 +387,8 @@ function Get-AlmStaticAnalysisMsBuildModel {
     .DESCRIPTION
         Parses the project XML, walks ancestor Directory.Build.props files from the
         repository root to the project directory, applies their properties before the
-        project's own properties, and collects PackageReference and Analyzer includes.
-        The project root must be a Project element.
+        project's own properties, and collects PackageReference, Analyzer and
+        ProjectReference includes. The project root must be a Project element.
     .PARAMETER ProjectPath
         Full path to the .csproj file.
     .PARAMETER SourceDirectory
@@ -304,7 +396,7 @@ function Get-AlmStaticAnalysisMsBuildModel {
     .PARAMETER BuildPropsFile
         File name searched in each directory, normally Directory.Build.props.
     .OUTPUTS
-        Object with Properties, PackageReferences, AnalyzerIncludes and SdkStyle.
+        Object with Properties, PackageReferences, AnalyzerIncludes, ProjectReferences and SdkStyle.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -317,6 +409,7 @@ function Get-AlmStaticAnalysisMsBuildModel {
     $properties = @{}
     $packageReferences = [System.Collections.Generic.List[string]]::new()
     $analyzerIncludes = [System.Collections.Generic.List[string]]::new()
+    $projectReferences = [System.Collections.Generic.List[string]]::new()
     $collect = {
         param([System.Xml.XmlDocument]$Document)
         foreach ($element in @($Document.SelectNodes("//*[local-name()='PropertyGroup']/*"))) {
@@ -337,6 +430,13 @@ function Get-AlmStaticAnalysisMsBuildModel {
                 if ($attribute.LocalName -ieq 'Include') { $include = $attribute.Value.Trim(); break }
             }
             if (-not [string]::IsNullOrWhiteSpace($include)) { $analyzerIncludes.Add($include) }
+        }
+        foreach ($node in @($Document.SelectNodes("//*[local-name()='ProjectReference']"))) {
+            $include = ''
+            foreach ($attribute in @($node.Attributes)) {
+                if ($attribute.LocalName -ieq 'Include') { $include = $attribute.Value.Trim(); break }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($include)) { $projectReferences.Add($include) }
         }
     }
 
@@ -376,6 +476,7 @@ function Get-AlmStaticAnalysisMsBuildModel {
         Properties       = $properties
         PackageReferences = @($packageReferences.ToArray())
         AnalyzerIncludes = @($analyzerIncludes.ToArray())
+        ProjectReferences = @($projectReferences.ToArray())
         SdkStyle         = $sdkStyle
     }
 }

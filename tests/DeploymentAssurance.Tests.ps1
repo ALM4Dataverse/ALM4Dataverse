@@ -31,7 +31,7 @@ BeforeAll {
     }
 
     function New-TestZipSolution {
-        param([Parameter(Mandatory)][string]$Path, [string]$Version = '1.0.0.0')
+        param([Parameter(Mandatory)][string]$Path, [string]$Version = '1.0.0.0', [hashtable]$Entries = @{})
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
         $zip = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
@@ -42,6 +42,11 @@ BeforeAll {
                 $writer.Write("<ImportExportXml><SolutionManifest><Version>$Version</Version></SolutionManifest></ImportExportXml>")
             }
             finally { $writer.Dispose() }
+            foreach ($name in $Entries.Keys) {
+                $entry = $zip.CreateEntry([string]$name)
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write([string]$Entries[$name]) } finally { $writer.Dispose() }
+            }
         }
         finally { $zip.Dispose() }
     }
@@ -269,8 +274,10 @@ Describe 'Deployment preflight and verification' {
                 return @()
             }
             $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }); d365Apps = @(@{ uniqueName = 'App' }) }
+            $package = Join-Path $TestDrive 'Example_managed.zip'
+            New-TestZipSolution -Path $package
             $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
-            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = 'Example_managed.zip'; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Example'; File = $package; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
             @($result.Findings | Where-Object Status -eq 'Blocked').Count | Should -Be 0
             $result.ServiceAccountUsers['Example'].Id | Should -Be 'user-1'
             $result.InstalledSolutions['Example'].version | Should -Be '1.0.0.0'
@@ -389,6 +396,150 @@ Describe 'Deployment preflight and verification' {
                 $env:ALM_TEST_HOOK_SECRET = $savedHookSecret
             }
             (Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{ ref = 'x' } -EnvironmentVariables @{ Var = 'v' }) | Should -Not -BeNullOrEmpty
+        }
+        finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
+    }
+
+    It 'validates environment-variable overrides and requires required definitions before staging and after deployment' {
+        $savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $savedUrlValue = [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_url', 'Process')
+        $savedRequiredValue = [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_required', 'Process')
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        try {
+            $packageDir = Join-Path $TestDrive 'ev-solutions'
+            New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
+            $package = Join-Path $packageDir 'Example_managed.zip'
+            $config = '{"control":{"customerrormessage":"Enter the full site URL"},"validation":{"minlength":30,"maxlength":200,"regex":"^https://[a-z0-9-]+\\.sharepoint\\.com/sites/[^/]+/?$"}}'
+            $definitionXml = @"
+<environmentvariabledefinition schemaname="contoso_url">
+  <displayname default="Site URL" />
+  <hint default="https://contoso.sharepoint.com/sites/hr" />
+  <inputcontrolconfig>$([System.Security.SecurityElement]::Escape($config))</inputcontrolconfig>
+  <isrequired>1</isrequired>
+</environmentvariabledefinition>
+"@
+            New-TestZipSolution -Path $package -Entries @{
+                'Entities/environmentvariabledefinition/contoso_url/environmentvariabledefinition.xml' = $definitionXml
+                'Entities/environmentvariabledefinition/contoso_required/environmentvariabledefinition.xml' = '<environmentvariabledefinition schemaname="contoso_required"><isrequired>1</isrequired></environmentvariabledefinition>'
+            }
+            $env:DataverseEnvVar_contoso_url = 'bad-secret-value'
+            Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_required' -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'environmentvariabledefinition') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; defaultvalue = ''; isrequired = 1 },
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-required'; schemaname = 'contoso_required'; defaultvalue = ''; isrequired = 1 }
+                    )
+                }
+                if ($TableName -eq 'environmentvariablevalue') { return @() }
+                if ($TableName -eq 'systemuser') { return @([pscustomobject]@{ fullname = 'Service'; Id = 'user-1' }) }
+                if ($TableName -eq 'solution') { return @([pscustomobject]@{ uniquename = 'Example'; version = '1.0.0.0' }) }
+                return @()
+            }
+            $solutions = @(@{ Name = 'Example'; File = $package; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            $preflightConfig = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Example' }) }
+            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $preflightConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
+            $invalidResult = Invoke-AlmDeploymentPreflight -Context $context -Config $preflightConfig -ArtifactsPath $TestDrive -Solutions $solutions
+            $invalidFinding = $invalidResult.Findings | Where-Object Id -eq 'preflight.environmentVariableValue.contoso_url'
+            $invalidFinding.Status | Should -Be 'Blocked'
+            $invalidFinding.Message | Should -Match 'Enter the full site URL'
+            $invalidFinding.Message | Should -Not -Match 'bad-secret-value'
+            $requiredFinding = $invalidResult.Findings | Where-Object Id -eq 'preflight.environmentVariableRequired.contoso_required'
+            $requiredFinding.Status | Should -Be 'Blocked'
+            $requiredFinding.Message | Should -Match 'DataverseEnvVar_contoso_required'
+            $invalidResult.EnvironmentVariableDefinitions.Count | Should -Be 2
+
+            Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_required' -ErrorAction SilentlyContinue
+            $env:DataverseEnvVar_contoso_url = 'https://contoso.sharepoint.com/sites/hr'
+            $env:DataverseEnvVar_contoso_required = 'configured-required-value'
+            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $preflightConfig -Operation 'DEPLOY' -EnvironmentName 'TEST'
+            $validResult = Invoke-AlmDeploymentPreflight -Context $context -Config $preflightConfig -ArtifactsPath $TestDrive -Solutions $solutions
+            @($validResult.Findings | Where-Object { $_.Id -like 'preflight.environmentVariable*' -and $_.Status -eq 'Blocked' }).Count | Should -Be 0
+
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'environmentvariabledefinition') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; defaultvalue = ''; isrequired = 1; inputcontrolconfig = $config },
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-required'; schemaname = 'contoso_required'; defaultvalue = ''; isrequired = 1 }
+                    )
+                }
+                if ($TableName -eq 'environmentvariablevalue') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; value = 'https://contoso.sharepoint.com/sites/hr' },
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-required'; schemaname = 'contoso_required'; value = 'configured-required-value' }
+                    )
+                }
+                return @()
+            }
+            $verification = @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{} -EnvironmentVariables @{ contoso_url = 'https://contoso.sharepoint.com/sites/hr'; contoso_required = 'configured-required-value' } -EnvironmentVariableDefinitions $validResult.EnvironmentVariableDefinitions)
+            @($verification | Where-Object Status -eq 'Passed').Count | Should -Be 2
+
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'environmentvariabledefinition') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; defaultvalue = ''; isrequired = 1; inputcontrolconfig = '{"validation":{"minlength":100}}' }
+                    )
+                }
+                if ($TableName -eq 'environmentvariablevalue') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; value = 'https://contoso.sharepoint.com/sites/hr' }
+                    )
+                }
+                return @()
+            }
+            $targetValidation = @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{} -EnvironmentVariables @{ contoso_url = 'https://contoso.sharepoint.com/sites/hr' } -EnvironmentVariableDefinitions $validResult.EnvironmentVariableDefinitions)
+            $targetValidation | Where-Object Id -eq 'verification.environmentVariableValue.contoso_url' | Select-Object -ExpandProperty Status | Should -Be 'Blocked'
+
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'environmentvariabledefinition') {
+                    return @(
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-url'; schemaname = 'contoso_url'; defaultvalue = ''; isrequired = 1; inputcontrolconfig = $config },
+                        [pscustomobject]@{ environmentvariabledefinitionid = 'd-required'; schemaname = 'contoso_required'; defaultvalue = ''; isrequired = 1 }
+                    )
+                }
+                if ($TableName -eq 'environmentvariablevalue') { return @() }
+                return @()
+            }
+            $missing = @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{} -EnvironmentVariables @{} -EnvironmentVariableDefinitions $validResult.EnvironmentVariableDefinitions)
+            $missing | Where-Object Id -eq 'verification.environmentVariableRequired.contoso_required' | Select-Object -ExpandProperty Status | Should -Be 'Blocked'
+            $missing | Where-Object Id -eq 'verification.environmentVariableRequired.contoso_url' | Select-Object -ExpandProperty Status | Should -Be 'Blocked'
+
+            $malformedPackage = Join-Path $packageDir 'Malformed_managed.zip'
+            New-TestZipSolution -Path $malformedPackage -Entries @{
+                'Entities/environmentvariabledefinition/contoso_broken/environmentvariabledefinition.xml' = '<environmentvariabledefinition><broken'
+            }
+            $malformedResult = Invoke-AlmDeploymentPreflight -Context (New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $preflightConfig -Operation 'DEPLOY' -EnvironmentName 'TEST') -Config $preflightConfig -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Malformed'; File = $malformedPackage; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            $malformedResult.Findings | Where-Object Id -eq 'preflight.environmentVariableDefinition.contoso_broken' | Select-Object -ExpandProperty Status | Should -Be 'Unassessable'
+        }
+        finally {
+            $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn
+            if ($null -eq $savedUrlValue) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_url' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_contoso_url = $savedUrlValue }
+            if ($null -eq $savedRequiredValue) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_required' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_contoso_required = $savedRequiredValue }
+        }
+    }
+
+    It 'reports unreadable solution packages when checking environment-variable metadata' {
+        $savedUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $env:DATAVERSESERVICEACCOUNTUPN = 'svc@example.com'
+        try {
+            $packageDir = Join-Path $TestDrive 'unreadable-ev'
+            New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
+            $package = Join-Path $packageDir 'Broken_managed.zip'
+            Set-Content -LiteralPath $package -Value 'not a zip'
+            Mock Get-DataverseRecord {
+                if ($TableName -eq 'environmentvariabledefinition') { return @() }
+                if ($TableName -eq 'environmentvariablevalue') { return @() }
+                if ($TableName -eq 'systemuser') { return @([pscustomobject]@{ fullname = 'Service'; Id = 'user-1' }) }
+                if ($TableName -eq 'solution') { return @() }
+                return @()
+            }
+            $config = @{ deploymentAssurance = @{ preflight = $true }; solutions = @(@{ name = 'Broken' }) }
+            $context = New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $config -Operation 'DEPLOY' -EnvironmentName 'TEST'
+            $result = Invoke-AlmDeploymentPreflight -Context $context -Config $config -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Broken'; File = $package; ServiceAccountUpnConfigKey = 'DATAVERSESERVICEACCOUNTUPN' })
+
+            $finding = $result.Findings | Where-Object Id -eq 'preflight.environmentVariablePackage.Broken'
+            $finding.Status | Should -Be 'Unassessable'
+            $finding.Message | Should -Match 'could not be opened as a zip archive'
         }
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
     }

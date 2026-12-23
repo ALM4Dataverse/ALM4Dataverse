@@ -1945,6 +1945,8 @@ function Invoke-SetupDataverseRuntimeValueEditor {
         Values remain in the provider's environment or variable group, not
         alm-config.psd1. Existing sensitive values are represented only by presence
         metadata and can be retained or replaced; their contents are never displayed.
+        Non-sensitive entries show definition hints, Learn more links and validation
+        summaries, and reject values that break the definition's rules before saving.
     #>
     [CmdletBinding()]
     param(
@@ -2027,16 +2029,56 @@ function Invoke-SetupDataverseRuntimeValueEditor {
             Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName -Value $value -IsConfigured:$true -IsSensitive:$true
         }
         else {
-            $value = Read-TextWithDefault `
-                -Prompt "Value for '$($requirement.DisplayName)' ($runtimeName)" `
-                -DefaultValue $currentValue `
-                -AllowEmpty `
-                -PromptGuidanceLines @('Enter the value for this target environment. Leave empty to remove this override and use the solution default.') `
-                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                -PromptGuidanceRef $HelpRef
-            if ($null -eq $value) {
-                Request-SetupWizardBack
+            $definitionMetadata = Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'DefinitionMetadata'
+            if ($null -eq $definitionMetadata) {
+                $definitionMetadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition @{
+                    schemaname         = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'Name')
+                    isrequired         = [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsRequired')
+                    hint               = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'Hint')
+                    learnmoreurl       = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'LearnMoreUrl')
+                    inputcontrolconfig = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'InputControlConfig')
+                }
             }
+            $guidanceLines = [System.Collections.Generic.List[string]]::new()
+            $guidanceLines.Add('Enter the value for this target environment. Leave empty to remove this override and use the solution default.')
+            if ([bool]$definitionMetadata.IsRequired -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'HasDefaultValue')) {
+                $guidanceLines.Add('This value is required for the solution to run in the target environment.')
+            }
+            if (-not [string]::IsNullOrWhiteSpace([string]$definitionMetadata.Hint)) {
+                $guidanceLines.Add("Hint or example: $([string]$definitionMetadata.Hint)")
+            }
+            if (-not [string]::IsNullOrWhiteSpace([string]$definitionMetadata.LearnMoreUrl)) {
+                $guidanceLines.Add("Learn more: $([string]$definitionMetadata.LearnMoreUrl)")
+            }
+            $validationSummary = Get-AlmEnvironmentVariableValidationSummary -Definition $definitionMetadata
+            if (-not [string]::IsNullOrWhiteSpace($validationSummary)) {
+                $guidanceLines.Add("Validation: $validationSummary")
+            }
+            while ($true) {
+                $value = Read-TextWithDefault `
+                    -Prompt "Value for '$($requirement.DisplayName)' ($runtimeName)" `
+                    -DefaultValue $currentValue `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @($guidanceLines.ToArray()) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $value) {
+                    Request-SetupWizardBack
+                    break
+                }
+                if (-not [string]::IsNullOrWhiteSpace($value)) {
+                    $validation = Test-AlmEnvironmentVariableValue -Definition $definitionMetadata -Value ([string]$value) -Name $runtimeName
+                    if ($validation.Status -eq 'Invalid') {
+                        Write-Host "Value not accepted: $($validation.Message)" -ForegroundColor Red
+                        continue
+                    }
+                    if ($validation.Status -eq 'Unassessable') {
+                        Write-Host "The value could not be validated against the solution metadata: $($validation.Reason) It will be validated again during deployment." -ForegroundColor Yellow
+                    }
+                }
+                break
+            }
+            if ($null -eq $value) { continue }
             $isConfigured = -not [string]::IsNullOrWhiteSpace($value)
             Update-SetupDataverseRuntimeValueState `
                 -EnvironmentConfiguration $EnvironmentConfiguration `
