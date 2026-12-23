@@ -536,6 +536,33 @@ Describe 'Setup E2E engine' {
         }
     }
 
+    It 'does not select a highlighted item whose label only starts with the requested text' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @(
+                    '  Use existing repository: rnwood/ALM4DataverseTest1'
+                    '> Use existing repository: rnwood/ALM4DataverseTest100'
+                )
+            }
+            else {
+                @(
+                    '> Use existing repository: rnwood/ALM4DataverseTest1'
+                    '  Use existing repository: rnwood/ALM4DataverseTest100'
+                )
+            }
+        }.GetNewClosure()
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text 'Use existing repository: rnwood/ALM4DataverseTest1' -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{DOWN}'), "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
     It 'does not select an action whose label only contains the requested item text' {
         $session = Initialize-SetupE2eTestSession
         $terminal = $session.Terminal
