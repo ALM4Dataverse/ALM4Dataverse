@@ -284,7 +284,7 @@ Describe 'Package deployment context discovery' {
                 connectionReferences = @(@{ name = 'shared_ref'; usedSharedConnection = $true })
                 targetDisplayName = 'Portal - $(ALM_ENVIRONMENT_NAME)'
             } | ConvertTo-Json -Depth 5)
-        Set-Content -LiteralPath (Join-Path $root 'hooks/postdeploy.ps1') -Value 'param($Context); $env:CONTOSO_HOOK_VALUE; [Environment]::GetEnvironmentVariable(''CONTOSO_OTHER'')'
+        Set-Content -LiteralPath (Join-Path $root 'hooks/postdeploy.ps1') -Value 'param($Context); $env:CONTOSO_HOOK_VALUE; $Env:CONTOSO_CASE_VALUE; ${env:CONTOSO_BRACED_VALUE}; [Environment]::GetEnvironmentVariable(''CONTOSO_OTHER'')'
         $config = @{
             solutions = @(
                 @{ name = 'Core'; managedIdentities = @(@{ name = 'identity'; applicationId = '$(CONTOSO_APP_ID)'; tenantId = '$(AZURE_TENANT_ID)' }) }
@@ -327,6 +327,8 @@ Describe 'Package deployment context discovery' {
         $variableNames | Should -Contain 'CONTOSO_APP_ID'
         $variableNames | Should -Contain 'ORG_SETTING'
         $variableNames | Should -Contain 'CONTOSO_HOOK_VALUE'
+        $variableNames | Should -Contain 'CONTOSO_CASE_VALUE'
+        $variableNames | Should -Contain 'CONTOSO_BRACED_VALUE'
         $variableNames | Should -Contain 'CONTOSO_OTHER'
         ($context.Variables | Where-Object Name -eq 'ALM_TEST_MAKER_PASSWORD').IsSensitive | Should -BeTrue
         ($context.Variables | Where-Object Name -eq 'AZURE_LOCATION').Optional | Should -BeTrue

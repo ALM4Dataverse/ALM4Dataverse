@@ -1370,6 +1370,9 @@ function New-AlmPackageDeployerPackage {
         Write-Host "Saving PowerShell module $moduleName $moduleVersion for Package Deployer deployment"
         Save-Module -Name ([string]$moduleName) -RequiredVersion $moduleVersion -Path $modulesDirectory -Force -AllowPrerelease:($moduleVersion.Contains('-')) | Out-Null
     }
+    # installdependencies.ps1 loads these modules only when this marker is present, so a
+    # normal repository with its own modules directory keeps installing from the gallery.
+    Set-Content -LiteralPath (Join-Path $modulesDirectory 'alm4dataverse-bundled.json') -Value '{"formatVersion":1}' -Encoding utf8
 
     $generatedPackage = $false
     if (Test-Path -LiteralPath $packageArchivePath -PathType Leaf) {
@@ -1763,13 +1766,17 @@ try {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $usePackageDeployer = Get-AlmUsePackageDeployer -Config $config
+# Report configuration warnings before rejecting incompatible Dataverse-dependent settings in
+# a Dataverse-independent build, so the warning names the settings alongside the error.
+if (-not (Test-AlmRequiresDataverse -Config $config)) {
+    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
+}
 # Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
 # Dataverse solutions, PAC, or Dataverse-dependent configuration.
 if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
     $null = @(Get-AlmDataEntry -Config $config)
     Assert-AlmHookConfiguration -Config $config -Operation Build
     $null = Assert-AlmDeploymentPlan -Config $config
-    Write-AlmRepositoryConfigurationDiagnostic -Configuration $config -BaseDirectory $SourceDirectory
     $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
     $fabricWorkspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireParameterFiles)
     New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null

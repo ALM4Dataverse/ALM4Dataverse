@@ -43,6 +43,92 @@ function Get-AlmDiagnosticConfigurationSolution {
     return @(@($Configuration['solutions']) | Where-Object { $null -ne $_ })
 }
 
+function Test-AlmDiagnosticDataverseDependentSettingValueConfigured {
+    <#
+    .SYNOPSIS
+        Tests whether a Dataverse-dependent setting contains a configured value.
+    .DESCRIPTION
+        Empty strings, empty collections and empty dictionaries do not count as
+        configured. Guided setup writes a normalized securityAssignments map whose
+        empty collections and default maxParallel = 1 have no Dataverse effect, so
+        those defaults are ignored while configured rules, exclusions, overrides and
+        preserved extra properties still count as configured. Mirrors the check in
+        Assert-AlmDataverseIndependentConfiguration.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$SettingName,
+        [Parameter()][AllowNull()]$Value
+    )
+
+    if ($null -eq $Value) { return $false }
+    if ($SettingName -ieq 'securityAssignments' -and $Value -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Value.Keys)) {
+            $name = [string]$key
+            $entry = $Value[$key]
+            if ($name -in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments')) {
+                if ($null -ne $entry -and @($entry).Count -gt 0) { return $true }
+                continue
+            }
+            if ($name -ieq 'maxParallel') {
+                $parallel = 0
+                if ($null -ne $entry -and [int]::TryParse([string]$entry, [ref]$parallel) -and $parallel -eq 1) {
+                    continue
+                }
+                return $true
+            }
+            return $true
+        }
+        return $false
+    }
+    if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
+    if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
+    return $true
+}
+
+function Get-AlmDataverseDependentConfiguredSetting {
+    <#
+    .SYNOPSIS
+        Lists Dataverse-dependent settings that contain configured values.
+    .DESCRIPTION
+        Uses the same emptiness rules as Assert-AlmDataverseIndependentConfiguration:
+        empty strings, empty collections and empty dictionaries do not count as
+        configured values. Normalized empty securityAssignments defaults also do not
+        count, matching what guided setup writes for cleared rules. Shared by the
+        ALM-044 rule and setup warning so both report the same setting names in
+        declaration order.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the configured dependent setting names as one collection.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$ApplicationConfiguration,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$DependentModules = @()
+    )
+
+    $configured = [System.Collections.Generic.List[string]]::new()
+    if ($null -eq $ApplicationConfiguration) { return [string[]]@() }
+    foreach ($moduleName in @($DependentModules)) {
+        $keyName = [string]$moduleName
+        if ([string]::IsNullOrWhiteSpace($keyName)) { continue }
+        $matchedKey = $null
+        foreach ($candidateKey in @($ApplicationConfiguration.Keys)) {
+            if ([string]$candidateKey -ieq $keyName) {
+                $matchedKey = $candidateKey
+                break
+            }
+        }
+        if ($null -eq $matchedKey) { continue }
+        $value = $ApplicationConfiguration[$matchedKey]
+        if (Test-AlmDiagnosticDataverseDependentSettingValueConfigured -SettingName $keyName -Value $value) {
+            $configured.Add($keyName)
+        }
+    }
+    return [string[]]@($configured.ToArray())
+}
+
 function Get-AlmDiagnosticSolutionName {
     <#
     .SYNOPSIS
@@ -1387,6 +1473,8 @@ function Get-AlmConfigurationWarningDocumentationUrl {
         'ALM-041' { 'warnings/alm-041-unmapped-html-web-resource.md' }
         'ALM-042' { 'warnings/alm-042-environment-variable-definition-metadata-missing.md' }
         'ALM-043' { 'warnings/alm-043-environment-variable-current-value-included.md' }
+        'ALM-044' { 'warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md' }
+
         'ALM-100' { 'warnings/alm-100-static-analysis-npm-dependency-missing.md' }
         'ALM-101' { 'warnings/alm-101-static-analysis-npm-lint-script-missing.md' }
         'ALM-102' { 'warnings/alm-102-static-analysis-eslint-config-missing.md' }
@@ -2985,6 +3073,28 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                                 -Source 'SolutionFile'))
                 }
                 return @($findings.ToArray())
+            }
+        }
+        [pscustomobject]@{
+        [pscustomobject]@{
+            Code          = 'ALM-044'
+            Title         = 'Dataverse-dependent settings with Dataverse disabled'
+            RequiredFacts = @('ApplicationConfiguration', 'SharedDefaults')
+            Evaluate      = {
+                param($Context)
+                $application = $Context.Facts['ApplicationConfiguration']
+                $requiresDataverse = Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'requiresDataverse'
+                if ($requiresDataverse -isnot [bool] -or $requiresDataverse) { return @() }
+                $dependentModules = Get-AlmDiagnosticPropertyValue -InputObject $Context.Facts['SharedDefaults'] -PropertyName 'dataverseDependentModules'
+                if ($null -eq $dependentModules -or $dependentModules -is [string] -or $dependentModules -isnot [System.Collections.IEnumerable]) { return @() }
+                $configured = @(Get-AlmDataverseDependentConfiguredSetting -ApplicationConfiguration $application -DependentModules @($dependentModules))
+                if ($configured.Count -eq 0) { return @() }
+                $settingList = $configured -join ', '
+                return @(New-AlmConfigurationDiagnosticFinding -Context $Context `
+                        -ComponentKind 'Dataverse requirement' `
+                        -ComponentName 'requiresDataverse' `
+                        -Message "requiresDataverse is `$false, but Dataverse-dependent settings are configured: $settingList. EXPORT, BUILD and DEPLOY will reject this configuration until these settings are removed or Dataverse is required." `
+                        -Fix 'Remove the listed settings from alm-config.psd1, or set Requires Dataverse to Yes in Configure Dataverse requirement (guided setup) or set requiresDataverse = $true.')
             }
         }
         [pscustomobject]@{

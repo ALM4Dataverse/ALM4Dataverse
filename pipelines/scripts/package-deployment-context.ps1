@@ -533,7 +533,7 @@ function Get-AlmPackageDeploymentContext {
                 if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
                 $content = Get-Content -LiteralPath $candidate -Raw -ErrorAction SilentlyContinue
                 $assignedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-                foreach ($match in [regex]::Matches([string]$content, '\$env:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
+                foreach ($match in [regex]::Matches([string]$content, '(?i)\$(?:\{env:(?<name>[A-Za-z_][A-Za-z0-9_]*)\}|env:(?<name>[A-Za-z_][A-Za-z0-9_]*))')) {
                     $null = $assignedNames.Add($match.Groups['name'].Value)
                 }
                 foreach ($match in [regex]::Matches([string]$content, 'GetEnvironmentVariable\(\s*[''"](?<name>[A-Za-z_][A-Za-z0-9_]*)[''"]')) {

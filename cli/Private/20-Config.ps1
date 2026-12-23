@@ -375,6 +375,21 @@ function Test-Alm4dConfigData {
             else { $seen[$name] = $true }
         }
     }
+    if ($Config.Contains('requiresDataverse') -and $null -ne $Config['requiresDataverse']) {
+        try {
+            $dataverseRequirement = Get-SetupDataverseRequirementConfiguration -Config $Config
+            foreach ($issue in @(Test-SetupDataverseRequirementConfiguration -Configuration $dataverseRequirement)) {
+                $issues.Add([pscustomobject]@{
+                        Severity = if ([string]$issue.Severity -eq 'Error') { 'error' } else { 'warning' }
+                        Path     = 'requiresDataverse'
+                        Message  = [string]$issue.Message
+                    })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'requiresDataverse'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('cmrApps') -and $null -ne $Config['cmrApps']) {
         try {
             $cmrConfiguration = Get-SetupCmrConfiguration -Config $Config

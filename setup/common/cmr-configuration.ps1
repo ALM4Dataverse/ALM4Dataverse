@@ -243,21 +243,16 @@ function ConvertTo-SetupCmrApp {
 function Get-SetupCmrConfiguration {
     <#
     .SYNOPSIS
-        Reads requiresDataverse, CMR apps, role assignment rules and CMR runtime versions for setup.
+        Reads CMR apps, role assignment rules and CMR runtime versions for setup.
+    .DESCRIPTION
+        The repository Dataverse requirement is a separate setup step and is read by
+        Get-SetupDataverseRequirementConfiguration.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
     )
-
-    $requiresDataverse = $true
-    if ($null -ne $Config -and $Config.Contains('requiresDataverse') -and $null -ne $Config['requiresDataverse']) {
-        if ($Config['requiresDataverse'] -isnot [bool]) {
-            throw 'requiresDataverse must be $true or $false.'
-        }
-        $requiresDataverse = [bool]$Config['requiresDataverse']
-    }
 
     $cmrCliVersion = $null
     if ($null -ne $Config -and $Config.Contains('cmrCliVersion') -and $null -ne $Config['cmrCliVersion']) {
@@ -286,10 +281,9 @@ function Get-SetupCmrConfiguration {
     }
 
     return [pscustomobject]@{
-        RequiresDataverse = [bool]$requiresDataverse
-        CmrCliVersion     = $cmrCliVersion
-        CmrNodeVersion    = $cmrNodeVersion
-        Apps              = @($apps.ToArray())
+        CmrCliVersion  = $cmrCliVersion
+        CmrNodeVersion = $cmrNodeVersion
+        Apps           = @($apps.ToArray())
     }
 }
 
@@ -305,11 +299,6 @@ function Test-SetupCmrConfiguration {
     )
 
     $issues = [System.Collections.Generic.List[object]]::new()
-    $requiresDataverseValue = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse'
-    if ($null -eq $requiresDataverseValue) { $requiresDataverseValue = $true }
-    if ($requiresDataverseValue -isnot [bool]) {
-        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = 'requiresDataverse must be $true or $false.' })
-    }
     $cmrCliVersionValue = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrCliVersion'
     if ($null -ne $cmrCliVersionValue) {
         $value = [string]$cmrCliVersionValue
@@ -653,11 +642,9 @@ function Get-SetupCmrSummary {
 
     $apps = @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')
     $appCount = $apps.Count
-    $requiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
-    $requirement = if ($requiresDataverse) { 'Dataverse required' } else { 'Dataverse not required' }
     $cliDisplay = Get-SetupCmrVersionDisplay -Value (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrCliVersion') -Default $(if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrCliVersion']) { [string]$Defaults.CmrCliVersion } else { '' })
     $nodeDisplay = Get-SetupCmrVersionDisplay -Value (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrNodeVersion') -Default $(if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrNodeVersion']) { [string]$Defaults.CmrNodeVersion } else { '' })
-    return "$appCount CMR app(s); $requirement; CLI $cliDisplay; Node $nodeDisplay"
+    return "$appCount CMR app(s); CLI $cliDisplay; Node $nodeDisplay"
 }
 
 function ConvertTo-SetupCmrConfigurationData {
@@ -726,10 +713,9 @@ function ConvertTo-SetupCmrConfigurationData {
         }
     )
     return [ordered]@{
-        requiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
-        cmrApps           = @($apps)
-        cmrCliVersion     = if ($null -eq $cmrCliVersion) { $null } else { [string]$cmrCliVersion }
-        cmrNodeVersion    = if ($null -eq $cmrNodeVersion) { $null } else { [string]$cmrNodeVersion }
+        cmrApps        = @($apps)
+        cmrCliVersion  = if ($null -eq $cmrCliVersion) { $null } else { [string]$cmrCliVersion }
+        cmrNodeVersion = if ($null -eq $cmrNodeVersion) { $null } else { [string]$cmrNodeVersion }
     }
 }
 
@@ -746,7 +732,7 @@ function Set-SetupCmrConfigurationSetting {
     )
 
     $data = ConvertTo-SetupCmrConfigurationData -Configuration $Configuration
-    foreach ($key in @('requiresDataverse', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
+    foreach ($key in @('cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
         foreach ($existing in @($Settings.Keys)) {
             if ([string]$existing -ieq $key) {
                 $Settings.Remove($existing)
@@ -1010,7 +996,6 @@ function Show-SetupCmrConfigurationTable {
     )
 
     Write-Section -Message 'Copilot Managed Runtime apps'
-    Write-Host "Requires Dataverse: $(if ([bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')) { 'Yes' } else { 'No' })"
     Write-Host "CMR CLI version: $(Get-SetupCmrVersionDisplay -Value (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrCliVersion') -Default $(if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrCliVersion']) { [string]$Defaults.CmrCliVersion } else { '' }))"
     Write-Host "CMR Node.js version: $(Get-SetupCmrVersionDisplay -Value (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrNodeVersion') -Default $(if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrNodeVersion']) { [string]$Defaults.CmrNodeVersion } else { '' }))"
     foreach ($app in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')) {
@@ -1928,7 +1913,10 @@ function Invoke-SetupCmrConfigurationFilesEditor {
 function Invoke-SetupCmrEditor {
     <#
     .SYNOPSIS
-        Edits Dataverse requirement, CMR runtime versions, CMR app entries and role assignment rules.
+        Edits CMR runtime versions, CMR app entries and role assignment rules.
+    .DESCRIPTION
+        The repository Dataverse requirement is set in the separate Configure Dataverse
+        requirement step. This editor points users there instead of changing it.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1941,10 +1929,9 @@ function Invoke-SetupCmrEditor {
     )
 
     $current = [pscustomobject]@{
-        RequiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
-        CmrCliVersion     = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrCliVersion'
-        CmrNodeVersion    = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrNodeVersion'
-        Apps              = @(foreach ($app in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')) { Copy-SetupDataValue -Value $app })
+        CmrCliVersion  = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrCliVersion'
+        CmrNodeVersion = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'CmrNodeVersion'
+        Apps           = @(foreach ($app in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')) { Copy-SetupDataValue -Value $app })
     }
     $originalJson = ConvertTo-Json -InputObject $current -Depth 50 -Compress
     $pendingTarget = $InitialEditTarget
@@ -2011,7 +1998,8 @@ function Invoke-SetupCmrEditor {
 
         $issues = @(Test-SetupCmrConfiguration -Configuration $current)
         Write-Section -Message 'Copilot Managed Runtime apps' -GuidanceLines @(
-            'Configure the repository Dataverse requirement, CMR runtime versions, apps, target role assignment rules, metadata overrides and configuration files.',
+            'Set whether environments include Dataverse in Configure Dataverse requirement on the setup menu.',
+            'Configure CMR runtime versions, apps, target role assignment rules, metadata overrides and configuration files here.',
             'Display names, connection reference overrides, app settings and configuration files support $(ENV_VAR) placeholders resolved per target environment.',
             'Source patterns are regular expressions matched against app display names in each DEV environment.'
         ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
@@ -2024,21 +2012,18 @@ function Invoke-SetupCmrEditor {
         $sections = [System.Collections.Generic.List[object]]::new()
         $cliDefault = if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrCliVersion']) { [string]$Defaults.CmrCliVersion } else { '' }
         $nodeDefault = if ($null -ne $Defaults -and $Defaults.PSObject.Properties['CmrNodeVersion']) { [string]$Defaults.CmrNodeVersion } else { '' }
-        $requiresDisplay = if ($current.RequiresDataverse) { 'Yes' } else { 'No' }
         $cliDisplay = Get-SetupCmrVersionDisplay -Value $current.CmrCliVersion -Default $cliDefault
         $nodeDisplay = Get-SetupCmrVersionDisplay -Value $current.CmrNodeVersion -Default $nodeDefault
 
-        $items.Add("Requires Dataverse: $requiresDisplay"); $actions.Add([pscustomobject]@{ Kind = 'RequiresDataverse' })
         $items.Add("CMR CLI version: $cliDisplay"); $actions.Add([pscustomobject]@{ Kind = 'CmrCliVersion' })
         $items.Add("CMR Node.js version: $nodeDisplay"); $actions.Add([pscustomobject]@{ Kind = 'CmrNodeVersion' })
         $sections.Add([pscustomobject]@{
-                Title      = 'Feature settings'
+                Title      = 'CMR settings'
                 StartIndex = 0
-                ItemCount  = 3
+                ItemCount  = 2
                 Layout     = 'Form'
                 Columns    = @('Setting', 'Value')
                 Rows       = @(
-                    [pscustomobject]@{ Cells = @('Requires Dataverse', $requiresDisplay) }
                     [pscustomobject]@{ Cells = @('CMR CLI version', $cliDisplay) }
                     [pscustomobject]@{ Cells = @('CMR Node.js version', $nodeDisplay) }
                 )
@@ -2109,15 +2094,6 @@ function Invoke-SetupCmrEditor {
 
         $action = $actions[$selection]
         switch ($action.Kind) {
-            'RequiresDataverse' {
-                $guidance = @('No keeps Dataverse-dependent features off and allows Dataverse-independent features such as CMR apps. Yes requires Dataverse in every configured environment.')
-                if ($current.RequiresDataverse) {
-                    $current.RequiresDataverse = Read-YesNo -Prompt 'Must every configured Power Platform environment include Dataverse?' -PromptGuidanceLines $guidance -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                }
-                else {
-                    $current.RequiresDataverse = Read-YesNo -Prompt 'Must every configured Power Platform environment include Dataverse?' -PromptGuidanceLines $guidance -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -DefaultNo
-                }
-            }
             'CmrCliVersion' {
                 $promptDefault = if ($null -ne $current.CmrCliVersion) { [string]$current.CmrCliVersion } else { $cliDefault }
                 $value = Read-TextWithDefault `

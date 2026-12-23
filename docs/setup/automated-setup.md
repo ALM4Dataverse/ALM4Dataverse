@@ -263,6 +263,12 @@ For GitHub, review **Configure GitHub deployment strategy** first. Its choices c
 credential storage and promotion; available approvals depend on your GitHub plan. See
 the [credential and promotion reference](../config/github-secrets.md#approach-comparison).
 
+Before configuring branches, review **Configure Dataverse requirement** above this step.
+It defaults to **Yes** when every environment includes Dataverse. Choose **No** for a
+repository that uses Power Platform environments without Dataverse; setup then lists
+Power Platform environments instead of Dataverse environments and skips
+Dataverse-only setup steps. See [Dataverse requirement](dataverse-requirement.md).
+
 Open **Choose branches and environments**:
 
 1. For a new repository, choose a branch strategy. For a simple start, choose `main only`.
@@ -363,7 +369,8 @@ the relevant guide:
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
-| Copilot Managed Runtime apps (PREVIEW, experimental), Dataverse requirement and CMR runtime versions | [CMR apps](cmr.md) |
+| Dataverse requirement and environments without Dataverse | [Dataverse requirement](dataverse-requirement.md) |
+| Copilot Managed Runtime apps (PREVIEW, experimental) and CMR runtime versions | [CMR apps](cmr.md) |
 | Organization and Power Platform settings | [Organization and Power Platform settings](configuration-settings.md) |
 | Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](environment-value-sources.md) |
 | Connection references and environment-variable values | [Dataverse environment values](dataverse-runtime-values.md) |

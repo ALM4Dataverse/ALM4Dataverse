@@ -430,7 +430,11 @@ exit 0
 
     It 'loads bundled PowerShell modules from the package modules folder' {
         $bundledModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
-        New-Item -ItemType Directory -Path $bundledModulesDirectory -Force | Out-Null
+        $bundledModuleDirectory = Join-Path $bundledModulesDirectory 'Rnwood.Dataverse.Data.PowerShell/4.1.1-preview.1'
+        New-Item -ItemType Directory -Path $bundledModuleDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'alm4dataverse-bundled.json') -Value '{"formatVersion":1}'
+        $manifestPath = Join-Path $bundledModuleDirectory 'Rnwood.Dataverse.Data.PowerShell.psd1'
+        Set-Content -LiteralPath $manifestPath -Value '@{}'
         Mock Import-Module {}
         Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '4.1.1-preview.1' } }"
 
@@ -438,7 +442,36 @@ exit 0
 
         $modulePathEntries = $env:PSModulePath -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
         $modulePathEntries[0] | Should -Be $bundledModulesDirectory
-        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -eq $manifestPath -and $Force }
+        Should -Invoke Install-Module -Times 0 -Exactly
+    }
+
+    It 'ignores an unrelated modules directory when Package Deployer bundle metadata is absent' {
+        $unrelatedModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
+        New-Item -ItemType Directory -Path (Join-Path $unrelatedModulesDirectory 'shared-assets') -Force | Out-Null
+        Mock Import-Module {}
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '4.1.1-preview.1' } }"
+
+        & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1')
+
+        $modulePathEntries = $env:PSModulePath -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
+        $modulePathEntries | Should -Not -Contain $unrelatedModulesDirectory
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter { $Name -like '*mock-module*' }
+    }
+
+    It 'rejects a bundled PowerShell module whose loaded version differs from the lock' {
+        $bundledModulesDirectory = Join-Path $script:dependencyDirectory 'modules'
+        $bundledModuleDirectory = Join-Path $bundledModulesDirectory 'Rnwood.Dataverse.Data.PowerShell/4.1.1-preview.1'
+        New-Item -ItemType Directory -Path $bundledModuleDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $bundledModulesDirectory 'alm4dataverse-bundled.json') -Value '{"formatVersion":1}'
+        Set-Content -LiteralPath (Join-Path $bundledModuleDirectory 'Rnwood.Dataverse.Data.PowerShell.psd1') -Value '@{}'
+        Mock Import-Module {}
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'4.1.1'; Prerelease = '' } } -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '4.1.1-preview.1' } }"
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } |
+            Should -Throw '*loaded version*does not match locked version*'
         Should -Invoke Install-Module -Times 0 -Exactly
     }
 

@@ -522,6 +522,7 @@ Describe 'Build artifacts and solution-check helpers' {
                 }
                 $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll'
                 $entryNames | Should -Not -Contain 'PkgAssets/modules/Example/1.0/Example.dll.bin'
+                $entryNames | Should -Contain 'PkgAssets/modules/alm4dataverse-bundled.json'
                 $entryNames | Should -Contain 'PkgAssets/modules/Az.Accounts/5.5.0/Az.Accounts.dll.bin'
                 $entryNames | Should -Contain 'PkgAssets/modules/Rnwood.Dataverse.Data.PowerShell/3.0.4-preview.1/Rnwood.Dataverse.Data.PowerShell.dll.bin'
                 @($entryNames | Where-Object { $_ -like 'PkgAssets/modules/*.dll' }).Count | Should -Be 0
@@ -725,6 +726,70 @@ hooks = @{}
 
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/one.json') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
+    }
+
+    It 'reports ALM-044 before rejecting Dataverse-dependent settings in a Dataverse-independent build' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-044') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    solutions = @(@{ name = 'Example' })
+    d365Apps = @(@{ uniqueName = 'msdyn_SalesApp' })
+    hooks = @{}
+}
+'@
+
+        {
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        } | Should -Throw '*requiresDataverse is `$false, so BUILD supports only Dataverse-independent features*Remove or move these Dataverse-dependent settings*: solutions, d365Apps*'
+
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -Match '^\[ALM-044\]'
+        $warnings[0] | Should -Match 'solutions, d365Apps'
+        $warnings[0] | Should -Match 'warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled\.md'
+    }
+
+    It 'accepts normalized empty securityAssignments defaults in a Dataverse-independent build' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-044') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    securityAssignments = @{
+        securityRoles = @()
+        columnSecurityProfiles = @()
+        teamMemberships = @()
+        excludeEnvironments = @()
+        maxParallel = 1
+    }
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Not -Throw
+        $warnings.Count | Should -Be 0
+    }
+
+    It 'rejects a configured securityAssignments value in a Dataverse-independent build' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    securityAssignments = @{
+        excludeEnvironments = @('DEV')
+    }
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*securityAssignments*'
     }
 
     It 'builds Dataverse-independent hooks, assets and SharePoint PnP templates without Dataverse' {

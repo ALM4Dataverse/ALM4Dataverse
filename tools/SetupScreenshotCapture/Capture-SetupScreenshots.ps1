@@ -1736,6 +1736,27 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'dataverse-requirement-step'
+            Provider = 'common'
+            ExpectedText = 'Configure Dataverse requirement'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'dataverse-requirement-editor'
+            Provider = 'common'
+            ExpectedText = 'Requirement'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'dataverse-requirement-prompt'
+            Provider = 'common'
+            ExpectedText = 'Must every configured Power Platform environment include Dataverse?'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'cmr-step'
             Provider = 'common'
             ExpectedText = 'Configure Copilot Managed Runtime apps'
@@ -1745,7 +1766,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'cmr-editor'
             Provider = 'common'
-            ExpectedText = 'Feature settings'
+            ExpectedText = 'CMR settings'
             Rows = 40
             Interactions = @()
         },
@@ -3471,6 +3492,13 @@ switch ($scene) {
                 IsComplete = $true
             }
             [pscustomobject]@{
+                Name = 'Configure Dataverse requirement'
+                Summary = 'Requires Dataverse: Yes'
+                UnavailableReason = (& $gatedStepReason 'Configure Dataverse requirement' @('dataverse-requirement'))
+                Action = {}
+                IsComplete = $true
+            }
+            [pscustomobject]@{
                 Name = 'Choose branches and environments'
                 Summary = 'main: Dev-main; TEST'
                 Action = {}
@@ -4786,9 +4814,13 @@ switch ($scene) {
         }
         $captureAssuranceEnvironments = @('Dev-main', 'TEST', 'PROD')
     }
+    { $_ -in @('dataverse-requirement-step', 'dataverse-requirement-editor', 'dataverse-requirement-prompt') } {
+        $script:captureDataverseRequirementConfiguration = Get-SetupDataverseRequirementConfiguration -Config @{
+            requiresDataverse = $false
+        }
+    }
     { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor', 'cmr-connection-reference-overrides', 'cmr-dataset-overrides', 'cmr-app-settings-overrides', 'cmr-configuration-files') } {
         $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
-            requiresDataverse = $false
             cmrCliVersion     = '1.2.0'
             cmrNodeVersion    = '24.24.0'
             cmrApps           = @(
@@ -5119,6 +5151,35 @@ switch ($scene) {
             -KnownEnvironments $captureAssuranceEnvironments `
             -HelpDocRelativePath 'docs/setup/deployment-assurance.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'dataverse-requirement-step' {
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Configure Dataverse requirement'
+                Help = Get-SetupStepHelpText -Name 'Configure Dataverse requirement'
+                IsComplete = $true
+                Summary = { Get-SetupDataverseRequirementSummary -Configuration $script:captureDataverseRequirementConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'dataverse-requirement-editor' {
+        Invoke-SetupDataverseRequirementEditor `
+            -Configuration $script:captureDataverseRequirementConfiguration `
+            -HelpDocRelativePath 'docs/setup/dataverse-requirement.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'dataverse-requirement-prompt' {
+        Read-YesNo `
+            -Prompt 'Must every configured Power Platform environment include Dataverse?' `
+            -PromptGuidanceLines @('No keeps Dataverse-dependent features off and allows Dataverse-independent features such as CMR apps. Yes requires Dataverse in every configured environment.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/dataverse-requirement.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef `
+            -DefaultNo | Out-Null
     }
     'cmr-step' {
         $steps = @(
@@ -6223,6 +6284,13 @@ IsOptional = $true
             Action = {}
             IsComplete = -not $isSharedRepositoryUnavailable
         }
+        $dataverseRequirementStep = [pscustomobject]@{
+            Name = 'Configure Dataverse requirement'
+            Help = Get-SetupStepHelpText -Name 'Configure Dataverse requirement'
+            Summary = 'Requires Dataverse: Yes'
+            Action = {}
+            IsComplete = $true
+        }
         $strategyStep = if ($isGitHubSetup) {
             [pscustomobject]@{
                 Name = 'Configure GitHub deployment strategy'
@@ -6338,7 +6406,11 @@ IsOptional = $true
                 $step
             }
         )
-        $setupSteps = @($cloudStep, $sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + $branchSteps + @($publicationStep)
+        $setupSteps = @($cloudStep, $sharedRepositoryStep, $sharedRepositoryVersionStep) +
+            @($strategyStep | Where-Object { $null -ne $_ }) +
+            @($dataverseRequirementStep) +
+            $branchSteps +
+            @($publicationStep)
         $setupSteps += [pscustomobject]@{
             Name = 'PREVIEW: Show project dashboard'
             IsOptional = $true

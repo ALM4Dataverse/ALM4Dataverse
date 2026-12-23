@@ -11008,10 +11008,10 @@ Describe 'Setup build, export and deployment tuning' {
         Get-SetupPackageDeployerWarning -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -RunnerConfiguration $runnerConfiguration | Should -BeNullOrEmpty
         Get-SetupPackageDeployerWarning -BuildExportTuning $settings -RunnerConfiguration @{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } } -RuntimeDependencies ([pscustomobject]@{ PacCliVersion = '2.17.1' }) -Solutions @(@{ name = 'Core' }) -Provider 'GitHub' | Should -BeNullOrEmpty
 
-        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -Cmr ([pscustomobject]@{ RequiresDataverse = $true }) | Should -Be ''
-        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -Cmr ([pscustomobject]@{ RequiresDataverse = $false }) |
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $true }) | Should -Be ''
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $false }) |
             Should -Match 'requires Dataverse'
-        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -Cmr ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be ''
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -DataverseRequirement ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be ''
 
         $suppressed = Get-SetupPackageDeployerWarning `
             -BuildExportTuning $settings `
@@ -11028,7 +11028,7 @@ Describe 'Setup build, export and deployment tuning' {
             RunnerConfiguration   = $runnerConfiguration
             RuntimeDependencies   = $runtimeDependencies
             SolutionData          = [pscustomobject]@{ Solutions = $solutions }
-            Cmr                   = [pscustomobject]@{ RequiresDataverse = $true }
+            DataverseRequirement  = [pscustomobject]@{ RequiresDataverse = $true }
             ConfigurationSettings = [ordered]@{ warningSuppressions = @(@{ id = 'ALM-118'; scope = 'global'; reason = 'Accepted runner.' }) }
         }
         $wizardWarning = Get-SetupWizardPackageDeployerWarning -WizardState $wizardState -Provider 'GitHub'
@@ -11040,7 +11040,7 @@ Describe 'Setup build, export and deployment tuning' {
                 RunnerConfiguration   = [ordered]@{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } }
                 RuntimeDependencies   = [pscustomobject]@{ PacCliVersion = 'prerelease' }
                 SolutionData          = [pscustomobject]@{ Solutions = @(@{ name = 'Core' }) }
-                Cmr                   = [pscustomobject]@{ RequiresDataverse = $true }
+                DataverseRequirement  = [pscustomobject]@{ RequiresDataverse = $true }
                 ConfigurationSettings = [ordered]@{}
             }) -HelpRef 'test' -Provider 'GitHub'
         (& $step.Warning) | Should -Match 'ALM-119'
@@ -12036,6 +12036,154 @@ Describe 'Setup documentation source resolution' {
     }
 }
 
+Describe 'Setup Dataverse requirement' {
+    BeforeEach {
+        Mock Write-Section {}
+        Mock Write-Host {}
+    }
+
+    It 'reads, validates, summarizes and synchronizes the Dataverse requirement' {
+        $defaults = Get-SetupDataverseRequirementConfiguration -Config @{}
+        $defaults.RequiresDataverse | Should -BeTrue
+        (Get-SetupDataverseRequirementConfiguration -Config @{ requiresDataverse = $false }).RequiresDataverse | Should -BeFalse
+        (Get-SetupDataverseRequirementConfiguration -Config @{ requiresDataverse = $null }).RequiresDataverse | Should -BeTrue
+        { Get-SetupDataverseRequirementConfiguration -Config @{ requiresDataverse = 'no' } } |
+            Should -Throw '*requiresDataverse must be `$true or `$false*'
+
+        @(Test-SetupDataverseRequirementConfiguration -Configuration $defaults) | Should -BeNullOrEmpty
+        $invalid = [pscustomobject]@{ RequiresDataverse = 'yes' }
+        @(Test-SetupDataverseRequirementConfiguration -Configuration $invalid).Message | Should -Contain 'requiresDataverse must be $true or $false.'
+        { Assert-SetupDataverseRequirementConfiguration -Configuration $defaults } | Should -Not -Throw
+        { Assert-SetupDataverseRequirementConfiguration -Configuration $invalid } |
+            Should -Throw 'Dataverse requirement configuration is invalid: requiresDataverse must be $true or $false.'
+
+        Get-SetupDataverseRequirementDisplay -Configuration $defaults | Should -Be 'Yes'
+        Get-SetupDataverseRequirementDisplay -Configuration ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be 'No'
+        Get-SetupDataverseRequirementDisplay -Configuration ([pscustomobject]@{}) | Should -Be 'Yes'
+        Get-SetupDataverseRequirementSummary -Configuration $defaults | Should -Be 'Requires Dataverse: Yes'
+        Get-SetupDataverseRequirementSummary -Configuration ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be 'Requires Dataverse: No'
+        Get-SetupDataverseRequirementSummary -Configuration ([pscustomobject]@{}) | Should -Be 'Requires Dataverse: Yes'
+
+        $data = ConvertTo-SetupDataverseRequirementConfigurationData -Configuration ([pscustomobject]@{ RequiresDataverse = $false })
+        $data.requiresDataverse | Should -BeFalse
+        (ConvertTo-SetupDataverseRequirementConfigurationData -Configuration ([pscustomobject]@{})).requiresDataverse | Should -BeTrue
+        $settings = [ordered]@{ REQUIRESDATAVERSE = $true; other = 'keep' }
+        Set-SetupDataverseRequirementConfigurationSetting -Settings $settings -Configuration ([pscustomobject]@{ RequiresDataverse = $false })
+        @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 0
+        @($settings.Keys) | Should -Contain 'requiresDataverse'
+        $settings.requiresDataverse | Should -BeFalse
+        $settings.other | Should -Be 'keep'
+    }
+
+    It 'edits and cancels the Dataverse requirement from its own editor' {
+        $script:requirementMenu = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 1)) { $script:requirementMenu.Enqueue($choice) }
+        Mock Select-FromMenu { $script:requirementMenu.Dequeue() }
+        Mock Read-YesNo { $false }
+        $off = Invoke-SetupDataverseRequirementEditor `
+            -Configuration (Get-SetupDataverseRequirementConfiguration -Config @{ requiresDataverse = $true }) `
+            -HelpDocRelativePath 'docs/setup/dataverse-requirement.md' `
+            -HelpRef 'test'
+        $off.Changed | Should -BeTrue
+        $off.Configuration.RequiresDataverse | Should -BeFalse
+        @($off.Issues).Count | Should -Be 0
+
+        $script:requirementMenu = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 1)) { $script:requirementMenu.Enqueue($choice) }
+        Mock Read-YesNo { $true }
+        $on = Invoke-SetupDataverseRequirementEditor `
+            -Configuration (Get-SetupDataverseRequirementConfiguration -Config @{ requiresDataverse = $false }) `
+            -HelpDocRelativePath 'docs/setup/dataverse-requirement.md' `
+            -HelpRef 'test'
+        $on.Configuration.RequiresDataverse | Should -BeTrue
+        $on.Changed | Should -BeTrue
+
+        Mock Select-FromMenu { $null }
+        $cancelled = Invoke-SetupDataverseRequirementEditor `
+            -Configuration (Get-SetupDataverseRequirementConfiguration -Config @{}) `
+            -HelpDocRelativePath 'docs/setup/dataverse-requirement.md' `
+            -HelpRef 'test'
+        $cancelled.Changed | Should -BeFalse
+        $cancelled.Configuration.RequiresDataverse | Should -BeTrue
+    }
+
+    It 'builds a draft configuration and reports the ALM-044 warning for configured dependent settings' {
+        $defaults = [pscustomobject]@{
+            DataverseDependentModules = @('solutions', 'd365Apps', 'data', 'organizationSettings', 'modules', 'securityAssignments')
+        }
+        $baseConfiguration = @{
+            solutions            = @(@{ name = 'Example' })
+            d365Apps             = @(@{ uniqueName = 'msdyn_SalesApp' })
+            data                 = @()
+            organizationSettings = @{ iscustomcontrolsincanvasappsenabled = $true }
+            hooks                = @{}
+        }
+        $state = [pscustomobject]@{
+            DataverseRequirement  = [pscustomobject]@{ RequiresDataverse = $false }
+            ConfigurationSettings = [ordered]@{ warningSuppressions = @() }
+            SolutionResult        = [pscustomobject]@{ Solutions = @(@{ name = 'Example' }) }
+            D365Apps              = @(@{ uniqueName = 'msdyn_SalesApp' })
+            DataEntries           = @()
+            ClassicPowerPagesSites = @()
+            Modules               = [pscustomobject]@{ Modules = @() }
+            SecurityAssignments   = [ordered]@{
+                securityRoles          = @()
+                columnSecurityProfiles = @()
+                teamMemberships        = @()
+                excludeEnvironments    = @()
+                maxParallel            = 1
+            }
+        }
+
+        $draft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
+        $warning = Get-SetupDataverseRequirementWarning -Configuration $draft -Defaults $defaults
+        $warning | Should -Match '^\[ALM-044\]'
+        $warning | Should -Match 'solutions, d365Apps, organizationSettings'
+        $warning | Should -Not -Match 'securityAssignments'
+        $warning | Should -Not -Match 'cmrApps'
+
+        $suppressed = Get-SetupDataverseRequirementWarning `
+            -Configuration $draft `
+            -Suppressions @(@{ id = 'ALM-044'; scope = 'global'; reason = 'Accepted.' }) `
+            -Defaults $defaults
+        $suppressed | Should -Be ''
+
+        $state.DataverseRequirement = [pscustomobject]@{ RequiresDataverse = $true }
+        $enabledDraft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
+        Get-SetupDataverseRequirementWarning -Configuration $enabledDraft -Defaults $defaults | Should -Be ''
+
+        $state.DataverseRequirement = [pscustomobject]@{ RequiresDataverse = $false }
+        $state.ConfigurationSettings['organizationSettings'] = [ordered]@{}
+        $state.SolutionResult = [pscustomobject]@{ Solutions = @() }
+        $state.D365Apps = @()
+        $state.Modules = [pscustomobject]@{ Modules = @(@{ type = 'bicep'; path = 'infrastructure/main.bicep' }) }
+        $state.SecurityAssignments = [ordered]@{
+            securityRoles          = @(@{ mode = 'Add'; roles = @('System Administrator'); principal = @{ type = 'User'; name = 'user@example.com' } })
+            columnSecurityProfiles = @()
+            teamMemberships        = @()
+            excludeEnvironments    = @()
+            maxParallel            = 1
+        }
+        $moduleDraft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
+        $moduleWarning = Get-SetupDataverseRequirementWarning -Configuration $moduleDraft -Defaults $defaults
+        $moduleWarning | Should -Match 'modules, securityAssignments'
+        $moduleWarning | Should -Not -Match 'solutions'
+
+        $state.Modules = [pscustomobject]@{ Modules = @() }
+        $state.SecurityAssignments = [ordered]@{
+            securityRoles          = @()
+            columnSecurityProfiles = @()
+            teamMemberships        = @()
+            excludeEnvironments    = @('DEV')
+            maxParallel            = 1
+        }
+        $exclusionDraft = Get-SetupDataverseRequirementDiagnosticConfiguration -BaseConfiguration $baseConfiguration -WizardState $state
+        $exclusionWarning = Get-SetupDataverseRequirementWarning -Configuration $exclusionDraft -Defaults $defaults
+        $exclusionWarning | Should -Match 'securityAssignments'
+        $exclusionWarning | Should -Not -Match 'modules'
+    }
+}
+
 Describe 'Setup CMR configuration' {
     BeforeEach {
         Mock Write-Section {}
@@ -12044,13 +12192,12 @@ Describe 'Setup CMR configuration' {
 
     It 'reads CMR settings, normalizes apps and rejects invalid shapes' {
         $defaults = Get-SetupCmrConfiguration -Config @{}
-        $defaults.RequiresDataverse | Should -BeTrue
+        $defaults.PSObject.Properties.Name | Should -Not -Contain 'RequiresDataverse'
         $defaults.CmrCliVersion | Should -BeNullOrEmpty
         $defaults.CmrNodeVersion | Should -BeNullOrEmpty
         @($defaults.Apps).Count | Should -Be 0
 
         $configuration = Get-SetupCmrConfiguration -Config @{
-            requiresDataverse = $false
             cmrCliVersion     = '1.2.3'
             cmrNodeVersion    = '24.24.0'
             cmrApps           = @(
@@ -12068,7 +12215,6 @@ Describe 'Setup CMR configuration' {
             )
         }
 
-        $configuration.RequiresDataverse | Should -BeFalse
         $configuration.CmrCliVersion | Should -Be '1.2.3'
         @($configuration.Apps)[0].key | Should -Be 'contacts'
         @($configuration.Apps)[1].sourceNamePattern | Should -Be '^Customer Portal(?: \(Legacy\))?$'
@@ -12077,7 +12223,6 @@ Describe 'Setup CMR configuration' {
         @(@($configuration.Apps)[1].roleAssignments)[0].customRule | Should -Be 'keep'
         @(@($configuration.Apps)[1].roleAssignments)[0].principals | Should -Be @('alice@example.com')
 
-        { Get-SetupCmrConfiguration -Config @{ requiresDataverse = 'no' } } | Should -Throw '*requiresDataverse must be `$true or `$false*'
         { Get-SetupCmrConfiguration -Config @{ cmrApps = @{} } } | Should -Throw '*cmrApps must be an array*'
         { Get-SetupCmrConfiguration -Config @{ cmrApps = @(42) } } | Should -Throw '*must be an app key string or a hashtable*'
         { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ roleAssignments = 'bad' }) } } | Should -Throw '*roleAssignments must be an array*'
@@ -12179,7 +12324,6 @@ Describe 'Setup CMR configuration' {
         { Assert-SetupCmrConfiguration -Configuration $validConfiguration } | Should -Not -Throw
 
         $invalidConfiguration = [pscustomobject]@{
-            RequiresDataverse = 'yes'
             CmrCliVersion     = 'not-a-version'
             CmrNodeVersion    = 'node'
             Apps              = @(
@@ -12223,7 +12367,6 @@ Describe 'Setup CMR configuration' {
             )
         }
         $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
-        ($issues.Message -join "`n") | Should -Match 'requiresDataverse must be'
         ($issues.Message -join "`n") | Should -Match "cmrCliVersion 'not-a-version' is invalid"
         ($issues.Message -join "`n") | Should -Match "cmrNodeVersion 'node' is invalid"
         ($issues.Message -join "`n") | Should -Match 'must specify a valid key'
@@ -12250,7 +12393,7 @@ Describe 'Setup CMR configuration' {
             @{ role = 'MicrosoftAppReader'; principals = @('') }
         )
         foreach ($rule in $ruleErrors) {
-            $candidate = [pscustomobject]@{ RequiresDataverse = $true; Apps = @([ordered]@{ key = 'contacts'; sourceNamePattern = '^Contacts$'; roleAssignments = @($rule) }) }
+            $candidate = [pscustomobject]@{ Apps = @([ordered]@{ key = 'contacts'; sourceNamePattern = '^Contacts$'; roleAssignments = @($rule) }) }
             @(Test-SetupCmrConfiguration -Configuration $candidate).Count | Should -BeGreaterThan 0
         }
     }
@@ -12260,14 +12403,13 @@ Describe 'Setup CMR configuration' {
         Get-SetupCmrVersionDisplay -Value '' -Default '1.2.0' | Should -Be 'latest stable'
         Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.24.0' | Should -Be '24'
         Get-SetupCmrVersionDisplay -Value $null -Default '' | Should -Be 'not set'
-        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
-        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.24.0\)'
+        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
+        $summary | Should -Match '1 CMR app\(s\); CLI shared default \(1.2.0\); Node shared default \(24.24.0\)'
 
         $configuration = Get-SetupCmrConfiguration -Config @{
-            requiresDataverse = $false
-            cmrCliVersion     = '1.2.3'
-            cmrNodeVersion    = '24.24.0'
-            cmrApps           = @(@{
+            cmrCliVersion  = '1.2.3'
+            cmrNodeVersion = '24.24.0'
+            cmrApps        = @(@{
                     key               = 'contacts'
                     sourceNamePattern = '^Contacts$'
                     displayName       = 'Contacts - $(ALM_ENVIRONMENT_NAME)'
@@ -12276,17 +12418,16 @@ Describe 'Setup CMR configuration' {
                 })
         }
         $data = ConvertTo-SetupCmrConfigurationData -Configuration $configuration
-        $data.requiresDataverse | Should -BeFalse
+        $data.Contains('requiresDataverse') | Should -BeFalse
         $data.cmrApps[0].custom | Should -Be 'keep'
         $data.cmrApps[0].displayName | Should -Be 'Contacts - $(ALM_ENVIRONMENT_NAME)'
         $data.cmrApps[0].roleAssignments[0].principals | Should -Be @('alice@example.com')
 
-        $settings = [ordered]@{ REQUIRESDATAVERSE = $true; other = 'keep'; CMRAPPS = @(); 'cmrCliVersion' = 'old'; 'cmrNodeVersion' = 'old' }
+        $settings = [ordered]@{ REQUIRESDATAVERSE = $false; other = 'keep'; CMRAPPS = @(); 'cmrCliVersion' = 'old'; 'cmrNodeVersion' = 'old' }
         Set-SetupCmrConfigurationSetting -Settings $settings -Configuration $configuration
-        @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 0
+        @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 1
+        $settings.REQUIRESDATAVERSE | Should -BeFalse
         @($settings.Keys | Where-Object { $_ -ceq 'CMRAPPS' }).Count | Should -Be 0
-        @($settings.Keys) | Should -Contain 'requiresDataverse'
-        $settings.requiresDataverse | Should -BeFalse
         $settings.other | Should -Be 'keep'
         $settings.cmrCliVersion | Should -Be '1.2.3'
         $settings.cmrNodeVersion | Should -Be '24.24.0'
@@ -12295,19 +12436,18 @@ Describe 'Setup CMR configuration' {
         $messages = [System.Collections.Generic.List[string]]::new()
         Mock Write-Host { param($Object); $messages.Add([string]$Object) }
         Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' })
-        ($messages -join "`n") | Should -Match 'Requires Dataverse: No'
+        ($messages -join "`n") | Should -Not -Match 'Requires Dataverse'
         ($messages -join "`n") | Should -Match 'App contacts \[artifact\] -> Contacts - \$\(ALM_ENVIRONMENT_NAME\) with 1 role assignment rule'
         Show-SetupCmrConfigurationTable -Configuration (Get-SetupCmrConfiguration -Config @{}) -Defaults $null
     }
 
-    It 'edits the Dataverse requirement and CMR runtime versions in the main editor' {
+    It 'edits CMR runtime versions in the main editor' {
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(0, 1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        foreach ($choice in @(0, 1, 3)) { $menuQueue.Enqueue($choice) }
         $textQueue = [System.Collections.Generic.Queue[string]]::new()
         foreach ($text in @('1.2.3', '24.24.0')) { $textQueue.Enqueue($text) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
         Mock Read-TextWithDefault { $textQueue.Dequeue() }
-        Mock Read-YesNo { $false }
 
         $result = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
@@ -12316,7 +12456,7 @@ Describe 'Setup CMR configuration' {
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
-        $result.Configuration.RequiresDataverse | Should -BeFalse
+        $result.Configuration.PSObject.Properties.Name | Should -Not -Contain 'RequiresDataverse'
         $result.Configuration.CmrCliVersion | Should -Be '1.2.3'
         $result.Configuration.CmrNodeVersion | Should -Be '24.24.0'
         @($result.Issues).Count | Should -Be 0
@@ -12325,10 +12465,9 @@ Describe 'Setup CMR configuration' {
     It 'resets CMR runtime versions and returns unchanged when the editor is cancelled' {
         $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.24.0' }
         $menuQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        foreach ($choice in @(0, 1, 3)) { $menuQueue.Enqueue($choice) }
         Mock Select-FromMenu { $menuQueue.Dequeue() }
         Mock Read-TextWithDefault { '--reset--' }
-        Mock Read-YesNo { $true }
 
         $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
         $result.Configuration.CmrCliVersion | Should -BeNullOrEmpty
@@ -12339,16 +12478,13 @@ Describe 'Setup CMR configuration' {
         $unchanged = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
         $unchanged.Changed | Should -BeFalse
         @($unchanged.Configuration.Apps).Count | Should -Be 0
-        Mock Read-YesNo { $true }
-        $dateResult = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
-        $dateResult.Changed | Should -BeFalse
     }
 
     It 'adds a CMR app from the initial edit target and rejects invalid input' {
         $newKey = 'portal'
         Mock Select-FromMenu {
             if ($Title -eq 'CMR deployment mode') { return 1 }
-            return 5
+            return 4
         }
         $script:addAnswers = @{
             'CMR app key' = $newKey
@@ -12380,7 +12516,7 @@ Describe 'Setup CMR configuration' {
         Mock Read-TextWithDefault { $script:addAttempts.Dequeue() }
         Mock Select-FromMenu {
             if ($Title -eq 'CMR deployment mode') { return 0 }
-            return 4
+            return 3
         }
         $invalidAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
@@ -12394,7 +12530,7 @@ Describe 'Setup CMR configuration' {
         $script:addAttempts.Enqueue('[')
         Mock Select-FromMenu {
             if ($Title -eq 'CMR deployment mode') { return 0 }
-            return 4
+            return 3
         }
         $invalidPatternAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
@@ -12407,7 +12543,7 @@ Describe 'Setup CMR configuration' {
         $script:addAttempts.Enqueue($newKey)
         Mock Select-FromMenu {
             if ($Title -eq 'CMR deployment mode') { return 0 }
-            return 5
+            return 4
         }
         $duplicateAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = $newKey; sourceNamePattern = '^Portal$' }) }) `
@@ -12416,23 +12552,6 @@ Describe 'Setup CMR configuration' {
             -HelpRef 'test'
         $duplicateAttempt.Changed | Should -BeFalse
         @($duplicateAttempt.Configuration.Apps).Count | Should -Be 1
-    }
-
-    It 'toggles requiresDataverse off and back on from the main editor' {
-        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
-        Mock Select-FromMenu { $mainQueue.Dequeue() }
-        Mock Read-YesNo { $false }
-        $off = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $true }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
-        $off.Changed | Should -BeTrue
-        $off.Configuration.RequiresDataverse | Should -BeFalse
-
-        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
-        Mock Read-YesNo { $true }
-        $on = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
-        $on.Configuration.RequiresDataverse | Should -BeTrue
-        $on.Changed | Should -BeTrue
     }
 
     It 'edits app key, source pattern, display name, and an existing role rule in the app editor' {
@@ -12445,7 +12564,7 @@ Describe 'Setup CMR configuration' {
                 })
         }
         $mainQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        foreach ($choice in @(2, 4)) { $mainQueue.Enqueue($choice) }
         $appQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @('Key', 'SourceNamePattern', 'DisplayName', 'Rule', 'Done')) { $appQueue.Enqueue($choice) }
         Mock Select-FromMenu {
@@ -12485,11 +12604,10 @@ Describe 'Setup CMR configuration' {
 
     It 'blocks Done while the CMR editor has validation errors' {
         $script:menuQueue = [System.Collections.Generic.Queue[object]]::new()
-        $script:menuQueue.Enqueue(4)
+        $script:menuQueue.Enqueue(3)
         $script:menuQueue.Enqueue($null)
         Mock Select-FromMenu { $script:menuQueue.Dequeue() }
         $configuration = [pscustomobject]@{
-            RequiresDataverse = $true
             CmrCliVersion     = 'bad'
             CmrNodeVersion    = '24.24.0'
             Apps              = @()
@@ -12507,7 +12625,7 @@ Describe 'Setup CMR configuration' {
                 })
         }
         $mainQueue = [System.Collections.Generic.Queue[object]]::new()
-        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        foreach ($choice in @(2, 4)) { $mainQueue.Enqueue($choice) }
         $appQueue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($choice in @(2, 3, 'AddRule', 'Done')) { $appQueue.Enqueue($choice) }
         Mock Select-FromMenu {

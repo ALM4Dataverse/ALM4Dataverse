@@ -99,6 +99,8 @@ Describe 'setup dashboard' {
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-020' | Should -Be 'Configure UI tests'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-032' | Should -Be 'Choose branches and environments'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-118' | Should -Be 'Advanced'
+        Get-SetupConfigurationWarningSetupStep -Code 'ALM-042' | Should -Be 'Advanced'
+        Get-SetupConfigurationWarningSetupStep -Code 'ALM-044' | Should -Be 'Configure Dataverse requirement'
         Get-SetupConfigurationWarningSetupStep -Code 'ALM-100' | Should -Be 'Advanced'
         Get-SetupConfigurationWarningSummary -Issues @() | Should -Be ''
         Get-SetupConfigurationWarningSummary -Issues @(
@@ -195,6 +197,14 @@ Describe 'setup dashboard' {
         $script:reviewSections[0][0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
         $script:reviewSections[0][1].StartIndex | Should -Be 2
         $script:reviewSections[0][1].IsAction | Should -BeTrue
+    }
+
+    It 'treats only a non-empty version gate reason as unavailable for suppression' {
+        Test-SetupWarningSuppressionAvailable -Gate $null | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = ''; Warning = '' } | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = ''; Warning = '' }) | Should -BeTrue
+        Test-SetupWarningSuppressionAvailable -Gate @{ Reason = 'Unsupported version.'; Warning = '' } | Should -BeFalse
+        Test-SetupWarningSuppressionAvailable -Gate ([pscustomobject]@{ Reason = 'Unsupported version.'; Warning = '' }) | Should -BeFalse
     }
 
     It 'omits suppression actions when warning suppression is unavailable' {

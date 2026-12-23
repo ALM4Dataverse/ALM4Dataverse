@@ -757,16 +757,16 @@ function Get-SetupPackageDeployerConfigurationIssue {
     .SYNOPSIS
         Validates settings that Package Deployer requires across setup editors.
     .DESCRIPTION
-        Returns an error message when usePackageDeployer is enabled while CMR setup
-        disables Dataverse, because BUILD, DEPLOY and the shared configuration
-        validation reject that combination. Returns an empty string when the settings
-        are compatible.
+        Returns an error message when usePackageDeployer is enabled while Dataverse
+        requirement setup disables Dataverse, because BUILD, DEPLOY and the shared
+        configuration validation reject that combination. Returns an empty string
+        when the settings are compatible.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
-        [Parameter()][AllowNull()][object]$Cmr
+        [Parameter()][AllowNull()][object]$DataverseRequirement
     )
 
     $enabled = $false
@@ -776,7 +776,7 @@ function Get-SetupPackageDeployerConfigurationIssue {
     }
     if (-not $enabled) { return '' }
 
-    $requiresDataverse = Get-OptionalObjectPropertyValue -InputObject $Cmr -PropertyName 'RequiresDataverse'
+    $requiresDataverse = Get-OptionalObjectPropertyValue -InputObject $DataverseRequirement -PropertyName 'RequiresDataverse'
     if ($requiresDataverse -is [bool] -and -not $requiresDataverse) {
         return 'Package Deployer requires Dataverse, but Requires Dataverse is set to No. Set Requires Dataverse to Yes or turn off Package Deployer.'
     }
@@ -875,9 +875,9 @@ function Get-SetupWizardPackageDeployerWarning {
     }
     $solutions = @(Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'Solutions')
     $requiresDataverse = $true
-    $cmr = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
-    $cmrRequiresDataverse = Get-OptionalObjectPropertyValue -InputObject $cmr -PropertyName 'RequiresDataverse'
-    if ($cmrRequiresDataverse -is [bool]) { $requiresDataverse = [bool]$cmrRequiresDataverse }
+    $dataverseRequirement = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirement'
+    $requirementValue = Get-OptionalObjectPropertyValue -InputObject $dataverseRequirement -PropertyName 'RequiresDataverse'
+    if ($requirementValue -is [bool]) { $requiresDataverse = [bool]$requirementValue }
     $configurationSettings = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ConfigurationSettings'
     $suppressions = @()
     if ($configurationSettings -is [System.Collections.IDictionary] -and $configurationSettings.Contains('warningSuppressions')) {

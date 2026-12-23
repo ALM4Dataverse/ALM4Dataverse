@@ -671,6 +671,23 @@ function Add-SetupWarningSuppression {
     return $changed
 }
 
+function Test-SetupWarningSuppressionAvailable {
+    <#
+    .SYNOPSIS
+        Returns whether warning suppression actions are available for a version gate.
+    .DESCRIPTION
+        Setup version gates are always returned as objects, with an empty Reason when
+        the capability is supported and a non-empty reason when it is not. Null gates
+        also mean no capability restriction is active.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowNull()][object]$Gate)
+
+    if ($null -eq $Gate) { return $true }
+    return [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $Gate -PropertyName 'Reason'))
+}
+
 function Merge-SetupWarningConfiguration {
     <#
     .SYNOPSIS
@@ -734,6 +751,7 @@ function Get-SetupConfigurationWarningSetupStep {
 
     switch -Regex ($Code.Trim()) {
         '^ALM-001$|^ALM-040$|^ALM-041$' { return 'Configure plug-ins, Code Apps and web resources' }
+        '^ALM-044$' { return 'Configure Dataverse requirement' }
         '^ALM-00[4-9]$|^ALM-01[0-6]$' { return 'Configure solutions' }
         '^ALM-017$|^ALM-018$|^ALM-019$' { return 'Configure Copilot Managed Runtime apps' }
         '^ALM-02[0-6]$' { return 'Configure UI tests' }

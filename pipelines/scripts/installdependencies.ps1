@@ -649,21 +649,50 @@ $dependencyModules = @(
 )
 
 $bundledModulesDirectory = Join-Path (Get-Location).Path 'modules'
-$usingBundledModules = Test-Path -LiteralPath $bundledModulesDirectory -PathType Container
+$bundledModulesMarkerPath = Join-Path $bundledModulesDirectory 'alm4dataverse-bundled.json'
+$usingBundledModules = (Test-Path -LiteralPath $bundledModulesDirectory -PathType Container) -and (Test-Path -LiteralPath $bundledModulesMarkerPath -PathType Leaf)
 if ($usingBundledModules) {
-    # Package Deployer extracts bundled modules beside alm-config.psd1 so a manually
-    # deployed package can load its locked PowerShell modules before deployment.
+    # Package Deployer writes the marker beside its saved modules; an unrelated
+    # 'modules' directory in an application repository must keep the normal install path.
     Write-Host "Using bundled PowerShell modules from $bundledModulesDirectory"
     $modulePathSeparator = [string][System.IO.Path]::PathSeparator
     $env:PSModulePath = "$bundledModulesDirectory$modulePathSeparator$env:PSModulePath"
     foreach ($module in $dependencyModules) {
         $version = [string]$config.scriptDependencies[$module]
-        Import-Module -Name $module -ErrorAction Stop
+        $moduleRoot = Join-Path $bundledModulesDirectory $module
+        $moduleVersionDirectory = if (-not [string]::IsNullOrWhiteSpace($version) -and $version -ne 'prerelease') { Join-Path $moduleRoot $version } else { '' }
+        if ([string]::IsNullOrWhiteSpace($moduleVersionDirectory) -or -not (Test-Path -LiteralPath $moduleVersionDirectory -PathType Container)) {
+            if (-not [string]::IsNullOrWhiteSpace($version) -and $version -ne 'prerelease') {
+                throw "Bundled PowerShell module '$module' version '$version' was not found under '$moduleRoot'."
+            }
+            $versionDirectories = @(if (Test-Path -LiteralPath $moduleRoot -PathType Container) {
+                    Get-ChildItem -LiteralPath $moduleRoot -Directory | Sort-Object Name -Descending
+                })
+            if ($versionDirectories.Count -eq 0) {
+                throw "Bundled PowerShell module '$module' was not found under '$moduleRoot'."
+            }
+            $moduleVersionDirectory = $versionDirectories[0].FullName
+        }
+        $manifestPath = Join-Path $moduleVersionDirectory "$module.psd1"
+        if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            $manifestFiles = @(Get-ChildItem -LiteralPath $moduleVersionDirectory -Filter '*.psd1' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($manifestFiles.Count -eq 0) {
+                throw "Bundled PowerShell module '$module' has no module manifest under '$moduleVersionDirectory'."
+            }
+            $manifestPath = $manifestFiles[0].FullName
+        }
+        # Import the exact bundled manifest so another installed version or a
+        # prerelease selector cannot resolve to a different module.
+        Import-Module -Name $manifestPath -Force -ErrorAction Stop
         $loadedModule = Get-Module -Name $module | Select-Object -First 1
         if ($null -eq $loadedModule) {
-            throw "Bundled PowerShell module '$module' was not loaded from '$bundledModulesDirectory'."
+            throw "Bundled PowerShell module '$module' was not loaded from '$manifestPath'."
         }
-        Write-Host "Loaded bundled $module version $($loadedModule.Version)$(if ($loadedModule.Prerelease) { "-$($loadedModule.Prerelease)" })"
+        $loadedVersion = "$($loadedModule.Version)$(if ($loadedModule.Prerelease) { "-$($loadedModule.Prerelease)" })"
+        if (-not [string]::IsNullOrWhiteSpace($version) -and $version -ne 'prerelease' -and $loadedVersion -ne $version) {
+            throw "Bundled PowerShell module '$module' loaded version '$loadedVersion' does not match locked version '$version'."
+        }
+        Write-Host "Loaded bundled $module version $loadedVersion"
     }
 }
 

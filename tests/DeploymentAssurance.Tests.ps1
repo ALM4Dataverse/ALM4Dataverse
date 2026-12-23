@@ -544,6 +544,23 @@ Describe 'Deployment preflight and verification' {
         finally { $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn }
     }
 
+    It 'normalizes struct lookup wrappers returned by the Dataverse module' {
+        if (-not ('AlmTestDeploymentLookup' -as [type])) {
+            Add-Type -TypeDefinition @'
+public struct AlmTestDeploymentLookup {
+    public System.Guid Id { get; }
+    public string TableName { get; }
+    public AlmTestDeploymentLookup(System.Guid id, string tableName) { Id = id; TableName = tableName; }
+    public override string ToString() { return "TableName=" + TableName + "; Id=" + Id; }
+}
+'@
+        }
+        $id = [guid]::NewGuid()
+        $lookup = [AlmTestDeploymentLookup]::new($id, 'environmentvariabledefinition')
+        Get-AlmDeploymentLookupId -Value $lookup | Should -Be $id
+        Get-AlmDeploymentLookupId -Value ([pscustomobject]@{ Id = $null; TableName = 'environmentvariabledefinition' }) | Should -BeNullOrEmpty
+    }
+
     It 'normalizes lookup wrappers and evaluates multi-column and fallback match sets in verification' {
         Mock Get-DataverseRecord {
             if ($TableName -eq 'environmentvariabledefinition') { return @([pscustomobject]@{ environmentvariabledefinitionid = [pscustomobject]@{ Id = 'd1' }; schemaname = 'Var'; defaultvalue = 'old' }) }

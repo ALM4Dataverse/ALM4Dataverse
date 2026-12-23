@@ -76,6 +76,8 @@ function Get-AzDoBranchAwareSetupContext {
         BuildExportTuningChanged = $false
         RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        DataverseRequirement = Get-SetupDataverseRequirementConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        DataverseRequirementChanged = $false
         Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         CmrChanged = $false
         DeploymentOrderChanged = $false
@@ -273,7 +275,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
             $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
             $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
 
-            $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+            $requiresDataverse = [bool]$wizardState.DataverseRequirement.RequiresDataverse
             if ($initialConfiguration) {
                 $existingDevEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $initialConfiguration -PropertyName 'Url')
                 $existingDevEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $initialConfiguration -PropertyName 'PowerPlatformEnvironmentId')
@@ -339,7 +341,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
             Write-Section `
                 -Message "Deployment environments for branch '$($mappingToEdit.BranchName)'"
 
-            $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+            $requiresDataverse = [bool]$wizardState.DataverseRequirement.RequiresDataverse
             $excludedUrl = $null
             $excludedEnvironmentId = ''
             if ($mappingToEdit.DevEnvironmentConfiguration) {
@@ -470,7 +472,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
                 }
                 & $selectBuildValidationBaselineEnvironmentCommand @baselineParameters
             }.GetNewClosure()
-            $requiresDataverse = [bool]$wizardState.Cmr.RequiresDataverse
+            $requiresDataverse = [bool]$wizardState.DataverseRequirement.RequiresDataverse
             $buildValidationConfiguration = Invoke-WithErrorHandling -OperationName "Configuring BUILD validation for branch '$branchName'" -ScriptBlock {
                 Invoke-AzDoEnvironmentConfigurationWizard `
                     -Title "Configure BUILD validation for branch '$branchName'" `
@@ -676,8 +678,8 @@ function Invoke-AzDoBranchAwareSetupSolutionsStep {
     else { '' }
     Write-Section `
         -Message 'Configure solutions'
-    if (-not [bool]$wizardState.Cmr.RequiresDataverse) {
-        Write-Host 'Solutions are not available when requiresDataverse is $false. Configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
+    if (-not [bool]$wizardState.DataverseRequirement.RequiresDataverse) {
+        Write-Host 'Solutions are not available when Requires Dataverse is No. Change it in Configure Dataverse requirement, or configure CMR apps in the Copilot Managed Runtime apps step instead.' -ForegroundColor Yellow
         return
     }
     if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
@@ -947,8 +949,8 @@ function Test-AzDoBranchAwareSetupPreviewConfiguration {
         Validates branch-aware selections before building the setup preview.
     .DESCRIPTION
         Checks Advanced dependency, module, data scheduling, build/export tuning,
-        security assignment, CMR, Fabric, deployment-assurance and unsupported
-        configuration values. Displays the first error reason and returns false
+        Dataverse requirement, security assignment, CMR, Fabric, deployment-assurance
+        and unsupported configuration values. Displays the first error reason and returns false
         for invalid selections; returns true when preview may continue. Does not
         write files, sync cloud configuration or provision provider resources.
     #>
@@ -1001,8 +1003,8 @@ function Test-AzDoBranchAwareSetupPreviewConfiguration {
         return $false
     }
     $wizardTuning = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'BuildExportTuning'
-    $wizardCmr = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'Cmr'
-    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardTuning -Cmr $wizardCmr
+    $wizardDataverseRequirement = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'DataverseRequirement'
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardTuning -DataverseRequirement $wizardDataverseRequirement
     if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
         Write-Host "Fix the Package Deployer configuration before previewing: $packageDeployerIssue" -ForegroundColor Yellow
         return $false
@@ -1010,6 +1012,11 @@ function Test-AzDoBranchAwareSetupPreviewConfiguration {
     $staticAnalysisErrors = @(Get-SetupStaticAnalysisIssue -Configuration $wizardState.ConfigurationSettings['staticAnalysis'] | Where-Object { $_.Severity -eq 'Error' })
     if ($staticAnalysisErrors.Count -gt 0) {
         Write-Host "Fix the static analysis settings before previewing: $($staticAnalysisErrors[0].Message)" -ForegroundColor Yellow
+        return $false
+    }
+    $dataverseRequirementErrors = @(Test-SetupDataverseRequirementConfiguration -Configuration $wizardState.DataverseRequirement | Where-Object { $_.Severity -eq 'Error' })
+    if ($dataverseRequirementErrors.Count -gt 0) {
+        Write-Host "Fix the Dataverse requirement before previewing: $($dataverseRequirementErrors[0].Message)" -ForegroundColor Yellow
         return $false
     }
     $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
@@ -1111,6 +1118,7 @@ function Invoke-AzDoBranchAwareSetupPreview {
         -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
         -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
         -CmrConfiguration $wizardState.Cmr `
+        -DataverseRequirement $wizardState.DataverseRequirement `
         -FabricConfiguration $wizardState.Fabric `
         -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
         -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
@@ -1133,7 +1141,7 @@ function Invoke-AzDoBranchAwareSetupPreview {
                 -SharedRepositoryState $SharedRepositoryState `
                 -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
                 -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -FabricConfiguration $wizardState.Fabric -RepositoryRoot $MainRepoWorkingRoot) `
-                -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                -RequiresDataverse ([bool]$wizardState.DataverseRequirement.RequiresDataverse) `
                 -PlaywrightConfiguration $wizardState.Playwright `
                 -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                 -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
@@ -1191,6 +1199,7 @@ function Invoke-AzDoBranchAwareSetupPreview {
             'Solution source branch'    = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
             'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
             'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
+            'Dataverse requirement'     = "$(Get-SetupDataverseRequirementSummary -Configuration $wizardState.DataverseRequirement)$(if ($wizardState.DataverseRequirementChanged) { ' (changed)' } else { ' (unchanged)' })"
             'CMR apps'                  = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
             'Power BI and Fabric workspaces' = "$(Get-SetupFabricSummary -Configuration $wizardState.Fabric -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.FabricChanged) { ' (changed)' } else { ' (unchanged)' })"
             'Deployment assurance'      = "$(Get-SetupDeploymentAssuranceSummary -Configuration $wizardState.Assurance)$(if ($wizardState.AssuranceChanged) { ' (changed)' } else { ' (unchanged)' })"
@@ -1456,6 +1465,7 @@ function Invoke-AzDoBranchAwareSetup {
     $warningSuppressionsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-warnings') -FeatureName 'Warning suppressions' -Configuration $setupVersionConfiguration
     $staticAnalysisGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('static-analysis') -FeatureName 'Static analysis' -Configuration $setupVersionConfiguration
     $deploymentOrderGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('deployment-order') -FeatureName 'Configure deployment order' -Configuration $setupVersionConfiguration
+    $dataverseRequirementGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('dataverse-requirement') -FeatureName 'Configure Dataverse requirement' -Configuration $setupVersionConfiguration
 
 
     $existingSetupState = Invoke-WithSpectreStatus -Status 'Inspecting existing Azure DevOps branch setup state...' -ScriptBlock {
@@ -1540,13 +1550,15 @@ function Invoke-AzDoBranchAwareSetup {
 
     # Existing repositories do not need to visit this step when the saved mappings
     # already contain every value it would prompt for; new repositories start empty.
-    $branchStepIsComplete = (
+    # Evaluate the requirement when the menu refreshes so changing it first can make
+    # the environment step incomplete again.
+    $branchStepIsComplete = {
         -not $IsNewRepository -and
         (Test-BranchEnvironmentConfigurationComplete `
             -BranchStates @($wizardState.BranchStates) `
             -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion `
-            -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse))
-    )
+            -RequiresDataverse ([bool]$wizardState.DataverseRequirement.RequiresDataverse))
+    }
 
     $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
     $getOptionalObjectPropertyValueCommand = Get-SetupCommandBinding -Name 'Get-OptionalObjectPropertyValue'
@@ -1563,6 +1575,40 @@ function Invoke-AzDoBranchAwareSetup {
     }.GetNewClosure()
 
     $branchSetupSteps = @(
+        [pscustomobject]@{
+            Name = 'Configure Dataverse requirement'
+            Help = Get-SetupStepHelpText -Name 'Configure Dataverse requirement'
+            HelpDocRelativePath = 'docs/setup/dataverse-requirement.md'
+            IsComplete = $true
+            UnavailableReason = $dataverseRequirementGate.Reason
+            UnavailableWarning = $dataverseRequirementGate.Warning
+            InputSignature = { Get-SetupDataverseRequirementSummary -Configuration $wizardState.DataverseRequirement }
+            Summary = { Get-SetupDataverseRequirementSummary -Configuration $wizardState.DataverseRequirement }
+            Warning = {
+                $baseConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+                $diagnosticConfiguration = Get-SetupDataverseRequirementDiagnosticConfiguration `
+                    -BaseConfiguration $baseConfiguration `
+                    -WizardState $wizardState
+                Get-SetupDataverseRequirementWarning `
+                    -Configuration $diagnosticConfiguration `
+                    -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
+                    -Defaults $wizardState.RuntimeDependencyDefaults
+            }
+            Action = {
+                $result = Invoke-SetupDataverseRequirementEditor `
+                    -Configuration $wizardState.DataverseRequirement `
+                    -HelpDocRelativePath 'docs/setup/dataverse-requirement.md' `
+                    -HelpRef $ALM4DataverseRef
+                if ($null -eq $result) { return }
+                $wizardState.DataverseRequirement = $result.Configuration
+                if ($result.Changed) {
+                    $wizardState.DataverseRequirementChanged = $true
+                    Set-SetupDataverseRequirementConfigurationSetting `
+                        -Settings $wizardState.ConfigurationSettings `
+                        -Configuration $wizardState.DataverseRequirement
+                }
+            }
+        },
         [pscustomobject]@{
             Name = 'Choose branches and environments'
             Help = Get-SetupStepHelpText -Name 'Choose branches and environments'
@@ -1651,13 +1697,13 @@ function Invoke-AzDoBranchAwareSetup {
             Warning = {
                 $warnings = @()
                 $solutionRecommendation = Get-SetupSolutionRecommendationWarning `
-                    -RequiresDataverse ([bool]$wizardState.Cmr.RequiresDataverse) `
+                    -RequiresDataverse ([bool]$wizardState.DataverseRequirement.RequiresDataverse) `
                     -Solutions @(if ($null -ne $wizardState.SolutionData) { $wizardState.SolutionData.Solutions } else { @() }) `
                     -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
                 if (-not [string]::IsNullOrWhiteSpace($solutionRecommendation)) {
                     $warnings += $solutionRecommendation
                 }
-                if ([bool]$wizardState.Cmr.RequiresDataverse -and $null -ne $wizardState.SolutionData -and @($wizardState.SolutionData.Solutions).Count -gt 0) {
+                if ([bool]$wizardState.DataverseRequirement.RequiresDataverse -and $null -ne $wizardState.SolutionData -and @($wizardState.SolutionData.Solutions).Count -gt 0) {
                     $environmentNames = @(
                         @(
                             foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
@@ -2341,7 +2387,7 @@ function Invoke-AzDoBranchAwareSetup {
         HelpDocRelativePath = 'docs/config/configuration-warnings.md'
         HelpRef             = $ALM4DataverseRef
     }
-    if ($null -eq $warningSuppressionsGate) {
+    if (Test-SetupWarningSuppressionAvailable -Gate $warningSuppressionsGate) {
         $dashboardWarningReviewParameters['Suppress'] = $dashboardWarningSuppress
     }
     $script:SetupDashboardOpenWarnings = {

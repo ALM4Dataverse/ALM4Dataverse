@@ -1120,3 +1120,72 @@ Describe 'alm4d Playwright configuration' {
         $blocked.Envelope.errors[0].code | Should -Be 'feature_unsupported'
     }
 }
+
+Describe 'alm4d Dataverse requirement' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'shows and sets the Dataverse requirement' {
+        $show = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 0
+        $show.Data.requiresDataverse | Should -BeTrue
+        $show.Data.display | Should -Be 'Yes'
+
+        $invalid = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'maybe', '--yes') -TargetPath $script:Repo
+        $invalid.ExitCode | Should -Be 2
+        $invalid.Envelope.errors[0].code | Should -Be 'invalid_boolean'
+
+        $set = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'no', '--yes') -TargetPath $script:Repo
+        $set.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).requiresDataverse | Should -BeFalse
+
+        $disabled = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $disabled.ExitCode | Should -Be 0
+        $disabled.Data.requiresDataverse | Should -BeFalse
+        $disabled.Data.display | Should -Be 'No'
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+
+        $enable = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'on', '--yes') -TargetPath $script:Repo
+        $enable.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).requiresDataverse | Should -BeTrue
+    }
+
+    It 'stages, validates and rejects invalid Dataverse requirement requests' {
+        $missing = Invoke-CliTest -Arguments @('dataverse-requirement', 'set') -TargetPath $script:Repo
+        $missing.ExitCode | Should -Be 2
+        $missing.Envelope.errors[0].code | Should -Be 'missing_argument'
+
+        $stage = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'no', '--change-set', 'requirement-change') -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 0
+        $stage.Data.status | Should -Be 'staged'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ContainsKey('requiresDataverse') | Should -BeFalse
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'requirement-change') -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -NoTarget
+        $apply.ExitCode | Should -Be 0 -Because $(if ($apply.Envelope.errors) { $apply.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).requiresDataverse | Should -BeFalse
+
+        $configPath = Join-Path $script:Repo 'alm-config.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ requiresDataverse = 'no'; provider = 'GitHub'; repository = 'acme/shared'; ref = 'main' }"
+        $invalid = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $invalid.ExitCode | Should -Be 2
+        $invalid.Envelope.errors[0].code | Should -Be 'config_invalid'
+    }
+
+    It 'blocks Dataverse requirement commands on versions that do not support them' {
+        $configPath = Join-Path $script:Repo 'alm-config.psd1'
+        $content = Get-Content -LiteralPath $configPath -Raw
+        Set-Content -LiteralPath $configPath -Value ($content -replace "ref = 'main'", "ref = 'v1.37.1'") -NoNewline
+        $blocked = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'no', '--yes') -TargetPath $script:Repo
+        $blocked.ExitCode | Should -Be 4
+        $blocked.Envelope.errors[0].code | Should -Be 'feature_unsupported'
+        $show = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 4
+        $show.Envelope.errors[0].code | Should -Be 'feature_unsupported'
+    }
+}

@@ -55,6 +55,8 @@ The file supports these fields:
 | `connectionReferences` | Map of connection-reference logical name to target connection ID. Connections must already exist in the target environment. |
 | `environmentVariables` | Map of Dataverse environment-variable schema name to target value. |
 | `variables` | Additional key/value pairs used by features in this package, such as workspace IDs, site URLs, hook settings or test-account names. |
+| `operation` | Optional deployment operation. Use `DEPLOY` (the default) for a normal deployment or `BUILD_VALIDATION` for a BUILD validation run. |
+| `outputPath` | Optional folder where deployment receipts, summaries and UI test reports are copied. When omitted, `deployment-output` beside this guide is used. |
 
 ## Required values for this build
 

@@ -1753,11 +1753,28 @@ Describe 'Package Deployer deployment path' {
         $packageDeployArguments[$packageArgumentIndex] | Should -Be (Join-Path $TestDrive 'ALM4Dataverse.PackageDeployer.pdpkg.zip')
         $settingsArgumentIndex = [Array]::IndexOf($packageDeployArguments, '--settings') + 1
         $settingsArgumentIndex | Should -BeGreaterThan 0
-        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'ALM4DATAVERSE_PACKAGE_OPERATION=DEPLOY'
-        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseConnRef_Test=connection-id'
-        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseEnvVar_Test=environment-value'
-        $packageDeployArguments[$settingsArgumentIndex] | Should -Match 'DataverseServiceAccountUpn=service@example.com'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Be 'ALM4DATAVERSE_PACKAGE_OPERATION=DEPLOY'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Not -Match 'DataverseConnRef_Test'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Not -Match 'DataverseEnvVar_Test'
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Not -Match 'DataverseServiceAccountUpn'
+        $env:DataverseConnRef_Test | Should -Be 'connection-id'
+        $env:DataverseEnvVar_Test | Should -Be 'environment-value'
         Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'keeps runtime values with pipe characters in the inherited environment instead of settings' {
+        $env:DataverseEnvVar_Test = 'value|with|pipes'
+        $env:DataverseConnRef_Test = 'connection|id'
+        $env:DATAVERSESERVICEACCOUNTUPN = 'service@example.com'
+
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        $packageDeployArguments = @(ConvertFrom-Json -InputObject $env:ALM4DATAVERSE_PACKAGE_TEST_ARGS)
+        $settingsArgumentIndex = [Array]::IndexOf($packageDeployArguments, '--settings') + 1
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Be 'ALM4DATAVERSE_PACKAGE_OPERATION=DEPLOY'
+        $env:DataverseEnvVar_Test | Should -Be 'value|with|pipes'
+        $env:DataverseConnRef_Test | Should -Be 'connection|id'
+        $env:DATAVERSESERVICEACCOUNTUPN | Should -Be 'service@example.com'
     }
 
     It 'falls back to script deployment when a solution requests unmanaged deployment' {

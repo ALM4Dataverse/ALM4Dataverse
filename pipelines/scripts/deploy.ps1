@@ -505,39 +505,14 @@ if ($usePackageDeployment) {
     $targetEnvironment = $targetEnvironment.Trim()
 
     $settingsEntries = [System.Collections.Generic.List[string]]::new()
-    $seenSettingNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($Operation -in @('DEPLOY', 'BUILD_VALIDATION')) {
         $settingsEntries.Add("ALM4DATAVERSE_PACKAGE_OPERATION=$Operation")
-        $null = $seenSettingNames.Add('ALM4DATAVERSE_PACKAGE_OPERATION')
-    }
-    foreach ($environmentVariable in @(Get-ChildItem Env:)) {
-        if ($environmentVariable.Name -like 'DataverseConnRef_*' -or $environmentVariable.Name -like 'DataverseEnvVar_*') {
-            if (-not [string]::IsNullOrWhiteSpace([string]$environmentVariable.Value) -and $seenSettingNames.Add([string]$environmentVariable.Name)) {
-                $settingsEntries.Add("$($environmentVariable.Name)=$($environmentVariable.Value)")
-            }
-        }
     }
 
-    $serviceAccountKeys = [System.Collections.Generic.List[string]]::new()
-    $null = $seenSettingNames.Add('DataverseServiceAccountUpn')
-    $serviceAccountKeys.Add('DataverseServiceAccountUpn')
-    foreach ($solutionConfig in $configuredSolutions) {
-        if ($solutionConfig -is [System.Collections.IDictionary] -and $solutionConfig.Contains('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace([string]$solutionConfig.serviceAccountUpnConfigKey)) {
-            $configuredKey = [string]$solutionConfig.serviceAccountUpnConfigKey
-            if ($seenSettingNames.Add($configuredKey)) {
-                $serviceAccountKeys.Add($configuredKey)
-            }
-        }
-    }
-    foreach ($serviceAccountKey in $serviceAccountKeys) {
-        # Deployment reads the upper-cased environment variable name on every platform;
-        # the runtime setting keeps the configuration key spelling used by the package.
-        $serviceAccountValue = [System.Environment]::GetEnvironmentVariable($serviceAccountKey.ToUpperInvariant())
-        if (-not [string]::IsNullOrWhiteSpace($serviceAccountValue)) {
-            $settingsEntries.Add("$serviceAccountKey=$serviceAccountValue")
-        }
-    }
-
+    # Runtime values (connection references, environment variables and service-account
+    # values) stay in the inherited process environment. Re-encoding them in --settings
+    # would break values containing '|', expose secrets in the command line and risk the
+    # Windows command-line length limit.
     $pacArguments = @('package', 'deploy', '--package', $packagePath, '--environment', $targetEnvironment, '--logConsole')
     if ($settingsEntries.Count -gt 0) {
         $pacArguments += @('--settings', ($settingsEntries -join '|'))
