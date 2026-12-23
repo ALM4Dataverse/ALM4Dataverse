@@ -2289,6 +2289,33 @@ function Invoke-AzDoBranchAwareSetup {
         }.GetNewClosure()
     }
 
+    # The dashboard warning bar opens the guided setup steps that own the reported
+    # configuration settings, while keeping the dashboard available when they close.
+    $dashboardWarningConfigurationCommand = Get-SetupCommandBinding -Name Get-AlmConfigForSetup
+    $dashboardWarningIssueCommand = Get-SetupCommandBinding -Name Get-SetupConfigurationWarningIssue
+    $dashboardWarningRefresh = {
+        $warningConfiguration = & $dashboardWarningConfigurationCommand -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+        @(& $dashboardWarningIssueCommand -Configuration $warningConfiguration -RepositoryRoot $MainRepoWorkingRoot)
+    }.GetNewClosure()
+    $dashboardWarningOpenStep = {
+        param($StepName)
+        $targetStep = @($branchSetupSteps | Where-Object { $_.Name -eq $StepName }) | Select-Object -First 1
+        if ($null -eq $targetStep) {
+            Write-Host "Setup step '$StepName' is not available in this setup flow." -ForegroundColor Yellow
+            return
+        }
+        & $targetStep.Action | Out-Null
+    }.GetNewClosure()
+    $dashboardWarningReviewCommand = Get-SetupCommandBinding -Name Invoke-SetupConfigurationWarningReview
+    $dashboardWarningHelpRef = $ALM4DataverseRef
+    $script:SetupDashboardOpenWarnings = {
+        & $dashboardWarningReviewCommand `
+            -Refresh $dashboardWarningRefresh `
+            -OpenStep $dashboardWarningOpenStep `
+            -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+            -HelpRef $dashboardWarningHelpRef
+    }.GetNewClosure()
+
     if ($PreviewOnly) {
         $previewResult = & $previewStep.Action
         if ($previewResult -is [bool] -and -not $previewResult) {
@@ -2354,5 +2381,6 @@ function Invoke-AzDoBranchAwareSetup {
             -PostApplyAction $PostApplyAction
     } -IsNewRepository:$IsNewRepository
     Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
+    Remove-Variable -Name 'SetupDashboardOpenWarnings' -Scope Script -ErrorAction SilentlyContinue
     return $setupResult
 }

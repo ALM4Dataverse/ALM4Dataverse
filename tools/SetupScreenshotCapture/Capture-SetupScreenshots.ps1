@@ -234,7 +234,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebWaitText = 'Demo Contoso-ALM dashboard'
         },
@@ -242,7 +242,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard-builds'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebActions = @(
                 [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
@@ -254,7 +254,7 @@ function Get-CaptureScene {
             Name = 'github-dashboard-builds-expanded'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
-            Rows = 52
+            Rows = 60
             Interactions = @()
             WebActions = @(
                 [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
@@ -263,6 +263,14 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = '2 older releases hidden' }
             )
             WebWaitText = 'Hide '
+        },
+        [pscustomobject]@{
+            Name = 'dashboard-warning-review'
+            Provider = 'common'
+            ExpectedText = 'Warnings and errors'
+            Rows = 28
+            Interactions = @()
+            WebWaitText = 'Warnings and errors'
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
@@ -3785,6 +3793,17 @@ switch ($scene) {
                 -Refresh $dashboardRefresh `
                 -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
         }
+    }
+    'dashboard-warning-review' {
+        $reviewIssues = @((Get-SetupDashboardDemoSnapshot).Issues)
+        Set-SetupWizardContext `
+            -Title 'GitHub Actions ALM4Dataverse setup' `
+            -StepNames @('PREVIEW: Show project dashboard') `
+            -CurrentStepIndex 0
+        Invoke-SetupConfigurationWarningReview `
+            -Issues $reviewIssues `
+            -HelpDocRelativePath 'docs/config/configuration-warnings.md' `
+            -HelpRef $script:ALM4DataverseRef
     }
     'github-application-repository' {
         Select-FromMenu `

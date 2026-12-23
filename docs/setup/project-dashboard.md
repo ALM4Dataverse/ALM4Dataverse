@@ -31,10 +31,35 @@ environments in promotion order, with active jobs beside the environment they af
 The board uses the full browser width so wide screens can show every environment without
 squeezing the cards.
 
+## Configuration warnings and errors
+
+When the repository configuration has active findings from the shared configuration
+warning catalogue, the dashboard shows a warning bar above the branch board with the number
+of warnings and errors. Warnings promoted to errors through `warningErrors` make the bar
+red and are counted separately from advisory warnings. Suppressed findings and live-only
+rules that cannot be assessed from repository files are not counted.
+
+Choose **Review warnings and errors** from the bar to open the configuration warnings
+review in guided setup. It lists each finding's severity, warning ID, message and the
+setup step that edits it. Select a row to jump into that part of setup; closing the editor
+returns to the review list, and **Done** returns to the dashboard. The review is available
+when the dashboard is opened from guided setup. A direct `-Dashboard` launch remains
+read-only and reports that guided setup is needed. The console dashboard shows the same
+bar as a summary above the branch list and offers **Review warnings and errors** in its
+menu.
+
+See [configuration warnings](../config/configuration-warnings.md) for the rule catalogue,
+suppressions and error-level rules.
+
+![Configuration warnings review listing severity, rule, finding and setup step](./screenshots/dashboard-warning-review.png)
+
 ## Actions
 
 Open the dashboard **from guided setup** for the actions below. A direct `-Dashboard` launch is read-only. Confirm the target and build in the underlying run before acting.
 
+- **Configuration warnings and errors:** **Review warnings and errors** opens the warning
+  review for the repository configuration and lets you jump into the setup step for a
+  finding. See [configuration warnings and errors](#configuration-warnings-and-errors).
 - **Development environments:** confirmed EXPORT and IMPORT actions dispatch the
   configured platform pipeline. EXPORT opens a dialog for its commit message. IMPORT opens
   a dialog with the branch commits and defaults to the most recent commit.
@@ -74,7 +99,7 @@ expose the setup token without encryption. Use Azure Cloud Shell Web preview or 
 port forwarding for access from another machine; these keep the local listener behind the
 platform's authenticated encrypted tunnel.
 
-![PREVIEW project dashboard showing branch, commit and environment status](./screenshots/github-dashboard.png)
+![PREVIEW project dashboard showing the configuration warning bar, branch, commit and environment status](./screenshots/github-dashboard.png)
 
 ![Release coverage showing each build against the branch's deployment environments](./screenshots/github-dashboard-builds.png)
 

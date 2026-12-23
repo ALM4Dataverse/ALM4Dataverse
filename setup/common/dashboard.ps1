@@ -6,15 +6,17 @@
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Branches,
         [Parameter()][AllowEmptyCollection()][object[]]$PendingApprovals = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Issues = @(),
         [Parameter()][datetime]$RetrievedAt = (Get-Date)
     )
 
     [pscustomobject]@{
-        Provider        = $Provider
-        Repository      = $Repository
-        RetrievedAt     = $RetrievedAt
-        Branches        = @($Branches)
+        Provider         = $Provider
+        Repository       = $Repository
+        RetrievedAt      = $RetrievedAt
+        Branches         = @($Branches)
         PendingApprovals = @($PendingApprovals)
+        Issues           = @($Issues)
     }
 }
 
@@ -257,6 +259,36 @@ function Get-SetupDashboardDemoSnapshot {
         }
     }
 
+    $snapshot.Issues = @(
+        [pscustomobject]@{
+            Severity         = 'warning'
+            SeverityLabel    = 'Warning'
+            RuleId           = 'ALM-001'
+            Title            = 'Unmapped solution component'
+            Message          = "Solution 'ContosoApp' includes Code App 'Customer Portal', but no codeApps entry points to a project whose power.config.json appDisplayName matches it."
+            SetupStep        = 'Configure plug-ins, Code Apps and web resources'
+            DocumentationUrl = ''
+        }
+        [pscustomobject]@{
+            Severity         = 'warning'
+            SeverityLabel    = 'Warning'
+            RuleId           = 'ALM-040'
+            Title            = 'Unmapped JavaScript web resource'
+            Message          = "Solution 'ContosoApp' includes JavaScript web resource 'contoso_/scripts/customer.js', but no mappings entry covers it."
+            SetupStep        = 'Configure plug-ins, Code Apps and web resources'
+            DocumentationUrl = ''
+        }
+        [pscustomobject]@{
+            Severity         = 'error'
+            SeverityLabel    = 'Error'
+            RuleId           = 'ALM-007'
+            Title            = 'Managed identity name missing'
+            Message          = "A managed identity entry in solution 'contoso_core' has no name."
+            SetupStep        = 'Configure solutions'
+            DocumentationUrl = ''
+        }
+    )
+
     return $snapshot
 }
 
@@ -287,6 +319,18 @@ function Show-SetupDashboardConsole {
     Clear-Host
     Write-Host "ALM4Dataverse PREVIEW dashboard - $($Snapshot.Repository)" -ForegroundColor Cyan
     Write-Host "Provider: $($Snapshot.Provider)  Retrieved: $($Snapshot.RetrievedAt.ToString('u'))" -ForegroundColor DarkGray
+    $issues = @(Get-OptionalObjectPropertyValue -InputObject $Snapshot -PropertyName 'Issues')
+    if ($issues.Count -gt 0) {
+        $hasErrors = @($issues | Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Severity') -ieq 'error' }).Count -gt 0
+        Write-Host ''
+        Write-Host "Configuration warnings and errors: $(Get-SetupConfigurationWarningSummary -Issues $issues)" -ForegroundColor $(if ($hasErrors) { 'Red' } else { 'Yellow' })
+        foreach ($issue in $issues) {
+            $severityLabel = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'SeverityLabel')
+            $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'RuleId')
+            $message = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'Message')
+            Write-Host "  $severityLabel $ruleId - $message" -ForegroundColor $(if ($severityLabel -eq 'Error') { 'Red' } else { 'Yellow' })
+        }
+    }
     Write-Host ''
     Write-Host 'Branches and commits' -ForegroundColor Yellow
     Format-SetupDashboardCommitGraph -Branches $Snapshot.Branches | Write-Host
@@ -346,6 +390,11 @@ function Invoke-SetupDashboardConsole {
         }
         $items = [System.Collections.Generic.List[string]]::new()
         $menuActions = [System.Collections.Generic.List[object]]::new()
+        $dashboardIssues = @(Get-OptionalObjectPropertyValue -InputObject $snapshot -PropertyName 'Issues')
+        if ($dashboardIssues.Count -gt 0) {
+            [void]$items.Add('Review warnings and errors')
+            [void]$menuActions.Add([pscustomobject]@{ operation = 'warnings' })
+        }
         foreach ($branch in $snapshot.Branches) {
             foreach ($environment in $branch.Environments) {
                 $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'Name')
@@ -393,6 +442,23 @@ function Invoke-SetupDashboardConsole {
         $selectedAction = $menuActions[[int]$choice]
         if ($selectedAction.operation -eq 'return') { return }
         if ($selectedAction.operation -eq 'refresh') { continue }
+        if ($selectedAction.operation -eq 'warnings') {
+            if ($null -eq $ActionHandler) {
+                Write-Warning 'Configuration warnings and errors are available from guided setup.'
+                continue
+            }
+            try {
+                & $ActionHandler ([pscustomobject]@{ operation = 'warnings' })
+                $actionError = $null
+            }
+            catch {
+                if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                    throw
+                }
+                $actionError = $_.Exception.Message
+            }
+            continue
+        }
         if ($null -ne $ActionHandler) {
             $selected = [string]$items[$choice]
             $operation = [string]$selectedAction.operation

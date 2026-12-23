@@ -2961,6 +2961,63 @@ h3 {
   flex: none;
 }
 
+.dashboard-warning-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-left: 4px solid var(--warning-foreground);
+  border-radius: var(--radius-medium);
+  background: var(--warning-background);
+  color: var(--neutral-foreground-1);
+}
+
+.dashboard-warning-bar.is-error {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger-foreground);
+  background: var(--danger-background);
+}
+
+.dashboard-warning-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--warning-foreground);
+}
+
+.dashboard-warning-bar.is-error .dashboard-warning-icon {
+  color: var(--danger-foreground);
+}
+
+.dashboard-warning-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.dashboard-warning-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-warning-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dashboard-warning-detail {
+  margin: 2px 0 0;
+  color: var(--neutral-foreground-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-warning-action {
+  flex: none;
+}
+
 .dashboard-toolbar {
   flex: none;
 }
@@ -5991,6 +6048,15 @@ body.device-signin #stage {
     flex: 1;
   }
 
+  .dashboard-warning-bar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .dashboard-warning-action {
+    width: 100%;
+  }
+
   .diff-scroll {
     max-height: 48vh;
   }
@@ -6312,7 +6378,9 @@ $script:SetupWebUiJavaScript = @'
           ? 'Starting read-only environment analysis...'
           : payload.operation === 'settings'
             ? 'Opening setup settings...'
-            : 'Starting job and refreshing state...';
+            : payload.operation === 'warnings'
+              ? 'Opening setup warnings...'
+              : 'Starting job and refreshing state...';
       setDashboardInlineLoading(true, dashboardPendingMessage);
     } else if (!quiet) {
       promptBusy = true;
@@ -8279,6 +8347,33 @@ $script:SetupWebUiJavaScript = @'
     var dashboardErrorHtml = prompt.error
       ? '<div class="field-error" role="alert">' + escapeHtml(prompt.error) + '</div>'
       : '';
+    var dashboardIssues = asArray(snapshot.Issues || snapshot.issues);
+    var dashboardErrorCount = dashboardIssues.filter(function (issue) {
+      return String(issue.Severity || issue.severity || '').toLowerCase() === 'error';
+    }).length;
+    var dashboardWarningCount = dashboardIssues.length - dashboardErrorCount;
+    var dashboardIssueSummaryParts = [];
+    if (dashboardErrorCount) { dashboardIssueSummaryParts.push(countLabel(dashboardErrorCount, 'error')); }
+    if (dashboardWarningCount) { dashboardIssueSummaryParts.push(countLabel(dashboardWarningCount, 'warning')); }
+    var firstDashboardIssue = dashboardIssues[0] || null;
+    var firstDashboardIssueLabel = firstDashboardIssue
+      ? String(firstDashboardIssue.RuleId || firstDashboardIssue.ruleId || '') +
+        ((firstDashboardIssue.Message || firstDashboardIssue.message)
+          ? ' - ' + (firstDashboardIssue.Message || firstDashboardIssue.message)
+          : '')
+      : '';
+    var dashboardWarningTitle = dashboardErrorCount
+      ? (dashboardWarningCount ? 'Errors and warnings in configuration' : 'Configuration errors')
+      : 'Configuration warnings';
+    var dashboardWarningBar = dashboardIssues.length
+      ? '<div class="dashboard-warning-bar' + (dashboardErrorCount ? ' is-error' : '') + '" role="' + (dashboardErrorCount ? 'alert' : 'status') + '" aria-label="Configuration warnings and errors">' +
+        '<span class="dashboard-warning-icon" aria-hidden="true">' + icon('warning') + '</span>' +
+        '<div class="dashboard-warning-copy"><p class="dashboard-warning-title">' + escapeHtml(dashboardWarningTitle) + '</p>' +
+        '<p class="dashboard-warning-detail"><strong>' + escapeHtml(dashboardIssueSummaryParts.join(' and ')) + '</strong>' +
+        (firstDashboardIssueLabel ? ' - ' + escapeHtml(firstDashboardIssueLabel) : '') +
+        (dashboardIssues.length > 1 ? ' (+' + (dashboardIssues.length - 1) + ' more)' : '') + '</p></div>' +
+        '<button class="btn btn-secondary dashboard-warning-action" type="button" data-dashboard-action="warnings">' + escapeHtml('Review warnings and errors') + '</button></div>'
+      : '';
     var unmappedApprovals = approvals.filter(function (approval) {
       return !(approval.Branch || approval.branch) || !(approval.Environment || approval.environment);
     });
@@ -8331,6 +8426,7 @@ $script:SetupWebUiJavaScript = @'
       '<h1 class="sr-only">' + escapeHtml(dashboardTitleText) + (previewTitleMatch ? ' PREVIEW' : '') + '</h1>' +
       dashboardErrorHtml +
       '<p class="dashboard-subtitle dashboard-subtitle-row">' + subtitleParts.join('') + '</p>' +
+      dashboardWarningBar +
       '<div class="dashboard-statusline" data-idle-text="' + escapeAttribute(idleStatus) + '" role="status" aria-live="polite" aria-busy="false"><span class="dashboard-status-indicator" aria-hidden="true"></span><span class="dashboard-status-text">' + escapeHtml(idleStatus) + '</span></div>' +
       '<div class="dashboard-controls">' + viewSwitch + filterControl + '</div>' +
       '<div class="dashboard-board">' + (branchHtml || '<p class="dashboard-empty">No configured branches were found.</p>') + '</div>' +

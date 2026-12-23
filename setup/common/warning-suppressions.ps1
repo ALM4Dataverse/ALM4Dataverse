@@ -579,6 +579,193 @@ function Get-SetupWarningSuppressionWizardStep {
     }
 }
 
+function Get-SetupConfigurationWarningSetupStep {
+    <#
+    .SYNOPSIS
+        Maps a configuration warning rule to the guided setup step that edits it.
+    .DESCRIPTION
+        Dashboard warning rows use the same step names as the console and browser
+        setup maps so selecting a finding opens the place where its configuration is
+        edited. Unrecognized rules fall back to the Advanced step, which owns the
+        remaining runtime, security, environment source and static analysis settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Code)
+
+    switch -Regex ($Code.Trim()) {
+        '^ALM-001$|^ALM-040$|^ALM-041$' { return 'Configure plug-ins, Code Apps and web resources' }
+        '^ALM-00[4-9]$|^ALM-01[0-6]$' { return 'Configure solutions' }
+        '^ALM-017$|^ALM-018$|^ALM-019$' { return 'Configure Copilot Managed Runtime apps' }
+        '^ALM-02[0-6]$' { return 'Configure UI tests' }
+        '^ALM-042$' { return 'Configure Dataverse requirement' }
+        '^ALM-03[2-8]$' { return 'Choose branches and environments' }
+        default { return 'Advanced' }
+    }
+}
+
+function Get-SetupConfigurationWarningIssue {
+    <#
+    .SYNOPSIS
+        Returns active configuration warning and error findings for a setup target.
+    .DESCRIPTION
+        Evaluates the shared diagnostics catalogue with repository facts so the
+        project dashboard shows the same IDs, messages, suppressions and warningErrors
+        severity as BUILD and setup. The dashboard treats an unavailable fact snapshot
+        as no actionable findings instead of failing the branch board.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns every configuration warning or error finding as one collection.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter()][string]$RepositoryRoot = '.'
+    )
+
+    if ($null -eq $Configuration) { return @() }
+    try {
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $Configuration -RepositoryRoot $RepositoryRoot
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $Configuration -RepositoryRoot $RepositoryRoot -Facts $facts)
+    }
+    catch {
+        Write-Verbose "Could not evaluate configuration warning findings for the dashboard: $($_.Exception.Message)"
+        return @()
+    }
+
+    $issues = [System.Collections.Generic.List[object]]::new()
+    foreach ($finding in $findings) {
+        $isError = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'Severity') -eq 'Error'
+        $severity = if ($isError) { 'error' } else { 'warning' }
+        $severityLabel = if ($isError) { 'Error' } else { 'Warning' }
+        $code = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'Code')
+        $message = ([string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'Message') -replace '\s+', ' ').Trim()
+        if ([string]::IsNullOrWhiteSpace($message)) { continue }
+        $issues.Add([pscustomobject]@{
+                Severity         = $severity
+                SeverityLabel    = $severityLabel
+                RuleId           = $code
+                Title            = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'Title')
+                Message          = $message
+                SetupStep        = Get-SetupConfigurationWarningSetupStep -Code $code
+                DocumentationUrl = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'DocumentationUrl')
+            })
+    }
+    return @($issues.ToArray())
+}
+
+function Get-SetupConfigurationWarningSummary {
+    <#
+    .SYNOPSIS
+        Formats the error and warning counts shown by the dashboard warning bar.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Issues = @())
+
+    $errors = @($Issues | Where-Object { $null -ne $_ -and [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Severity') -ieq 'error' }).Count
+    $warnings = @($Issues | Where-Object { $null -ne $_ } | Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Severity') -ine 'error' }).Count
+    $parts = [System.Collections.Generic.List[string]]::new()
+    if ($errors -gt 0) {
+        $parts.Add("$errors error$(if ($errors -eq 1) { '' } else { 's' })")
+    }
+    if ($warnings -gt 0) {
+        $parts.Add("$warnings warning$(if ($warnings -eq 1) { '' } else { 's' })")
+    }
+    return ($parts -join ' and ')
+}
+
+function Invoke-SetupConfigurationWarningReview {
+    <#
+    .SYNOPSIS
+        Lists active configuration warnings and errors with actions that open their setup steps.
+    .DESCRIPTION
+        Uses the shared table menu in browser and console setup. Each row shows the
+        severity, warning ID, finding and responsible setup step. Selecting a row calls
+        OpenStep with that step name; the caller can refresh the findings after the
+        editor returns. Done returns to the caller, such as the project dashboard.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Issues = @(),
+        [Parameter()][scriptblock]$Refresh,
+        [Parameter()][scriptblock]$OpenStep,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/configuration-warnings.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    while ($true) {
+        $currentIssues = if ($null -ne $Refresh) { @(& $Refresh) } else { @($Issues) }
+        if ($currentIssues.Count -eq 0) {
+            Write-Host 'No configuration warnings or errors.' -ForegroundColor Green
+            return
+        }
+
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $rows = [System.Collections.Generic.List[object]]::new()
+        for ($index = 0; $index -lt $currentIssues.Count; $index++) {
+            $issue = $currentIssues[$index]
+            $severityLabel = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'SeverityLabel')
+            if ([string]::IsNullOrWhiteSpace($severityLabel)) {
+                $severityLabel = if ([string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'Severity') -ieq 'error') { 'Error' } else { 'Warning' }
+            }
+            $ruleId = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'RuleId')
+            $message = ([string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'Message') -replace '\s+', ' ').Trim()
+            $setupStep = [string](Get-OptionalObjectPropertyValue -InputObject $issue -PropertyName 'SetupStep')
+            if ([string]::IsNullOrWhiteSpace($setupStep)) {
+                $setupStep = Get-SetupConfigurationWarningSetupStep -Code $ruleId
+            }
+            $items.Add("$severityLabel $ruleId - $message")
+            $actions.Add([pscustomobject]@{ Kind = 'Issue'; Index = $index })
+            $rows.Add([pscustomobject]@{
+                    Cells = @($severityLabel, $ruleId, $message, $setupStep)
+                })
+        }
+        $actionStart = $items.Count
+        $items.Add('Done')
+        $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title 'Configuration warnings and errors' `
+            -Items $items.ToArray() `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title      = 'Warnings and errors'
+                    StartIndex = 0
+                    ItemCount  = $rows.Count
+                    Columns    = @('Severity', 'Rule', 'Finding', 'Setup step')
+                    Rows       = $rows.ToArray()
+                }
+                [pscustomobject]@{
+                    Title      = 'Actions'
+                    StartIndex = $actionStart
+                    ItemCount  = 1
+                    IsAction   = $true
+                }
+            ) `
+            -PromptGuidanceLines @(
+                'Select a warning or error to open the setup step that can resolve it.'
+                'Configured warningSuppressions and warningErrors rules are edited under Advanced > Warning suppressions.'
+                'Warning details and fixes are documented in the configuration warnings guide.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) { return }
+
+        $action = $actions[[int]$selection]
+        if ($action.Kind -eq 'Done') { return }
+
+        $selectedIssue = $currentIssues[$action.Index]
+        if ($null -eq $OpenStep) { return $selectedIssue }
+        $stepName = [string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'SetupStep')
+        if ([string]::IsNullOrWhiteSpace($stepName)) {
+            $stepName = Get-SetupConfigurationWarningSetupStep -Code ([string](Get-OptionalObjectPropertyValue -InputObject $selectedIssue -PropertyName 'RuleId'))
+        }
+        & $OpenStep $stepName
+    }
+}
+
 function Set-AlmConfigWarningErrorsInFile {
     <#
     .SYNOPSIS

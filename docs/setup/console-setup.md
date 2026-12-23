@@ -13,7 +13,9 @@ For Azure DevOps, use `.\setup-azdo.ps1 -Console` instead.
 Select menu items and answer prompts in the terminal. Return to the setup map after each
 step; complete the required steps before applying. Use the displayed help and navigation
 choices to get guidance or return to an earlier prompt. Preview and Apply have the same
-effects and limitations as in browser mode.
+effects and limitations as in browser mode. The console [project dashboard](project-dashboard.md#configuration-warnings-and-errors)
+shows configuration warnings and errors above the branch list and offers **Review
+warnings and errors** in its menu.
 
 For unattended runs, `-PreviewOnly` shows the changes without publishing and `-Commit`
 publishes them without interactive prompts; both need the setup script parameters described

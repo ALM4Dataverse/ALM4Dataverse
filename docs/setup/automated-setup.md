@@ -440,7 +440,9 @@ shared by several environments, setup lists them first so you can go back or con
 
 Warnings shown before applying or on setup steps include their stable `ALM-NNN` ID so
 you can find the matching rule and choose whether to fix it or add it to
-**Advanced > Warning suppressions**. See
+**Advanced > Warning suppressions**. The [project dashboard](project-dashboard.md#configuration-warnings-and-errors)
+also shows active configuration warnings and errors in a bar whose **Review warnings
+and errors** action opens the responsible setup step. See
 [configuration warnings](../config/configuration-warnings.md).
 
 On both GitHub and Azure DevOps, setup asks about a backup branch for a shared-repository

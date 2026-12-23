@@ -128,6 +128,10 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match "classList\.toggle\('dashboard-mode'"
         $js | Should -Match 'data-dashboard-action="settings"'
         $js | Should -Match 'data-dashboard-action="compare"'
+        $js | Should -Match 'data-dashboard-action="warnings"'
+        $js | Should -Match 'Review warnings and errors'
+        $js | Should -Match 'dashboardWarningBar'
+        $css | Should -Match '\.dashboard-warning-bar'
         $js | Should -Match 'renderDashboardReleaseView'
         $js | Should -Match 'data-dashboard-view="release"'
         $js | Should -Match 'dashboard-release-table'
@@ -2387,6 +2391,27 @@ Describe 'Browser status and error handling' {
         $script:dashboardRefreshCount | Should -Be 2
         $script:publishedPrompts.Count | Should -Be 2
         $script:publishedPrompts[1].error | Should -Be 'Export could not be started.'
+    }
+
+    It 'forwards dashboard warning review actions to guided setup' {
+        $script:dashboardWarningActions = [System.Collections.Generic.Queue[object]]::new()
+        $script:dashboardWarningActions.Enqueue([pscustomobject]@{ operation = 'warnings' })
+        $script:dashboardWarningActions.Enqueue([pscustomobject]@{ operation = 'return' })
+        $script:dashboardWarningForwarded = [System.Collections.Generic.List[object]]::new()
+        Mock Read-SetupWebPromptAction {
+            $script:dashboardWarningActions.Dequeue()
+        }
+
+        Invoke-SetupDashboardWeb -Title 'Warning dashboard' -Refresh {
+            Get-SetupDashboardDemoSnapshot
+        } -ActionHandler {
+            param($Action)
+            [void]$script:dashboardWarningForwarded.Add($Action)
+        }
+
+        $script:dashboardWarningForwarded.Count | Should -Be 1
+        $script:dashboardWarningForwarded[0].operation | Should -Be 'warnings'
+        $script:publishedPrompts[0].snapshot.Issues.Count | Should -BeGreaterThan 0
     }
 
     It 'forwards dashboard settings actions with their branch and environment context' {

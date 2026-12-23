@@ -901,7 +901,7 @@ $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
 
 $dashboardRefresh = {
     $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
-    Get-GitHubDashboardSnapshot -Repository $repoFullName -DefaultBranch $defaultBranch -Configuration $dashboardConfig
+    Get-GitHubDashboardSnapshot -Repository $repoFullName -DefaultBranch $defaultBranch -Configuration $dashboardConfig -RepositoryRoot $cloneRoot
 }
 $dashboardAction = {
     param($action)
@@ -949,6 +949,13 @@ $dashboardAction = {
             throw 'Branch and environment settings are available from guided setup. Open the dashboard from the setup menu to edit them.'
         }
         & $settingsHandler $target
+    }
+    elseif ($operation -eq 'warnings') {
+        $warningsHandler = Get-Variable -Name 'SetupDashboardOpenWarnings' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -eq $warningsHandler) {
+            throw 'Configuration warnings and errors are available from guided setup. Open the dashboard from the setup menu to review them.'
+        }
+        & $warningsHandler
     }
     elseif ($operation -eq 'approve') {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')

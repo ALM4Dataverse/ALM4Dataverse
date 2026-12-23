@@ -1002,7 +1002,8 @@ $dashboardRefresh = {
         -Repository $mainRepo `
         -AccessToken $azDevOpsAccessToken `
         -Configuration $dashboardConfig `
-        -DefaultBranch $dashboardDefaultBranch
+        -DefaultBranch $dashboardDefaultBranch `
+        -RepositoryRoot $mainRepoWorkingRoot
 }
 $dashboardAction = {
     param($action)
@@ -1012,6 +1013,14 @@ $dashboardAction = {
     $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
     $approvalId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'approvalId')
     $runId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
+    if ([string]$action.operation -eq 'warnings') {
+        $warningsHandler = Get-Variable -Name 'SetupDashboardOpenWarnings' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -eq $warningsHandler) {
+            throw 'Configuration warnings and errors are available from guided setup. Open the dashboard from the setup menu to review them.'
+        }
+        & $warningsHandler
+        return
+    }
     if ([string]$action.operation -eq 'approve') {
         Assert-AzDoDashboardApprovalIdentity `
             -Snapshot $snapshot `

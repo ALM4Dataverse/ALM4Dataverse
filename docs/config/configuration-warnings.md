@@ -89,6 +89,8 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
 | ALM-040 | A JavaScript web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped JavaScript web resource](warnings/alm-040-unmapped-javascript-web-resource.md) |
 | ALM-041 | An HTML web resource in a solution has no mappings entry. | BUILD and setup | [Unmapped HTML web resource](warnings/alm-041-unmapped-html-web-resource.md) |
+| ALM-042 | An environment variable definition in checked-in solution source has none of the new Required, hint, Learn more URL or validation metadata. | BUILD and setup | [Environment variable definition missing validation metadata](warnings/alm-042-environment-variable-definition-metadata-missing.md) |
+| ALM-043 | A solution includes an environment variable current value that should be supplied per environment. | BUILD and setup | [Environment variable definition includes current value](warnings/alm-043-environment-variable-current-value-included.md) |
 | ALM-100 | An npm project does not declare packages required by the recommended static analysis preset. | BUILD | [Static analysis npm dependency missing](warnings/alm-100-static-analysis-npm-dependency-missing.md) |
 | ALM-101 | An npm project does not define the configured lint script. | BUILD | [Static analysis npm lint script missing](warnings/alm-101-static-analysis-npm-lint-script-missing.md) |
 | ALM-102 | An npm project does not have a flat ESLint configuration file. | BUILD | [Static analysis ESLint config missing](warnings/alm-102-static-analysis-eslint-config-missing.md) |
@@ -160,6 +162,16 @@ warningErrors = @('ALM-007', 'ALM-040')
 - Guided setup's **Advanced > Warning suppressions** editor adds and removes error-level
   warnings alongside suppressions, and the [`alm4d warning error` commands](../cli/warning.md)
   read and edit `warningErrors` without hand-editing `alm-config.psd1`.
+
+## Dashboard warning bar
+
+The [project dashboard](../setup/project-dashboard.md) shows active configuration
+warnings and errors in a bar above its branch board using the same catalogue, suppressions
+and `warningErrors` severity as BUILD and guided setup. Choose **Review warnings and
+errors** to open the guided setup warning review, where each finding shows its severity,
+warning ID, message and responsible setup step, and selecting a row opens that step.
+Warnings shown as errors on the dashboard are the IDs listed in `warningErrors`; they are
+not validation failures from a running pipeline.
 
 ## Setup validation and operational messages
 
