@@ -271,6 +271,7 @@ options returned by `alm4d schema --output json`.
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md), [playwright](playwright.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [workaround](workaround.md), [runtime](runtime.md),
+  [dataverse-requirement](dataverse-requirement.md),
   [deployment](deployment.md), [deployment order](deployment-order.md), [assurance](assurance.md),
   [static-analysis](static-analysis.md), [warning](warning.md), [config](config.md)
 - **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),

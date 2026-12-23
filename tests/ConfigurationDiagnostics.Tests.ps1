@@ -571,6 +571,38 @@ Describe 'Shared repository configuration rules' {
         @(Get-AlmConfigurationDiagnostic -Configuration $emptyDependentConfiguration -RepositoryRoot $root -Facts $emptyFacts |
                 Where-Object Code -eq 'ALM-042').Count | Should -Be 0
 
+        $emptyNormalizedConfiguration = @{
+            requiresDataverse   = $false
+            securityAssignments = @{
+                securityRoles          = @()
+                columnSecurityProfiles = @()
+                teamMemberships        = @()
+                excludeEnvironments    = @()
+                maxParallel            = 1
+            }
+            hooks = @{}
+        }
+        $emptyNormalizedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $emptyNormalizedConfiguration -RepositoryRoot $root
+        @(Get-AlmConfigurationDiagnostic -Configuration $emptyNormalizedConfiguration -RepositoryRoot $root -Facts $emptyNormalizedFacts |
+                Where-Object Code -eq 'ALM-042').Count | Should -Be 0
+
+        $excludedConfiguration = @{
+            requiresDataverse   = $false
+            securityAssignments = @{
+                securityRoles          = @()
+                columnSecurityProfiles = @()
+                teamMemberships        = @()
+                excludeEnvironments    = @('DEV')
+                maxParallel            = 1
+            }
+            hooks = @{}
+        }
+        $excludedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $excludedConfiguration -RepositoryRoot $root
+        $excludedFindings = @(Get-AlmConfigurationDiagnostic -Configuration $excludedConfiguration -RepositoryRoot $root -Facts $excludedFacts |
+                Where-Object Code -eq 'ALM-042')
+        $excludedFindings.Count | Should -Be 1
+        $excludedFindings[0].Message | Should -Match 'securityAssignments'
+
         $enabledConfiguration = @{
             requiresDataverse = $true
             solutions         = @(@{ name = 'Example' })

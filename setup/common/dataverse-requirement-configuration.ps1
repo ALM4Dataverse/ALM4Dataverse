@@ -72,6 +72,27 @@ function Assert-SetupDataverseRequirementConfiguration {
     }
 }
 
+function Get-SetupDataverseRequirementBoolean {
+    <#
+    .SYNOPSIS
+        Reads the requirement Boolean with the shared default of true.
+    .DESCRIPTION
+        Uses the same missing-or-null default as Get-SetupDataverseRequirementConfiguration
+        so display, editor and write helpers cannot treat an incomplete object as No.
+    .PARAMETER Configuration
+        Dataverse requirement configuration from Get-SetupDataverseRequirementConfiguration.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration
+    )
+
+    $requiresDataverse = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse'
+    if ($null -eq $requiresDataverse) { return $true }
+    return [bool]$requiresDataverse
+}
+
 function Get-SetupDataverseRequirementDisplay {
     <#
     .SYNOPSIS
@@ -83,10 +104,10 @@ function Get-SetupDataverseRequirementDisplay {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][pscustomobject]$Configuration
+        [Parameter(Mandatory)][object]$Configuration
     )
 
-    $requiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
+    $requiresDataverse = Get-SetupDataverseRequirementBoolean -Configuration $Configuration
     if ($requiresDataverse) { return 'Yes' }
     return 'No'
 }
@@ -118,11 +139,11 @@ function ConvertTo-SetupDataverseRequirementConfigurationData {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][pscustomobject]$Configuration
+        [Parameter(Mandatory)][object]$Configuration
     )
 
     return [ordered]@{
-        requiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
+        requiresDataverse = Get-SetupDataverseRequirementBoolean -Configuration $Configuration
     }
 }
 
@@ -191,10 +212,7 @@ function Get-SetupDataverseRequirementDiagnosticConfiguration {
     }
     $requirement = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirement'
     if ($null -ne $requirement) {
-        $requiresDataverse = Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RequiresDataverse'
-        if ($null -ne $requiresDataverse) {
-            $configuration['requiresDataverse'] = [bool]$requiresDataverse
-        }
+        $configuration['requiresDataverse'] = Get-SetupDataverseRequirementBoolean -Configuration $requirement
     }
 
     $hasStateProperty = {
@@ -229,35 +247,7 @@ function Get-SetupDataverseRequirementDiagnosticConfiguration {
     if (& $hasStateProperty 'SecurityAssignments') {
         $securityAssignments = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SecurityAssignments'
         if ($null -ne $securityAssignments) {
-            if ($securityAssignments -isnot [System.Collections.IDictionary]) {
-                $configuration['securityAssignments'] = $securityAssignments
-            }
-            else {
-                # Guided setup normalizes missing securityAssignments fields into
-                # empty defaults. Keep configured values and preserved extra properties
-                # so the draft sees the same dependent-setting check as BUILD.
-                $configuredAssignments = [ordered]@{}
-                foreach ($key in @($securityAssignments.Keys)) {
-                    $name = [string]$key
-                    $value = $securityAssignments[$key]
-                    if ($name -in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments')) {
-                        if ($null -ne $value -and @($value).Count -gt 0) {
-                            $configuredAssignments[$name] = $value
-                        }
-                        continue
-                    }
-                    if ($name -ieq 'maxParallel') {
-                        $parallel = 0
-                        if ($null -ne $value -and [int]::TryParse([string]$value, [ref]$parallel) -and $parallel -eq 1) {
-                            continue
-                        }
-                        $configuredAssignments[$name] = $value
-                        continue
-                    }
-                    $configuredAssignments[$name] = $value
-                }
-                $configuration['securityAssignments'] = $configuredAssignments
-            }
+            $configuration['securityAssignments'] = $securityAssignments
         }
     }
     return $configuration
@@ -338,7 +328,7 @@ function Invoke-SetupDataverseRequirementEditor {
     )
 
     $current = [pscustomobject]@{
-        RequiresDataverse = [bool](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'RequiresDataverse')
+        RequiresDataverse = Get-SetupDataverseRequirementBoolean -Configuration $Configuration
     }
     $originalJson = ConvertTo-Json -InputObject $current -Depth 5 -Compress
 

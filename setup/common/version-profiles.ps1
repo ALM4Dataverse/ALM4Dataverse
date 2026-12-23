@@ -161,6 +161,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(tuning|build-tuning)(\s|$)') { return 'build-tuning' }
     if ($command -match '^(workaround|workarounds)(\s|$)') { return 'workarounds' }
     if ($command -match '^(runtime|runtime-dependencies)(\s|$)') { return 'runtime-dependencies' }
+    if ($command -match '^(dataverse-requirement|dataverse requirement)(\s|$)') { return 'runtime-dependencies' }
     if ($command -match '^(asset|assets)(\s|$)') { return 'assets' }
     if ($command -match '^(hook|hooks)(\s|$)') { return 'hooks' }
     if ($command -match '^(runner)(\s|$)') { return 'runner-configuration' }

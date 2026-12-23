@@ -642,6 +642,43 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
     }
 
+    It 'blocks applying an invalid Dataverse requirement before publication' {
+        $wizardState = [pscustomobject]@{
+            DataverseRequirement        = [pscustomobject]@{ RequiresDataverse = 'no' }
+            DataverseRequirementChanged = $true
+        }
+
+        if ($Provider -eq 'GitHub') {
+            {
+                Invoke-GitHubBranchAwareSetupApply `
+                    -CloneRoot $TestDrive `
+                    -CopyRoot $TestDrive `
+                    -DefaultBranch 'main' `
+                    -ExistingSetupState $script:existingState `
+                    -SharedWorkflowRepository 'owner/shared' `
+                    -SharedWorkflowReference 'stable' `
+                    -PromotionMode 'manual-gate-tag' `
+                    -WizardState $wizardState
+            } | Should -Throw '*Dataverse requirement configuration is invalid*requiresDataverse must be*'
+            Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
+        }
+        else {
+            {
+                Invoke-AzDoBranchAwareSetupApply `
+                    -MainRepoWorkingRoot $TestDrive `
+                    -MainRepo ([pscustomobject]@{ Name = 'repo' }) `
+                    -DefaultBranch 'main' `
+                    -AccessToken 'test-token' `
+                    -CopyRoot $TestDrive `
+                    -SharedRepositoryName 'shared' `
+                    -SharedRepositoryRef 'main' `
+                    -UseAlm4DataverseExtension $true `
+                    -WizardState $wizardState
+            } | Should -Throw '*Dataverse requirement configuration is invalid*requiresDataverse must be*'
+            Should -Invoke Publish-AzDoBranchSetupChange -Times 0 -Exactly
+        }
+    }
+
     It 'blocks applying invalid SharePoint PnP paths before publication' {
         $wizardState = [pscustomobject]@{
             SharePointPnp = [pscustomobject]@{

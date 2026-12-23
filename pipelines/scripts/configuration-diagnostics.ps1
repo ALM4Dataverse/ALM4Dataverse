@@ -43,6 +43,51 @@ function Get-AlmDiagnosticConfigurationSolution {
     return @(@($Configuration['solutions']) | Where-Object { $null -ne $_ })
 }
 
+function Test-AlmDiagnosticDataverseDependentSettingValueConfigured {
+    <#
+    .SYNOPSIS
+        Tests whether a Dataverse-dependent setting contains a configured value.
+    .DESCRIPTION
+        Empty strings, empty collections and empty dictionaries do not count as
+        configured. Guided setup writes a normalized securityAssignments map whose
+        empty collections and default maxParallel = 1 have no Dataverse effect, so
+        those defaults are ignored while configured rules, exclusions, overrides and
+        preserved extra properties still count as configured. Mirrors the check in
+        Assert-AlmDataverseIndependentConfiguration.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$SettingName,
+        [Parameter()][AllowNull()]$Value
+    )
+
+    if ($null -eq $Value) { return $false }
+    if ($SettingName -ieq 'securityAssignments' -and $Value -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Value.Keys)) {
+            $name = [string]$key
+            $entry = $Value[$key]
+            if ($name -in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments')) {
+                if ($null -ne $entry -and @($entry).Count -gt 0) { return $true }
+                continue
+            }
+            if ($name -ieq 'maxParallel') {
+                $parallel = 0
+                if ($null -ne $entry -and [int]::TryParse([string]$entry, [ref]$parallel) -and $parallel -eq 1) {
+                    continue
+                }
+                return $true
+            }
+            return $true
+        }
+        return $false
+    }
+    if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
+    if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
+    return $true
+}
+
 function Get-AlmDataverseDependentConfiguredSetting {
     <#
     .SYNOPSIS
@@ -50,8 +95,10 @@ function Get-AlmDataverseDependentConfiguredSetting {
     .DESCRIPTION
         Uses the same emptiness rules as Assert-AlmDataverseIndependentConfiguration:
         empty strings, empty collections and empty dictionaries do not count as
-        configured values. Shared by the ALM-042 rule and setup warning so both report
-        the same setting names in declaration order.
+        configured values. Normalized empty securityAssignments defaults also do not
+        count, matching what guided setup writes for cleared rules. Shared by the
+        ALM-042 rule and setup warning so both report the same setting names in
+        declaration order.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the configured dependent setting names as one collection.')]
     [CmdletBinding()]
@@ -75,20 +122,7 @@ function Get-AlmDataverseDependentConfiguredSetting {
         }
         if ($null -eq $matchedKey) { continue }
         $value = $ApplicationConfiguration[$matchedKey]
-        if ($null -eq $value) { continue }
-        $hasValue = if ($value -is [string]) {
-            -not [string]::IsNullOrWhiteSpace($value)
-        }
-        elseif ($value -is [System.Collections.IDictionary]) {
-            $value.Count -gt 0
-        }
-        elseif ($value -is [System.Collections.IEnumerable]) {
-            @($value).Count -gt 0
-        }
-        else {
-            $true
-        }
-        if ($hasValue) {
+        if (Test-AlmDiagnosticDataverseDependentSettingValueConfigured -SettingName $keyName -Value $value) {
             $configured.Add($keyName)
         }
     }

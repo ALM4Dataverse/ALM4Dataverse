@@ -361,6 +361,13 @@ function Invoke-Alm4dConfigIntent {
             }
             Set-Alm4dMapValue -Map $Config -Key 'cloud' -Value $cloud
         }
+        '^dataverse-requirement set$' {
+            $value = [string]$p[0]
+            if ([string]::IsNullOrWhiteSpace($value)) {
+                Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message 'dataverse-requirement set requires yes or no.'
+            }
+            Set-Alm4dMapValue -Map $Config -Key 'requiresDataverse' -Value (ConvertTo-Alm4dBool -Value $value)
+        }
         '^publication set$' {
             if (Test-Alm4dIntentOption -Options $o -Name 'mode') {
                 $mode = [string](Get-Alm4dIntentOption -Options $o -Name 'mode')
@@ -1533,6 +1540,13 @@ function Invoke-Alm4dConfigRead {
             useAzDoExtension = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'azDOUseAlm4DataverseExtension' -Default $true)
         }
         return New-Alm4dResult -Data $data -Human @("Promotion: $($data.promotionMode)", "Use environments: $($data.useEnvironments)")
+    }
+    if ($command -eq 'dataverse-requirement show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $requirement = Get-SetupDataverseRequirementConfiguration -Config $target.Config
+        $requiresDataverse = [bool]$requirement.RequiresDataverse
+        $display = if ($requiresDataverse) { 'Yes' } else { 'No' }
+        return New-Alm4dResult -Data ([ordered]@{ requiresDataverse = $requiresDataverse; display = $display }) -Human @("Requires Dataverse: $display")
     }
     if ($command -eq 'playwright account list') {
         $target = Get-Alm4dTargetForContext -Context $Context

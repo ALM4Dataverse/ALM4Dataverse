@@ -574,6 +574,45 @@ hooks = @{}
         $warnings[0] | Should -Match 'warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled\.md'
     }
 
+    It 'accepts normalized empty securityAssignments defaults in a Dataverse-independent build' {
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        Mock Write-AlmCiWarning {
+            param($Message)
+            if ($Message -match 'ALM-042') { $warnings.Add($Message) }
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    securityAssignments = @{
+        securityRoles = @()
+        columnSecurityProfiles = @()
+        teamMemberships = @()
+        excludeEnvironments = @()
+        maxParallel = 1
+    }
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Not -Throw
+        $warnings.Count | Should -Be 0
+    }
+
+    It 'rejects a configured securityAssignments value in a Dataverse-independent build' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    securityAssignments = @{
+        excludeEnvironments = @('DEV')
+    }
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*securityAssignments*'
+    }
+
     It 'builds Dataverse-independent hooks, assets and SharePoint PnP templates without Dataverse' {
         $eventLog = Join-Path $TestDrive 'non-dataverse-build-events.txt'
         New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'sharepoint/core'), (Join-Path $script:sourceDirectory 'hooks') -Force | Out-Null

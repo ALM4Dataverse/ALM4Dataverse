@@ -623,6 +623,51 @@ function Get-AlmDataverseDependentPowerShellModules {
     return [string[]]@(Get-AlmDataverseDependentSettingList -Config $Config -Name 'dataverseDependentPowerShellModules')
 }
 
+function Test-AlmDataverseDependentSettingConfiguredValue {
+    <#
+    .SYNOPSIS
+        Tests whether a Dataverse-dependent setting contains a configured value.
+    .DESCRIPTION
+        Empty strings, empty collections and empty dictionaries do not count as
+        configured. Guided setup writes a normalized securityAssignments map whose
+        empty collections and default maxParallel = 1 have no Dataverse effect, so
+        those defaults are ignored while configured rules, exclusions, overrides and
+        preserved extra properties still count as configured. Mirrors the ALM-042
+        diagnostic helper so BUILD warnings and rejection agree.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$SettingName,
+        [Parameter()][AllowNull()]$Value
+    )
+
+    if ($null -eq $Value) { return $false }
+    if ($SettingName -ieq 'securityAssignments' -and $Value -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Value.Keys)) {
+            $name = [string]$key
+            $entry = $Value[$key]
+            if ($name -in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments')) {
+                if ($null -ne $entry -and @($entry).Count -gt 0) { return $true }
+                continue
+            }
+            if ($name -ieq 'maxParallel') {
+                $parallel = 0
+                if ($null -ne $entry -and [int]::TryParse([string]$entry, [ref]$parallel) -and $parallel -eq 1) {
+                    continue
+                }
+                return $true
+            }
+            return $true
+        }
+        return $false
+    }
+    if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [System.Collections.IDictionary]) { return $Value.Count -gt 0 }
+    if ($Value -is [System.Collections.IEnumerable]) { return @($Value).Count -gt 0 }
+    return $true
+}
+
 function Assert-AlmDataverseIndependentConfiguration {
     <#
     .SYNOPSIS
@@ -630,9 +675,11 @@ function Assert-AlmDataverseIndependentConfiguration {
     .DESCRIPTION
         EXPORT, BUILD and DEPLOY support Dataverse-independent features in this mode. Any non-empty
         setting named by the shared dataverseDependentModules default fails with a clear list so a
-        partial Dataverse-independent deployment cannot silently skip solutions or data. Hooks run
-        normally unless an individual hook entry sets skipWhenDataverseDisabled = $true. Returns true when
-        Dataverse-independent handling should be used, false for the normal Dataverse path.
+        partial Dataverse-independent deployment cannot silently skip solutions or data. Normalized
+        empty securityAssignments defaults written by guided setup do not count as configured.
+        Hooks run normally unless an individual hook entry sets skipWhenDataverseDisabled = $true.
+        Returns true when Dataverse-independent handling should be used, false for the normal
+        Dataverse path.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -653,20 +700,7 @@ function Assert-AlmDataverseIndependentConfiguration {
         if (-not $Config.Contains($key) -or $null -eq $Config[$key]) {
             continue
         }
-        $value = $Config[$key]
-        $hasValue = if ($value -is [string]) {
-            -not [string]::IsNullOrWhiteSpace($value)
-        }
-        elseif ($value -is [System.Collections.IDictionary]) {
-            $value.Count -gt 0
-        }
-        elseif ($value -is [System.Collections.IEnumerable]) {
-            @($value).Count -gt 0
-        }
-        else {
-            $true
-        }
-        if ($hasValue) {
+        if (Test-AlmDataverseDependentSettingConfiguredValue -SettingName $key -Value $Config[$key]) {
             $dependentKeys.Add($key)
         }
     }

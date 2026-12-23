@@ -1103,3 +1103,37 @@ Describe 'alm4d Playwright configuration' {
         $blocked.Envelope.errors[0].code | Should -Be 'feature_unsupported'
     }
 }
+
+Describe 'alm4d Dataverse requirement' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'shows and sets the Dataverse requirement' {
+        $show = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 0
+        $show.Data.requiresDataverse | Should -BeTrue
+        $show.Data.display | Should -Be 'Yes'
+
+        $invalid = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'maybe', '--yes') -TargetPath $script:Repo
+        $invalid.ExitCode | Should -Be 2
+        $invalid.Envelope.errors[0].code | Should -Be 'invalid_boolean'
+
+        $set = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'no', '--yes') -TargetPath $script:Repo
+        $set.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).requiresDataverse | Should -BeFalse
+
+        $disabled = Invoke-CliTest -Arguments @('dataverse-requirement', 'show') -TargetPath $script:Repo
+        $disabled.ExitCode | Should -Be 0
+        $disabled.Data.requiresDataverse | Should -BeFalse
+        $disabled.Data.display | Should -Be 'No'
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $script:Repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+
+        $enable = Invoke-CliTest -Arguments @('dataverse-requirement', 'set', 'on', '--yes') -TargetPath $script:Repo
+        $enable.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).requiresDataverse | Should -BeTrue
+    }
+}

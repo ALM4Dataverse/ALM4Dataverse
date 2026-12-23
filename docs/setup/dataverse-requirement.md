@@ -59,6 +59,19 @@ environment selections and required values.
 Preview and apply validate the same Boolean rule that the pipelines enforce. The editor
 does not change any environment or repository until you confirm **Apply changes**.
 
+## Change the requirement from the CLI
+
+The same setting is available without guided setup through the
+[`dataverse-requirement` CLI commands](../cli/dataverse-requirement.md):
+
+```powershell
+./alm4d.ps1 dataverse-requirement show
+./alm4d.ps1 dataverse-requirement set no --yes
+```
+
+The CLI validates the Boolean value and writes `requiresDataverse` to `alm-config.psd1`.
+Set it back to `yes` before configuring Dataverse-dependent features.
+
 ## Related guides
 
 - [Configure Copilot Managed Runtime apps](cmr.md) covers CMR apps, role assignment

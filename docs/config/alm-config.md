@@ -40,7 +40,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | [Security assignments](../setup/security-assignments.md) | [`securityAssignments`](#security-assignments) | [Inspect configuration](../cli/config.md) | Verify principals and removals after deployment. See ALM-027 to ALM-029. |
 | [Dynamics 365 apps](../setup/d365-apps.md) | [`d365Apps`](#dynamics-365-apps) | [d365-app](../cli/d365-app.md) | Check required versions and installation time. |
 | [Power Pages](../setup/classic-power-pages.md) | [`classicPowerPagesSites`](#classic-power-pages-sites) or [solution code sites](#power-pages-code-sites) | [classic-pages](../cli/classic-pages.md), [solution](../cli/solution.md) | Identify the site model before choosing an upload route. |
-| [Dataverse requirement](../setup/dataverse-requirement.md) | [`requiresDataverse`](#dataverse-requirement) | [Inspect configuration](../cli/config.md) | Confirm whether every Power Platform environment includes Dataverse. See ALM-042 when dependent settings remain configured. |
+| [Dataverse requirement](../setup/dataverse-requirement.md) | [`requiresDataverse`](#dataverse-requirement) | [dataverse-requirement](../cli/dataverse-requirement.md) | Confirm whether every Power Platform environment includes Dataverse. See ALM-042 when dependent settings remain configured. |
 | [Copilot Managed Runtime (experimental)](../setup/cmr.md) | [`cmrApps`](#copilot-managed-runtime-apps) | [cmr](../cli/cmr.md) | Check source metadata and target connections. See ALM-017 to ALM-019. |
 | [Azure resources](../setup/infrastructure-modules.md) | [`modules`](#bicep-and-terraform-modules) | [infrastructure-module](../cli/infrastructure-module.md) | Verify scope and Terraform state before automatic apply. |
 | [SharePoint](../setup/sharepoint-pnp.md) | [`sharepointpnp`](#sharepoint-pnp-template-sets) | [sharepoint](../cli/sharepoint.md) | Confirm the site grant and which content can change. |
@@ -252,8 +252,10 @@ environments do not include Dataverse. In guided setup, see
   Any non-empty value for a listed module is reported as warning
   [`ALM-042`](warnings/alm-042-dataverse-dependent-settings-with-dataverse-disabled.md)
   in guided setup and BUILD and fails EXPORT, BUILD and DEPLOY with an error naming the
-  incompatible settings. Add new Dataverse-dependent framework modules to that default
-  list so validation stays complete.
+  incompatible settings. Empty `securityAssignments` defaults written by guided setup
+  (empty rule and exclusion arrays and `maxParallel = 1`) do not count as configured. Add new
+  Dataverse-dependent framework modules to that default list so validation stays
+  complete.
 - Hooks run without Dataverse unless an individual hook entry sets
   `skipWhenDataverseDisabled = $true`; marked entries are skipped with a log message
   when `requiresDataverse` is `$false`. Unmarked hooks run in both modes. Hook entries
@@ -288,7 +290,10 @@ environments do not include Dataverse. In guided setup, see
   environment variable group.
 - Guided setup manages `requiresDataverse` in its **Configure Dataverse requirement**
   step above **Choose branches and environments**; see
-  [Configure the Dataverse requirement](../setup/dataverse-requirement.md). It manages
+  [Configure the Dataverse requirement](../setup/dataverse-requirement.md). The same
+  setting can be inspected or changed with the
+  [`alm4d dataverse-requirement show` and `set` commands](../cli/dataverse-requirement.md).
+  Guided setup also manages
   `cmrApps` (including deployment mode, target name and role assignment rules) and the
   CMR CLI/Node.js versions in its separate CMR settings step. When
   `requiresDataverse = $false`, each environment editor lists Power Platform

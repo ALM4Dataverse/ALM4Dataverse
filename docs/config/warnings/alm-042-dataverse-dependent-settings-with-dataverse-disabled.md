@@ -21,7 +21,10 @@ The default dependent settings are:
   `postDeployPowerPlatformSettings`
 
 Empty arrays, empty strings and empty setting maps are not configured values and do not
-trigger the warning. CMR apps, SharePoint PnP template sets, assets and hooks are
+trigger the warning. An empty `securityAssignments` map with only the setup defaults
+(empty rule and exclusion arrays and `maxParallel = 1`) also does not trigger the
+warning; configured rules, exclusions, overrides or extra properties do. CMR apps,
+SharePoint PnP template sets, assets and hooks are
 Dataverse-independent and remain allowed. Mark an individual hook with
 `skipWhenDataverseDisabled = $true` when it needs Dataverse context and must be skipped.
 

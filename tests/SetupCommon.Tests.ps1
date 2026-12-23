@@ -11908,11 +11908,14 @@ Describe 'Setup Dataverse requirement' {
 
         Get-SetupDataverseRequirementDisplay -Configuration $defaults | Should -Be 'Yes'
         Get-SetupDataverseRequirementDisplay -Configuration ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be 'No'
+        Get-SetupDataverseRequirementDisplay -Configuration ([pscustomobject]@{}) | Should -Be 'Yes'
         Get-SetupDataverseRequirementSummary -Configuration $defaults | Should -Be 'Requires Dataverse: Yes'
         Get-SetupDataverseRequirementSummary -Configuration ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be 'Requires Dataverse: No'
+        Get-SetupDataverseRequirementSummary -Configuration ([pscustomobject]@{}) | Should -Be 'Requires Dataverse: Yes'
 
         $data = ConvertTo-SetupDataverseRequirementConfigurationData -Configuration ([pscustomobject]@{ RequiresDataverse = $false })
         $data.requiresDataverse | Should -BeFalse
+        (ConvertTo-SetupDataverseRequirementConfigurationData -Configuration ([pscustomobject]@{})).requiresDataverse | Should -BeTrue
         $settings = [ordered]@{ REQUIRESDATAVERSE = $true; other = 'keep' }
         Set-SetupDataverseRequirementConfigurationSetting -Settings $settings -Configuration ([pscustomobject]@{ RequiresDataverse = $false })
         @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 0
@@ -11985,6 +11988,7 @@ Describe 'Setup Dataverse requirement' {
         $warning = Get-SetupDataverseRequirementWarning -Configuration $draft -Defaults $defaults
         $warning | Should -Match '^\[ALM-042\]'
         $warning | Should -Match 'solutions, d365Apps, organizationSettings'
+        $warning | Should -Not -Match 'securityAssignments'
         $warning | Should -Not -Match 'cmrApps'
 
         $suppressed = Get-SetupDataverseRequirementWarning `
