@@ -1125,6 +1125,8 @@ function Get-AlmConfigurationWarningDocumentationUrl {
         'ALM-039' { 'warnings/alm-039-shared-dependency-defaults-unavailable.md' }
         'ALM-040' { 'warnings/alm-040-unmapped-javascript-web-resource.md' }
         'ALM-041' { 'warnings/alm-041-unmapped-html-web-resource.md' }
+        'ALM-042' { 'warnings/alm-042-environment-variable-definition-metadata-missing.md' }
+        'ALM-043' { 'warnings/alm-043-environment-variable-current-value-included.md' }
         'ALM-100' { 'warnings/alm-100-static-analysis-npm-dependency-missing.md' }
         'ALM-101' { 'warnings/alm-101-static-analysis-npm-lint-script-missing.md' }
         'ALM-102' { 'warnings/alm-102-static-analysis-eslint-config-missing.md' }
@@ -2675,6 +2677,50 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
                 return @($findings.ToArray())
             }
         }
+        [pscustomobject]@{
+            Code          = 'ALM-042'
+            Title         = 'Environment variable definition missing validation metadata'
+            RequiredFacts = @('EnvironmentVariableDefinitions')
+            Evaluate      = {
+                param($Context)
+                $findings = [System.Collections.Generic.List[object]]::new()
+                foreach ($definition in @($Context.Facts['EnvironmentVariableDefinitions'])) {
+                    if ($null -eq $definition) { continue }
+                    if ([bool](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'HasNewMetadata')) { continue }
+                    $solutionName = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'SolutionName')
+                    $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'SchemaName')
+                    if ([string]::IsNullOrWhiteSpace($name)) { $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $definition -PropertyName 'RelativePath') }
+                    $message = 'Solution ''{0}'' environment variable definition ''{1}'' does not carry any of the new Required, hint, Learn more URL, input control or validation settings. Re-export it from a maker portal that supports these options and review the definition.' -f $solutionName, $name
+                    $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
+                                -ComponentKind 'Environment variable definition' -ComponentName $name -Message $message `
+                                -Fix 'Open the environment variable in the maker portal, set Required, hint text, Learn more URL and any input control or validation rules you need, then export the solution again.' `
+                                -Source 'SolutionFile'))
+                }
+                return @($findings.ToArray())
+            }
+        }
+        [pscustomobject]@{
+            Code          = 'ALM-043'
+            Title         = 'Environment variable definition includes current value'
+            RequiredFacts = @('EnvironmentVariableValueComponents')
+            Evaluate      = {
+                param($Context)
+                $findings = [System.Collections.Generic.List[object]]::new()
+                foreach ($component in @($Context.Facts['EnvironmentVariableValueComponents'])) {
+                    if ($null -eq $component) { continue }
+                    $solutionName = [string](Get-AlmDiagnosticPropertyValue -InputObject $component -PropertyName 'SolutionName')
+                    $name = [string](Get-AlmDiagnosticPropertyValue -InputObject $component -PropertyName 'SchemaName')
+                    $relativePath = [string](Get-AlmDiagnosticPropertyValue -InputObject $component -PropertyName 'RelativePath')
+                    if ([string]::IsNullOrWhiteSpace($name)) { $name = $relativePath }
+                    $message = 'Solution ''{0}'' includes a current environment variable value for ''{1}'' at ''{2}''. Environment-specific values must not be stored in the solution.' -f $solutionName, $name, $relativePath
+                    $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -SolutionName $solutionName `
+                                -ComponentKind 'Environment variable value' -ComponentName $name -Message $message `
+                                -Fix 'Remove the environment variable value from the solution source or disable exporting the current value, then provide each target value as DataverseEnvVar_<schema-name>.' `
+                                -Source 'SolutionFile'))
+                }
+                return @($findings.ToArray())
+            }
+        }
     ))
 
     $staticAnalysisRules = @(
@@ -2920,6 +2966,142 @@ function Get-AlmConfigurationDiagnostic {
     return @($findings.ToArray())
 }
 
+function Get-AlmDiagnosticEnvironmentVariableLabelText {
+    <#
+    .SYNOPSIS
+        Reads the default text or description attribute from an exported label element.
+    #>
+    param([Parameter(Mandatory)]$Node)
+
+    $candidates = @($Node) + @(Get-AlmDiagnosticXmlChildNode -Node $Node -LocalName 'label')
+    foreach ($candidate in $candidates) {
+        foreach ($attribute in @($candidate.Attributes)) {
+            if ($attribute.LocalName -in @('default', 'description') -and -not [string]::IsNullOrWhiteSpace([string]$attribute.Value)) {
+                return ([string]$attribute.Value).Trim()
+            }
+        }
+    }
+    return ([string]$Node.InnerText).Trim()
+}
+
+function Get-AlmDiagnosticEnvironmentVariableSchemaName {
+    <#
+    .SYNOPSIS
+        Reads the schema name from an environment-variable XML node.
+    #>
+    param([Parameter(Mandatory)]$Node)
+
+    foreach ($attribute in @($Node.Attributes)) {
+        if ($attribute.LocalName -in @('schemaname', 'schemaName', 'name', 'Name') -and -not [string]::IsNullOrWhiteSpace([string]$attribute.Value)) {
+            return ([string]$attribute.Value).Trim()
+        }
+    }
+    return Get-AlmDiagnosticXmlChildText -Node $Node -LocalName 'schemaname'
+}
+
+function ConvertTo-AlmDiagnosticEnvironmentVariableDefinitionFact {
+    <#
+    .SYNOPSIS
+        Normalizes one checked-in environment variable definition for diagnostics.
+    #>
+    param(
+        [Parameter(Mandatory)]$Node,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+
+    $presentMetadata = [System.Collections.Generic.List[string]]::new()
+    $isRequiredNode = Get-AlmDiagnosticXmlChildNode -Node $Node -LocalName 'isrequired' | Select-Object -First 1
+    if ($null -ne $isRequiredNode) {
+        $rawRequired = ([string]$isRequiredNode.InnerText).Trim()
+        if ($rawRequired -in @('1', 'true', 'True')) { $presentMetadata.Add('isrequired') }
+    }
+    foreach ($elementName in @('hint', 'learnmoreurl', 'inputcontrolconfig')) {
+        $element = Get-AlmDiagnosticXmlChildNode -Node $Node -LocalName $elementName | Select-Object -First 1
+        if ($null -eq $element) { continue }
+        $text = if ($elementName -eq 'hint') { Get-AlmDiagnosticEnvironmentVariableLabelText -Node $element } else { ([string]$element.InnerText).Trim() }
+        if (-not [string]::IsNullOrWhiteSpace($text)) { $presentMetadata.Add($elementName) }
+    }
+    return [pscustomobject]@{
+        SolutionName           = $SolutionName
+        SchemaName             = Get-AlmDiagnosticEnvironmentVariableSchemaName -Node $Node
+        RelativePath           = $RelativePath
+        HasNewMetadata         = $presentMetadata.Count -gt 0
+        PresentMetadataElements = @($presentMetadata.ToArray())
+    }
+}
+
+function Get-AlmDiagnosticSolutionEnvironmentVariableFact {
+    <#
+    .SYNOPSIS
+        Collects checked-in environment variable definitions and value components.
+    .DESCRIPTION
+        Reads component-file exports and customizations.xml without connecting to
+        Dataverse. The facts let BUILD and setup warn when definitions have no new
+        validation metadata or when environment-specific current values are checked in.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @()
+    )
+
+    $definitions = [System.Collections.Generic.List[object]]::new()
+    $valueComponents = [System.Collections.Generic.List[object]]::new()
+    foreach ($solution in @($SolutionEntries)) {
+        $solutionName = Get-AlmDiagnosticSolutionName -Solution $solution
+        if ([string]::IsNullOrWhiteSpace($solutionName)) { continue }
+        $solutionPath = Join-Path (Join-Path $RepositoryRoot 'solutions') $solutionName
+        if (-not (Test-Path -LiteralPath $solutionPath -PathType Container)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $solutionPath -Recurse -File -ErrorAction SilentlyContinue)) {
+            if ($file.Name -ine 'environmentvariabledefinition.xml' -and $file.Name -ine 'environmentvariablevalue.xml') { continue }
+            $relativePath = [System.IO.Path]::GetRelativePath($solutionPath, $file.FullName).Replace('\', '/')
+            $document = Get-AlmDiagnosticXmlDocument -Path $file.FullName
+            if ($null -eq $document -or $null -eq $document.DocumentElement) { continue }
+            if ($file.Name -ieq 'environmentvariabledefinition.xml') {
+                $definition = ConvertTo-AlmDiagnosticEnvironmentVariableDefinitionFact -Node $document.DocumentElement -SolutionName $solutionName -RelativePath $relativePath
+                if ([string]::IsNullOrWhiteSpace($definition.SchemaName)) { $definition.SchemaName = $relativePath }
+                $definitions.Add($definition)
+                foreach ($embeddedValue in @($document.SelectNodes(".//*[local-name()='EnvironmentVariableValue' or local-name()='environmentvariablevalue']"))) {
+                    $valueComponents.Add([pscustomobject]@{
+                            SolutionName = $solutionName
+                            SchemaName   = Get-AlmDiagnosticEnvironmentVariableSchemaName -Node $embeddedValue
+                            RelativePath = "$relativePath#environmentvariablevalue"
+                        })
+                }
+            }
+            else {
+                $valueComponents.Add([pscustomobject]@{
+                        SolutionName = $solutionName
+                        SchemaName   = Get-AlmDiagnosticEnvironmentVariableSchemaName -Node $document.DocumentElement
+                        RelativePath = $relativePath
+                    })
+            }
+        }
+        foreach ($customizationsRelativePath in @('customizations.xml', 'Other/Customizations.xml', 'Other/customizations.xml')) {
+            $document = Get-AlmDiagnosticXmlDocument -Path (Join-Path $solutionPath $customizationsRelativePath)
+            if ($null -eq $document) { continue }
+            $definitionNodes = @($document.SelectNodes("//*[local-name()='EnvironmentVariableDefinition']"))
+            foreach ($node in $definitionNodes) {
+                $definition = ConvertTo-AlmDiagnosticEnvironmentVariableDefinitionFact -Node $node -SolutionName $solutionName -RelativePath "$customizationsRelativePath#environmentvariabledefinition"
+                if ([string]::IsNullOrWhiteSpace($definition.SchemaName)) { $definition.SchemaName = "$customizationsRelativePath#environmentvariabledefinition" }
+                $definitions.Add($definition)
+            }
+            $valueNodes = @($document.SelectNodes("//*[local-name()='EnvironmentVariableValue']"))
+            foreach ($node in $valueNodes) {
+                $valueComponents.Add([pscustomobject]@{
+                        SolutionName = $solutionName
+                        SchemaName   = Get-AlmDiagnosticEnvironmentVariableSchemaName -Node $node
+                        RelativePath = "$customizationsRelativePath#environmentvariablevalue"
+                    })
+            }
+        }
+    }
+    return [pscustomobject]@{
+        Definitions     = @($definitions.ToArray() | Sort-Object SolutionName, SchemaName, RelativePath)
+        ValueComponents = @($valueComponents.ToArray() | Sort-Object SolutionName, SchemaName, RelativePath)
+    }
+}
+
 function Get-AlmRepositoryDiagnosticFact {
     <#
     .SYNOPSIS
@@ -2969,6 +3151,7 @@ function Get-AlmRepositoryDiagnosticFact {
         }
     }
 
+    $environmentVariableFacts = Get-AlmDiagnosticSolutionEnvironmentVariableFact -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions
     return @{
         ComponentCandidates      = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions)
         ApplicationConfiguration = $application
@@ -2977,6 +3160,8 @@ function Get-AlmRepositoryDiagnosticFact {
         ManagedIdentityCatalog   = @(Get-AlmManagedIdentityDiagnosticCatalog -Configuration $Configuration -RepositoryRoot $RepositoryRoot)
         CmrMetadata              = @(Get-AlmDiagnosticCmrMetadataFact -ApplicationConfiguration $application -RepositoryRoot $RepositoryRoot)
         ScriptWebResourceCandidates = @(Get-AlmSolutionScriptWebResourceCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions)
+        EnvironmentVariableDefinitions    = @($environmentVariableFacts.Definitions)
+        EnvironmentVariableValueComponents = @($environmentVariableFacts.ValueComponents)
         HookStages               = @(Get-AlmConfigurationHookStageName)
         StaticAnalysisIssues     = $staticAnalysisIssues
     }

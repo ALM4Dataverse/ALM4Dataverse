@@ -816,6 +816,48 @@ Describe 'Shared repository configuration rules' {
         $mappedFacts = Get-AlmRepositoryDiagnosticFact -Configuration $mapped -RepositoryRoot $root
         @(Get-AlmConfigurationDiagnostic -Configuration $mapped -RepositoryRoot $root -Facts $mappedFacts | Where-Object { $_.Code -in @('ALM-040', 'ALM-041') }).Count | Should -Be 0
     }
+
+    It 'warns about environment variable definitions without new metadata and with current values' {
+        $root = Join-Path $TestDrive 'environment-variable-files'
+        $solution = Join-Path $root 'solutions/Example'
+        $definitionPath = Join-Path $solution 'Entities/environmentvariabledefinition/contoso_old'
+        $valuePath = Join-Path $solution 'Entities/environmentvariablevalue/contoso_old'
+        New-Item -ItemType Directory -Path $definitionPath, $valuePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $definitionPath 'environmentvariabledefinition.xml') -Value @'
+<environmentvariabledefinition schemaname="contoso_old">
+  <displayname default="Old" />
+  <isrequired>0</isrequired>
+</environmentvariabledefinition>
+'@
+        Set-Content -LiteralPath (Join-Path $definitionPath 'environmentvariabledefinition.md') -Value 'ignore'
+        $updatedPath = Join-Path $solution 'Entities/environmentvariabledefinition/contoso_new'
+        New-Item -ItemType Directory -Path $updatedPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $updatedPath 'environmentvariabledefinition.xml') -Value @'
+<environmentvariabledefinition schemaname="contoso_new">
+  <hint default="Example value" />
+  <isrequired>1</isrequired>
+  <learnmoreurl>https://example.invalid/runbook</learnmoreurl>
+</environmentvariabledefinition>
+'@
+        Set-Content -LiteralPath (Join-Path $valuePath 'environmentvariablevalue.xml') -Value '<environmentvariablevalue><schemaname>contoso_old</schemaname><value>secret-current-value</value></environmentvariablevalue>'
+        $configuration = @{ solutions = @(@{ name = 'Example'; mappings = @() }) }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $configuration -RepositoryRoot $root
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $root -Facts $facts)
+        $metadataFindings = @($findings | Where-Object Code -eq 'ALM-042')
+        $metadataFindings.Count | Should -Be 1
+        $metadataFindings[0].ComponentName | Should -Be 'contoso_old'
+        $metadataFindings[0].Message | Should -Match 'does not carry any of the new'
+        $valueFindings = @($findings | Where-Object Code -eq 'ALM-043')
+        $valueFindings.Count | Should -Be 1
+        $valueFindings[0].ComponentName | Should -Be 'contoso_old'
+        $valueFindings[0].Message | Should -Not -Match 'secret-current-value'
+
+        $clean = @{ solutions = @(@{ name = 'Clean'; mappings = @() }) }
+        $cleanRoot = Join-Path $TestDrive 'environment-variable-clean'
+        New-Item -ItemType Directory -Path (Join-Path $cleanRoot 'solutions/Clean') -Force | Out-Null
+        $cleanFacts = Get-AlmRepositoryDiagnosticFact -Configuration $clean -RepositoryRoot $cleanRoot
+        @(Get-AlmConfigurationDiagnostic -Configuration $clean -RepositoryRoot $cleanRoot -Facts $cleanFacts | Where-Object { $_.Code -in @('ALM-042', 'ALM-043') }).Count | Should -Be 0
+    }
 }
 
 Describe 'Shared warning escalation rules' {

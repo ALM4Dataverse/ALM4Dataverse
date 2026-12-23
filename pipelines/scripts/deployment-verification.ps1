@@ -80,21 +80,37 @@ function Get-AlmDeploymentVerificationSolutionCheck {
 function Get-AlmDeploymentVerificationRuntimeValueCheck {
     <#
     .SYNOPSIS
-        Verifies applied environment variables and connection-reference bindings.
+        Verifies applied environment variables, required definitions and connection-reference bindings.
+    .DESCRIPTION
+        Checks supplied DataverseEnvVar_* values against the target and validates them
+        with the deployed definition metadata. Definitions marked required that were
+        not supplied as overrides are checked for an effective non-empty value, because
+        Dataverse does not validate empty environment-variable values.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][hashtable]$ConnectionReferences,
-        [Parameter(Mandatory)][hashtable]$EnvironmentVariables
+        [Parameter(Mandatory)][hashtable]$EnvironmentVariables,
+        [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentVariableDefinitions = @()
     )
 
     $findings = [System.Collections.Generic.List[object]]::new()
-    if ($EnvironmentVariables.Count -gt 0) {
+    $packageDefinitionsByName = @{}
+    foreach ($definition in @($EnvironmentVariableDefinitions)) {
+        if ($null -eq $definition) { continue }
+        $metadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $definition
+        if (-not [string]::IsNullOrWhiteSpace($metadata.SchemaName) -and -not $packageDefinitionsByName.ContainsKey($metadata.SchemaName)) {
+            $packageDefinitionsByName[$metadata.SchemaName] = $metadata
+        }
+    }
+    if ($EnvironmentVariables.Count -gt 0 -or $packageDefinitionsByName.Count -gt 0) {
         try {
-            $definitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('environmentvariabledefinitionid', 'schemaname', 'defaultvalue'))
+            $definitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('environmentvariabledefinitionid', 'schemaname', 'defaultvalue', 'type', 'isrequired', 'hint', 'learnmoreurl', 'inputcontrolconfig'))
             $values = @(Get-DataverseRecord -TableName environmentvariablevalue -Columns @('environmentvariabledefinitionid', 'schemaname', 'value'))
+            $checkedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($name in @($EnvironmentVariables.Keys | Sort-Object)) {
+                [void]$checkedNames.Add([string]$name)
                 $definition = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
                 if ($definition.Count -ne 1) {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' is not defined exactly once in the target." -Remediation 'Create or correct the environment-variable definition and redeploy.'))
@@ -110,7 +126,60 @@ function Get-AlmDeploymentVerificationRuntimeValueCheck {
                     $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' does not have the configured value after deployment." -Remediation 'Check the solution import and environment-variable input value, then redeploy.'))
                 }
                 else {
-                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Passed' -Message "Environment variable '$name' has the configured value."))
+                    $validationMetadata = if ($packageDefinitionsByName.ContainsKey([string]$name)) { $packageDefinitionsByName[[string]$name] } else { Get-AlmEnvironmentVariableDefinitionMetadata -Definition $definition[0] }
+                    $validation = Test-AlmEnvironmentVariableValue -Definition $validationMetadata -Value $actual -Name ([string]$name)
+                    if ($validation.Status -eq 'Invalid') {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableValue.$name" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$name' value is invalid: $($validation.Message)" -Remediation 'Correct the environment-variable definition validation or the supplied value, then redeploy.'))
+                    }
+                    elseif ($validation.Status -eq 'Unassessable') {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableValue.$name" -Category 'Runtime values' -Status 'Unassessable' -Message "Environment variable '$name' validation settings could not be assessed: $($validation.Reason)" -Remediation 'Review the inputcontrolconfig metadata for this environment variable.'))
+                    }
+                    else {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariable.$name" -Category 'Runtime values' -Status 'Passed' -Message "Environment variable '$name' has the configured value."))
+                    }
+                }
+            }
+            $reportedRequiredNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($definitionName in @($packageDefinitionsByName.Keys | Sort-Object)) {
+                if ($checkedNames.Contains($definitionName) -or -not $reportedRequiredNames.Add($definitionName)) { continue }
+                $packageDefinition = $packageDefinitionsByName[$definitionName]
+                if (-not $packageDefinition.IsRequired) { continue }
+                $targetDefinition = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$definitionName })
+                if ($targetDefinition.Count -ne 1) {
+                    $status = if ($targetDefinition.Count -eq 0) { 'Blocked' } else { 'Unassessable' }
+                    $message = if ($targetDefinition.Count -eq 0) { "Required environment variable '$definitionName' was not defined in the target after deployment." } else { "Required environment variable '$definitionName' matched multiple target definitions and cannot be verified." }
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableRequired.$definitionName" -Category 'Runtime values' -Status $status -Message $message -Remediation 'Check the solution import result and the target environment-variable definitions, then redeploy.'))
+                    continue
+                }
+                $targetDefinitionId = [string](Get-AlmDeploymentLookupId -Value $targetDefinition[0].environmentvariabledefinitionid)
+                $matchingValues = @($values | Where-Object { [string](Get-AlmDeploymentLookupId -Value $_.environmentvariabledefinitionid) -ieq $targetDefinitionId })
+                $effectiveValue = if ($matchingValues.Count -eq 1 -and $null -ne $matchingValues[0].value) {
+                    [string]$matchingValues[0].value
+                }
+                elseif ($matchingValues.Count -eq 0) {
+                    $targetDefault = [string]$targetDefinition[0].defaultvalue
+                    if ([string]::IsNullOrWhiteSpace($targetDefault)) { [string]$packageDefinition.DefaultValue } else { $targetDefault }
+                }
+                else { $null }
+                if ($null -eq $effectiveValue) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableRequired.$definitionName" -Category 'Runtime values' -Status 'Unassessable' -Message "Required environment variable '$definitionName' has multiple current values and cannot be verified." -Remediation 'Review the current value in the target environment.'))
+                }
+                elseif ([string]::IsNullOrWhiteSpace($effectiveValue)) {
+                    $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableRequired.$definitionName" -Category 'Runtime values' -Status 'Blocked' -Message "Required environment variable '$definitionName' has no non-empty value after deployment." -Remediation "Set DataverseEnvVar_$definitionName for the target environment and redeploy."))
+                }
+                else {
+                    $targetMetadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $targetDefinition[0]
+                    $validationMetadata = if ($targetMetadata.Config.HasConfiguration) { $targetMetadata } else { $packageDefinition }
+                    $validation = Test-AlmEnvironmentVariableValue -Definition $validationMetadata -Value $effectiveValue -Name $definitionName
+                    if ($validation.Status -eq 'Invalid') {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableValue.$definitionName" -Category 'Runtime values' -Status 'Blocked' -Message "Environment variable '$definitionName' value is invalid: $($validation.Message)" -Remediation "Set DataverseEnvVar_$definitionName to a value that satisfies the definition, then redeploy."))
+                    }
+                    elseif ($validation.Status -eq 'Unassessable') {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableValue.$definitionName" -Category 'Runtime values' -Status 'Unassessable' -Message "Environment variable '$definitionName' validation settings could not be assessed: $($validation.Reason)" -Remediation 'Review the inputcontrolconfig metadata for this environment variable.'))
+                    }
+                    else {
+                        $findings.Add((New-AlmDeploymentFinding -Id "verification.environmentVariableRequired.$definitionName" -Category 'Runtime values' -Status 'Passed' -Message "Required environment variable '$definitionName' has a non-empty value."))
+                    }
                 }
             }
         }
@@ -308,7 +377,8 @@ function Invoke-AlmDeploymentVerification {
         [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
         [Parameter()][hashtable]$ServiceAccountUsers = @{},
         [Parameter()][hashtable]$ConnectionReferences = @{},
-        [Parameter()][hashtable]$EnvironmentVariables = @{}
+        [Parameter()][hashtable]$EnvironmentVariables = @{},
+        [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentVariableDefinitions = @()
     )
 
     $findings = [System.Collections.Generic.List[object]]::new()
@@ -319,7 +389,7 @@ function Invoke-AlmDeploymentVerification {
     }
 
     foreach ($finding in @(Get-AlmDeploymentVerificationSolutionCheck -Context $Context -Solutions $Solutions)) { $findings.Add($finding) }
-    foreach ($finding in @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences $ConnectionReferences -EnvironmentVariables $EnvironmentVariables)) { $findings.Add($finding) }
+    foreach ($finding in @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences $ConnectionReferences -EnvironmentVariables $EnvironmentVariables -EnvironmentVariableDefinitions $EnvironmentVariableDefinitions)) { $findings.Add($finding) }
     foreach ($finding in @(Get-AlmDeploymentVerificationProcessCheck -Solutions $Solutions -ServiceAccountUsers $ServiceAccountUsers)) { $findings.Add($finding) }
     foreach ($finding in @(Get-AlmDeploymentVerificationDataCheck -Config $Config -ArtifactsPath $ArtifactsPath)) { $findings.Add($finding) }
 

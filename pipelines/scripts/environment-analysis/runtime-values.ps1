@@ -10,7 +10,10 @@ function Get-AnalysisRuntimeLookupId {
 
 function Get-AnalysisRuntimeValueImpact {
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Connection)
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentVariableDefinitions = @()
+    )
 
     $environmentVariables = @{}
     foreach ($item in Get-ChildItem Env:) {
@@ -20,27 +23,60 @@ function Get-AnalysisRuntimeValueImpact {
     # inputs produce the effective target values deployment will apply.
     $connectionReferences = Get-AlmConnectionReferenceMap
 
+    $packageDefinitionsByName = @{}
+    foreach ($packageDefinition in @($EnvironmentVariableDefinitions)) {
+        if ($null -eq $packageDefinition) { continue }
+        $metadata = Get-AlmEnvironmentVariableDefinitionMetadata -Definition $packageDefinition
+        if (-not [string]::IsNullOrWhiteSpace($metadata.SchemaName) -and -not $packageDefinitionsByName.ContainsKey($metadata.SchemaName)) {
+            $packageDefinitionsByName[$metadata.SchemaName] = $metadata
+        }
+    }
     $operations = [System.Collections.Generic.List[object]]::new()
-    if ($environmentVariables.Count -gt 0) {
-        $definitions = @(Get-DataverseRecord -Connection $Connection -TableName 'environmentvariabledefinition' -Columns @('environmentvariabledefinitionid','schemaname','defaultvalue','type'))
+    if ($environmentVariables.Count -gt 0 -or $packageDefinitionsByName.Count -gt 0) {
+        $definitions = @(Get-DataverseRecord -Connection $Connection -TableName 'environmentvariabledefinition' -Columns @('environmentvariabledefinitionid','schemaname','defaultvalue','type','isrequired','hint','learnmoreurl','inputcontrolconfig'))
         $values = @(Get-DataverseRecord -Connection $Connection -TableName 'environmentvariablevalue' -Columns @('environmentvariablevalueid','environmentvariabledefinitionid','schemaname','value'))
-        foreach ($name in $environmentVariables.Keys) {
+        $reportedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($name in @($environmentVariables.Keys | Sort-Object)) {
+            [void]$reportedNames.Add([string]$name)
             $matchingDefinitions = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
             $operation = ''; $reason = ''
             if ($matchingDefinitions.Count -ne 1) { $operation = 'Unassessed'; $reason = "Expected one target environment-variable definition; found $($matchingDefinitions.Count)." }
             else {
                 $definition = $matchingDefinitions[0]
-                $definitionId = Get-AnalysisRuntimeLookupId -Value $definition.environmentvariabledefinitionid
-                $matchingValues = @($values | Where-Object {
-                        [string](Get-AnalysisRuntimeLookupId -Value $_.environmentvariabledefinitionid) -ieq [string]$definitionId
-                    })
-                if ($matchingValues.Count -gt 1) { $operation = 'Unassessed'; $reason = 'The target has more than one current value for this environment variable.' }
+                $validationDefinition = if ($packageDefinitionsByName.ContainsKey([string]$name)) { $packageDefinitionsByName[[string]$name] } else { Get-AlmEnvironmentVariableDefinitionMetadata -Definition $definition }
+                $validation = Test-AlmEnvironmentVariableValue -Definition $validationDefinition -Value ([string]$environmentVariables[$name]) -Name ([string]$name)
+                if ($validation.Status -eq 'Invalid') {
+                    $operation = 'Invalid'; $reason = "The proposed value is invalid: $($validation.Message)"
+                }
+                elseif ($validation.Status -eq 'Unassessable') {
+                    $operation = 'Unassessed'; $reason = "The proposed value could not be validated: $($validation.Reason)"
+                }
                 else {
-                    $current = if ($matchingValues.Count -eq 1 -and $null -ne $matchingValues[0].value) { [string]$matchingValues[0].value } else { [string]$definition.defaultvalue }
-                    if ($current -cne [string]$environmentVariables[$name]) { $operation = 'Update'; $reason = 'The proposed value differs from the current environment value.' }
+                    $definitionId = Get-AnalysisRuntimeLookupId -Value $definition.environmentvariabledefinitionid
+                    $matchingValues = @($values | Where-Object {
+                            [string](Get-AnalysisRuntimeLookupId -Value $_.environmentvariabledefinitionid) -ieq [string]$definitionId
+                        })
+                    if ($matchingValues.Count -gt 1) { $operation = 'Unassessed'; $reason = 'The target has more than one current value for this environment variable.' }
+                    else {
+                        $current = if ($matchingValues.Count -eq 1 -and $null -ne $matchingValues[0].value) { [string]$matchingValues[0].value } else { [string]$definition.defaultvalue }
+                        if ($current -cne [string]$environmentVariables[$name]) { $operation = 'Update'; $reason = 'The proposed value differs from the current environment value.' }
+                    }
                 }
             }
             if ($operation) { $operations.Add([pscustomobject]@{ Type='EnvironmentVariable'; Name=[string]$name; Operation=$operation; ValuesOmitted=$true; Reason=$reason }) }
+        }
+        foreach ($definitionName in @($packageDefinitionsByName.Keys | Sort-Object)) {
+            $packageDefinition = $packageDefinitionsByName[$definitionName]
+            if (-not $packageDefinition.IsRequired) { continue }
+            if (-not [string]::IsNullOrWhiteSpace($packageDefinition.DefaultValue)) { continue }
+            if ($environmentVariables.ContainsKey($definitionName) -or -not $reportedNames.Add($definitionName)) { continue }
+            $operations.Add([pscustomobject]@{
+                    Type          = 'EnvironmentVariable'
+                    Name          = [string]$definitionName
+                    Operation     = 'Missing'
+                    ValuesOmitted = $true
+                    Reason        = "The solution marks this environment variable as required with no default value, and no DataverseEnvVar_$definitionName value was supplied."
+                })
         }
     }
     if ($connectionReferences.Count -gt 0) {
@@ -59,7 +95,8 @@ function Get-AnalysisRuntimeValueImpact {
             if ($operation) { $operations.Add([pscustomobject]@{ Type='ConnectionReference'; Name=[string]$name; Operation=$operation; ValuesOmitted=$true; Reason=$reason }) }
         }
     }
-    $candidateCount = $environmentVariables.Count + $connectionReferences.Count
+    $relevantPackageDefinitionCount = @($packageDefinitionsByName.Values | Where-Object { $_.IsRequired -or $_.HasValidationRules }).Count
+    $candidateCount = $environmentVariables.Count + $connectionReferences.Count + $relevantPackageDefinitionCount
     [pscustomobject]@{
         Status = if ($candidateCount -eq 0) { 'NotConfigured' } elseif (@($operations | Where-Object Operation -eq 'Unassessed').Count -gt 0) { 'PartiallyAssessed' } else { 'Assessed' }
         Operations = @($operations.ToArray())

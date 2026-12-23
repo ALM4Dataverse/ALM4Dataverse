@@ -38,6 +38,19 @@ setup refreshes the list of values to manage. Values for deselected solutions ar
 removed from platform storage when you apply. Clear a non-sensitive override to remove
 it from platform storage and use the solution default.
 
+Setup also reads the environment variable definition's Required setting, hint text,
+Learn more URL, input control type and validation rules. The editor shows the hint,
+Learn more URL and rule summary, and it rejects a non-sensitive value that breaks a
+length, regular expression or numeric rule before saving it. If a definition has
+malformed validation metadata, setup warns you and DEPLOY validates it again before
+importing.
+
+BUILD and guided setup also warn when checked-in solution source has an environment
+variable definition with none of the newer metadata (`ALM-042`) or includes a current
+environment variable value (`ALM-043`). Re-export definitions from a maker portal that
+supports the options, and keep current values in target storage rather than the
+solution.
+
 CMR prerequisites can be stored as normal platform variables or as platform
 secrets; setup detects either. Each app with shared source connections has one
 `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection reference names to target

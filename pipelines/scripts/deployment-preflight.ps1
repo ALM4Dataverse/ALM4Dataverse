@@ -209,9 +209,36 @@ function Invoke-AlmDeploymentPreflight {
     $connectionReferences = @{}
     $environmentVariables = @{}
     $installedSolutions = @{}
+    $environmentVariableDefinitions = [System.Collections.Generic.List[object]]::new()
+    $environmentVariableValueComponents = [System.Collections.Generic.List[object]]::new()
     $addFinding = {
         param($Id, $Category, $Status, $Message, $Remediation = '')
         $findings.Add((New-AlmDeploymentFinding -Id $Id -Category $Category -Status $Status -Message $Message -Remediation $Remediation))
+    }
+
+    $selectedSolutions = @($Solutions | Where-Object { $null -ne $_ })
+    foreach ($solution in $selectedSolutions) {
+        $solutionName = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $solution -Name @('Name', 'name'))
+        $packagePath = [string](Get-AlmEnvironmentVariableMetadataValue -InputObject $solution -Name @('File', 'file'))
+        if ([string]::IsNullOrWhiteSpace($packagePath)) { continue }
+        $package = Get-AlmEnvironmentVariableDefinitionFromSolutionPackage -Path $packagePath -SolutionName $solutionName
+        foreach ($definition in @($package.Definitions)) {
+            if ([string]::IsNullOrWhiteSpace($definition.SolutionName) -and -not [string]::IsNullOrWhiteSpace($solutionName)) {
+                $definition | Add-Member -NotePropertyName SolutionName -NotePropertyValue $solutionName -Force
+            }
+            $environmentVariableDefinitions.Add($definition)
+        }
+        foreach ($valueComponent in @($package.ValueComponents)) { $environmentVariableValueComponents.Add($valueComponent) }
+    }
+    if ($selectedSolutions.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($ArtifactsPath)) {
+        try {
+            $artifactMetadata = Get-AlmArtifactEnvironmentVariableDefinition -ArtifactsPath $ArtifactsPath -Config $Config -UseUnmanagedSolutions:([bool]$Context.UseUnmanagedSolutions)
+            foreach ($definition in @($artifactMetadata.Definitions)) { $environmentVariableDefinitions.Add($definition) }
+            foreach ($valueComponent in @($artifactMetadata.ValueComponents)) { $environmentVariableValueComponents.Add($valueComponent) }
+        }
+        catch {
+            Write-Verbose "Environment-variable definitions could not be read from artifact packages: $($_.Exception.Message)"
+        }
     }
 
     if (-not $Context.Settings.Preflight) {
@@ -223,11 +250,13 @@ function Invoke-AlmDeploymentPreflight {
         Assert-AlmDeploymentServiceAccountConfigured -Config $Config -Solutions $Solutions
         $Context.Preflight = [ordered]@{ Status = 'Skipped'; Findings = @($findings.ToArray()) }
         return [pscustomobject]@{
-            Findings                 = @($findings.ToArray())
-            ServiceAccountUsers      = $serviceAccountUsers
-            ConnectionReferences     = $connectionReferences
-            EnvironmentVariables     = $environmentVariables
-            InstalledSolutions       = $installedSolutions
+            Findings                         = @($findings.ToArray())
+            ServiceAccountUsers              = $serviceAccountUsers
+            ConnectionReferences             = $connectionReferences
+            EnvironmentVariables             = $environmentVariables
+            EnvironmentVariableDefinitions   = @($environmentVariableDefinitions.ToArray())
+            EnvironmentVariableValueComponents = @($environmentVariableValueComponents.ToArray())
+            InstalledSolutions               = $installedSolutions
         }
     }
 
@@ -294,34 +323,83 @@ function Invoke-AlmDeploymentPreflight {
                 & $addFinding 'preflight.connectionReferenceTargets' 'Runtime values' 'Unassessable' "Target connection-reference metadata could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Verify the connection references exist in the target environment.'
             }
         }
-        $ambiguousEnvironmentVariableCount = 0
-        $absentEnvironmentVariableCount = 0
-        if ($environmentVariables.Count -gt 0) {
+        $targetEnvironmentVariableDefinitions = @()
+        $targetEnvironmentVariableMetadataAvailable = $false
+        if ($environmentVariables.Count -gt 0 -or $environmentVariableDefinitions.Count -gt 0) {
             try {
-                $definitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('schemaname'))
-                foreach ($name in @($environmentVariables.Keys)) {
-                    $foundDefinitions = @($definitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
-                    if ($foundDefinitions.Count -gt 1) {
-                        $ambiguousEnvironmentVariableCount++
-                        & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Blocked' "Target environment-variable definition '$name' was found more than once." 'Resolve duplicate environment-variable definitions in the target and retry.'
-                    }
-                    elseif ($foundDefinitions.Count -eq 0) {
-                        $absentEnvironmentVariableCount++
-                        & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Unassessable' "Target environment-variable definition '$name' is not present yet; the selected solution may create it during import." 'Confirm the selected solution includes the definition or create it in the target.'
-                    }
-                }
-                if ($ambiguousEnvironmentVariableCount -gt 0) {
-                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Blocked' "$ambiguousEnvironmentVariableCount configured environment-variable name(s) matched multiple target definitions." 'Resolve duplicate environment-variable definitions in the target and retry.'
-                }
-                elseif ($absentEnvironmentVariableCount -gt 0) {
-                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Unassessable' "$absentEnvironmentVariableCount configured environment-variable definition(s) were not present before import." 'Confirm the selected solution creates them or create them in the target.'
-                }
-                else {
-                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Passed' 'Configured environment-variable definitions were checked against the target.'
-                }
+                $targetEnvironmentVariableDefinitions = @(Get-DataverseRecord -TableName environmentvariabledefinition -Columns @('environmentvariabledefinitionid', 'schemaname', 'defaultvalue', 'type', 'isrequired', 'hint', 'learnmoreurl', 'inputcontrolconfig'))
+                $targetEnvironmentVariableMetadataAvailable = $true
             }
             catch {
-                & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Unassessable' "Target environment-variable metadata could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Verify the environment-variable definitions exist in the target environment.'
+                if ($environmentVariables.Count -gt 0) {
+                    & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Unassessable' "Target environment-variable metadata could not be read: $(ConvertTo-AlmDeploymentSafeText -Text ([string]$_.Exception.Message))" 'Verify the environment-variable definitions exist in the target environment.'
+                }
+            }
+        }
+        $ambiguousEnvironmentVariableCount = 0
+        $absentEnvironmentVariableCount = 0
+        if ($environmentVariables.Count -gt 0 -and $targetEnvironmentVariableMetadataAvailable) {
+            foreach ($name in @($environmentVariables.Keys | Sort-Object)) {
+                $foundDefinitions = @($targetEnvironmentVariableDefinitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
+                if ($foundDefinitions.Count -gt 1) {
+                    $ambiguousEnvironmentVariableCount++
+                    & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Blocked' "Target environment-variable definition '$name' was found more than once." 'Resolve duplicate environment-variable definitions in the target and retry.'
+                }
+                elseif ($foundDefinitions.Count -eq 0) {
+                    $absentEnvironmentVariableCount++
+                    & $addFinding "preflight.environmentVariable.$name" 'Runtime values' 'Unassessable' "Target environment-variable definition '$name' is not present yet; the selected solution may create it during import." 'Confirm the selected solution includes the definition or create it in the target.'
+                }
+            }
+            if ($ambiguousEnvironmentVariableCount -gt 0) {
+                & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Blocked' "$ambiguousEnvironmentVariableCount configured environment-variable name(s) matched multiple target definitions." 'Resolve duplicate environment-variable definitions in the target and retry.'
+            }
+            elseif ($absentEnvironmentVariableCount -gt 0) {
+                & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Unassessable' "$absentEnvironmentVariableCount configured environment-variable definition(s) were not present before import." 'Confirm the selected solution creates them or create them in the target.'
+            }
+            else {
+                & $addFinding 'preflight.environmentVariableTargets' 'Runtime values' 'Passed' 'Configured environment-variable definitions were checked against the target.'
+            }
+        }
+        if ($environmentVariables.Count -gt 0) {
+            $packageDefinitionsByName = @{}
+            foreach ($definition in @($environmentVariableDefinitions)) {
+                if ([string]::IsNullOrWhiteSpace($definition.SchemaName)) { continue }
+                if (-not $packageDefinitionsByName.ContainsKey($definition.SchemaName)) {
+                    $packageDefinitionsByName[$definition.SchemaName] = $definition
+                }
+            }
+            foreach ($name in @($environmentVariables.Keys | Sort-Object)) {
+                $packageDefinition = if ($packageDefinitionsByName.ContainsKey([string]$name)) { $packageDefinitionsByName[[string]$name] } else { $null }
+                $foundTargetDefinitions = @($targetEnvironmentVariableDefinitions | Where-Object { [string]$_.schemaname -ieq [string]$name })
+                $definitionMetadata = if ($null -ne $packageDefinition) {
+                    $packageDefinition
+                }
+                elseif ($foundTargetDefinitions.Count -eq 1) {
+                    Get-AlmEnvironmentVariableDefinitionMetadata -Definition $foundTargetDefinitions[0]
+                }
+                else {
+                    $null
+                }
+                if ($null -eq $definitionMetadata) { continue }
+                $validation = Test-AlmEnvironmentVariableValue -Definition $definitionMetadata -Value ([string]$environmentVariables[$name]) -Name ([string]$name)
+                if ($validation.Status -eq 'Invalid') {
+                    & $addFinding "preflight.environmentVariableValue.$name" 'Runtime values' 'Blocked' "Environment variable '$name' value is invalid: $($validation.Message)" "Set DataverseEnvVar_$name to a value that satisfies the environment variable definition, then retry."
+                }
+                elseif ($validation.Status -eq 'Unassessable') {
+                    & $addFinding "preflight.environmentVariableValue.$name" 'Runtime values' 'Unassessable' "Environment variable '$name' validation settings could not be assessed: $($validation.Reason)" "Review the inputcontrolconfig metadata for '$name' or validate the value in the target environment."
+                }
+            }
+        }
+        if ($environmentVariableDefinitions.Count -gt 0) {
+            $reportedRequiredNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($definition in @($environmentVariableDefinitions | Sort-Object SchemaName)) {
+                if ([string]::IsNullOrWhiteSpace($definition.SchemaName)) { continue }
+                if (-not $definition.IsRequired) { continue }
+                if (-not [string]::IsNullOrWhiteSpace($definition.DefaultValue)) { continue }
+                if ($environmentVariables.ContainsKey($definition.SchemaName)) { continue }
+                if (-not $reportedRequiredNames.Add([string]$definition.SchemaName)) { continue }
+                $solutionLabel = if ([string]::IsNullOrWhiteSpace([string]$definition.SolutionName)) { 'the selected solution' } else { "solution '$($definition.SolutionName)'" }
+                & $addFinding "preflight.environmentVariableRequired.$($definition.SchemaName)" 'Runtime values' 'Blocked' "Environment variable '$($definition.SchemaName)' is marked required in $solutionLabel but has no default value and no DataverseEnvVar_$($definition.SchemaName) override was provided." "Set DataverseEnvVar_$($definition.SchemaName) for the target environment."
             }
         }
     }
@@ -397,10 +475,12 @@ function Invoke-AlmDeploymentPreflight {
     $status = if ($blocked) { 'Blocked' } elseif ($unassessable) { 'PartiallyAssessed' } else { 'Passed' }
     $Context.Preflight = [ordered]@{ Status = $status; Findings = @($findings.ToArray()) }
     return [pscustomobject]@{
-        Findings                 = @($findings.ToArray())
-        ServiceAccountUsers      = $serviceAccountUsers
-        ConnectionReferences     = $connectionReferences
-        EnvironmentVariables     = $environmentVariables
-        InstalledSolutions       = $installedSolutions
+        Findings                         = @($findings.ToArray())
+        ServiceAccountUsers              = $serviceAccountUsers
+        ConnectionReferences             = $connectionReferences
+        EnvironmentVariables             = $environmentVariables
+        EnvironmentVariableDefinitions   = @($environmentVariableDefinitions.ToArray())
+        EnvironmentVariableValueComponents = @($environmentVariableValueComponents.ToArray())
+        InstalledSolutions               = $installedSolutions
     }
 }

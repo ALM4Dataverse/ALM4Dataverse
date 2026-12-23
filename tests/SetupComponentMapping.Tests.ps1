@@ -77,6 +77,10 @@ Describe 'Component mapping discovery and repository browser' {
                         displayname = 'API endpoint'
                         defaultvalue = 'https://api.example.invalid'
                         type = 100000000
+                        isrequired = 1
+                        hint = 'https://api.example.invalid'
+                        learnmoreurl = 'https://example.invalid/runbook'
+                        inputcontrolconfig = '{"inputcontroltype":"textbox","validation":{"regex":"^https://","maxlength":100}}'
                     }
                 }
             }
@@ -101,6 +105,13 @@ Describe 'Component mapping discovery and repository browser' {
         $defaultVariable = $requirements | Where-Object RuntimeName -eq 'DataverseEnvVar_contoso_APIEndpoint'
         $defaultVariable.IsSensitive | Should -BeFalse
         $defaultVariable.HasDefaultValue | Should -BeTrue
+        $defaultVariable.IsRequired | Should -BeTrue
+        $defaultVariable.Hint | Should -Be 'https://api.example.invalid'
+        $defaultVariable.LearnMoreUrl | Should -Be 'https://example.invalid/runbook'
+        $defaultVariable.InputControlType | Should -Be 'textbox'
+        $defaultVariable.DefinitionMetadata.HasValidationRules | Should -BeTrue
+        $definitionCall = $script:runtimeValueDataverseCalls | Where-Object { $_.TableName -eq 'environmentvariabledefinition' } | Select-Object -First 1
+        $definitionCall.Columns | Should -Contain 'inputcontrolconfig'
         @($script:runtimeValueDataverseCalls.TableName) | Should -Not -Contain 'environmentvariablevalue'
         Should -Invoke Get-DataverseRecord -Times 2 -Exactly -ParameterFilter {
             $TableName -eq 'connectionreference' -and

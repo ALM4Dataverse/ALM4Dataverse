@@ -408,7 +408,14 @@ else {
     [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
 }
 $runtimeValueImpact = if ($requiresDataverse) {
-    Get-AnalysisRuntimeValueImpact -Connection $connection
+    $candidateEnvironmentVariableDefinitions = @()
+    try {
+        $candidateEnvironmentVariableDefinitions = @((Get-AlmArtifactEnvironmentVariableDefinition -ArtifactsPath $CandidateArtifactsPath -Config $candidateConfiguration -UseUnmanagedSolutions:$UseUnmanagedSolutions).Definitions)
+    }
+    catch {
+        Write-AlmCiWarning "Environment-variable definitions could not be read from candidate solution packages: $($_.Exception.Message)"
+    }
+    Get-AnalysisRuntimeValueImpact -Connection $connection -EnvironmentVariableDefinitions $candidateEnvironmentVariableDefinitions
 }
 else {
     [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
