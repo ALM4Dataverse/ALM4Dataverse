@@ -540,7 +540,7 @@ Describe 'Setup E2E engine' {
         @{ Name = 'numeric suffix'; Suffix = '0' }
         @{ Name = 'hyphen suffix'; Suffix = '-2' }
         @{ Name = 'dot suffix'; Suffix = '.old' }
-        @{ Name = 'status suffix'; Suffix = ' - Ready' }
+        @{ Name = 'space suffix'; Suffix = ' Ready' }
     ) {
         $session = Initialize-SetupE2eTestSession
         $terminal = $session.Terminal
@@ -570,10 +570,13 @@ Describe 'Setup E2E engine' {
         }
     }
 
-    It 'selects a highlighted label that continues with punctuation after the requested text' {
-        $session = Initialize-SetupE2eTestSession -Screen @('> Use existing GitHub login: rnwood', '  Sign in with a different GitHub account')
+    It 'selects a highlighted label that continues with punctuation after the requested text: <Name>' -ForEach @(
+        @{ Name = 'colon parameter'; Line = '> Use existing GitHub login: rnwood'; Text = 'Use existing GitHub login' }
+        @{ Name = 'summary suffix'; Line = '> V Configure Dataverse requirement - Requires Dataverse: Yes'; Text = 'Configure Dataverse requirement' }
+    ) {
+        $session = Initialize-SetupE2eTestSession -Screen @($Line, '  Sign in with a different GitHub account')
         try {
-            [void](Select-SetupE2eMenuItem -Session $session -Text 'Use existing GitHub login' -SettleMilliseconds 0 -TimeoutSeconds 3)
+            [void](Select-SetupE2eMenuItem -Session $session -Text $Text -SettleMilliseconds 0 -TimeoutSeconds 3)
 
             @($session.Terminal.Sent) | Should -Be @("`r")
         }
