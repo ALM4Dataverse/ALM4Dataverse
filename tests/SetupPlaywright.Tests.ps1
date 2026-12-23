@@ -147,8 +147,8 @@ Describe 'Playwright setup editor' {
             playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST') }
         }
         $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $configuration -BranchStates @([pscustomobject]@{ BranchName = 'main' }))
-        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no username for account slot 'maker'"
-        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no password for account slot 'maker'"
+        ($warnings -join ' ') | Should -Match "UI test environment 'TEST' is missing the username value for account slot 'maker'"
+        ($warnings -join ' ') | Should -Match "UI test environment 'TEST' is missing the password value for account slot 'maker'"
     }
 
     It 'warns about a missing certificate instead of a password for certificate authentication' {
@@ -158,9 +158,9 @@ Describe 'Playwright setup editor' {
             playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST'); accountAuthentication = 'Certificate' }
         }
         $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $configuration -BranchStates @([pscustomobject]@{ BranchName = 'main' }))
-        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no username for account slot 'maker'"
-        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no certificate for account slot 'maker'"
-        ($warnings -join ' ') | Should -Not -Match 'no password'
+        ($warnings -join ' ') | Should -Match "UI test environment 'TEST' is missing the username value for account slot 'maker'"
+        ($warnings -join ' ') | Should -Match "UI test environment 'TEST' is missing the certificate value for account slot 'maker'"
+        ($warnings -join ' ') | Should -Not -Match 'password value'
     }
 
     It 'runs the account sign-in test action without changing configuration' {

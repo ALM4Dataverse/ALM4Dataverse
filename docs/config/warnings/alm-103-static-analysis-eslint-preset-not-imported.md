@@ -1,22 +1,23 @@
-# ALM-103: Static analysis ESLint preset not imported
+# ALM-103: ESLint configuration does not use the recommended preset
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-An npm project ESLint config does not reference the recommended preset.
+An npm project has an ESLint configuration, but it does not reference the configured recommended preset from `staticAnalysis.ecosystems.npm.presetImport`.
 
-## Why it appears
+## Potential impact
 
-The project has an ESLint config, but it does not reference the configured `staticAnalysis.ecosystems.npm.presetImport` path, so it does not use the shared Dataverse baseline.
+The project does not use the shared Dataverse lint baseline. Rules that catch common issues can be missing or overridden, so lint results differ from other repositories.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the preset import setting, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Import `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`) in `eslint.config.mjs` and spread it into the exported config before project overrides.
+Import `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`) in `eslint.config.mjs` and spread it into the exported configuration before any project overrides. Edit `staticAnalysis.ecosystems.npm.presetImport` to point at a different preset.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-103` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+**Verify the fix.** Inspect ESLint's effective configuration for a file covered by the preset. Installing the package alone does not enable its rules.
 
-**Verify the fix.** Inspect ESLint's effective configuration for a file covered by the preset. Installing the package alone doesn't enable its rules.
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

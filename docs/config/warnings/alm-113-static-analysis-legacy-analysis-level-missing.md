@@ -1,22 +1,23 @@
-# ALM-113: Static analysis legacy .NET analysis level missing
+# ALM-113: Legacy .NET project analysis level is not set
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A legacy .NET Framework project does not set EffectiveAnalysisLevel.
+A legacy .NET Framework project does not set the configured analysis level property, normally `EffectiveAnalysisLevel`, so the analyzer package may not run at the expected level.
 
-## Why it appears
+## Potential impact
 
-Legacy non-SDK .NET Framework projects require the configured `EffectiveAnalysisLevel` property (normally `9`) so the analyzer package runs at the expected level.
+The legacy project may produce fewer analyzer findings or run at a different analysis level than the recommended baseline expects.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Add `<EffectiveAnalysisLevel>9</EffectiveAnalysisLevel>` to the project or its shared props file.
+Add `<EffectiveAnalysisLevel>9</EffectiveAnalysisLevel>` to the project or a shared props file. Edit `staticAnalysis.ecosystems.dotnet.legacyAnalysisLevelProperty` to check a different property, or edit `staticAnalysis.exclude` to skip the project.
 
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-113` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+**Verify the fix.** Check the legacy project's effective analysis level in a clean build. Do not assume an SDK-style project's defaults apply to it.
 
-**Verify the fix.** Check the legacy project's effective analysis level in a clean build. Don't assume an SDK-style project's defaults apply to it.
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

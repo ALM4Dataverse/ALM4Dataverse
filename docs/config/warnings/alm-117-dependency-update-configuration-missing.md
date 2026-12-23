@@ -1,38 +1,18 @@
-# ALM-117: Dependency update configuration missing
+# ALM-117: Dependency updates are not configured
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
-A repository uses npm, NuGet, GitHub Actions, Dev Container, Docker or Terraform
-files, but its checked-in dependency update configuration does not enable updates for
-that technology.
+The repository uses npm, NuGet, GitHub Actions, Dev Container, Docker or Terraform files, but its checked-in dependency update configuration does not enable updates for that technology. The check reads Dependabot or Renovate configuration and checks that an active entry covers the detected files.
 
-## Why it appears
+## Potential impact
 
-The rule detects technologies from checked-in files and checks for enabled
-Dependabot or Renovate configuration:
+Dependencies can become outdated and miss security fixes or compatibility updates. Updating them later is more disruptive, and the gap only becomes visible when a vulnerability or breaking change needs attention.
 
-- **Dependabot:** `.github/dependabot.yml` or `.github/dependabot.yaml` for GitHub.
-  On Azure DevOps, `.github/dependabot.*` or `.azuredevops/dependabot.*` counts only
-  when a checked-in pipeline invokes the `dependabot` task.
-- **Renovate:** the standard Renovate configuration files or a `renovate` section in
-  the root `package.json`.
+## Solution
 
-An update entry must be active, have a valid schedule and directory, and cover the
-detected file's directory. A Dependabot entry with `open-pull-requests-limit: 0`, a
-Renovate configuration with `enabled = false`, an `enabledManagers` list that omits
-the matching manager, or `ignorePaths` that excludes the file does not count.
-Malformed configuration files cannot provide coverage.
+In guided setup, open **Advanced > Static analysis** and exclude this project folder if dependency updates are not expected there. Alternatively edit `staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning with a justification when updates are managed elsewhere.
 
-The check is a repository-file advisory. It does not prove that the Renovate app or
-a GitHub repository setting is enabled, and it does not evaluate every Renovate
-`extends` or `packageRules` combination. Use `staticAnalysis.exclude` to skip a
-legacy project folder from detection.
-
-## How to fix it
-
-Add or enable the matching ecosystem or manager in your checked-in dependency update
-configuration. For example, cover npm and NuGet in `.github/dependabot.yml` on
-GitHub:
+To configure updates, add or enable the matching ecosystem or manager in the repository's update configuration. On GitHub, Dependabot uses `.github/dependabot.yml`; for example, cover npm and NuGet:
 
 ```yaml
 version: 2
@@ -47,17 +27,19 @@ updates:
       interval: "weekly"
 ```
 
-For Renovate, ensure the configuration is present and the matching manager is
-enabled. If dependency updates are managed outside the repository, suppress this
-warning globally by adding a `warningSuppressions` entry with id `ALM-117` and a
-justification. Add `ALM-117` to `warningErrors` to make matching findings fail BUILD.
+On Azure DevOps, Dependabot configuration counts only when a checked-in pipeline invokes the `dependabot` task. For Renovate, use a standard Renovate config file or a `renovate` section in the root `package.json`, and ensure the matching manager is enabled. An entry with `open-pull-requests-limit: 0`, `enabled = false`, an `enabledManagers` list that omits the manager, or `ignorePaths` that excludes the file does not count. Malformed configuration files cannot provide coverage.
 
-**Verify the fix.** Run BUILD or reopen guided setup and confirm that `ALM-117` is
-no longer reported for every detected technology. Check the update tool's own
-schedule or logs to confirm that it actually runs.
+This is a repository-file advisory: it does not prove that the Renovate app or a platform setting is enabled, and it does not evaluate every Renovate `extends` or `packageRules` combination.
+
+**Verify the fix.** Run BUILD or reopen guided setup and confirm that `ALM-117` is no longer reported for every detected technology. Check the update tool's own schedule or logs to confirm that it actually runs.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings). Add
+`ALM-117` to `warningErrors` to make matching findings fail BUILD.
 
 ## Related pages
 
 - [Quality and validation](../../usage/quality-and-validation.md)
 - [Application repository layout](../../concepts/application-repository.md)
+- [ALM configuration reference](../alm-config.md#recommended-static-analysis)
 - [Configuration warnings](../configuration-warnings.md)

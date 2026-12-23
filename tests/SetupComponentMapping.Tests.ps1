@@ -408,8 +408,8 @@ Describe 'Component mapping status and configuration persistence' {
 
         $unmapped = @{ name = 'Contoso'; mappings = @(); codeApps = @() }
         $summary = Get-SetupComponentMappingSummary -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($candidate) -SolutionEntries @($unmapped) -RepositoryRoot $root
-        $summary | Should -Match 'unmapped'
-        Get-SetupComponentMappingWarning -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($candidate) -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match 'not mapped'
+        $summary | Should -Match 'with no mapped source code'
+        Get-SetupComponentMappingWarning -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) -Candidates @($candidate) -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match 'has no mapped source code'
         Get-SetupComponentMappingWarning `
             -SolutionData ([pscustomobject]@{ Solutions = @($unmapped) }) `
             -Candidates @($candidate) `
@@ -454,7 +454,7 @@ Describe 'Component mapping status and configuration persistence' {
         @(Get-AlmConfigurationDiagnostic `
                 -Configuration @{ solutions = @(@{ name = 'Contoso'; codeApps = @() }) } `
                 -RepositoryRoot $root `
-                -Facts @{ ComponentCandidates = $candidates })[0].Message | Should -Match 'no codeApps entry'
+                -Facts @{ ComponentCandidates = $candidates })[0].Message | Should -Match "does not have source code mapped"
     }
 
     It 'lists unmapped JavaScript and HTML web resources as editable mapping candidates' {
@@ -473,7 +473,7 @@ Describe 'Component mapping status and configuration persistence' {
         $statuses.Count | Should -Be 2
         @($statuses | Where-Object { $_.IsMapped }).Count | Should -Be 0
         $setupData = [pscustomobject]@{ Solutions = @($unmapped) }
-        Get-SetupComponentMappingSummary -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match '2 unmapped'
+        Get-SetupComponentMappingSummary -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root | Should -Match '2 components with no mapped source code'
         $warning = Get-SetupComponentMappingWarning -SolutionData $setupData -Candidates $candidates -SolutionEntries @($unmapped) -RepositoryRoot $root
         $warning | Should -Match 'ALM-040'
         $warning | Should -Match 'ALM-041'

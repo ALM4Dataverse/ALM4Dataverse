@@ -1,27 +1,20 @@
-# ALM-016: Managed identity environment variable required
+# ALM-016: Managed identity variable is not set for an environment
 
 [Configuration warnings](../configuration-warnings.md) | Reported by guided setup only.
 
-A managed identity entry uses a single `$(VARIABLE_NAME)` placeholder for its
-application or tenant ID. Guided setup lists the variable name that must be set in each
-configured development and deployment environment, and identifies the environment
-targets it found.
+A managed identity entry uses a `$(VARIABLE_NAME)` placeholder for its application or tenant ID. The listed environment does not yet have that variable set. Guided setup shows the variable name and the environments that need it.
 
-Set each listed variable in the environment value source configured for this repository,
-or in the GitHub environment variables or Azure DevOps variable groups used by the
-target environments. Reach the same value source at deployment time wherever the
-placeholder is resolved.
+## Potential impact
 
-**Why BUILD cannot assess this offline:** the value is stored in GitHub environment
-variables or Azure DevOps variable groups (or another configured live value source), not
-in the application repository. Whether a target environment already contains the
-variable cannot be determined from checked-in files, so BUILD does not guess and marks
-the rule unassessed. Guided setup lists the required variable names from configuration
-(and environment names from the current setup state) as a reminder; it does not verify
-the stored values.
+Deployment or the plug-in fails to resolve the placeholder in that environment, so the managed identity cannot authenticate. If a placeholder resolves to the wrong or missing value, the deployment or app may fail at run time.
 
-See [managed identities](../../usage/managed-identities.md) for per-environment setup and
-[suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an
-accepted warning.
+## Solution
 
-**Verify the fix.** Check the variable in the affected environment, not only in development. Validate that the resolved application or tenant matches that target without printing the value.
+In guided setup, open **Choose branches and environments**, select each listed environment and add the missing variable. Alternatively set the variable in the configured environment value source (for example GitHub environment variables, Azure DevOps variable groups, a repository variables file or Azure Key Vault), or add the variable to the target environment's platform values. See [managed identities](../../usage/managed-identities.md) for per-environment setup.
+
+**Why BUILD cannot assess this offline:** the value is stored in GitHub environment variables, Azure DevOps variable groups or another configured live value source, not in the application repository. Whether a target environment already contains the variable cannot be determined from checked-in files, so BUILD marks the rule unassessed instead of guessing.
+
+**Verify the fix.** Check the variable in the affected environment, not only in development. Confirm the resolved application or tenant matches that target without printing the value.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).

@@ -1,41 +1,30 @@
-# ALM-115: npm project tests not detected
+# ALM-115: npm project has no tests
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
-A detected npm project does not appear to contain tests. The rule finds
-`package.json` folders outside dependency, output and excluded directories. It
-considers a project tested when it has common test files such as `*.test.*`,
-`*.spec.*`, `*.cy.*` or files under `__tests__`, `test`, `tests`, `spec` or
-`specs`, or when `package.json` defines a non-placeholder `scripts.test` command.
-A workspace root that declares `workspaces` is skipped because its member packages
-are checked separately.
+A detected npm project has no tests that the check can find. The check looks for common test files such as `*.test.*`, `*.spec.*`, `*.cy.*` or files under `__tests__`, `test`, `tests`, `spec` or `specs`, or a non-placeholder `scripts.test` command in `package.json`. Workspace roots that declare `workspaces` are checked through their member packages.
 
-## Why it appears
+## Potential impact
 
-The project has neither a test file nor a usable test command. The check is a
-repository-file heuristic: it cannot prove that tests are missing or that any
-tests that exist pass, and it does not count the configured Playwright UI test
-project for an individual npm project.
+Changes to the project can break existing behavior without an automated check catching it before deployment. Regressions may only appear when users exercise the application in a target environment.
 
-This advisory warning is assessed by BUILD and guided setup from checked-in files.
-Project folders excluded with `staticAnalysis.exclude` are not evaluated.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and exclude this project folder if it is not expected to have tests. Alternatively edit `staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning with a justification.
 
-Add tests to the project or to a workspace package that owns its tests, and define a
-real test command in `package.json`, for example:
+To add tests, create test files in the project or a workspace package that owns its tests and define a real test command in `package.json`, for example:
 
 ```powershell
 npm pkg set scripts.test="vitest run"
 ```
 
-If the project is not expected to have tests, exclude its folder with
-`staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning globally by
-adding a `warningSuppressions` entry with id `ALM-115` and a justification. Add
-`ALM-115` to `warningErrors` to make matching findings fail BUILD.
+This is a repository-file check: it cannot prove that tests are missing or that existing tests pass, and it does not count the configured Playwright UI test project for an individual npm project.
 
-**Verify the fix.** Run the project's test command from a clean checkout after
-restoring dependencies from the lock file and confirm that tests are discovered.
+**Verify the fix.** Run the project's test command from a clean checkout after restoring dependencies from the lock file and confirm that tests are discovered.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings). Add
+`ALM-115` to `warningErrors` to make matching findings fail BUILD.
 
 ## Related pages
 

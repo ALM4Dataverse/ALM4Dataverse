@@ -80,7 +80,7 @@ Describe 'Setup warning suppressions' {
         $mainMenu = $script:suppressionMenuSnapshots[0]
         $mainMenu.Title | Should -Be 'Configuration warning suppressions'
         $mainMenu.Items[0] | Should -Be 'Suppression ALM-001 (solutions/ContosoApp): Accepted.'
-        $mainMenu.Items[1] | Should -Be 'Error-level warning ALM-007 (Managed identity name missing)'
+        $mainMenu.Items[1] | Should -Be 'Error-level warning ALM-007 (Managed identity entry has no name)'
         $mainMenu.Items[2] | Should -Be 'Add a warning suppression'
         $mainMenu.Items[3] | Should -Be 'Add an error-level warning'
         $mainMenu.Items[4] | Should -Be 'Done'
@@ -94,7 +94,7 @@ Describe 'Setup warning suppressions' {
         $errorSection = $mainMenu.MenuSections[1]
         $errorSection.Title | Should -Be 'Error-level warnings'
         $errorSection.Columns | Should -Be @('Warning ID', 'Rule')
-        $errorSection.Rows[0].Cells | Should -Be @('ALM-007', 'Managed identity name missing')
+        $errorSection.Rows[0].Cells | Should -Be @('ALM-007', 'Managed identity entry has no name')
         $errorSection.Rows[0].Actions[0].Name | Should -Be 'Remove'
 
         $actionSection = $mainMenu.MenuSections[2]

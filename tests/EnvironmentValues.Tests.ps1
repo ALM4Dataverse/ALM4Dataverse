@@ -763,7 +763,7 @@ Describe 'Setup environment value source helpers' {
         $warnings = @()
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -WarningVariable warnings -WarningAction SilentlyContinue)
         $written.Count | Should -Be 0
-        ($warnings -join ' ') | Should -Match '\[ALM-031\].*configured on branch'
+        ($warnings -join ' ') | Should -Match '\[ALM-031\].*is on branch'
         $suppressedBranchWarnings = @()
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -Suppressions @(@{ id = 'ALM-031'; scope = 'global'; reason = 'Accepted branch.' }) -WarningVariable suppressedBranchWarnings -WarningAction SilentlyContinue)
         $written.Count | Should -Be 0

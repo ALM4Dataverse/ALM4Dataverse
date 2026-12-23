@@ -404,10 +404,10 @@ Describe 'Playwright setup configuration and scaffold' {
                     environments    = @()
                 }) -RepositoryRoot $TestDrive)
 
-        ($warnings -join ' ') | Should -Match 'No account slots'
+        ($warnings -join ' ') | Should -Match 'no test account slots'
         ($warnings -join ' ') | Should -Match 'no environments'
         ($warnings -join ' ') | Should -Match 'does not exist'
-        ($warnings -join ' ') | Should -Match 'No UI test stages'
+        ($warnings -join ' ') | Should -Match 'no run stages'
 
         $unsafe = @(Get-SetupPlaywrightTestWarning -Configuration ([ordered]@{
                     enabled         = $true
@@ -417,7 +417,7 @@ Describe 'Playwright setup configuration and scaffold' {
                     environmentMode = 'OptIn'
                     environments    = @('TEST')
                 }))
-        ($unsafe -join ' ') | Should -Match 'repository-relative'
+        ($unsafe -join ' ') | Should -Match 'relative path inside the repository'
     }
 
     It 'summarizes stages, accounts and environment selection' {

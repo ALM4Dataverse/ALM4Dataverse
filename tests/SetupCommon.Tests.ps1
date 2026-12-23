@@ -1946,7 +1946,7 @@ Describe 'Setup selector state transitions' {
             -DiscoverSolutionsScriptBlock $discoverSolutions
 
         $warning | Should -Match '^\[ALM-033\]'
-        $warning | Should -Match 'Could not assess runtime values'
+        $warning | Should -Match 'Environment values for solution\(s\)'
         $warning | Should -Match 'SavedSolution'
         @($solutionData.RuntimeValueRequirements).Count | Should -Be 0
         $suppressedWarning = Update-SetupDataverseRuntimeValueRequirementState `
@@ -2017,7 +2017,7 @@ Describe 'Setup selector state transitions' {
         $runtimeItems[1].Target.EnvironmentKind | Should -Be 'Deployment'
 
         $warning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($branch) -Requirements $requirements
-        $warning | Should -Match 'Required environment variable and connection reference values'
+        $warning | Should -Match 'Required environment values are missing'
         $warning | Should -Match 'Dev-main: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey'
         $warning | Should -Match 'PROD: DataverseEnvVar_contoso_APIKey'
 
@@ -10265,10 +10265,10 @@ Describe 'Setup runtime dependencies' {
         $warningText = $warnings.Message -join ' '
         $warningText | Should -Match 'scriptDependencies.lock.json'
         $warningText | Should -Match 'cache'
-        $warningText | Should -Match 'not provided by the shared defaults'
+        $warningText | Should -Match 'is not in the shared defaults'
         @($warnings | Where-Object Code -eq 'ALM-003').Count | Should -Be $warnings.Count
         Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults |
-            Should -Match 'Review .*runtime dependency warning\(s\): PAC CLI is overridden'
+            Should -Match 'Review .*runtime dependency warning\(s\): PAC CLI is set to'
 
         $suppressedConfiguration = Get-SetupRuntimeDependencyConfiguration -Config @{
             pacCliVersion = '2.15.0'
@@ -12528,7 +12528,7 @@ Describe 'Setup CMR configuration' {
         $missingRoot = Join-Path $TestDrive 'cmr-override-missing-repo'
         New-Item -ItemType Directory -Path (Join-Path $missingRoot (Join-Path 'cmr-apps' 'contacts')) -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $missingRoot (Join-Path 'cmr-apps/contacts' 'ms.config.json')) -Value @{ appId = [guid]::NewGuid().ToString(); connectionReferences = @{} } | ConvertTo-Json
-        Get-SetupCmrConfigurationWarning -Configuration $configuration -RepositoryRoot $missingRoot | Should -Match "configurationFiles source path 'public/settings\.json' does not exist"
+        Get-SetupCmrConfigurationWarning -Configuration $configuration -RepositoryRoot $missingRoot | Should -Match "lists configuration file 'public/settings\.json', but cmr-apps/contacts/public/settings\.json does not exist"
     }
 
     It 'edits connection reference metadata overrides in the app editor' {

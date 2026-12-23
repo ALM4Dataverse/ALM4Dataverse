@@ -1,22 +1,23 @@
-# ALM-102: Static analysis ESLint config missing
+# ALM-102: npm project has no ESLint configuration
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-An npm project does not have a flat ESLint configuration file.
+An npm project has no flat ESLint configuration file at its root, so ESLint cannot load the recommended preset for the project.
 
-## Why it appears
+## Potential impact
 
-No file from `staticAnalysis.ecosystems.npm.eslintConfigFiles` exists at the project root, so ESLint cannot load the recommended preset for the project.
+ESLint cannot analyse the project with the Dataverse baseline, so linting fails or is skipped and code issues are not caught before deployment.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the accepted ESLint config file names, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`).
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-102` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`). Edit `staticAnalysis.ecosystems.npm.eslintConfigFiles` to accept a different file name.
 
 **Verify the fix.** Start ESLint from the same working directory used by the build. Check the resolved configuration for a representative source file.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

@@ -1,22 +1,23 @@
-# ALM-110: Static analysis .NET analysis mode insufficient
+# ALM-110: .NET analysis mode is too low
 
 [Configuration warnings](../configuration-warnings.md) | [Recommended static analysis](../../setup/static-analysis.md)
 
-A .NET project uses an analysis mode outside the accepted baseline.
+A .NET project sets `AnalysisMode` to a value outside the accepted baseline, so it does not use the recommended analyzer set.
 
-## Why it appears
+## Potential impact
 
-The project sets `AnalysisMode` to a value that is not listed in `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes`, so it does not use the recommended analyzer set.
+Fewer analyzers run than the recommended baseline expects. Code-quality and security findings that would be reported in other repositories may be missed here.
 
-This advisory configuration warning is reported by BUILD when a detected project does not meet the recommended static analysis baseline.
+## Solution
 
-## How to fix it
+In guided setup, open **Advanced > Static analysis** and review the accepted analysis modes, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Set `AnalysisMode` to `Recommended`, `All`, or `AllEnabledByDefault`, or use a compound `AnalysisLevel` such as `latest-Recommended`.
-
-If the condition is intentional, suppress this warning globally by adding a `warningSuppressions` entry with id `ALM-110` and a justification, or adjust the matching `staticAnalysis` setting in `alm-config.psd1`.
+Set `AnalysisMode` to `Recommended`, `All` or `AllEnabledByDefault`, or use a compound `AnalysisLevel` such as `latest-Recommended` in the project or a shared props file. Edit `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes` to change the accepted modes.
 
 **Verify the fix.** Check the effective analysis mode in the release build. Review newly enabled findings before making them blocking.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings).
 
 ## Related pages
 

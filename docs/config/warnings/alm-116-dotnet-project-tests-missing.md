@@ -1,44 +1,32 @@
-# ALM-116: .NET project tests not detected
+# ALM-116: .NET project has no tests
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
-A detected .NET project does not appear to be covered by tests. The rule discovers
-projects matching `staticAnalysis.ecosystems.dotnet.projectFilePattern` outside
-ignored and excluded directories. Test projects are never warned about.
+A detected .NET project is not covered by tests that the check can find. The check looks for a detected test project that references it, or common test attributes such as `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestMethod]` or `[DataTestMethod]` in its source files. Malformed project files are skipped here and reported by `ALM-106` or `ALM-107`.
 
-## Why it appears
+## Potential impact
 
-The production project is not a test project and has no test evidence:
+Changes to the project can break existing behavior without an automated check catching it before deployment. Plug-in, workflow or client defects may only appear in a target environment.
 
-- No detected test project references it through a `ProjectReference`. A test
-  project is recognized through `IsTestProject`, `Microsoft.NET.Test.Sdk` or a
-  common test framework package such as xUnit, NUnit, MSTest, TUnit, bUnit or the
-  Playwright .NET test packages.
-- Its source files contain no common test attributes such as `[Fact]`, `[Theory]`,
-  `[Test]`, `[TestCase]`, `[TestMethod]` or `[DataTestMethod]`.
+## Solution
 
-Malformed project files are skipped here because the static analysis rules
-`ALM-106` and `ALM-107` already report them. This advisory warning is assessed by
-BUILD and guided setup from checked-in files. Project folders excluded with
-`staticAnalysis.exclude` are not evaluated.
+In guided setup, open **Advanced > Static analysis** and exclude this project folder if it is not expected to have tests. Alternatively edit `staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning with a justification.
 
-## How to fix it
-
-Add a test project that references this project, for example:
+To add tests, create a test project that references this project, for example:
 
 ```xml
 <ProjectReference Include="..\src\MyProject\MyProject.csproj" />
 ```
 
-Reference a test SDK and test framework in the test project, then run
-`dotnet test` against the solution. If the project is not expected to have tests,
-exclude its folder with `staticAnalysis.exclude` in `alm-config.psd1`, or suppress
-this warning globally by adding a `warningSuppressions` entry with id `ALM-116`
-and a justification. Add `ALM-116` to `warningErrors` to make matching findings
-fail BUILD.
+Reference a test SDK and test framework in the test project, then run `dotnet test` against the solution.
 
-**Verify the fix.** Restore packages in a clean checkout, run `dotnet test` for the
-solution and confirm that the test project appears in the discovered tests.
+This is a repository-file check: it cannot prove that tests are missing or that existing tests pass.
+
+**Verify the fix.** Restore packages in a clean checkout, run `dotnet test` for the solution and confirm that the test project appears in the discovered tests.
+
+To hide an accepted warning, add a `warningSuppressions` entry as described in
+[suppressing warnings](../configuration-warnings.md#suppressing-warnings). Add
+`ALM-116` to `warningErrors` to make matching findings fail BUILD.
 
 ## Related pages
 

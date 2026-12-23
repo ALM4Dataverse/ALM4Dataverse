@@ -1291,7 +1291,7 @@ function Get-SetupComponentMappingSummary {
     $unmapped = @($statuses | Where-Object { -not $_.IsMapped })
     if ($unmapped.Count -gt 0) {
         $kinds = @($unmapped | Group-Object { $_.Candidate.Kind } | ForEach-Object { "$($_.Count) $($_.Name.ToLowerInvariant())" })
-        return "$($unmapped.Count) unmapped: $($kinds -join ', ')"
+        return "$($unmapped.Count) component$(if ($unmapped.Count -eq 1) { '' } else { 's' }) with no mapped source code: $($kinds -join ', ')"
     }
     return "$($statuses.Count) mapped component$(if ($statuses.Count -eq 1) { '' } else { 's' })"
 }
@@ -1318,7 +1318,7 @@ function Get-SetupComponentMappingWarning {
     $findings = @(Get-AlmConfigurationDiagnostic -Configuration $configuration -RepositoryRoot $RepositoryRoot -Facts $facts)
     if ($findings.Count -eq 0) { return '' }
     $codes = @($findings | ForEach-Object { [string]$_.Code } | Select-Object -Unique | Sort-Object)
-    return "$($findings.Count) suitable solution component$(if ($findings.Count -eq 1) { '' } else { 's' }) is not mapped ($($codes -join ', '))."
+    return "$($findings.Count) solution component$(if ($findings.Count -eq 1) { ' has' } else { 's have' }) no mapped source code ($($codes -join ', '))."
 }
 
 function Show-SetupComponentMappingTable {

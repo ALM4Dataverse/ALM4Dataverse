@@ -3885,8 +3885,8 @@ switch ($scene) {
     'github-apply-warnings' {
         Confirm-SetupWizardApplyWarning `
             -Warning @(
-                "[ALM-035] The deployment service principal is shared by environments TEST and PROD. Best practice is a different deployment service principal and a different service account for each environment.",
-                "[ALM-036] The deployment service principal authenticates with a client secret for environments TEST and PROD. Workload identity federation (WIF) is strongly recommended."
+                "[ALM-035] The deployment service principal is used for more than one environment (TEST, PROD). Use a separate deployment identity for each environment.",
+                "[ALM-036] The deployment service principal app1 for TEST, PROD uses a client secret instead of workload identity federation, so a stored credential can leak or expire."
             ) `
             -ApplyActionName 'Apply changes' | Out-Null
     }
@@ -4633,8 +4633,8 @@ switch ($scene) {
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
-                Summary = '1 unmapped: 1 code app'
-                Warning = '1 suitable solution component is not mapped (ALM-001).'
+                Summary = '1 component with no mapped source code: 1 code app'
+                Warning = '1 solution component has no mapped source code (ALM-001).'
                 IsOptional = $true
                 Action = {}
             }
@@ -6307,7 +6307,7 @@ IsOptional = $true
                         -NotePropertyValue @(Get-SetupSolutionMenuItems -SolutionData $sampleSolutionData)
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                     if (-not $isExistingRepository) {
-                        Add-Member -InputObject $step -NotePropertyName 'Warning' -NotePropertyValue 'Recommended: add at least one solution.'
+                        Add-Member -InputObject $step -NotePropertyName 'Warning' -NotePropertyValue '[ALM-004] No solution is selected for Dataverse deployment, so BUILD has nothing to package or deploy.'
                     }
                 }
                 elseif ($stepName -eq 'Configure Dynamics 365 apps') {
