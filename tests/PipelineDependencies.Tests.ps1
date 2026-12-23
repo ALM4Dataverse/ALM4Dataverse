@@ -331,10 +331,11 @@ if "%TEST_PAC_BAD_VERSION%"=="true" (
         $env:ProgramFiles = Join-Path $script:dependencyDirectory 'ProgramFiles'
         ${env:ProgramFiles(x86)} = Join-Path $script:dependencyDirectory 'ProgramFilesX86'
         $pacDirectory = Join-Path $env:LOCALAPPDATA 'Microsoft\PowerAppsCLI'
-        New-Item -ItemType Directory -Path $pacDirectory -Force | Out-Null
+        $pacToolsDirectory = Join-Path (Join-Path $pacDirectory 'Microsoft.PowerApps.CLI.2.17.1') 'tools'
+        New-Item -ItemType Directory -Path $pacToolsDirectory -Force | Out-Null
         $env:PAC_TEST_ARGS = Join-Path $script:dependencyDirectory 'pac-arguments.txt'
-        $pacScriptPath = Join-Path $pacDirectory 'pac.exe'
-        Set-Content -LiteralPath $pacScriptPath -Value @'
+        $pacLauncherPath = Join-Path $pacDirectory 'pac.exe'
+        Set-Content -LiteralPath $pacLauncherPath -Value @'
 #!/bin/sh
 if [ "$1" = "install" ] && [ "$2" = "--help" ]; then
   echo "Microsoft Power Platform CLI"
@@ -345,6 +346,13 @@ if [ "$1" = "install" ]; then
   echo "$*" > "$PAC_TEST_ARGS"
   exit 0
 fi
+echo "Microsoft Power Platform CLI"
+echo "Version: 2.17.1+gd54795c (.NET Framework 4.8.10011.0)"
+exit 0
+'@
+        $pacExecutablePath = Join-Path $pacToolsDirectory 'pac.exe'
+        Set-Content -LiteralPath $pacExecutablePath -Value @'
+#!/bin/sh
 if [ "$TEST_PAC_BAD_VERSION" = "true" ]; then
   echo "not a PAC version"
   exit 0
@@ -353,7 +361,9 @@ echo "Microsoft Power Platform CLI"
 echo "Version: 2.17.1+gd54795c (.NET Framework 4.8.10011.0)"
 exit 0
 '@
-        [System.IO.File]::SetUnixFileMode($pacScriptPath, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+        foreach ($scriptPath in @($pacLauncherPath, $pacExecutablePath)) {
+            [System.IO.File]::SetUnixFileMode($scriptPath, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+        }
         Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
         Mock Invoke-WebRequest {}
         Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
@@ -363,6 +373,7 @@ exit 0
         (Get-Content -LiteralPath $env:PAC_TEST_ARGS -Raw).Trim() | Should -Be 'install 2.17.1'
         $output | Should -Match 'Installed PAC CLI version 2.17.1'
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'msiexec.exe' }
+        ($env:PATH -split [regex]::Escape([string][System.IO.Path]::PathSeparator))[0] | Should -Be $pacToolsDirectory
 
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ usePackageDeployer = $true }'
         $null = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1')
