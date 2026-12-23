@@ -6,9 +6,10 @@ The setup map's **Advanced** step lets you configure:
   Terraform and NuGet packages that jobs install. See
   [runtime and dependency versions](runtime-dependencies.md).
 - How build versions are numbered, how much export and build work runs in parallel,
-  the import timeout, the fallback BUILD validation baseline and the Package Deployer
-  preview switch. See
-  [build, export and deployment tuning](build-export-tuning.md).
+  the import timeout, the fallback BUILD validation baseline and the **Package Deployer
+  (PREVIEW)** switch. See
+  [build, export and deployment tuning](build-export-tuning.md) and
+  [Package Deployer preview](build-export-tuning.md#package-deployer-preview).
 - **Security assignments**: security role, column security profile and team membership
   rules applied to each environment during deployment. See
   [Configure security assignments](security-assignments.md).

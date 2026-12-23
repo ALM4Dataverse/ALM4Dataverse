@@ -2,6 +2,11 @@
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
+> [!NOTE]
+> Package Deployer integration is a **PREVIEW** feature. See
+> [Package Deployer preview](../alm-config.md#package-deployer-preview) for its limits,
+> requirements and supported deployment path.
+
 `usePackageDeployer` is enabled, and a configured GitHub or Azure DevOps runner for the
 BUILD or DEPLOY scope is not a Windows runner, or its configuration does not prove that
 it is Windows. Package Deployer BUILD and DEPLOY require Windows because the package

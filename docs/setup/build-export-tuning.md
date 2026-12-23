@@ -60,7 +60,7 @@ outside that budget are not counted.
 | Build in parallel | `$true` | Runs eligible code app/site builds, build commands and solution packing concurrently. `$false` runs each stage sequentially. |
 | Maximum parallel build tasks | `2` | Limits concurrent code project builds, build commands or solution packs within each stage. |
 | Version collision guard | `$true` | Rejects different solution content that shares one solution version. |
-| Build and deploy through Package Deployer (PREVIEW) | `$false` | Sets `usePackageDeployer`; adds a Package Deployer package to BUILD artifacts and deploys managed solutions through `pac package deploy`. Requires Windows runners and at least one managed solution. |
+| Build and deploy through Package Deployer (PREVIEW) | `$false` | Sets `usePackageDeployer`; adds a Package Deployer package to BUILD artifacts and deploys managed solutions through `pac package deploy`. Requires Windows runners, Dataverse and at least one managed solution; unmanaged imports still use the script deployment path. |
 | Agent file attachment path workaround | `$true` | Repairs PAC CLI decoded file attachment names, including encoded paths, spaces, commas and hashes, during EXPORT, BUILD and deployment. |
 
 Independent code app and code site projects build concurrently up to **Maximum parallel
@@ -84,6 +84,12 @@ do not contain agent file attachments or the upstream
 fixed.
 
 ## Package Deployer preview
+
+> [!WARNING]
+> Package Deployer integration is a **PREVIEW** feature. Some ALM4Dataverse features and
+> deployment scenarios may not work with it or may behave differently. Test the prepared
+> package, hooks, settings and data in a non-production environment before relying on it
+> for production deployment.
 
 The same **Advanced** build editor includes **Build and deploy through Package
 Deployer (PREVIEW)**, which writes the top-level `usePackageDeployer` setting. It
