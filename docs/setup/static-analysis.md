@@ -312,8 +312,10 @@ The CLI exposes `alm4d static-analysis show` for effective settings and
 `staticAnalysis` in `alm-config.psd1`.
 
 BUILD evaluates the checks and reports each gap as an advisory configuration
-warning with an `ALM-100` to `ALM-114` ID. Warnings link to their documentation
-page and can be suppressed or escalated to BUILD errors when a project
+warning with an `ALM-100` to `ALM-114` ID. The same project discovery and excluded
+project folders also apply to the `ALM-115` to `ALM-117` repository diagnostics for
+missing project tests and dependency update configuration. Warnings link to their
+documentation page and can be suppressed or escalated to BUILD errors when a project
 intentionally uses a different setup. See
 [configuration warnings](../config/configuration-warnings.md) for the warning
 catalogue, suppression syntax and error escalation.

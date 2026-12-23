@@ -149,11 +149,15 @@ solution contains a Code App whose `power.config.json` display name does not mat
 configured `codeApps` project, BUILD writes one warning naming the solution and app.
 Static analysis checks report `ALM-100` to `ALM-114` when projects are missing the
 recommended ESLint package, configuration or lint script, or recommended .NET analyzer
-packages and settings.
+packages and settings. Project diagnostics report `ALM-115` and `ALM-116` when
+detected npm or .NET projects do not appear to have tests, and `ALM-117` when a
+detected technology has no enabled Dependabot or Renovate update configuration.
 
 The same diagnostic rules are used by guided setup, which can additionally supply live
 environment facts; setup validates the `staticAnalysis` configuration itself while
-project compliance warnings are reported by BUILD. Every warning has a stable ID and a
+static analysis compliance warnings are reported by BUILD. Project diagnostics
+`ALM-115` to `ALM-117` are file-based checks and also appear in guided setup dashboards.
+Every warning has a stable ID and a
 dedicated page in the
 [configuration warnings reference](../config/configuration-warnings.md), including
 live-only rules; those pages explain why BUILD marks them unassessed instead of guessing

@@ -1142,6 +1142,9 @@ function Get-AlmConfigurationWarningDocumentationUrl {
         'ALM-112' { 'warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md' }
         'ALM-113' { 'warnings/alm-113-static-analysis-legacy-analysis-level-missing.md' }
         'ALM-114' { 'warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md' }
+        'ALM-115' { 'warnings/alm-115-npm-project-tests-missing.md' }
+        'ALM-116' { 'warnings/alm-116-dotnet-project-tests-missing.md' }
+        'ALM-117' { 'warnings/alm-117-dependency-update-configuration-missing.md' }
         default { '' }
     }
     $documentationRef = $Ref
@@ -2763,6 +2766,74 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             })
     }
 
+    $rules.Add([pscustomobject]@{
+            Code          = 'ALM-115'
+            Title         = 'npm project tests not detected'
+            RequiredFacts = @('ProjectTestFacts')
+            Evaluate      = {
+                param($Context)
+                $findings = [System.Collections.Generic.List[object]]::new()
+                foreach ($fact in @($Context.Facts['ProjectTestFacts'])) {
+                    if ($null -eq $fact -or [string]$fact.Type -ne 'npm' -or [bool]$fact.HasTests) { continue }
+                    $project = [string]$fact.Project
+                    $message = "npm project '$project' has no detected tests. No test files or non-placeholder package.json scripts.test command were found."
+                    $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
+                                -ComponentKind 'npm project' `
+                                -ComponentName $project `
+                                -Message $message `
+                                -Fix 'Add tests and a test command to the project, or suppress this warning if the project is not expected to have tests.' `
+                                -Source 'Repository'))
+                }
+                return @($findings.ToArray())
+            }
+        })
+    $rules.Add([pscustomobject]@{
+            Code          = 'ALM-116'
+            Title         = '.NET project tests not detected'
+            RequiredFacts = @('ProjectTestFacts')
+            Evaluate      = {
+                param($Context)
+                $findings = [System.Collections.Generic.List[object]]::new()
+                foreach ($fact in @($Context.Facts['ProjectTestFacts'])) {
+                    if ($null -eq $fact -or [string]$fact.Type -ne 'dotnet' -or [bool]$fact.HasTests) { continue }
+                    $project = [string]$fact.Project
+                    $message = ".NET project '$project' has no detected tests. No test project references it and no test attributes were found in its source files."
+                    $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
+                                -ComponentKind '.NET project' `
+                                -ComponentName $project `
+                                -Message $message `
+                                -Fix 'Add a test project that references this project, or suppress this warning if the project is not expected to have tests.' `
+                                -Source 'Repository'))
+                }
+                return @($findings.ToArray())
+            }
+        })
+    $rules.Add([pscustomobject]@{
+            Code          = 'ALM-117'
+            Title         = 'Dependency update configuration missing'
+            RequiredFacts = @('DependencyUpdateCoverage')
+            Evaluate      = {
+                param($Context)
+                $findings = [System.Collections.Generic.List[object]]::new()
+                foreach ($coverage in @($Context.Facts['DependencyUpdateCoverage'])) {
+                    if ($null -eq $coverage -or [bool]$coverage.IsCovered) { continue }
+                    $displayName = [string]$coverage.DisplayName
+                    $evidence = [string]$coverage.Evidence
+                    $reason = [string]$coverage.Reason
+                    $otherCount = [int]$coverage.UncoveredCount - 1
+                    $otherText = if ($otherCount -gt 0) { " and $otherCount other location$(if ($otherCount -gt 1) { 's' })" } else { '' }
+                    $message = "Repository uses $displayName ($evidence$otherText), but $reason"
+                    $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context `
+                                -ComponentKind 'Dependency update' `
+                                -ComponentName $displayName `
+                                -Message $message `
+                                -Fix "Add or enable Dependabot or Renovate updates for $displayName in the repository's dependency update configuration, or suppress this warning when updates are managed elsewhere." `
+                                -Source 'Repository'))
+                }
+                return @($findings.ToArray())
+            }
+        })
+
     return @($rules.ToArray())
 }
 
@@ -3106,6 +3177,1201 @@ function Get-AlmDiagnosticSolutionEnvironmentVariableFact {
     }
 }
 
+function Get-AlmDiagnosticYamlLineWithoutComment {
+    <#
+    .SYNOPSIS
+        Returns a YAML line without its comment while preserving quoted text.
+    .DESCRIPTION
+        Dependabot configuration values can contain quoted '#' characters. A '#'
+        starts a comment only outside single or double quotes when it starts the
+        line or follows whitespace.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
+
+    $inSingle = $false
+    $inDouble = $false
+    for ($index = 0; $index -lt $Line.Length; $index++) {
+        $character = $Line[$index]
+        if ($character -eq '"' -and -not $inSingle) { $inDouble = -not $inDouble; continue }
+        if ($character -eq "'" -and -not $inDouble) { $inSingle = -not $inSingle; continue }
+        if ($character -eq '#' -and -not $inSingle -and -not $inDouble -and ($index -eq 0 -or [char]::IsWhiteSpace($Line[$index - 1]))) {
+            return $Line.Substring(0, $index)
+        }
+    }
+    return $Line
+}
+
+function ConvertFrom-AlmDiagnosticYamlScalar {
+    <#
+    .SYNOPSIS
+        Normalizes one simple YAML scalar used by Dependabot configuration.
+    #>
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Value)
+
+    if ($null -eq $Value) { return '' }
+    $trimmed = $Value.Trim()
+    if ($trimmed.Length -ge 2 -and (($trimmed[0] -eq '"' -and $trimmed[-1] -eq '"') -or ($trimmed[0] -eq "'" -and $trimmed[-1] -eq "'"))) {
+        $inner = $trimmed.Substring(1, $trimmed.Length - 2)
+        if ($trimmed[0] -eq "'") { return $inner.Replace("''", "'") }
+        return $inner.Replace('\"', '"').Replace('\\', '\')
+    }
+    return $trimmed
+}
+
+function ConvertFrom-AlmDiagnosticYamlList {
+    <#
+    .SYNOPSIS
+        Parses a simple YAML inline list or scalar into string values.
+    #>
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return @() }
+    $trimmed = $Value.Trim()
+    if (-not ($trimmed.StartsWith('[') -and $trimmed.EndsWith(']'))) {
+        return @(ConvertFrom-AlmDiagnosticYamlScalar -Value $trimmed)
+    }
+    $inner = $trimmed.Substring(1, $trimmed.Length - 2)
+    $items = [System.Collections.Generic.List[string]]::new()
+    $current = [System.Text.StringBuilder]::new()
+    $inSingle = $false
+    $inDouble = $false
+    foreach ($character in $inner.ToCharArray()) {
+        if ($character -eq '"' -and -not $inSingle) { $inDouble = -not $inDouble }
+        elseif ($character -eq "'" -and -not $inDouble) { $inSingle = -not $inSingle }
+        if ($character -eq ',' -and -not $inSingle -and -not $inDouble) {
+            $item = ConvertFrom-AlmDiagnosticYamlScalar -Value $current.ToString()
+            if (-not [string]::IsNullOrWhiteSpace($item)) { $items.Add($item) }
+            [void]$current.Clear()
+            continue
+        }
+        [void]$current.Append($character)
+    }
+    $last = ConvertFrom-AlmDiagnosticYamlScalar -Value $current.ToString()
+    if (-not [string]::IsNullOrWhiteSpace($last)) { $items.Add($last) }
+    return @($items.ToArray())
+}
+
+function ConvertFrom-AlmDependabotConfiguration {
+    <#
+    .SYNOPSIS
+        Reads the update entries that matter for dependency update diagnostics.
+    .DESCRIPTION
+        Parses the small Dependabot YAML subset used by repository configuration:
+        updates with package-ecosystem, directory/directories, schedule.interval
+        and open-pull-requests-limit. Unsupported YAML constructs are ignored; a
+        missing updates block or unreadable shape returns ParseError instead of
+        producing coverage evidence.
+    .OUTPUTS
+        Object with Updates (Ecosystem, Directories, Enabled, DisableReason) and ParseError.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Content)
+
+    $lines = [System.Collections.Generic.List[object]]::new()
+    foreach ($rawLine in @($Content -split "\r?\n")) {
+        $clean = Get-AlmDiagnosticYamlLineWithoutComment -Line $rawLine
+        if ([string]::IsNullOrWhiteSpace($clean)) { continue }
+        $indent = 0
+        while ($indent -lt $clean.Length -and ($clean[$indent] -eq ' ' -or $clean[$indent] -eq "`t")) { $indent++ }
+        $text = $clean.Substring($indent).TrimEnd()
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        $lines.Add([pscustomobject]@{ Indent = $indent; Text = $text })
+    }
+
+    $updatesIndex = -1
+    $updatesRest = ''
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($lines[$index].Indent -eq 0 -and $lines[$index].Text -match '^updates\s*:(?<rest>.*)$') {
+            $updatesIndex = $index
+            $updatesRest = $Matches['rest'].Trim()
+            break
+        }
+    }
+    if ($updatesIndex -lt 0) {
+        return [pscustomobject]@{ Updates = @(); ParseError = 'the updates key was not found.' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($updatesRest)) {
+        if ($updatesRest -notmatch '^\[\s*\]$') {
+            return [pscustomobject]@{ Updates = @(); ParseError = 'the updates value must be a block list.' }
+        }
+        return [pscustomobject]@{ Updates = @(); ParseError = '' }
+    }
+
+    $itemIndent = -1
+    for ($index = $updatesIndex + 1; $index -lt $lines.Count; $index++) {
+        $line = $lines[$index]
+        if ($line.Indent -eq 0) { break }
+        if ($line.Text.StartsWith('-')) { $itemIndent = $line.Indent; break }
+    }
+    if ($itemIndent -lt 0) {
+        return [pscustomobject]@{ Updates = @(); ParseError = '' }
+    }
+
+    $blocks = [System.Collections.Generic.List[object]]::new()
+    $currentBlock = $null
+    for ($index = $updatesIndex + 1; $index -lt $lines.Count; $index++) {
+        $line = $lines[$index]
+        if ($line.Indent -lt $itemIndent) { break }
+        if ($line.Indent -eq $itemIndent -and -not $line.Text.StartsWith('-')) { break }
+        if ($line.Indent -eq $itemIndent -and $line.Text.StartsWith('-')) {
+            $currentBlock = [System.Collections.Generic.List[object]]::new()
+            $remainder = $line.Text.Substring(1).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($remainder)) {
+                $currentBlock.Add([pscustomobject]@{ Indent = $itemIndent + 2; Text = $remainder })
+            }
+            $blocks.Add($currentBlock)
+            continue
+        }
+        if ($null -ne $currentBlock -and $line.Indent -gt $itemIndent) {
+            $currentBlock.Add([pscustomobject]@{ Indent = $line.Indent; Text = $line.Text })
+        }
+    }
+
+    $updates = [System.Collections.Generic.List[object]]::new()
+    foreach ($block in $blocks) {
+        if ($block.Count -eq 0) { continue }
+        $fieldIndent = $block[0].Indent
+        $ecosystem = ''
+        $singleDirectory = ''
+        $directories = [System.Collections.Generic.List[string]]::new()
+        $scheduleInterval = ''
+        $limitText = ''
+        $currentSection = ''
+        foreach ($line in $block) {
+            if ($line.Indent -eq $fieldIndent) {
+                $currentSection = ''
+                if ($line.Text -match '^(?<key>[^:]+?)\s*:(?<value>.*)$') {
+                    $key = $Matches['key'].Trim().ToLowerInvariant()
+                    $value = $Matches['value'].Trim()
+                    $currentSection = $key
+                    switch ($key) {
+                        'package-ecosystem' { $ecosystem = ConvertFrom-AlmDiagnosticYamlScalar -Value $value }
+                        'directory' { $singleDirectory = ConvertFrom-AlmDiagnosticYamlScalar -Value $value }
+                        'directories' {
+                            foreach ($entry in @(ConvertFrom-AlmDiagnosticYamlList -Value $value)) {
+                                if (-not [string]::IsNullOrWhiteSpace($entry)) { $directories.Add([string]$entry) }
+                            }
+                        }
+                        'open-pull-requests-limit' { $limitText = ConvertFrom-AlmDiagnosticYamlScalar -Value $value }
+                    }
+                }
+            }
+            elseif ($line.Indent -gt $fieldIndent) {
+                if ($currentSection -eq 'schedule' -and $line.Text -match '^interval\s*:(?<value>.*)$') {
+                    $scheduleInterval = ConvertFrom-AlmDiagnosticYamlScalar -Value $Matches['value']
+                }
+                elseif ($currentSection -eq 'directories' -and $line.Text -match '^-\s*(?<value>.*)$') {
+                    $entry = ConvertFrom-AlmDiagnosticYamlScalar -Value $Matches['value']
+                    if (-not [string]::IsNullOrWhiteSpace($entry)) { $directories.Add($entry) }
+                }
+            }
+        }
+        $ecosystem = $ecosystem.Trim().ToLowerInvariant()
+        if ([string]::IsNullOrWhiteSpace($ecosystem)) { continue }
+        $singleDirectory = $singleDirectory.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($singleDirectory)) { $directories.Add($singleDirectory) }
+        $entries = @($directories | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)
+
+        $enabled = $true
+        $disableReason = ''
+        if ($entries.Count -eq 0) {
+            $enabled = $false
+            $disableReason = 'has no directory'
+        }
+        elseif ([string]::IsNullOrWhiteSpace($scheduleInterval)) {
+            $enabled = $false
+            $disableReason = 'has no schedule.interval'
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($limitText)) {
+            $limit = 0
+            if (-not [int]::TryParse($limitText, [ref]$limit) -or $limit -le 0) {
+                $enabled = $false
+                $disableReason = "sets open-pull-requests-limit to '$limitText'"
+            }
+        }
+        $updates.Add([pscustomobject]@{
+                Ecosystem     = $ecosystem
+                Directories   = @($entries)
+                Enabled       = $enabled
+                DisableReason = $disableReason
+            })
+    }
+    return [pscustomobject]@{ Updates = @($updates.ToArray()); ParseError = '' }
+}
+
+function ConvertFrom-AlmDiagnosticJsonText {
+    <#
+    .SYNOPSIS
+        Parses JSON, JSONC and simple JSON5 dependency update configuration text.
+    .DESCRIPTION
+        Strips comments and trailing commas, converts single-quoted strings and
+        unquoted property names when needed, then uses ConvertFrom-Json without
+        executing configuration content. Throws with a short parse message when
+        the normalized text is not a JSON object.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $output = [System.Text.StringBuilder]::new()
+    $length = $Text.Length
+    $index = 0
+    $lastSignificant = ''
+    while ($index -lt $length) {
+        $character = $Text[$index]
+        if ($character -eq '"' -or $character -eq "'") {
+            $quote = $character
+            $index++
+            [void]$output.Append('"')
+            while ($index -lt $length) {
+                $inner = $Text[$index]
+                if ($inner -eq '\' -and $index + 1 -lt $length) {
+                    $next = $Text[$index + 1]
+                    if ($quote -eq "'" -and $next -eq "'") {
+                        [void]$output.Append("'")
+                    }
+                    elseif ($quote -eq "'" -and $next -eq '"') {
+                        [void]$output.Append('\"')
+                    }
+                    else {
+                        [void]$output.Append('\')
+                        [void]$output.Append($next)
+                    }
+                    $index += 2
+                    continue
+                }
+                if ($inner -eq $quote) {
+                    $index++
+                    break
+                }
+                if ($quote -eq "'" -and $inner -eq '"') { [void]$output.Append('\"') }
+                else { [void]$output.Append($inner) }
+                $index++
+            }
+            [void]$output.Append('"')
+            $lastSignificant = '"'
+            continue
+        }
+        if ($character -eq '/' -and $index + 1 -lt $length) {
+            $next = $Text[$index + 1]
+            if ($next -eq '/') {
+                $index += 2
+                while ($index -lt $length -and $Text[$index] -ne "`r" -and $Text[$index] -ne "`n") { $index++ }
+                continue
+            }
+            if ($next -eq '*') {
+                $index += 2
+                while ($index + 1 -lt $length -and -not ($Text[$index] -eq '*' -and $Text[$index + 1] -eq '/')) { $index++ }
+                $index = [Math]::Min($index + 2, $length)
+                continue
+            }
+        }
+        if ($character -eq ',') {
+            $lookahead = $index + 1
+            while ($lookahead -lt $length -and [char]::IsWhiteSpace($Text[$lookahead])) { $lookahead++ }
+            if ($lookahead -lt $length -and ($Text[$lookahead] -eq '}' -or $Text[$lookahead] -eq ']')) {
+                $index++
+                continue
+            }
+        }
+        if (($character -match '[A-Za-z_$]') -and ($lastSignificant -eq '{' -or $lastSignificant -eq ',')) {
+            $end = $index + 1
+            while ($end -lt $length -and $Text[$end] -match '[A-Za-z0-9_$-]') { $end++ }
+            $identifier = $Text.Substring($index, $end - $index)
+            $after = $end
+            while ($after -lt $length -and [char]::IsWhiteSpace($Text[$after])) { $after++ }
+            if ($after -lt $length -and $Text[$after] -eq ':') {
+                [void]$output.Append('"')
+                [void]$output.Append($identifier)
+                [void]$output.Append('"')
+                $lastSignificant = '"'
+                $index = $end
+                continue
+            }
+        }
+        [void]$output.Append($character)
+        if (-not [char]::IsWhiteSpace($character)) { $lastSignificant = [string]$character }
+        $index++
+    }
+
+    try {
+        $value = $output.ToString() | ConvertFrom-Json -AsHashtable -Depth 100 -ErrorAction Stop
+    }
+    catch {
+        throw "configuration text is not valid JSON: $($_.Exception.Message)"
+    }
+    if ($value -isnot [System.Collections.IDictionary]) {
+        throw 'configuration text must contain a JSON object.'
+    }
+    return $value
+}
+
+function Get-AlmRenovateConfiguration {
+    <#
+    .SYNOPSIS
+        Finds and reads the repository Renovate configuration.
+    .DESCRIPTION
+        Checks the standard Renovate file locations in documented precedence
+        order, then the root package.json renovate property. Returns $null when
+        no configuration is present. Parse errors and top-level enablement are
+        returned with the configuration so the shared rule can explain why the
+        configuration does not cover a technology.
+    .OUTPUTS
+        Configuration object or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    $candidateFiles = @(
+        'renovate.json', 'renovate.jsonc', 'renovate.json5',
+        '.github/renovate.json', '.github/renovate.jsonc', '.github/renovate.json5',
+        '.gitlab/renovate.json', '.gitlab/renovate.jsonc', '.gitlab/renovate.json5',
+        '.renovaterc', '.renovaterc.json', '.renovaterc.jsonc', '.renovaterc.json5'
+    )
+    $selectedPath = ''
+    $configValue = $null
+    $parseError = ''
+    foreach ($relativePath in $candidateFiles) {
+        $fullPath = Join-Path $RepositoryRoot ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
+        $selectedPath = $relativePath
+        try {
+            $configValue = ConvertFrom-AlmDiagnosticJsonText -Text (Get-Content -LiteralPath $fullPath -Raw)
+        }
+        catch {
+            $parseError = $_.Exception.Message
+        }
+        break
+    }
+
+    if ([string]::IsNullOrWhiteSpace($selectedPath)) {
+        $packagePath = Join-Path $RepositoryRoot 'package.json'
+        if (Test-Path -LiteralPath $packagePath -PathType Leaf) {
+            try {
+                $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable -Depth 100 -ErrorAction Stop
+            }
+            catch {
+                $package = $null
+            }
+            if ($package -is [System.Collections.IDictionary] -and $package.Contains('renovate')) {
+                $selectedPath = 'package.json'
+                $configValue = $package['renovate']
+                if ($configValue -isnot [System.Collections.IDictionary]) {
+                    $parseError = "package.json 'renovate' must be a JSON object."
+                    $configValue = $null
+                }
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($selectedPath)) { return $null }
+
+    $enabled = $true
+    $enabledManagers = @()
+    $ignorePaths = @()
+    if ([string]::IsNullOrWhiteSpace($parseError)) {
+        $enabledValue = Get-AlmDiagnosticPropertyValue -InputObject $configValue -PropertyName 'enabled'
+        if ($enabledValue -is [bool]) { $enabled = [bool]$enabledValue }
+        $rawManagers = Get-AlmDiagnosticPropertyValue -InputObject $configValue -PropertyName 'enabledManagers'
+        if ($rawManagers -is [string]) { $enabledManagers = @($rawManagers.Trim()) }
+        elseif ($rawManagers -is [System.Collections.IEnumerable] -and $rawManagers -isnot [System.Collections.IDictionary]) {
+            $enabledManagers = @($rawManagers | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+        }
+        $rawIgnorePaths = Get-AlmDiagnosticPropertyValue -InputObject $configValue -PropertyName 'ignorePaths'
+        if ($rawIgnorePaths -is [string]) { $ignorePaths = @($rawIgnorePaths.Trim()) }
+        elseif ($rawIgnorePaths -is [System.Collections.IEnumerable] -and $rawIgnorePaths -isnot [System.Collections.IDictionary]) {
+            $ignorePaths = @($rawIgnorePaths | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+        }
+    }
+    return [pscustomobject]@{
+        Tool            = 'Renovate'
+        Path            = $selectedPath
+        Active          = $true
+        InactiveReason  = ''
+        Enabled         = $enabled
+        EnabledManagers = @($enabledManagers)
+        IgnorePaths     = @($ignorePaths)
+        ParseError      = $parseError
+        Updates         = @()
+    }
+}
+
+function Test-AlmRepositoryDependabotPipelineTask {
+    <#
+    .SYNOPSIS
+        Tests whether a checked-in Azure DevOps pipeline invokes the Dependabot task.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    foreach ($rootFile in @(Get-ChildItem -LiteralPath $RepositoryRoot -File -ErrorAction SilentlyContinue)) {
+        if ($rootFile.Extension -in @('.yml', '.yaml')) { $files.Add($rootFile) }
+    }
+    foreach ($folderName in @('pipelines', '.azuredevops', '.azure-pipelines')) {
+        $folder = Join-Path $RepositoryRoot $folderName
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue)) {
+            if ($file.Extension -in @('.yml', '.yaml')) { $files.Add($file) }
+        }
+    }
+    foreach ($file in $files) {
+        try { $content = Get-Content -LiteralPath $file.FullName -Raw }
+        catch { continue }
+        if ($content -match '(?im)^\s*(?:-\s*)?task\s*:\s*dependabot@[0-9]+') { return $true }
+    }
+    return $false
+}
+
+function Get-AlmDiagnosticRepositoryFile {
+    <#
+    .SYNOPSIS
+        Lists repository files while skipping dependency, output and excluded directories.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][string[]]$ExcludePatterns = @()
+    )
+
+    $root = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return @() }
+    $ignoredDirectories = @(
+        '.alm4dataverse', '.git', '.terraform', 'TestResults', 'artifacts',
+        'bin', 'build', 'coverage', 'dist', 'node_modules', 'obj', 'out'
+    )
+    $normalizedExcludes = @($ExcludePatterns | ForEach-Object { (([string]$_).Trim() -replace '\\', '/') })
+    $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($root)
+    while ($stack.Count -gt 0) {
+        $directory = $stack.Pop()
+        $relativeDirectory = [System.IO.Path]::GetRelativePath($root, $directory) -replace '\\', '/'
+        if ([string]::IsNullOrWhiteSpace($relativeDirectory) -or $relativeDirectory -eq '.') { $relativeDirectory = '.' }
+        $excluded = $false
+        foreach ($pattern in $normalizedExcludes) {
+            if ($relativeDirectory -like $pattern) { $excluded = $true; break }
+        }
+        if (-not $excluded) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $directory -File -ErrorAction SilentlyContinue)) { $files.Add($file) }
+        }
+        foreach ($child in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($child.Name -in $ignoredDirectories) { continue }
+            $stack.Push($child.FullName)
+        }
+    }
+    return @($files.ToArray() | Sort-Object FullName)
+}
+
+function Get-AlmRepositoryDependencyUpdateTarget {
+    <#
+    .SYNOPSIS
+        Builds detected technology locations for dependency update coverage.
+    .DESCRIPTION
+        Returns one target per manifest, workflow, action, dev container file,
+        Dockerfile or Terraform file that a dependency update configuration should
+        cover. npm workspace packages inherit ancestor workspace directories so a
+        root update entry covers workspace members.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Projects = @(),
+        [Parameter()][AllowEmptyCollection()][string[]]$ExcludePatterns = @()
+    )
+
+    $displayNames = @{
+        'npm'            = 'npm'
+        'nuget'          = '.NET / NuGet'
+        'github-actions' = 'GitHub Actions'
+        'devcontainers'  = 'Dev Container'
+        'docker'         = 'Docker'
+        'terraform'      = 'Terraform'
+    }
+    $targets = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $workspaceDirectories = [System.Collections.Generic.List[string]]::new()
+    foreach ($project in @($Projects)) {
+        if ($null -eq $project -or [string]$project.Type -ne 'npm') { continue }
+        $packagePath = Join-Path ([string]$project.Path) 'package.json'
+        if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) { continue }
+        try { $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable -Depth 100 -ErrorAction Stop }
+        catch { continue }
+        if ($package -is [System.Collections.IDictionary] -and $package.Contains('workspaces') -and $null -ne $package['workspaces']) {
+            $relative = ([string]$project.RelativePath).Replace('\', '/').Trim('/')
+            if ([string]::IsNullOrWhiteSpace($relative)) { $relative = '.' }
+            $workspaceDirectories.Add($relative)
+        }
+    }
+    foreach ($project in @($Projects)) {
+        if ($null -eq $project) { continue }
+        $type = [string]$project.Type
+        $key = if ($type -eq 'npm') { 'npm' } elseif ($type -eq 'dotnet') { 'nuget' } else { '' }
+        if ([string]::IsNullOrWhiteSpace($key)) { continue }
+        $directory = if ($type -eq 'dotnet') {
+            [System.IO.Path]::GetRelativePath($RepositoryRoot, [string]$project.Directory).Replace('\', '/').Trim('/')
+        }
+        else {
+            ([string]$project.RelativePath).Replace('\', '/').Trim('/')
+        }
+        if ([string]::IsNullOrWhiteSpace($directory)) { $directory = '.' }
+        $evidence = if ($type -eq 'npm') {
+            if ($directory -eq '.') { 'package.json' } else { "$directory/package.json" }
+        }
+        else { [string]$project.RelativePath }
+        $coverageDirectories = [System.Collections.Generic.List[string]]::new()
+        $coverageDirectories.Add($directory)
+        if ($type -eq 'npm') {
+            foreach ($workspace in $workspaceDirectories) {
+                if ($workspace -eq '.' -or $directory -eq $workspace -or $directory.StartsWith("$workspace/")) {
+                    if (-not $coverageDirectories.Contains($workspace)) { $coverageDirectories.Add($workspace) }
+                }
+            }
+        }
+        $dedupeKey = "$key|$directory|$evidence"
+        if (-not $seen.Add($dedupeKey)) { continue }
+        $targets.Add([pscustomobject]@{
+                Key                 = $key
+                DisplayName         = $displayNames[$key]
+                Directory           = $directory
+                Evidence            = $evidence
+                CoverageDirectories = @($coverageDirectories.ToArray() | Select-Object -Unique)
+            })
+    }
+
+    $files = @(Get-AlmDiagnosticRepositoryFile -RepositoryRoot $RepositoryRoot -ExcludePatterns $ExcludePatterns)
+    $addTarget = {
+        param([string]$Key, [string]$Directory, [string]$Evidence)
+        $normalizedDirectory = ([string]$Directory).Replace('\', '/').Trim('/')
+        if ([string]::IsNullOrWhiteSpace($normalizedDirectory)) { $normalizedDirectory = '.' }
+        $dedupeKey = "$Key|$normalizedDirectory|$Evidence"
+        if (-not $seen.Add($dedupeKey)) { return }
+        $targets.Add([pscustomobject]@{
+                Key                 = $Key
+                DisplayName         = $displayNames[$Key]
+                Directory           = $normalizedDirectory
+                Evidence            = $Evidence
+                CoverageDirectories = @($normalizedDirectory)
+            })
+    }
+
+    $workflowsPath = Join-Path $RepositoryRoot '.github/workflows'
+    if (Test-Path -LiteralPath $workflowsPath -PathType Container) {
+        foreach ($workflow in @(Get-ChildItem -LiteralPath $workflowsPath -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.yml', '.yaml') } | Sort-Object Name)) {
+            $relative = [System.IO.Path]::GetRelativePath($RepositoryRoot, $workflow.FullName).Replace('\', '/')
+            & $addTarget 'github-actions' '.' $relative
+        }
+    }
+    foreach ($rootActionName in @('action.yml', 'action.yaml')) {
+        $rootAction = Join-Path $RepositoryRoot $rootActionName
+        if (Test-Path -LiteralPath $rootAction -PathType Leaf) { & $addTarget 'github-actions' '.' $rootActionName }
+    }
+    $actionsPath = Join-Path $RepositoryRoot '.github/actions'
+    if (Test-Path -LiteralPath $actionsPath -PathType Container) {
+        foreach ($actionFile in @(Get-ChildItem -LiteralPath $actionsPath -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('action.yml', 'action.yaml') } | Sort-Object FullName)) {
+            $relative = [System.IO.Path]::GetRelativePath($RepositoryRoot, $actionFile.FullName).Replace('\', '/')
+            $directory = [System.IO.Path]::GetRelativePath($RepositoryRoot, $actionFile.DirectoryName).Replace('\', '/')
+            & $addTarget 'github-actions' $directory $relative
+        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.devcontainer.json') -PathType Leaf) {
+        & $addTarget 'devcontainers' '.' '.devcontainer.json'
+    }
+    $devcontainerPath = Join-Path $RepositoryRoot '.devcontainer'
+    if (Test-Path -LiteralPath $devcontainerPath -PathType Container) {
+        foreach ($devcontainerFile in @(Get-ChildItem -LiteralPath $devcontainerPath -Recurse -File -Filter 'devcontainer.json' -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+            $relative = [System.IO.Path]::GetRelativePath($RepositoryRoot, $devcontainerFile.FullName).Replace('\', '/')
+            & $addTarget 'devcontainers' '.' $relative
+        }
+    }
+    foreach ($file in $files) {
+        $relative = [System.IO.Path]::GetRelativePath($RepositoryRoot, $file.FullName).Replace('\', '/')
+        $directory = [System.IO.Path]::GetRelativePath($RepositoryRoot, $file.DirectoryName).Replace('\', '/')
+        if ([string]::IsNullOrWhiteSpace($directory)) { $directory = '.' }
+        if ($file.Name -ieq 'Dockerfile' -or $file.Extension -ieq '.dockerfile') {
+            & $addTarget 'docker' $directory $relative
+        }
+        if ($file.Extension -ieq '.tf') {
+            & $addTarget 'terraform' $directory $relative
+        }
+    }
+    return @($targets.ToArray() | Sort-Object Key, Evidence)
+}
+
+function Get-AlmDiagnosticRenovateManager {
+    <#
+    .SYNOPSIS
+        Maps a detected technology key to its Renovate manager name.
+    #>
+    param([Parameter(Mandatory)][string]$Key)
+
+    switch ($Key) {
+        'npm' { return 'npm' }
+        'nuget' { return 'nuget' }
+        'github-actions' { return 'github-actions' }
+        'devcontainers' { return 'devcontainer' }
+        'docker' { return 'dockerfile' }
+        'terraform' { return 'terraform' }
+    }
+    return ''
+}
+
+function Test-AlmDiagnosticDirectoryCovered {
+    <#
+    .SYNOPSIS
+        Tests whether a configured dependency update directory covers a target directory.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$TargetDirectory,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$ConfiguredDirectory
+    )
+
+    $target = ([string]$TargetDirectory).Trim().Replace('\', '/').Trim('/')
+    if ([string]::IsNullOrWhiteSpace($target) -or $target -eq '.') { $target = '' }
+    $configured = ([string]$ConfiguredDirectory).Trim().Replace('\', '/').Trim('/')
+    if ([string]::IsNullOrWhiteSpace($configured) -or $configured -eq '.') { $configured = '' }
+    if ($configured.Contains('*')) {
+        $targetForMatch = if ([string]::IsNullOrWhiteSpace($target)) { '.' } else { $target }
+        $pattern = if ([string]::IsNullOrWhiteSpace($configured)) { '.' } else { $configured }
+        return $targetForMatch -like $pattern
+    }
+    return $target -ieq $configured
+}
+
+function Test-AlmDiagnosticRenovatePathIgnored {
+    <#
+    .SYNOPSIS
+        Tests whether Renovate ignorePaths excludes a target evidence path.
+    #>
+    param(
+        [Parameter()][AllowEmptyCollection()][string[]]$IgnorePaths = @(),
+        [Parameter(Mandatory)][string]$Evidence,
+        [Parameter(Mandatory)][string]$Directory
+    )
+
+    if (@($IgnorePaths).Count -eq 0) { return $false }
+    $target = ([string]$Evidence).Trim().Replace('\', '/')
+    $targetDirectory = ([string]$Directory).Trim().Replace('\', '/').Trim('/')
+    $ignored = $false
+    foreach ($rawPattern in @($IgnorePaths)) {
+        if ([string]::IsNullOrWhiteSpace([string]$rawPattern)) { continue }
+        $pattern = ([string]$rawPattern).Trim().Replace('\', '/')
+        $negated = $pattern.StartsWith('!')
+        if ($negated) { $pattern = $pattern.Substring(1) }
+        $pattern = $pattern -replace '^\./', '' -replace '^/', ''
+        $pattern = $pattern.TrimEnd('/')
+        if ([string]::IsNullOrWhiteSpace($pattern)) { continue }
+        $candidateMatches = ($target -like $pattern) -or ($target -like "$pattern/*")
+        if (-not [string]::IsNullOrWhiteSpace($targetDirectory) -and $targetDirectory -ne '.') {
+            $candidateMatches = $candidateMatches -or ($targetDirectory -like $pattern) -or ($targetDirectory -like "$pattern/*")
+        }
+        if ($candidateMatches) { $ignored = -not $negated }
+    }
+    return $ignored
+}
+
+function Get-AlmDiagnosticDependencyUpdateCoverage {
+    <#
+    .SYNOPSIS
+        Evaluates which detected technologies have an enabled update configuration.
+    .DESCRIPTION
+        Combines Dependabot and Renovate configuration evidence into one coverage
+        result per detected technology. Covered technologies have no finding;
+        uncovered ones carry the first uncovered location, its count and the
+        reason the checked-in configurations do not cover it.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Targets = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Configurations = @(),
+        [Parameter()][AllowEmptyString()][string]$Platform = ''
+    )
+
+    $results = [System.Collections.Generic.List[object]]::new()
+    foreach ($group in @($Targets | Group-Object -Property Key)) {
+        $items = @($group.Group | Sort-Object Evidence)
+        $first = $items[0]
+        $uncovered = [System.Collections.Generic.List[object]]::new()
+        foreach ($target in $items) {
+            $covered = $false
+            foreach ($configuration in @($Configurations)) {
+                if ($null -eq $configuration) { continue }
+                if (-not [bool](Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'Active')) { continue }
+                if (-not [string]::IsNullOrWhiteSpace([string](Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'ParseError'))) { continue }
+                $tool = [string](Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'Tool')
+                if ($tool -eq 'Renovate') {
+                    if (-not [bool](Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'Enabled')) { continue }
+                    $manager = Get-AlmDiagnosticRenovateManager -Key ([string]$target.Key)
+                    $managers = @((Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'EnabledManagers') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+                    if ($managers.Count -gt 0 -and @($managers | Where-Object { [string]$_ -ieq $manager }).Count -eq 0) { continue }
+                    if (Test-AlmDiagnosticRenovatePathIgnored -IgnorePaths @((Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'IgnorePaths')) -Evidence ([string]$target.Evidence) -Directory ([string]$target.Directory)) { continue }
+                    $covered = $true
+                    break
+                }
+                if ($tool -eq 'Dependabot') {
+                    foreach ($update in @((Get-AlmDiagnosticPropertyValue -InputObject $configuration -PropertyName 'Updates'))) {
+                        if ($null -eq $update) { continue }
+                        if ([string]$update.Ecosystem -ine [string]$target.Key) { continue }
+                        if (-not [bool]$update.Enabled) { continue }
+                        foreach ($configuredDirectory in @($update.Directories)) {
+                            foreach ($targetDirectory in @($target.CoverageDirectories)) {
+                                if (Test-AlmDiagnosticDirectoryCovered -TargetDirectory ([string]$targetDirectory) -ConfiguredDirectory ([string]$configuredDirectory)) {
+                                    $covered = $true
+                                    break
+                                }
+                            }
+                            if ($covered) { break }
+                        }
+                        if ($covered) { break }
+                    }
+                    if ($covered) { break }
+                }
+            }
+            if (-not $covered) { $uncovered.Add($target) }
+        }
+
+        if ($uncovered.Count -eq 0) {
+            $results.Add([pscustomobject]@{
+                    Key            = [string]$first.Key
+                    DisplayName    = [string]$first.DisplayName
+                    Evidence       = [string]$first.Evidence
+                    IsCovered      = $true
+                    Reason         = ''
+                    UncoveredCount = 0
+                })
+            continue
+        }
+
+        $bad = $uncovered[0]
+        $reasons = [System.Collections.Generic.List[string]]::new()
+        if (@($Configurations | Where-Object { $null -ne $_ }).Count -eq 0) {
+            $suffix = if ([string]::IsNullOrWhiteSpace($Platform)) { '' } else { " for $Platform" }
+            $reasons.Add("no Dependabot or Renovate configuration was found$suffix.")
+        }
+        else {
+            foreach ($configuration in @($Configurations)) {
+                if ($null -eq $configuration) { continue }
+                $tool = [string]$configuration.Tool
+                $path = [string]$configuration.Path
+                if (-not [string]::IsNullOrWhiteSpace([string]$configuration.ParseError)) {
+                    $reasons.Add("$tool configuration '$path' could not be read: $($configuration.ParseError)")
+                    continue
+                }
+                if (-not [bool]$configuration.Active) {
+                    $reasons.Add("$tool configuration '$path' is not active: $($configuration.InactiveReason)")
+                    continue
+                }
+                if ($tool -eq 'Renovate') {
+                    if (-not [bool]$configuration.Enabled) {
+                        $reasons.Add("Renovate configuration '$path' sets enabled = false")
+                        continue
+                    }
+                    $manager = Get-AlmDiagnosticRenovateManager -Key ([string]$bad.Key)
+                    $managers = @($configuration.EnabledManagers | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+                    if ($managers.Count -gt 0 -and @($managers | Where-Object { [string]$_ -ieq $manager }).Count -eq 0) {
+                        $reasons.Add("Renovate configuration '$path' does not enable the '$manager' manager")
+                        continue
+                    }
+                    if (Test-AlmDiagnosticRenovatePathIgnored -IgnorePaths @($configuration.IgnorePaths) -Evidence ([string]$bad.Evidence) -Directory ([string]$bad.Directory)) {
+                        $reasons.Add("Renovate configuration '$path' ignores '$($bad.Evidence)'")
+                        continue
+                    }
+                    $reasons.Add("Renovate configuration '$path' does not cover '$($bad.Evidence)'")
+                    continue
+                }
+                if ($tool -eq 'Dependabot') {
+                    $matching = @($configuration.Updates | Where-Object { $null -ne $_ -and [string]$_.Ecosystem -ieq [string]$bad.Key })
+                    if ($matching.Count -eq 0) {
+                        $reasons.Add("Dependabot configuration '$path' has no '$($bad.Key)' update entry")
+                        continue
+                    }
+                    $enabled = @($matching | Where-Object { [bool]$_.Enabled })
+                    if ($enabled.Count -eq 0) {
+                        $details = @($matching | ForEach-Object { [string]$_.DisableReason } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+                        $detailText = if ($details.Count -gt 0) { " ($($details -join '; '))" } else { '' }
+                        $reasons.Add("Dependabot configuration '$path' has no enabled '$($bad.Key)' update entry$detailText")
+                        continue
+                    }
+                    $reasons.Add("Dependabot configuration '$path' does not cover directory '$($bad.Directory)' for the '$($bad.Key)' ecosystem")
+                }
+            }
+        }
+        if ($reasons.Count -eq 0) { $reasons.Add('no enabled dependency update configuration covers it.') }
+        $results.Add([pscustomobject]@{
+                Key            = [string]$first.Key
+                DisplayName    = [string]$first.DisplayName
+                Evidence       = [string]$bad.Evidence
+                Directory      = [string]$bad.Directory
+                IsCovered      = $false
+                Reason         = ($reasons -join '; ')
+                UncoveredCount = $uncovered.Count
+            })
+    }
+    return @($results.ToArray() | Sort-Object Key)
+}
+
+function Get-AlmRepositoryDependencyUpdateFact {
+    <#
+    .SYNOPSIS
+        Collects dependency update configuration coverage from repository files.
+    .DESCRIPTION
+        Recognizes Dependabot and Renovate configurations for the repository's
+        configured Git platform, then checks each detected technology location
+        for an enabled update entry or manager. It reads checked-in files only
+        and never contacts GitHub, Azure DevOps or Renovate.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Projects = @()
+    )
+
+    $application = Get-AlmDiagnosticApplicationConfiguration -Configuration $Configuration
+    $providerValue = ([string](Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'provider')).Trim()
+    $platform = ''
+    if ($providerValue -match '^(?i:github)$') { $platform = 'GitHub' }
+    elseif ($providerValue -match '^(?i:azdo|azure.?devops)$') { $platform = 'Azure DevOps' }
+
+    $excludePatterns = @()
+    if ($null -ne $Configuration -and $Configuration -is [System.Collections.IDictionary]) {
+        try {
+            $settings = Get-AlmStaticAnalysisSettings -Config $Configuration
+            $excludePatterns = @($settings.exclude)
+        }
+        catch {
+            # Configuration validation reports malformed staticAnalysis settings.
+            $null = $_
+        }
+    }
+    $targets = @(Get-AlmRepositoryDependencyUpdateTarget -RepositoryRoot $RepositoryRoot -Projects $Projects -ExcludePatterns $excludePatterns)
+    if ($targets.Count -eq 0) { return @() }
+
+    $configurations = [System.Collections.Generic.List[object]]::new()
+    $renovate = Get-AlmRenovateConfiguration -RepositoryRoot $RepositoryRoot
+    if ($null -ne $renovate) { $configurations.Add($renovate) }
+
+    $githubFile = ''
+    foreach ($candidate in @('.github/dependabot.yml', '.github/dependabot.yaml')) {
+        if (Test-Path -LiteralPath (Join-Path $RepositoryRoot ($candidate -replace '/', [System.IO.Path]::DirectorySeparatorChar)) -PathType Leaf) { $githubFile = $candidate; break }
+    }
+    $azdoFile = ''
+    foreach ($candidate in @('.azuredevops/dependabot.yml', '.azuredevops/dependabot.yaml')) {
+        if (Test-Path -LiteralPath (Join-Path $RepositoryRoot ($candidate -replace '/', [System.IO.Path]::DirectorySeparatorChar)) -PathType Leaf) { $azdoFile = $candidate; break }
+    }
+    $dependabotFiles = [System.Collections.Generic.List[object]]::new()
+    if ($platform -eq 'GitHub') {
+        if (-not [string]::IsNullOrWhiteSpace($githubFile)) {
+            $dependabotFiles.Add([pscustomobject]@{ Path = $githubFile; Active = $true; InactiveReason = '' })
+        }
+    }
+    elseif ($platform -eq 'Azure DevOps') {
+        $hasTask = Test-AlmRepositoryDependabotPipelineTask -RepositoryRoot $RepositoryRoot
+        foreach ($candidate in @($githubFile, $azdoFile)) {
+            if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+            if ($hasTask) {
+                $dependabotFiles.Add([pscustomobject]@{ Path = $candidate; Active = $true; InactiveReason = '' })
+            }
+            else {
+                $dependabotFiles.Add([pscustomobject]@{
+                        Path           = $candidate
+                        Active         = $false
+                        InactiveReason = 'no checked-in Azure DevOps pipeline runs the dependabot task.'
+                    })
+            }
+        }
+    }
+    else {
+        if (-not [string]::IsNullOrWhiteSpace($githubFile)) {
+            $dependabotFiles.Add([pscustomobject]@{ Path = $githubFile; Active = $true; InactiveReason = '' })
+        }
+        if (-not [string]::IsNullOrWhiteSpace($azdoFile)) {
+            $hasTask = Test-AlmRepositoryDependabotPipelineTask -RepositoryRoot $RepositoryRoot
+            if ($hasTask) {
+                $dependabotFiles.Add([pscustomobject]@{ Path = $azdoFile; Active = $true; InactiveReason = '' })
+            }
+            else {
+                $dependabotFiles.Add([pscustomobject]@{
+                        Path           = $azdoFile
+                        Active         = $false
+                        InactiveReason = 'no checked-in Azure DevOps pipeline runs the dependabot task.'
+                    })
+            }
+        }
+    }
+    foreach ($entry in $dependabotFiles) {
+        $parseError = ''
+        $updates = @()
+        try {
+            $content = Get-Content -LiteralPath (Join-Path $RepositoryRoot ($entry.Path -replace '/', [System.IO.Path]::DirectorySeparatorChar)) -Raw
+            $parsed = ConvertFrom-AlmDependabotConfiguration -Content $content
+            $parseError = [string]$parsed.ParseError
+            $updates = @($parsed.Updates)
+        }
+        catch {
+            $parseError = $_.Exception.Message
+        }
+        $configurations.Add([pscustomobject]@{
+                Tool            = 'Dependabot'
+                Path            = $entry.Path
+                Active          = $entry.Active
+                InactiveReason  = $entry.InactiveReason
+                Enabled         = $true
+                EnabledManagers = @()
+                IgnorePaths     = @()
+                ParseError      = $parseError
+                Updates         = @($updates)
+            })
+    }
+    return @(Get-AlmDiagnosticDependencyUpdateCoverage -Targets $targets -Configurations @($configurations.ToArray()) -Platform $platform)
+}
+
+function Test-AlmDiagnosticNpmPlaceholderTestScript {
+    <#
+    .SYNOPSIS
+        Tests whether package.json scripts.test is blank or the npm init placeholder.
+    #>
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Script)
+
+    if ([string]::IsNullOrWhiteSpace($Script)) { return $true }
+    $trimmed = $Script.Trim()
+    if ($trimmed -match '(?i)no test specified') { return $true }
+    return ($trimmed -match '^(?i:exit\s+1)$')
+}
+
+function Test-AlmDiagnosticNpmProjectTest {
+    <#
+    .SYNOPSIS
+        Tests whether an npm project has a test script or common test files.
+    .DESCRIPTION
+        Accepts a non-placeholder package.json scripts.test command or a file
+        with a test/spec/cypress name or inside a common test directory. Test
+        files inside node_modules and generated output directories are ignored.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectDirectory,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Package
+    )
+
+    $scripts = Get-AlmDiagnosticPropertyValue -InputObject $Package -PropertyName 'scripts'
+    if ($scripts -is [System.Collections.IDictionary]) {
+        $testScript = [string](Get-AlmDiagnosticPropertyValue -InputObject $scripts -PropertyName 'test')
+        if (-not (Test-AlmDiagnosticNpmPlaceholderTestScript -Script $testScript)) { return $true }
+    }
+    $ignoredDirectories = @(
+        '.alm4dataverse', '.git', '.terraform', 'TestResults', 'artifacts',
+        'bin', 'build', 'coverage', 'dist', 'node_modules', 'obj', 'out'
+    )
+    $testDirectoryNames = @('__tests__', 'test', 'tests', 'spec', 'specs')
+    $scriptExtensions = @('.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.html')
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($ProjectDirectory)
+    while ($stack.Count -gt 0) {
+        $directory = $stack.Pop()
+        foreach ($file in @(Get-ChildItem -LiteralPath $directory -File -ErrorAction SilentlyContinue)) {
+            if ($file.Name -match '(?i)\.(?:test|spec|cy)\.[^.]+$') { return $true }
+            $relative = [System.IO.Path]::GetRelativePath($ProjectDirectory, $file.FullName).Replace('\', '/')
+            $segments = @($relative -split '/')
+            if ($segments.Count -gt 1 -and $scriptExtensions -contains $file.Extension.ToLowerInvariant()) {
+                foreach ($segment in @($segments[0..($segments.Count - 2)])) {
+                    if ($segment -in $testDirectoryNames) { return $true }
+                }
+            }
+        }
+        foreach ($child in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($child.Name -in $ignoredDirectories) { continue }
+            $stack.Push($child.FullName)
+        }
+    }
+    return $false
+}
+
+function Test-AlmDiagnosticDotnetTestProject {
+    <#
+    .SYNOPSIS
+        Tests whether an MSBuild project is a test project.
+    .DESCRIPTION
+        Recognizes IsTestProject=true and common test SDK or framework package
+        references from the project, ancestor build props and packages.config.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]$Model,
+        [Parameter()][AllowEmptyCollection()][string[]]$PackageConfigIds = @()
+    )
+
+    $isTestProperty = if ($Model.Properties.ContainsKey('IsTestProject')) { ([string]$Model.Properties['IsTestProject']).Trim() } else { '' }
+    if ($isTestProperty -match '^(?i:true)$') { return $true }
+    $packageNames = @($Model.PackageReferences) + @($Model.AnalyzerIncludes) + @($PackageConfigIds)
+    foreach ($packageName in @($packageNames)) {
+        if ([string]::IsNullOrWhiteSpace([string]$packageName)) { continue }
+        if ([string]$packageName -match '^(?i:Microsoft\.NET\.Test\.Sdk)$' -or
+            [string]$packageName -match '^(?i:xunit(?:\.|$))' -or
+            [string]$packageName -match '^(?i:NUnit(?:\.|$)|nunit$)' -or
+            [string]$packageName -match '^(?i:MSTest\.)' -or
+            [string]$packageName -match '^(?i:Microsoft\.VisualStudio\.TestPlatform\.TestFramework)' -or
+            [string]$packageName -match '^(?i:TUnit(?:\.|$))' -or
+            [string]$packageName -match '^(?i:bunit(?:\.|$))' -or
+            [string]$packageName -match '^(?i:Microsoft\.Playwright\.(?:NUnit|MSTest|Xunit))') {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-AlmDiagnosticDotnetTestAttribute {
+    <#
+    .SYNOPSIS
+        Tests whether a dotnet project source tree contains common test attributes.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$ProjectDirectory)
+
+    if (-not (Test-Path -LiteralPath $ProjectDirectory -PathType Container)) { return $false }
+    $ignoredDirectories = @(
+        '.alm4dataverse', '.git', '.terraform', 'TestResults', 'artifacts',
+        'bin', 'build', 'coverage', 'dist', 'node_modules', 'obj', 'out'
+    )
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($ProjectDirectory)
+    while ($stack.Count -gt 0) {
+        $directory = $stack.Pop()
+        foreach ($file in @(Get-ChildItem -LiteralPath $directory -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.cs', '.vb', '.fs') })) {
+            try { $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop }
+            catch { continue }
+            if ($content -match '(?i)(?:\[\s*(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod)\b|<\s*(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod)\s*>)') {
+                return $true
+            }
+        }
+        foreach ($child in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($child.Name -in $ignoredDirectories) { continue }
+            $stack.Push($child.FullName)
+        }
+    }
+    return $false
+}
+
+function Get-AlmRepositoryProjectTestFact {
+    <#
+    .SYNOPSIS
+        Collects test evidence for detected npm and dotnet projects.
+    .DESCRIPTION
+        Reads package.json files, MSBuild models, test project references and
+        source attributes without running tests. Workspace root package.json
+        files that declare workspaces are skipped because their member projects
+        are evaluated separately. Malformed project files are skipped so the
+        existing static analysis invalid-file rules own those findings.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Projects = @(),
+        [Parameter()][AllowEmptyString()][string]$DotnetBuildPropsFile = 'Directory.Build.props'
+    )
+
+    $facts = [System.Collections.Generic.List[object]]::new()
+    $dotnetProjects = [System.Collections.Generic.List[object]]::new()
+    $propsFile = if ([string]::IsNullOrWhiteSpace($DotnetBuildPropsFile)) { 'Directory.Build.props' } else { $DotnetBuildPropsFile }
+    foreach ($project in @($Projects)) {
+        if ($null -eq $project) { continue }
+        if ([string]$project.Type -eq 'npm') {
+            $packagePath = Join-Path ([string]$project.Path) 'package.json'
+            try { $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable -Depth 100 -ErrorAction Stop }
+            catch { continue }
+            if ($package -isnot [System.Collections.IDictionary]) { continue }
+            if ($package.Contains('workspaces') -and $null -ne $package['workspaces']) { continue }
+            $facts.Add([pscustomobject]@{
+                    Type    = 'npm'
+                    Project = [string]$project.RelativePath
+                    HasTests = [bool](Test-AlmDiagnosticNpmProjectTest -ProjectDirectory ([string]$project.Path) -Package $package)
+                })
+            continue
+        }
+        if ([string]$project.Type -ne 'dotnet') { continue }
+        try {
+            $model = Get-AlmStaticAnalysisMsBuildModel -ProjectPath ([string]$project.Path) -SourceDirectory $RepositoryRoot -BuildPropsFile $propsFile
+        }
+        catch {
+            continue
+        }
+        $packageConfigIds = [System.Collections.Generic.List[string]]::new()
+        $packageConfigPath = Join-Path ([string]$project.Directory) 'packages.config'
+        if (Test-Path -LiteralPath $packageConfigPath -PathType Leaf) {
+            try {
+                $packageConfig = [xml](Get-Content -LiteralPath $packageConfigPath -Raw)
+                foreach ($node in @($packageConfig.SelectNodes("//*[local-name()='package']"))) {
+                    foreach ($attribute in @($node.Attributes)) {
+                        if ($attribute.LocalName -ieq 'id' -and -not [string]::IsNullOrWhiteSpace($attribute.Value)) {
+                            $packageConfigIds.Add($attribute.Value.Trim())
+                            break
+                        }
+                    }
+                }
+            }
+            catch {
+                # The static analysis invalid packages.config rule owns malformed legacy files.
+                $null = $_
+            }
+        }
+        $isTest = Test-AlmDiagnosticDotnetTestProject -Model $model -PackageConfigIds @($packageConfigIds.ToArray())
+        $references = [System.Collections.Generic.List[string]]::new()
+        foreach ($include in @($model.ProjectReferences)) {
+            foreach ($part in @(([string]$include) -split ';')) {
+                $reference = $part.Trim().Replace('\', '/')
+                if ([string]::IsNullOrWhiteSpace($reference) -or $reference.Contains('$(')) { continue }
+                try {
+                    $reachable = [System.IO.Path]::GetFullPath((Join-Path ([string]$project.Directory) ($reference -replace '/', [System.IO.Path]::DirectorySeparatorChar)))
+                    $references.Add($reachable)
+                }
+                catch {
+                    continue
+                }
+            }
+        }
+        $dotnetProjects.Add([pscustomobject]@{
+                Project    = $project
+                FullPath   = [System.IO.Path]::GetFullPath([string]$project.Path)
+                IsTest     = [bool]$isTest
+                References = @($references.ToArray())
+            })
+    }
+
+    $testedProjectPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $dotnetProjects) {
+        if (-not [bool]$entry.IsTest) { continue }
+        foreach ($referencePath in @($entry.References)) {
+            [void]$testedProjectPaths.Add([System.IO.Path]::GetFullPath($referencePath))
+        }
+    }
+    foreach ($entry in $dotnetProjects) {
+        if ([bool]$entry.IsTest) { continue }
+        $hasTests = $testedProjectPaths.Contains([System.IO.Path]::GetFullPath($entry.FullPath))
+        if (-not $hasTests) {
+            $hasTests = Test-AlmDiagnosticDotnetTestAttribute -ProjectDirectory ([string]$entry.Project.Directory)
+        }
+        $facts.Add([pscustomobject]@{
+                Type     = 'dotnet'
+                Project  = [string]$entry.Project.RelativePath
+                HasTests = [bool]$hasTests
+            })
+    }
+    return @($facts.ToArray() | Sort-Object Type, Project)
+}
+
 function Get-AlmRepositoryDiagnosticFact {
     <#
     .SYNOPSIS
@@ -3156,6 +4422,32 @@ function Get-AlmRepositoryDiagnosticFact {
     }
 
     $environmentVariableFacts = Get-AlmDiagnosticSolutionEnvironmentVariableFact -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions
+    $projectTestFacts = $null
+    $dependencyUpdateCoverage = $null
+    if (Get-Command -Name 'Get-AlmRepositoryProject' -ErrorAction SilentlyContinue) {
+        try {
+            $repositoryProjects = @(Get-AlmRepositoryProject -Config $Configuration -SourceDirectory $RepositoryRoot)
+            $dotnetBuildPropsFile = 'Directory.Build.props'
+            if ($null -ne $Configuration -and $Configuration -is [hashtable]) {
+                try {
+                    $projectSettings = Get-AlmStaticAnalysisSettings -Config $Configuration
+                    if ($projectSettings.ecosystems.ContainsKey('dotnet')) {
+                        $dotnetBuildPropsFile = [string]$projectSettings.ecosystems.dotnet.buildPropsFile
+                    }
+                }
+                catch {
+                    # Configuration validation reports malformed staticAnalysis settings.
+                    $null = $_
+                }
+            }
+            $projectTestFacts = @(Get-AlmRepositoryProjectTestFact -RepositoryRoot $RepositoryRoot -Projects $repositoryProjects -DotnetBuildPropsFile $dotnetBuildPropsFile)
+            $dependencyUpdateCoverage = @(Get-AlmRepositoryDependencyUpdateFact -Configuration $Configuration -RepositoryRoot $RepositoryRoot -Projects $repositoryProjects)
+        }
+        catch {
+            $projectTestFacts = $null
+            $dependencyUpdateCoverage = $null
+        }
+    }
     return @{
         ComponentCandidates      = @(Get-AlmSolutionFileComponentCandidate -RepositoryRoot $RepositoryRoot -SolutionEntries $solutions)
         ApplicationConfiguration = $application
@@ -3168,5 +4460,7 @@ function Get-AlmRepositoryDiagnosticFact {
         EnvironmentVariableValueComponents = @($environmentVariableFacts.ValueComponents)
         HookStages               = @(Get-AlmConfigurationHookStageName)
         StaticAnalysisIssues     = $staticAnalysisIssues
+        ProjectTestFacts         = $projectTestFacts
+        DependencyUpdateCoverage = $dependencyUpdateCoverage
     }
 }

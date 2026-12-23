@@ -3174,7 +3174,7 @@ staticAnalysis = @{
 
 | Setting | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip. `*` matches across folder separators, for example `'legacy/*'`. |
+| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip in static analysis and project diagnostics. `*` matches across folder separators, for example `'legacy/*'`. |
 | `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
 | `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | [`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/), `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
 | `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
@@ -3251,6 +3251,13 @@ When the check runs, BUILD reports each gap as an `ALM-100` to `ALM-114`
 [configuration warning](configuration-warnings.md). Warnings link to their
 documentation page and can be suppressed or escalated with the shared warning
 controls.
+
+The same project discovery and `staticAnalysis.exclude` patterns feed two
+repository diagnostics reported by BUILD and guided setup: `ALM-115` and `ALM-116`
+warn when detected npm or .NET projects do not appear to have tests, and `ALM-117`
+warns when detected technologies have no enabled Dependabot or Renovate update
+configuration. See [configuration warnings](configuration-warnings.md) for their
+documentation links and suppression controls.
 
 ## Advanced - Fork Configuration
 

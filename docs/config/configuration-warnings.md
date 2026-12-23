@@ -106,8 +106,18 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-112 | A .NET project uses an analysis level outside the accepted baseline. | BUILD | [Static analysis .NET analysis level insufficient](warnings/alm-112-static-analysis-dotnet-analysis-level-insufficient.md) |
 | ALM-113 | A legacy .NET Framework project does not set EffectiveAnalysisLevel. | BUILD | [Static analysis legacy .NET analysis level missing](warnings/alm-113-static-analysis-legacy-analysis-level-missing.md) |
 | ALM-114 | A legacy .NET Framework project does not reference the legacy analyzer package. | BUILD | [Static analysis legacy .NET analyzer package missing](warnings/alm-114-static-analysis-legacy-analyzer-package-missing.md) |
+| ALM-115 | An npm project has no detected test files or usable test script. | BUILD and setup | [npm project tests not detected](warnings/alm-115-npm-project-tests-missing.md) |
+| ALM-116 | A .NET project has no detected test project reference or test attributes. | BUILD and setup | [.NET project tests not detected](warnings/alm-116-dotnet-project-tests-missing.md) |
+| ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency update configuration missing](warnings/alm-117-dependency-update-configuration-missing.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
+
+Project diagnostics (`ALM-115` to `ALM-117`) report npm and .NET projects without
+detected tests and detected technologies without enabled Dependabot or Renovate
+updates. BUILD and guided setup both assess them from checked-in repository files
+using the same project discovery and `staticAnalysis.exclude` patterns. They are
+advisory heuristics and can be suppressed or escalated like any other configuration
+warning.
 
 ## Suppressing warnings
 
