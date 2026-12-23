@@ -28,6 +28,10 @@
 .PARAMETER SkipVersionCollisionGuard
     Skips the remote package-content claim for temporary packages, such as the
     unmanaged package created by IMPORT. Normal BUILD runs should not use this.
+.PARAMETER SkipPackageDeployer
+    Skips Package Deployer package generation, bundled module staging and recipient
+    files even when usePackageDeployer is enabled. IMPORT uses this because IMPORT
+    always uses script-based deployment and never uses Package Deployer.
 .NOTES
     Run installdependencies.ps1 first in this process. Requires PowerShell 7 for
     parallel packing/checks. Checker failures write reports before throwing;
@@ -55,7 +59,9 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$ArtifactStagingDirectory,
 
-    [switch]$SkipVersionCollisionGuard
+    [switch]$SkipVersionCollisionGuard,
+
+    [switch]$SkipPackageDeployer
 )
 
 $ErrorActionPreference = "Stop"
@@ -1766,6 +1772,12 @@ try {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $usePackageDeployer = Get-AlmUsePackageDeployer -Config $config
+if ($SkipPackageDeployer) {
+    $usePackageDeployer = $false
+}
+elseif ($usePackageDeployer) {
+    Assert-AlmPackageDeployerWindows
+}
 # Report configuration warnings before rejecting incompatible Dataverse-dependent settings in
 # a Dataverse-independent build, so the warning names the settings alongside the error.
 if (-not (Test-AlmRequiresDataverse -Config $config)) {
@@ -2688,7 +2700,7 @@ foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
 $pacToolPath = Join-Path (Join-Path $HOME '.alm4dataverse') 'tools'
 $pacCommand = Get-Command pac -ErrorAction SilentlyContinue
 $resolvedPacVersion = ''
-if ($config.ContainsKey('usePackageDeployer') -and $config['usePackageDeployer'] -eq $true -and $pacCommand) {
+if ($usePackageDeployer -and $pacCommand) {
     # Package Deployer runs on Windows with the PAC MSI launcher. Prefer the active
     # pac executable over a stale dotnet-tool PAC that may remain in the tool cache.
     $resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacCommand.Source
@@ -2762,7 +2774,7 @@ if ($usePackageDeployer) {
     }
 }
 else {
-    Write-AlmCiDebug 'Package Deployer build skipped (usePackageDeployer is false).'
+    Write-AlmCiDebug 'Package Deployer build skipped (usePackageDeployer is false or disabled for this build).'
 }
 
 Write-AlmCiSection "Build completed successfully!"

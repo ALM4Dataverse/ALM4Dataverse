@@ -12,6 +12,9 @@ BUILD or DEPLOY scope is not a Windows runner, or its configuration does not pro
 it is Windows. Package Deployer BUILD and DEPLOY require Windows because the package
 project targets .NET Framework 4.7.2, the deployment host runs PowerShell 7
 (`pwsh.exe`) and `pac package deploy` needs the Windows Power Platform CLI MSI launcher.
+Package Deployer deployment applies to DEPLOY and BUILD validation operations;
+IMPORT skips Package Deployer package generation and always uses the script deployment
+path.
 
 The warning is reported when the effective runner for BUILD or DEPLOY:
 

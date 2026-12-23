@@ -150,19 +150,23 @@ assignments, CMR, SharePoint PnP, Fabric, assurance and verification behavior. O
 such as deployment receipts and Playwright reports are copied back to the outer artifact
 directory for upload.
 
-- Package Deployer BUILD and deployment require Windows runners. The package project
+- Package Deployer BUILD and DEPLOY require Windows runners. The package project
   targets .NET Framework 4.7.2, the packaged deployment script requires PowerShell 7
   (`pwsh.exe`) on `PATH`, and `pac package deploy` requires PAC's Windows MSI launcher.
+  BUILD and managed DEPLOY stop with a clear Windows requirement on other operating
+  systems. Package Deployer deployment applies only to `DEPLOY` operations.
 - `setup-github.ps1` generates `windows-latest` BUILD and DEPLOY jobs when
   `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
   setup or `-ApplyConfig` after enabling the setting to regenerate existing workflows.
   Manually maintained workflows and Azure DevOps pipelines must use Windows agents for
-  both stages.
-- `UseUnmanagedSolutions` (IMPORT) and solutions with `deployUnmanaged = $true` fall back
-  to the script-based deployment path. Guided setup and BUILD emit
-  [ALM-119](../config/warnings/alm-119-package-deployer-limitation.md) for this fallback,
-  a missing solution, the unsupported `'prerelease'` PAC selector and BUILD/DEPLOY job
-  containers.
+  both stages. IMPORT never uses Package Deployer, so its runner is unaffected.
+- `IMPORT` always uses the script-based deployment path and skips Package Deployer
+  package generation even when `usePackageDeployer` is enabled; its runner is therefore
+  unaffected. `UseUnmanagedSolutions` and solutions with `deployUnmanaged = $true` use
+  the script-based deployment path. Guided setup and BUILD emit
+  [ALM-119](../config/warnings/alm-119-package-deployer-limitation.md) for unmanaged
+  solution fallback, a missing solution, the unsupported `'prerelease'` PAC selector and
+  BUILD/DEPLOY job containers.
 - Guided setup and BUILD emit
   [ALM-118](../config/warnings/alm-118-package-deployer-runner.md) when a BUILD or DEPLOY
   runner is not Windows or cannot be confirmed as Windows from its labels, image or
@@ -388,13 +392,15 @@ deployment attempt. Behaviour, receipts and verification hooks are in
 
 ## Deployment Sequence
 
-`DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence,
-except the optional [Package Deployer preview](#optional-package-deployer-preview)
-replaces the managed script path with `pac package deploy` and runs the script sequence
-inside the package. They differ in their target and package selection: `DEPLOY` deploys
-the selected build to a deployment environment, `IMPORT` builds from source and deploys
-unmanaged packages to a development environment, and BUILD validation deploys to its
-validation environment.
+`DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence.
+For managed `DEPLOY` and BUILD validation, the optional
+[Package Deployer preview](#optional-package-deployer-preview) replaces the script path
+with `pac package deploy` and runs the script sequence inside the package. `IMPORT`
+always uses the script path and skips Package Deployer package generation. The
+operations differ in their target and package selection: `DEPLOY` deploys the selected
+build to a deployment environment, `IMPORT` builds from source and deploys unmanaged
+packages to a development environment, and BUILD validation deploys to its validation
+environment.
 Optional item and hook [`dependsOn` dependencies](../config/alm-config.md#deployment-dependencies)
 can move individual items or add dependency ordering to hooks without changing items
 that keep their defaults. See

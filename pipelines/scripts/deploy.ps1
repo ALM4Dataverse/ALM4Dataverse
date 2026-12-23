@@ -147,9 +147,13 @@ $hasUnmanagedSolution = @($configuredSolutions | Where-Object {
     }).Count -gt 0
 $packagePath = Join-Path $ArtifactsPath 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
 $usePackageDeployment = $packageDeployerEnabled -and
+    $Operation -ne 'IMPORT' -and
     -not $UseUnmanagedSolutions -and
     -not $hasUnmanagedSolution -and
     -not $insidePackageDeployer
+if ($usePackageDeployment) {
+    Assert-AlmPackageDeployerWindows
+}
 $assuranceContext = New-AlmDeploymentAssuranceContext -ArtifactsPath $ArtifactsPath -Config $solutionsConfig -Operation $Operation
 $assuranceContext['UseUnmanagedSolutions'] = [bool]$UseUnmanagedSolutions
 $startTargetMutation = {
@@ -551,6 +555,9 @@ if ($usePackageDeployment) {
 
 if ($packageDeployerEnabled -and ($UseUnmanagedSolutions -or $hasUnmanagedSolution)) {
     Write-Host '##[section]Package Deployer deployment is enabled, but unmanaged deployment was requested. Falling back to script-based deployment.'
+}
+if ($packageDeployerEnabled -and $Operation -eq 'IMPORT' -and -not $insidePackageDeployer) {
+    Write-Host '##[section]Package Deployer applies only to DEPLOY and BUILD validation. Running IMPORT through script-based deployment.'
 }
 if ($packageDeployerEnabled -and $insidePackageDeployer) {
     Write-AlmCiDebug 'Detected in-package deployment context. Running script-based deployment steps inside the Package Deployer package.'

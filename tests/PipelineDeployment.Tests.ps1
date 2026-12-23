@@ -191,13 +191,16 @@ BeforeAll {
     function Write-DeploymentConfig {
         param(
             [string]$Settings = '',
-            [bool]$VersionCollisionGuard = $false
+            [bool]$VersionCollisionGuard = $false,
+            [bool]$UsePackageDeployer = $false
         )
         $versionCollisionGuardLiteral = if ($VersionCollisionGuard) { '$true' } else { '$false' }
+        $packageDeployerLine = if ($UsePackageDeployer) { "    usePackageDeployer = `$true" } else { '' }
         Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
 @{
     solutions = @(@{ name = 'Example'; $Settings })
     build = @{ parallel = `$false; versionCollisionGuard = $versionCollisionGuardLiteral }
+$packageDeployerLine
     hooks = @{}
 }
 "@
@@ -900,11 +903,13 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
     }
 
     It 'imports source by building artifacts and deploying unmanaged packages without upgrades' {
-        Write-DeploymentConfig -VersionCollisionGuard $true
+        Write-DeploymentConfig -VersionCollisionGuard $true -UsePackageDeployer $true
         New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
         # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
         # capture it and delegate through the capture.
         $null = Get-PesterRealCommand -Name Test-Path
+        Mock Test-AlmOperatingSystemWindows { $false }
+        Mock Save-Module { throw 'IMPORT must not stage bundled Package Deployer modules.' }
         Mock Compress-DataverseSolutionFile {
             if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }
             Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -928,6 +933,9 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
             & (Join-Path $repoRoot 'pipelines/scripts/import.ps1') -SourceDirectory $TestDrive -ArtifactStagingDirectory (Join-Path $TestDrive 'artifacts')
             Should -Invoke Compress-DataverseSolutionFile -Times 1 -Exactly
             Should -Invoke Register-AlmSolutionContent -Times 0 -Exactly
+            Should -Invoke Save-Module -Times 0 -Exactly
+            Test-Path -LiteralPath (Join-Path $TestDrive 'artifacts/ALM4Dataverse.PackageDeployer.pdpkg.zip') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $TestDrive 'artifacts/Deploy-Package.ps1') | Should -BeFalse
             Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter { $InFile -like '*Example.zip' -and $Mode -eq 'NoUpgrade' }
             Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
         }
@@ -1672,6 +1680,7 @@ Describe 'Deployment assurance verification context' {
 
 Describe 'Package Deployer deployment path' {
     BeforeEach {
+        Mock Test-AlmOperatingSystemWindows { $true }
         $null = Get-PesterRealCommand -Name Get-Command
         Mock Get-Command { Invoke-PesterRealCommand -Name Get-Command -Parameters $PesterBoundParameters }
         Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-DeploymentTestPac' } } -ParameterFilter { $Name -eq 'pac' }
@@ -1802,6 +1811,45 @@ Describe 'Package Deployer deployment path' {
         Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter {
             $InFile -like '*Example.zip' -and $Mode -eq 'NoUpgrade'
         }
+    }
+
+    It 'rejects Package Deployer deployment on non-Windows hosts before invoking PAC' {
+        Mock Test-AlmOperatingSystemWindows { $false }
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } |
+            Should -Throw '*Package Deployer*requires Windows*set usePackageDeployer to `$false*'
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+    }
+
+    It 'uses script deployment for IMPORT even when Package Deployer is enabled' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'solutions') -Force | Out-Null
+        $solutionPackage = Join-Path $TestDrive 'solutions/Example_managed.zip'
+        if (Test-Path -LiteralPath $solutionPackage) { Remove-Item -LiteralPath $solutionPackage -Force }
+        $solutionArchive = [System.IO.Compression.ZipFile]::Open($solutionPackage, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entry = $solutionArchive.CreateEntry('solution.xml')
+            $writer = [System.IO.StreamWriter]::new($entry.Open())
+            try { $writer.Write('<ImportExportXml><SolutionManifest><Version>1.0.0.0</Version></SolutionManifest></ImportExportXml>') }
+            finally { $writer.Dispose() }
+        }
+        finally { $solutionArchive.Dispose() }
+
+        & $script:deployScript -ArtifactsPath $TestDrive -Operation IMPORT
+
+        Should -Invoke Invoke-DeploymentTestPac -Times 0 -Exactly
+        Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter {
+            $InFile -like '*Example_managed.zip'
+        }
+    }
+
+    It 'uses Package Deployer for BUILD_VALIDATION when enabled' {
+        & $script:deployScript -ArtifactsPath $TestDrive -Operation BUILD_VALIDATION
+
+        Should -Invoke Invoke-DeploymentTestPac -Times 1 -Exactly
+        $packageDeployArguments = @(ConvertFrom-Json -InputObject $env:ALM4DATAVERSE_PACKAGE_TEST_ARGS)
+        $settingsArgumentIndex = [Array]::IndexOf($packageDeployArguments, '--settings') + 1
+        $packageDeployArguments[$settingsArgumentIndex] | Should -Be 'ALM4DATAVERSE_PACKAGE_OPERATION=BUILD_VALIDATION'
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
     }
 
     It 'fails before invoking PAC when the generated package is missing' {

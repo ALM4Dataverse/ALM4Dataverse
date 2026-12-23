@@ -415,6 +415,7 @@ Describe 'Build artifacts and solution-check helpers' {
     }
 
     It 'builds uses the Package Deployer package overlay and preserves bundled module assemblies' {
+        Mock Test-AlmOperatingSystemWindows { $true }
         $hookDirectory = Join-Path $script:sourceDirectory 'hooks'
         New-Item -ItemType Directory -Path $hookDirectory -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $hookDirectory 'predeploy.ps1') -Value 'param($Context); Write-Output "pre-deploy"'
@@ -574,6 +575,46 @@ Describe 'Build artifacts and solution-check helpers' {
             $entryNames | Should -Not -Contain 'PkgAssets/deployment-context.example.json'
         }
         finally { $packageArchive.Dispose() }
+    }
+
+    It 'rejects Package Deployer builds on non-Windows hosts before packing' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        Mock Test-AlmOperatingSystemWindows { $false }
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*Package Deployer*requires Windows*set usePackageDeployer to `$false*'
+
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip') | Should -BeFalse
+    }
+
+    It 'skips Package Deployer generation for IMPORT even on non-Windows hosts' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    assets = @('data')
+    usePackageDeployer = $true
+    hooks = @{}
+}
+'@
+        Mock Test-AlmOperatingSystemWindows { $false }
+        Mock Save-Module { throw 'IMPORT must not stage bundled Package Deployer modules.' }
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory -SkipPackageDeployer
+
+        Should -Invoke Save-Module -Times 0 -Exactly
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'ALM4Dataverse.PackageDeployer.pdpkg.zip') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'modules') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'Deploy-Package.ps1') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') | Should -BeTrue
     }
 
     It 'rejects a non-Boolean usePackageDeployer setting' {

@@ -1934,10 +1934,12 @@ SharePoint PnP, Fabric, assurance and verification behavior stay consistent. Dep
 outputs written inside the package (deployment receipts, Playwright reports and results)
 are copied back to the outer artifact directory when it is available.
 
-- Package Deployer BUILD and deployment require a Windows runner: the package project
+- Package Deployer BUILD and DEPLOY require a Windows runner: the package project
   targets .NET Framework 4.7.2, and PAC's `package deploy` command requires the Windows
   MSI launcher. BUILD templates install the .NET SDK; deployment requires PowerShell 7
-  (`pwsh.exe`) on `PATH`.
+  (`pwsh.exe`) on `PATH`. On Linux or macOS, BUILD and managed DEPLOY stop with a clear
+  Windows requirement before packing or changing the environment. IMPORT never uses
+  Package Deployer and keeps the script-based deployment path.
 - Guided setup and BUILD report runner settings that are not Windows or that cannot be
   confirmed as Windows as [ALM-118](../config/warnings/alm-118-package-deployer-runner.md).
   They report unmanaged fallback, a missing solution, the unsupported `'prerelease'`
@@ -1954,12 +1956,14 @@ are copied back to the outer artifact directory when it is available.
   `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
   setup after enabling the setting to regenerate existing workflows and pipelines.
   Manually maintained GitHub workflows and Azure DevOps pipelines must use Windows agents
-  for both stages.
-- If `UseUnmanagedSolutions` is requested (IMPORT) or any solution sets
-  `deployUnmanaged = $true`, deployment falls back to the script-based path. Inside the
-  Package Deployer package itself, script-based deployment steps run without recursively
-  invoking package deploy. A configured `deployUnmanaged = $true` solution emits ALM-119
-  in guided setup and BUILD.
+  for both stages. IMPORT does not use Package Deployer, so its runner is unaffected.
+- Package Deployer deployment applies to `DEPLOY` and BUILD validation operations.
+  `UseUnmanagedSolutions` (IMPORT) and any solution that sets `deployUnmanaged = $true`
+  use the script-based deployment path; IMPORT also skips Package Deployer package
+  generation even when `usePackageDeployer` is enabled. Inside the Package Deployer
+  package itself, script-based deployment steps run without recursively invoking package
+  deploy. A configured `deployUnmanaged = $true` solution emits ALM-119 in guided setup
+  and BUILD.
 - Job containers are not validated for the Windows .NET Framework, PowerShell 7 and PAC
   MSI requirements, and GitHub-hosted Windows runners do not support container jobs.
   Remove `container.image` from BUILD and DEPLOY runners or validate a self-hosted

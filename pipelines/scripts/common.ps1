@@ -522,6 +522,26 @@ function Test-AlmOperatingSystemWindows {
     return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
 }
 
+function Assert-AlmPackageDeployerWindows {
+    <#
+    .SYNOPSIS
+        Stops Package Deployer work on a non-Windows host.
+    .DESCRIPTION
+        Package Deployer targets .NET Framework 4.7.2 and deploys through the Power
+        Platform CLI Windows MSI launcher. Fail before build or deployment side effects
+        so Linux and macOS hosts receive an actionable runner requirement instead of a
+        later platform, package or missing-tool error.
+    #>
+    [CmdletBinding()]
+    param()
+
+    if (Test-AlmOperatingSystemWindows) {
+        return
+    }
+
+    throw 'Package Deployer is enabled (usePackageDeployer = $true) and requires Windows because ALM4Dataverse.PackageDeployer targets .NET Framework 4.7.2 and uses the Power Platform CLI Windows MSI launcher. Run Package Deployer BUILD, BUILD validation and DEPLOY on Windows runners (for GitHub, set the build and deployment runners to windows-latest), or set usePackageDeployer to $false.'
+}
+
 function Get-AlmUsePackageDeployer {
     <#
     .SYNOPSIS

@@ -18,7 +18,9 @@
     the remote solution-version content claim because the unmanaged package is
     temporary and is deployed directly rather than published as a release artifact.
     Forces unmanaged imports, avoiding managed upgrade behavior, but still runs
-    deployment hooks, process reassignment/activation and publishing.
+    deployment hooks, process reassignment/activation and publishing. Package Deployer
+    applies only to DEPLOY, so IMPORT also skips Package Deployer package generation
+    and uses the script-based path even when usePackageDeployer is enabled.
 .EXAMPLE
     .\pipelines\scripts\import.ps1 -SourceDirectory . -ArtifactStagingDirectory .\artifacts
 #>
@@ -45,7 +47,8 @@ try {
     & "$PSScriptRoot/build.ps1" `
         -SourceDirectory $SourceDirectory `
         -ArtifactStagingDirectory $ArtifactStagingDirectory `
-        -SkipVersionCollisionGuard
+        -SkipVersionCollisionGuard `
+        -SkipPackageDeployer
     if (-not $?) { throw 'Build/pack step failed.' }
 }
 catch {
