@@ -186,5 +186,15 @@ Describe 'Environment variable definition metadata and validation' {
         $caseSource = Get-AlmEnvironmentVariableDefinitionFromSolutionSource -SolutionPath $caseSolution -SolutionName 'CaseTest'
         $caseSource.Definitions.Count | Should -Be 1
         $caseSource.ValueComponents.Count | Should -Be 1
+
+        $malformedZip = Join-Path $TestDrive 'malformed-definition.zip'
+        New-TestEnvironmentVariableSolutionPackage -Path $malformedZip -Entries @{
+            'Entities/environmentvariabledefinition/contoso_broken/environmentvariabledefinition.xml' = '<environmentvariabledefinition><broken'
+        }
+        $malformed = Get-AlmEnvironmentVariableDefinitionFromSolutionPackage -Path $malformedZip -SolutionName 'Example'
+        $malformed.IsReadable | Should -BeTrue
+        $malformed.Definitions.Count | Should -Be 1
+        $malformed.Definitions[0].SchemaName | Should -Be 'contoso_broken'
+        $malformed.Definitions[0].Config.IsValid | Should -BeFalse
     }
 }

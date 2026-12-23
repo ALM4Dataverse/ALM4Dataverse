@@ -1719,6 +1719,45 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'reports an invalid proposed value against a package definition when the target definition is absent' {
+        $savedEnvironmentVariable = [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_newurl', 'Process')
+        try {
+            $config = '{"control":{"customerrormessage":"Enter a valid new URL"},"validation":{"regex":"^https://[a-z0-9-]+\\.example\\.invalid/sites/[^/]+$"}}'
+            $definitionXml = @"
+<environmentvariabledefinition schemaname="contoso_newurl">
+  <inputcontrolconfig>$([System.Security.SecurityElement]::Escape($config))</inputcontrolconfig>
+  <isrequired>1</isrequired>
+</environmentvariabledefinition>
+"@
+            New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @('example_flow') -Content 'candidate' -PackageFiles @{
+                'Entities/environmentvariabledefinition/contoso_newurl/environmentvariabledefinition.xml' = $definitionXml
+            }
+            [Environment]::SetEnvironmentVariable('DataverseEnvVar_contoso_newurl', 'bad-secret-value', 'Process')
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'environmentvariabledefinition' { return @() }
+                    'environmentvariablevalue' { return @() }
+                    'connectionreference' { return @() }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $operation = @($report.DeploymentImpact.RuntimeValues.Operations | Where-Object Name -eq 'contoso_newurl' | Select-Object -First 1)
+            $operation.Operation | Should -Be 'Invalid'
+            $operation.Reason | Should -Match 'Enter a valid new URL'
+            $reportText | Should -Not -Match 'bad-secret-value'
+        }
+        finally {
+            if ($null -eq $savedEnvironmentVariable) { Remove-Item -LiteralPath 'Env:\DataverseEnvVar_contoso_newurl' -ErrorAction SilentlyContinue } else { $env:DataverseEnvVar_contoso_newurl = $savedEnvironmentVariable }
+        }
+    }
+
     It 'compares connection-reference lookup wrappers using their IDs' {
         $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
         $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS

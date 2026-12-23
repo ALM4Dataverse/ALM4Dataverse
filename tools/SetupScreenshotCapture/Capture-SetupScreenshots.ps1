@@ -7010,7 +7010,11 @@ IsOptional = $true
                 RuntimeName = 'DataverseEnvVar_contoso_APIEndpoint'
                 DisplayName = 'API endpoint'
                 IsSensitive = $false
-                HasDefaultValue = $false
+                HasDefaultValue = $true
+                IsRequired = $true
+                Hint = 'https://api.test.example.invalid'
+                LearnMoreUrl = 'https://contoso.example.invalid/docs/api-endpoint'
+                InputControlConfig = '{"control":{"customerrormessage":"Enter the API endpoint URL"},"validation":{"regex":"^https://[a-z0-9.-]+/v1$"}}'
             }
             [pscustomobject]@{
                 Kind = 'Environment variable'

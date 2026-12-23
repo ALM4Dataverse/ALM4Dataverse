@@ -560,9 +560,11 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
             $entryName = ([string]$entry.FullName).Replace('\', '/')
             $leafName = [System.IO.Path]::GetFileName($entryName)
             if ($leafName -ieq 'environmentvariabledefinition.xml') {
-                $reader = [System.IO.StreamReader]::new($entry.Open())
-                try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                $fallbackSchemaName = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($entryName))
+                if ([string]::IsNullOrWhiteSpace($fallbackSchemaName)) { $fallbackSchemaName = $entryName }
                 try {
+                    $reader = [System.IO.StreamReader]::new($entry.Open())
+                    try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
                     $settings = [System.Xml.XmlReaderSettings]::new()
                     $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
                     $settings.XmlResolver = $null
@@ -585,9 +587,10 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
                     }
                 }
                 catch {
+                    $parseError = "Environment variable definition XML could not be read or parsed: $($_.Exception.Message)"
                     $definitions.Add([pscustomobject]@{
-                            SchemaName         = ''
-                            DisplayName        = ''
+                            SchemaName         = $fallbackSchemaName
+                            DisplayName        = $fallbackSchemaName
                             DefaultValue       = ''
                             IsRequired         = $false
                             Hint               = ''
@@ -595,7 +598,7 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
                             InputControlConfig = ''
                             InputControlType   = ''
                             CustomErrorMessage = ''
-                            Config             = [pscustomobject]@{ HasConfiguration = $true; IsValid = $false; ParseError = 'Environment variable definition XML could not be parsed.'; InputControlType = ''; CustomErrorMessage = ''; Control = @{}; Validation = @{}; HasValidationRules = $false; HasUnknownRules = $false; UnknownRules = @() }
+                            Config             = [pscustomobject]@{ HasConfiguration = $true; IsValid = $false; ParseError = $parseError; InputControlType = ''; CustomErrorMessage = ''; Control = @{}; Validation = @{}; HasValidationRules = $false; HasUnknownRules = $false; UnknownRules = @() }
                             HasValidationRules = $false
                             HasNewMetadata     = $false
                             SolutionName       = $SolutionName
@@ -606,10 +609,15 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
             elseif ($leafName -ieq 'environmentvariablevalue.xml' -or $entryName -match '(?i)(^|/)environmentvariablevalue(/|$)') {
                 $schemaName = ''
                 if ($leafName -ieq 'environmentvariablevalue.xml') {
-                    $reader = [System.IO.StreamReader]::new($entry.Open())
-                    try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                    if ($xmlText -match '(?is)<(?:[\w-]+:)?schemaname[^>]*>\s*([^<\s]+)\s*<') { $schemaName = $Matches[1] }
-                    elseif ($xmlText -match '(?i)schemaname\s*=\s*"([^"]+)"') { $schemaName = $Matches[1] }
+                    try {
+                        $reader = [System.IO.StreamReader]::new($entry.Open())
+                        try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                        if ($xmlText -match '(?is)<(?:[\w-]+:)?schemaname[^>]*>\s*([^<\s]+)\s*<') { $schemaName = $Matches[1] }
+                        elseif ($xmlText -match '(?i)schemaname\s*=\s*"([^"]+)"') { $schemaName = $Matches[1] }
+                    }
+                    catch {
+                        Write-Verbose "Could not read environment variable value '$entryName': $($_.Exception.Message)"
+                    }
                 }
                 $valueComponents.Add([pscustomobject]@{
                         SolutionName  = $SolutionName
@@ -618,9 +626,9 @@ function Get-AlmEnvironmentVariableDefinitionFromSolutionPackage {
                     })
             }
             elseif ($leafName -ieq 'customizations.xml') {
-                $reader = [System.IO.StreamReader]::new($entry.Open())
-                try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 try {
+                    $reader = [System.IO.StreamReader]::new($entry.Open())
+                    try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
                     $settings = [System.Xml.XmlReaderSettings]::new()
                     $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
                     $settings.XmlResolver = $null

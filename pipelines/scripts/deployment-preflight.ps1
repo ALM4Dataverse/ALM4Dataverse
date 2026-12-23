@@ -414,12 +414,21 @@ function Invoke-AlmDeploymentPreflight {
             }
         }
         if ($environmentVariableDefinitions.Count -gt 0) {
+            $reportedMalformedDefinitionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($definition in @($environmentVariableDefinitions | Sort-Object SchemaName, RelativePath)) {
+                if ($null -ne $definition.Config -and -not $definition.Config.IsValid) {
+                    $definitionName = if ([string]::IsNullOrWhiteSpace([string]$definition.SchemaName)) { [string]$definition.RelativePath } else { [string]$definition.SchemaName }
+                    if ([string]::IsNullOrWhiteSpace($definitionName)) { $definitionName = 'unknown' }
+                    if (-not $reportedMalformedDefinitionNames.Add($definitionName)) { continue }
+                    & $addFinding "preflight.environmentVariableDefinition.$definitionName" 'Runtime values' 'Unassessable' "Environment variable definition '$definitionName' could not be read or its validation settings could not be assessed: $($definition.Config.ParseError)" "Re-export the environment variable definition or correct its inputcontrolconfig metadata, then retry."
+                }
+            }
             $reportedRequiredNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($definition in @($environmentVariableDefinitions | Sort-Object SchemaName)) {
                 if ([string]::IsNullOrWhiteSpace($definition.SchemaName)) { continue }
                 if (-not $definition.IsRequired) { continue }
                 if (-not [string]::IsNullOrWhiteSpace($definition.DefaultValue)) { continue }
-                if ($environmentVariables.ContainsKey($definition.SchemaName)) { continue }
+                if ($environmentVariables.ContainsKey($definition.SchemaName) -and -not [string]::IsNullOrWhiteSpace([string]$environmentVariables[$definition.SchemaName])) { continue }
                 if (-not $reportedRequiredNames.Add([string]$definition.SchemaName)) { continue }
                 $solutionLabel = if ([string]::IsNullOrWhiteSpace([string]$definition.SolutionName)) { 'the selected solution' } else { "solution '$($definition.SolutionName)'" }
                 & $addFinding "preflight.environmentVariableRequired.$($definition.SchemaName)" 'Runtime values' 'Blocked' "Environment variable '$($definition.SchemaName)' is marked required in $solutionLabel but has no default value and no DataverseEnvVar_$($definition.SchemaName) override was provided." "Set DataverseEnvVar_$($definition.SchemaName) for the target environment."

@@ -503,6 +503,13 @@ Describe 'Deployment preflight and verification' {
             $missing = @(Get-AlmDeploymentVerificationRuntimeValueCheck -ConnectionReferences @{} -EnvironmentVariables @{} -EnvironmentVariableDefinitions $validResult.EnvironmentVariableDefinitions)
             $missing | Where-Object Id -eq 'verification.environmentVariableRequired.contoso_required' | Select-Object -ExpandProperty Status | Should -Be 'Blocked'
             $missing | Where-Object Id -eq 'verification.environmentVariableRequired.contoso_url' | Select-Object -ExpandProperty Status | Should -Be 'Blocked'
+
+            $malformedPackage = Join-Path $packageDir 'Malformed_managed.zip'
+            New-TestZipSolution -Path $malformedPackage -Entries @{
+                'Entities/environmentvariabledefinition/contoso_broken/environmentvariabledefinition.xml' = '<environmentvariabledefinition><broken'
+            }
+            $malformedResult = Invoke-AlmDeploymentPreflight -Context (New-AlmDeploymentAssuranceContext -ArtifactsPath $TestDrive -Config $preflightConfig -Operation 'DEPLOY' -EnvironmentName 'TEST') -Config $preflightConfig -ArtifactsPath $TestDrive -Solutions @(@{ Name = 'Malformed'; File = $malformedPackage; ServiceAccountUpnConfigKey = 'DataverseServiceAccountUpn' })
+            $malformedResult.Findings | Where-Object Id -eq 'preflight.environmentVariableDefinition.contoso_broken' | Select-Object -ExpandProperty Status | Should -Be 'Unassessable'
         }
         finally {
             $env:DATAVERSESERVICEACCOUNTUPN = $savedUpn

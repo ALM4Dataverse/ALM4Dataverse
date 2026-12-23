@@ -1120,6 +1120,45 @@ updates:
         $rootCoverage.IsCovered | Should -BeTrue
     }
 
+    It 'parses unindented Dependabot update sequences and finds pipeline tasks in custom folders' {
+        $parsed = ConvertFrom-AlmDependabotConfiguration -Content @'
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /
+  schedule:
+    interval: weekly
+- package-ecosystem: nuget
+  directory: /src
+  schedule:
+    interval: weekly
+'@
+        $parsed.ParseError | Should -Be ''
+        @($parsed.Updates).Count | Should -Be 2
+        @($parsed.Updates | ForEach-Object Ecosystem) | Should -Contain 'npm'
+        @($parsed.Updates | ForEach-Object Ecosystem) | Should -Contain 'nuget'
+
+        $root = Initialize-DiagnosticProjectRoot
+        Add-DiagnosticNpmProject -Root $root -RelativePath 'app' -Files @('src/app.test.ts') | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $root '.github') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.github/dependabot.yml') -Value @'
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /app
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 5
+'@
+        $customPipeline = Join-Path $root 'custom/ci/dependency-updates.yml'
+        New-Item -ItemType Directory -Path (Split-Path $customPipeline -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $customPipeline -Value "- task: dependabot@2`n  inputs:`n    mergeStrategy: squash"
+        $azdoConfiguration = @{ provider = 'azDO'; solutions = @() }
+        $facts = Get-AlmRepositoryDiagnosticFact -Configuration $azdoConfiguration -RepositoryRoot $root
+        Test-AlmRepositoryDependabotPipelineTask -RepositoryRoot $root | Should -BeTrue
+        ($facts.DependencyUpdateCoverage | Where-Object Key -eq 'npm').IsCovered | Should -BeTrue
+    }
+
     It 'parses Dependabot entries and reports unusable update entries' {
         $empty = ConvertFrom-AlmDependabotConfiguration -Content "version: 2`nupdates: []"
         $empty.ParseError | Should -Be ''

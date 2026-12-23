@@ -3301,8 +3301,8 @@ function ConvertFrom-AlmDependabotConfiguration {
     $itemIndent = -1
     for ($index = $updatesIndex + 1; $index -lt $lines.Count; $index++) {
         $line = $lines[$index]
-        if ($line.Indent -eq 0) { break }
         if ($line.Text.StartsWith('-')) { $itemIndent = $line.Indent; break }
+        if ($line.Indent -eq 0) { break }
     }
     if ($itemIndent -lt 0) {
         return [pscustomobject]@{ Updates = @(); ParseError = '' }
@@ -3606,17 +3606,7 @@ function Test-AlmRepositoryDependabotPipelineTask {
     [OutputType([bool])]
     param([Parameter(Mandatory)][string]$RepositoryRoot)
 
-    $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-    foreach ($rootFile in @(Get-ChildItem -LiteralPath $RepositoryRoot -File -ErrorAction SilentlyContinue)) {
-        if ($rootFile.Extension -in @('.yml', '.yaml')) { $files.Add($rootFile) }
-    }
-    foreach ($folderName in @('pipelines', '.azuredevops', '.azure-pipelines')) {
-        $folder = Join-Path $RepositoryRoot $folderName
-        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
-        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue)) {
-            if ($file.Extension -in @('.yml', '.yaml')) { $files.Add($file) }
-        }
-    }
+    $files = @(Get-AlmDiagnosticRepositoryFile -RepositoryRoot $RepositoryRoot | Where-Object { $_.Extension -in @('.yml', '.yaml') })
     foreach ($file in $files) {
         try { $content = Get-Content -LiteralPath $file.FullName -Raw }
         catch { continue }
