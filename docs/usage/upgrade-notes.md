@@ -9,6 +9,18 @@ safely.
 
 ## Unreleased
 
+### Generated Workflows And Pipelines Need Regeneration For Package Deployer Preview
+
+**You'll see:** a shared template version error (`ALM4D_OUTDATED_PIPELINE` or
+`ALM4D_OUTDATED_WORKFLOW`) naming setup and the selected ref when an application
+repository still uses template version `14` or earlier after upgrading. Shared
+templates and actions now support Package Deployer preview validation and deployment,
+including the Windows runner defaults generated when `usePackageDeployer` is enabled.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
 ### Generated Workflows And Pipelines Need Regeneration For Pull Request BUILD Validation
 
 **You'll see:** a shared template version error (`ALM4D_OUTDATED_PIPELINE` or

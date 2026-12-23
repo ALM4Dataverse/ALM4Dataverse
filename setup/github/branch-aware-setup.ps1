@@ -1304,6 +1304,11 @@ function Test-GitHubBranchAwareSetupPreviewConfiguration {
         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
         return $false
     }
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $wizardState.BuildExportTuning -Cmr $wizardState.Cmr
+    if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
+        Write-Host "Fix the Package Deployer configuration before previewing: $packageDeployerIssue" -ForegroundColor Yellow
+        return $false
+    }
     $staticAnalysisErrors = @(Get-SetupStaticAnalysisIssue -Configuration $wizardState.ConfigurationSettings['staticAnalysis'] | Where-Object { $_.Severity -eq 'Error' })
     if ($staticAnalysisErrors.Count -gt 0) {
         Write-Host "Fix the static analysis settings before previewing: $($staticAnalysisErrors[0].Message)" -ForegroundColor Yellow

@@ -67,6 +67,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 . (Join-Path $PSScriptRoot 'static-analysis.ps1')
+. (Join-Path $PSScriptRoot 'package-deployment-context.ps1')
 
 Write-AlmCiSection "Building Artifacts"
 
@@ -1342,10 +1343,13 @@ function New-AlmPackageDeployerPackage {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds the Package Deployer package inside BUILD; the BUILD operation itself is the state-changing action.')]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$ArtifactStagingDirectory
+        [Parameter(Mandatory)][string]$ArtifactStagingDirectory,
+        [Parameter()][AllowEmptyString()][string]$SourceDirectory = ''
     )
 
     $artifactRoot = [System.IO.Path]::GetFullPath($ArtifactStagingDirectory)
+    $pdProjectDirectory = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $PSScriptRoot '..') '..'))
+    $pdProjectDirectory = Join-Path $pdProjectDirectory 'ALM4Dataverse.PackageDeployer'
     $packageArchivePath = Join-Path $artifactRoot 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
     $lockPath = Join-Path $artifactRoot 'scriptDependencies.lock.json'
     $lockedDependencies = @{}
@@ -1373,8 +1377,6 @@ function New-AlmPackageDeployerPackage {
     }
     else {
         Write-Host "##[section]Building Package Deployer package"
-        $pdProjectDirectory = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $PSScriptRoot '..') '..'))
-        $pdProjectDirectory = Join-Path $pdProjectDirectory 'ALM4Dataverse.PackageDeployer'
         $pdProjectPath = Join-Path $pdProjectDirectory 'ALM4Dataverse.PackageDeployer.csproj'
         if (-not (Test-Path -LiteralPath $pdProjectPath -PathType Leaf)) {
             throw "Package Deployer build is enabled (usePackageDeployer = `$true), but the project was not found at '$pdProjectPath'."
@@ -1424,36 +1426,34 @@ function New-AlmPackageDeployerPackage {
                     throw "Package Deployer package '$packageArchivePath' is missing '$requiredEntry'."
                 }
             }
-            $importConfigEntry = $packageArchive.GetEntry('PkgAssets/ImportConfig.xml')
-            $importConfigReader = [System.IO.StreamReader]::new($importConfigEntry.Open())
-            try {
-                [xml]$importConfigDocument = $importConfigReader.ReadToEnd()
+        }
+        else {
+            foreach ($requiredEntry in @('PkgAssets/ImportConfig.xml', 'PkgAssets/manifest.ppkg.json')) {
+                if ($null -eq $packageArchive.GetEntry($requiredEntry)) {
+                    throw "Package Deployer package '$packageArchivePath' is missing '$requiredEntry' and cannot be reused. Remove it so BUILD can generate a complete package."
+                }
             }
-            finally {
-                $importConfigReader.Dispose()
-            }
-            if ($importConfigDocument.DocumentElement.SelectNodes('solutions/configsolutionfile').Count -eq 0) {
-                throw "Package Deployer package '$packageArchivePath' does not define any managed solution imports in PkgAssets/ImportConfig.xml."
-            }
+        }
+
+        # Remove previous overlay content so a reused archive cannot keep stale assets or
+        # collide with preserved module assemblies from an earlier run. Keep the static
+        # package manifest and ImportConfig, and refresh the solution files below.
+        foreach ($staleEntry in @($packageArchive.Entries | Where-Object {
+                    $_.FullName.StartsWith('PkgAssets/', [System.StringComparison]::OrdinalIgnoreCase) -and
+                    $_.FullName -ine 'PkgAssets/ImportConfig.xml' -and
+                    $_.FullName -ine 'PkgAssets/manifest.ppkg.json'
+                })) {
+            $staleEntry.Delete()
         }
 
         # The package evaluator needs every artifact input deploy.ps1 reads: runtime,
         # config, solutions, assets, data, code apps/sites, templates, tests and hooks.
-        $skippedTopLevelDirectories = @('solution-check', 'deployment-receipts', 'playwright-report', 'playwright-results', 'packagedeployer')
-        $skippedTopLevelFiles = @('build-timings.json', 'unmanaged-cleanup-report.json')
-        foreach ($artifactFile in @(Get-ChildItem -LiteralPath $artifactRoot -File -Recurse -Force)) {
-            if ($artifactFile.FullName -ieq $packageArchivePath) { continue }
-            $relativeArtifactPath = [System.IO.Path]::GetRelativePath($artifactRoot, $artifactFile.FullName).Replace('\', '/')
-            $segments = $relativeArtifactPath -split '/'
-            if ($segments.Count -gt 1 -and $segments[0] -in $skippedTopLevelDirectories) { continue }
-            if ($segments.Count -eq 1 -and $segments[0] -in $skippedTopLevelFiles) { continue }
-            $entryName = "PkgAssets/$relativeArtifactPath"
-            $existingEntry = $packageArchive.GetEntry($entryName)
-            if ($null -ne $existingEntry) {
-                $existingEntry.Delete()
-            }
-            $packageEntry = $packageArchive.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
-            $sourceStream = [System.IO.File]::OpenRead($artifactFile.FullName)
+        $skippedTopLevelDirectories = @('solution-check', 'deployment-receipts', 'playwright-report', 'playwright-results', 'packagedeployer', 'deployment-output')
+        $skippedTopLevelFiles = @('build-timings.json', 'unmanaged-cleanup-report.json', 'Deploy-Package.ps1', 'deployment-context.example.json', 'DEPLOY.md')
+        $createArchiveEntry = {
+            param([string]$EntryName, [string]$SourcePath)
+            $packageEntry = $packageArchive.CreateEntry($EntryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $sourceStream = [System.IO.File]::OpenRead($SourcePath)
             $packageEntryStream = $packageEntry.Open()
             try {
                 $sourceStream.CopyTo($packageEntryStream)
@@ -1463,6 +1463,81 @@ function New-AlmPackageDeployerPackage {
                 $packageEntryStream.Dispose()
             }
         }
+        foreach ($artifactFile in @(Get-ChildItem -LiteralPath $artifactRoot -File -Recurse -Force)) {
+            if ($artifactFile.FullName -ieq $packageArchivePath) { continue }
+            $relativeArtifactPath = [System.IO.Path]::GetRelativePath($artifactRoot, $artifactFile.FullName).Replace('\', '/')
+            $segments = $relativeArtifactPath -split '/'
+            if ($segments.Count -gt 1 -and $segments[0] -in $skippedTopLevelDirectories) { continue }
+            if ($segments.Count -eq 1 -and $segments[0] -in $skippedTopLevelFiles) { continue }
+            & $createArchiveEntry "PkgAssets/$relativeArtifactPath" $artifactFile.FullName
+        }
+
+        # Package Deployer resolves the solution files listed in ImportConfig from the
+        # PkgAssets root. Keep those entries aligned with the current managed build.
+        $managedSolutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $managedSolutionDirectory = Join-Path $artifactRoot 'solutions'
+        if (Test-Path -LiteralPath $managedSolutionDirectory -PathType Container) {
+            foreach ($managedSolutionFile in @(Get-ChildItem -LiteralPath $managedSolutionDirectory -Filter '*_managed.zip' -File)) {
+                $null = $managedSolutionNames.Add($managedSolutionFile.Name)
+                & $createArchiveEntry "PkgAssets/$($managedSolutionFile.Name)" $managedSolutionFile.FullName
+            }
+        }
+        if ($managedSolutionNames.Count -eq 0) {
+            throw "Package Deployer package '$packageArchivePath' has no managed solution packages under '$managedSolutionDirectory'."
+        }
+
+        $importConfigEntry = $packageArchive.GetEntry('PkgAssets/ImportConfig.xml')
+        $importConfigReader = [System.IO.StreamReader]::new($importConfigEntry.Open())
+        try {
+            [xml]$importConfigDocument = $importConfigReader.ReadToEnd()
+        }
+        finally {
+            $importConfigReader.Dispose()
+        }
+        $solutionsNode = $importConfigDocument.DocumentElement.SelectSingleNode('solutions')
+        if ($null -eq $solutionsNode) {
+            $solutionsNode = $importConfigDocument.CreateElement('solutions')
+            $null = $importConfigDocument.DocumentElement.PrependChild($solutionsNode)
+        }
+        $existingSolutionElements = @($solutionsNode.SelectNodes('configsolutionfile'))
+        $existingSolutionNames = @($existingSolutionElements | ForEach-Object { [string]$_.GetAttribute('name') })
+        $solutionListMatches = $existingSolutionNames.Count -eq $managedSolutionNames.Count -and
+            @($existingSolutionNames | Where-Object { -not $managedSolutionNames.Contains($_) }).Count -eq 0
+        if (-not $solutionListMatches) {
+            foreach ($existingSolutionElement in $existingSolutionElements) {
+                $solutionsNode.RemoveChild($existingSolutionElement) | Out-Null
+            }
+            foreach ($managedSolutionName in @($managedSolutionNames | Sort-Object)) {
+                $solutionElement = $importConfigDocument.CreateElement('configsolutionfile')
+                $solutionElement.SetAttribute('name', $managedSolutionName)
+                $null = $solutionsNode.AppendChild($solutionElement)
+            }
+        }
+        foreach ($importConfigName in @('PkgAssets/ImportConfig.xml', 'ImportConfig.xml')) {
+            $existingImportConfigEntry = $packageArchive.GetEntry($importConfigName)
+            if ($null -ne $existingImportConfigEntry) {
+                $existingImportConfigEntry.Delete()
+            }
+            $importConfigEntry = $packageArchive.CreateEntry($importConfigName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $importConfigStream = $importConfigEntry.Open()
+            $importConfigWriter = [System.IO.StreamWriter]::new($importConfigStream, [System.Text.UTF8Encoding]::new($false))
+            try {
+                $importConfigDocument.Save($importConfigWriter)
+            }
+            finally {
+                $importConfigWriter.Dispose()
+            }
+        }
+        $rootImportConfigReader = [System.IO.StreamReader]::new($packageArchive.GetEntry('ImportConfig.xml').Open())
+        try {
+            [xml]$rootImportConfigDocument = $rootImportConfigReader.ReadToEnd()
+        }
+        finally {
+            $rootImportConfigReader.Dispose()
+        }
+        if ($rootImportConfigDocument.DocumentElement.SelectNodes('solutions/configsolutionfile').Count -eq 0) {
+            throw "Package Deployer package '$packageArchivePath' does not define any managed solution imports in root ImportConfig.xml."
+        }
 
         $moduleAssemblyEntries = @($packageArchive.Entries | Where-Object {
                 $_.FullName.StartsWith('PkgAssets/modules/', [System.StringComparison]::OrdinalIgnoreCase) -and
@@ -1470,9 +1545,6 @@ function New-AlmPackageDeployerPackage {
             })
         foreach ($moduleAssemblyEntry in $moduleAssemblyEntries) {
             $preservedEntryName = "$($moduleAssemblyEntry.FullName).bin"
-            if ($null -ne $packageArchive.GetEntry($preservedEntryName)) {
-                throw "Package Deployer package '$packageArchivePath' already contains preserved module assembly '$preservedEntryName'."
-            }
             $preservedEntry = $packageArchive.CreateEntry($preservedEntryName, [System.IO.Compression.CompressionLevel]::Optimal)
             $moduleAssemblyStream = $moduleAssemblyEntry.Open()
             $preservedAssemblyStream = $preservedEntry.Open()
@@ -1518,38 +1590,17 @@ function New-AlmPackageDeployerPackage {
                 }
             }
         }
-
-        if ($generatedPackage) {
-            $assetsImportConfigEntry = $packageArchive.GetEntry('PkgAssets/ImportConfig.xml')
-            $rootImportConfigEntry = $packageArchive.GetEntry('ImportConfig.xml')
-            if ($null -ne $rootImportConfigEntry) {
-                $rootImportConfigEntry.Delete()
-            }
-            $rootImportConfigEntry = $packageArchive.CreateEntry('ImportConfig.xml')
-            $assetsImportConfigStream = $assetsImportConfigEntry.Open()
-            $rootImportConfigStream = $rootImportConfigEntry.Open()
-            try {
-                $assetsImportConfigStream.CopyTo($rootImportConfigStream)
-            }
-            finally {
-                $assetsImportConfigStream.Dispose()
-                $rootImportConfigStream.Dispose()
-            }
-            $rootImportConfigReader = [System.IO.StreamReader]::new($rootImportConfigEntry.Open())
-            try {
-                [xml]$rootImportConfigDocument = $rootImportConfigReader.ReadToEnd()
-            }
-            finally {
-                $rootImportConfigReader.Dispose()
-            }
-            if ($rootImportConfigDocument.DocumentElement.SelectNodes('solutions/configsolutionfile').Count -eq 0) {
-                throw "Package Deployer package '$packageArchivePath' does not define any managed solution imports in root ImportConfig.xml."
-            }
-        }
     }
     finally {
         $packageArchive.Dispose()
     }
+
+    $customerConfig = Get-AlmConfig -BaseDirectory $artifactRoot -LogConfig:$false
+    $null = Write-AlmPackageDeployerCustomerFiles `
+        -Config $customerConfig `
+        -ArtifactRoot $artifactRoot `
+        -SourceDirectory $SourceDirectory `
+        -TemplateDirectory $pdProjectDirectory
 
     Write-Host "Package Deployer package ready: $packageArchivePath"
     Write-Host 'Package Deployer mode retains script-based deployment assets for unmanaged IMPORT and per-solution unmanaged fallbacks.'
@@ -2628,12 +2679,18 @@ foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
 }
 
 $pacToolPath = Join-Path (Join-Path $HOME '.alm4dataverse') 'tools'
-$resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacToolPath $pacToolPath
+$pacCommand = Get-Command pac -ErrorAction SilentlyContinue
+$resolvedPacVersion = ''
+if ($config.ContainsKey('usePackageDeployer') -and $config['usePackageDeployer'] -eq $true -and $pacCommand) {
+    # Package Deployer runs on Windows with the PAC MSI launcher. Prefer the active
+    # pac executable over a stale dotnet-tool PAC that may remain in the tool cache.
+    $resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacCommand.Source
+}
 if ([string]::IsNullOrWhiteSpace($resolvedPacVersion)) {
-    $pacCommand = Get-Command pac -ErrorAction SilentlyContinue
-    if ($pacCommand) {
-        $resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacCommand.Source
-    }
+    $resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacToolPath $pacToolPath
+}
+if ([string]::IsNullOrWhiteSpace($resolvedPacVersion) -and $pacCommand) {
+    $resolvedPacVersion = Get-PacCliInstalledPackageVersion -PacPath $pacCommand.Source
 }
 
 if ([string]::IsNullOrWhiteSpace($resolvedPacVersion)) {
@@ -2687,7 +2744,7 @@ if ($usePackageDeployer) {
     $packageDeployerTiming = Start-AlmCiTimingPhase -Name 'Package Deployer package' -Category 'Artifacts' -Path $timingPath -Scope $timingScope
     $packageDeployerStatus = 'Succeeded'
     try {
-        New-AlmPackageDeployerPackage -ArtifactStagingDirectory $ArtifactStagingDirectory
+        New-AlmPackageDeployerPackage -ArtifactStagingDirectory $ArtifactStagingDirectory -SourceDirectory $SourceDirectory
     }
     catch {
         $packageDeployerStatus = 'Failed'

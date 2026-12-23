@@ -913,6 +913,10 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $WizardState.BuildExportTuning) {
         [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
     }
+    $packageDeployerIssue = Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $WizardState.BuildExportTuning -Cmr $WizardState.Cmr
+    if (-not [string]::IsNullOrWhiteSpace($packageDeployerIssue)) {
+        throw "Package Deployer configuration is invalid: $packageDeployerIssue"
+    }
     if ($ConfigurationSettings.Contains('staticAnalysis')) {
         [void](Test-SetupStaticAnalysisConfiguration -Configuration $ConfigurationSettings['staticAnalysis'])
     }

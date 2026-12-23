@@ -752,6 +752,37 @@ function Get-SetupBuildExportTuningWarning {
     return "Fix $($errors.Count) build, export or deployment setting(s) before applying: $($errors[0].Message)"
 }
 
+function Get-SetupPackageDeployerConfigurationIssue {
+    <#
+    .SYNOPSIS
+        Validates settings that Package Deployer requires across setup editors.
+    .DESCRIPTION
+        Returns an error message when usePackageDeployer is enabled while CMR setup
+        disables Dataverse, because BUILD, DEPLOY and the shared configuration
+        validation reject that combination. Returns an empty string when the settings
+        are compatible.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][object]$Cmr
+    )
+
+    $enabled = $false
+    if ($null -ne $BuildExportTuning -and $BuildExportTuning.Contains('usePackageDeployer')) {
+        $configured = $BuildExportTuning['usePackageDeployer']
+        if ($configured -is [bool]) { $enabled = [bool]$configured }
+    }
+    if (-not $enabled) { return '' }
+
+    $requiresDataverse = Get-OptionalObjectPropertyValue -InputObject $Cmr -PropertyName 'RequiresDataverse'
+    if ($requiresDataverse -is [bool] -and -not $requiresDataverse) {
+        return 'Package Deployer requires Dataverse, but Requires Dataverse is set to No. Set Requires Dataverse to Yes or turn off Package Deployer.'
+    }
+    return ''
+}
+
 function Get-SetupPackageDeployerWarning {
     <#
     .SYNOPSIS

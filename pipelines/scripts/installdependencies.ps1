@@ -30,11 +30,19 @@
     alm-config.psd1 configuration.
     When scriptDependencies.lock.json is present, its pacCliVersion and fabricCliVersion
     values take precedence and pin the exact versions recorded by BUILD.
+    On Windows, usePackageDeployer = $true installs PAC CLI with the Power Platform CLI
+    MSI launcher so pac package deploy is available. Other Windows repositories keep
+    the .NET tool installation, including prerelease selectors.
+.PARAMETER SkipPacInstall
+    Skips PAC CLI installation because the caller already provides PAC, such as the
+    Package Deployer host running inside pac package deploy. Other dependencies still
+    install.
 .NOTES
     Run from the directory containing alm-config.psd1 and any lock file. Installs
     modules for CurrentUser, imports their exact installed manifests in this process,
     downloads configured NuGet libraries and installs/updates PAC under
-    HOME/.alm4dataverse/tools using dotnet. Azure CLI uses a versioned Python
+    HOME/.alm4dataverse/tools using dotnet, except on Windows with Package Deployer
+    enabled where the MSI launcher is used. Azure CLI uses a versioned Python
     virtual environment with an isolated launcher; Python and pip are required.
     A lock replaces module selectors and, when present, the CLI and NuGet selectors.
     Resolved module versions must meet the bundled numeric minimums.
@@ -52,7 +60,10 @@ param(
     [switch]$ForPlaywrightTests,
 
     [Parameter()]
-    [switch]$InfrastructureOnly
+    [switch]$InfrastructureOnly,
+
+    [Parameter()]
+    [switch]$SkipPacInstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -918,10 +929,14 @@ if (-not (Test-Path $pacToolPath)) {
 }
 
 $isWindowsOS = Test-AlmOperatingSystemWindows
+$usePackageDeployerPac = $config.ContainsKey('usePackageDeployer') -and $config['usePackageDeployer'] -eq $true
 
-if ($isWindowsOS) {
-    # The Windows MSI launcher provides the full-framework PAC build required by
-    # pac package deploy; the dotnet tool reports that package deploy requires it.
+if ($SkipPacInstall) {
+    Write-Host 'Skipping PAC CLI installation; PAC is provided by the package deployment host.'
+}
+elseif ($isWindowsOS -and $usePackageDeployerPac) {
+    # Package Deployer requires pac package deploy, which needs the full-framework
+    # PAC build from the Windows MSI launcher; the .NET tool build does not support it.
     Write-Host "Installing PAC CLI on Windows using the MSI method with version specifier: '$pacCliVersion'"
     if ($pacCliVersion -eq 'prerelease') {
         throw "pacCliVersion 'prerelease' is not supported with the Windows MSI installation. Use '' (latest) or an exact version."
@@ -950,11 +965,9 @@ if ($isWindowsOS) {
     }
 
     $pacDirectory = Split-Path -Parent $pacPath
-    $pathSeparator = [string][System.IO.Path]::PathSeparator
-    if (-not (($env:PATH -split [regex]::Escape($pathSeparator)) -contains $pacDirectory)) {
-        $env:PATH = "$pacDirectory$pathSeparator$env:PATH"
-    }
-    Add-AlmCiPath -Directory $pacDirectory
+    # Prepend the MSI launcher directory so it wins over any previously installed
+    # dotnet tool PAC on a persistent or self-hosted Windows runner.
+    Add-ToolDirectoryToPath -Directory $pacDirectory
 
     if ([string]::IsNullOrWhiteSpace($pacCliVersion)) {
         & $pacPath install latest

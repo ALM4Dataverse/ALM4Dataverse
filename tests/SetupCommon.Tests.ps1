@@ -10964,6 +10964,11 @@ Describe 'Setup build, export and deployment tuning' {
         Get-SetupPackageDeployerWarning -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -RunnerConfiguration $runnerConfiguration | Should -BeNullOrEmpty
         Get-SetupPackageDeployerWarning -BuildExportTuning $settings -RunnerConfiguration @{ GitHub = @{ default = @{ runsOn = @('windows-latest') } } } -RuntimeDependencies ([pscustomobject]@{ PacCliVersion = '2.17.1' }) -Solutions @(@{ name = 'Core' }) -Provider 'GitHub' | Should -BeNullOrEmpty
 
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -Cmr ([pscustomobject]@{ RequiresDataverse = $true }) | Should -Be ''
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning $settings -Cmr ([pscustomobject]@{ RequiresDataverse = $false }) |
+            Should -Match 'requires Dataverse'
+        Get-SetupPackageDeployerConfigurationIssue -BuildExportTuning ([ordered]@{ usePackageDeployer = $false }) -Cmr ([pscustomobject]@{ RequiresDataverse = $false }) | Should -Be ''
+
         $suppressed = Get-SetupPackageDeployerWarning `
             -BuildExportTuning $settings `
             -RunnerConfiguration $runnerConfiguration `

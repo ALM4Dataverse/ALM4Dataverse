@@ -102,8 +102,12 @@ and **Build concurrency, workarounds and version collision guard** for non-Windo
 unconfirmed runners (ALM-042) and for unmanaged fallback, missing solutions, the
 `'prerelease'` PAC selector and job containers (ALM-043). Package Deployer is a preview
 feature: review its limits in the [configuration
-reference](../config/alm-config.md#package-deployer-preview) and test your hooks,
-settings and data in a non-production environment first.
+reference](../config/alm-config.md#package-deployer-preview), see
+[deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
+or the advanced
+[standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command)
+for manual testing, and test your hooks, settings and data in a non-production environment
+first.
 
 ## Legacy BUILD baseline fallback
 

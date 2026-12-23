@@ -12,7 +12,7 @@ finding names the affected setting:
 - **No solution configured.** The package is built from managed solution packages. With
   no entry under `solutions`, BUILD cannot create the Package Deployer package and fails.
 - **Prerelease Power Platform CLI.** `pacCliVersion = 'prerelease'` cannot be installed by
-  the Windows Power Platform CLI MSI launcher that Package Deployer requires.
+  the Windows Power Platform CLI MSI launcher that Package Deployer uses on Windows.
 - **Job container configured.** A BUILD or DEPLOY runner sets `container.image`. Package
   Deployer requires a Windows host with .NET Framework 4.7.2, PowerShell 7 and the
   Power Platform CLI MSI launcher; job containers are not validated for these tools, and

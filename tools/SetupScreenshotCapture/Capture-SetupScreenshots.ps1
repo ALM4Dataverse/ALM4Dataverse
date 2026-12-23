@@ -3878,7 +3878,7 @@ switch ($scene) {
             }
             [pscustomobject]@{
                 Name = 'Advanced'
-                Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
+                Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, Package Deployer off, agent attachment paths on); import timeout 10800s'
                 IsComplete = $true
                 IsOptional = $true
                 Action = {}
@@ -6070,10 +6070,10 @@ IsOptional = $true
                 'Configure Power BI and Fabric workspaces' = '1 Fabric workspace(s); CLI 1.9.0'
                 'Configure classic Power Pages sites' = '1 site: ContosoPortal'
                 'Advanced' = if ($isGitHubSetup) {
-                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, Package Deployer off, agent attachment paths on); import timeout 10800s'
                 }
                 else {
-                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, agent attachment paths on); import timeout 10800s'
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on, Package Deployer off, agent attachment paths on); import timeout 10800s'
                 }
             }
         }

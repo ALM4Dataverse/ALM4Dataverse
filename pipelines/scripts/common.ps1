@@ -3626,6 +3626,7 @@ function Get-AlmSharedRuntimeExclusion {
         TopLevelEntries = @(
             '.agents'
             '.devcontainer'
+            'ALM4Dataverse.PackageDeployer'
             '.github'
             '.gitleaks.toml'
             '.gitignore'

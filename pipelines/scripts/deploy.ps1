@@ -117,6 +117,22 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 . (Join-Path $PSScriptRoot 'solution-workarounds.ps1')
 
+$insidePackageDeployer = $false
+if (-not [string]::IsNullOrWhiteSpace($env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY)) {
+    $insidePackageDeployer = @('1', 'true', 'yes', 'on') -contains $env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY.Trim().ToLowerInvariant()
+}
+if ($insidePackageDeployer -and
+    [string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME) -and
+    -not [string]::IsNullOrWhiteSpace([string]$env:DATAVERSE_URL)) {
+    try {
+        $env:ALM_ENVIRONMENT_NAME = ([System.Uri][string]$env:DATAVERSE_URL).Host
+    }
+    catch {
+        # A malformed URL is reported by the connection and deployment validation.
+        Write-AlmCiDebug "Could not derive a target name from DATAVERSE_URL: $($_.Exception.Message)"
+    }
+}
+
 $deploymentTargetLabel = if (-not [string]::IsNullOrWhiteSpace([string]$env:ALM_ENVIRONMENT_NAME)) { [string]$env:ALM_ENVIRONMENT_NAME } elseif (-not [string]::IsNullOrWhiteSpace([string]$env:DATAVERSE_URL)) { [string]$env:DATAVERSE_URL } else { 'the connected environment' }
 Write-AlmCiSection "Deploying to $deploymentTargetLabel"
 
@@ -128,10 +144,6 @@ $packageDeployerEnabled = Get-AlmUsePackageDeployer -Config $solutionsConfig
 $hasUnmanagedSolution = @($solutionsConfig.solutions | Where-Object {
         $_ -is [System.Collections.IDictionary] -and $_.Contains('deployUnmanaged') -and $_.deployUnmanaged -eq $true
     }).Count -gt 0
-$insidePackageDeployer = $false
-if (-not [string]::IsNullOrWhiteSpace($env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY)) {
-    $insidePackageDeployer = @('1', 'true', 'yes', 'on') -contains $env:ALM4DATAVERSE_IN_PACKAGE_DEPLOY.Trim().ToLowerInvariant()
-}
 $packagePath = Join-Path $ArtifactsPath 'ALM4Dataverse.PackageDeployer.pdpkg.zip'
 $usePackageDeployment = $packageDeployerEnabled -and
     -not $UseUnmanagedSolutions -and

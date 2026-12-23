@@ -80,9 +80,11 @@ namespace ALM4Dataverse.PackageDeployer
 
         private bool RunDeploymentScript()
         {
+            string pkgDir = null;
+            Exception deploymentFailure = null;
             try
             {
-                var pkgDir = GetPkgAssetsPath();
+                pkgDir = GetPkgAssetsPath();
                 var envUrl = GetEnvironmentUrl();
 
                 PackageLog.Log($"Package assets directory: {pkgDir}");
@@ -92,7 +94,10 @@ namespace ALM4Dataverse.PackageDeployer
                 var scriptLines = new List<string>
                 {
                     "$ErrorActionPreference = 'Stop'",
-                    $"& '{Escape(Path.Combine(scriptsDir, "installdependencies.ps1"))}'",
+                    // PAC is already installed and running this package. Restoring the
+                    // bundled modules and locked dependencies must not reinstall PAC
+                    // while pac package deploy is active.
+                    $"& '{Escape(Path.Combine(scriptsDir, "installdependencies.ps1"))}' -ForPlaywrightTests -SkipPacInstall",
                     // Use Package Deployer's access token when available; otherwise sign in
                     // through the same non-interactive Azure identity path as the pipeline.
                     "if ($env:DATAVERSE_ACCESS_TOKEN) {",
@@ -113,17 +118,46 @@ namespace ALM4Dataverse.PackageDeployer
                 var script = string.Join(Environment.NewLine, scriptLines);
                 var environmentVariables = BuildEnvironmentVariables(envUrl);
                 RunPowerShell(script, pkgDir, environmentVariables);
-                CopyDeploymentOutputs(pkgDir);
-
-                PackageLog.Log("ALM4Dataverse deployment completed successfully.");
-                return true;
             }
             catch (Exception ex)
             {
-                PackageLog.Log($"ALM4Dataverse deployment failed: {ex}");
-                RaiseFailEvent(ex.Message, ex);
+                deploymentFailure = ex;
+            }
+
+            // Preserve receipts and UI test reports even when the packaged deployment or
+            // Playwright run failed, without hiding the original deployment failure.
+            Exception outputCopyFailure = null;
+            if (!string.IsNullOrEmpty(pkgDir) && Directory.Exists(pkgDir))
+            {
+                try
+                {
+                    CopyDeploymentOutputs(pkgDir);
+                }
+                catch (Exception ex)
+                {
+                    outputCopyFailure = ex;
+                }
+            }
+
+            if (deploymentFailure != null)
+            {
+                if (outputCopyFailure != null)
+                {
+                    PackageLog.Log($"Could not copy deployment outputs after failure: {outputCopyFailure}");
+                }
+                PackageLog.Log($"ALM4Dataverse deployment failed: {deploymentFailure}");
+                RaiseFailEvent(deploymentFailure.Message, deploymentFailure);
                 return false;
             }
+            if (outputCopyFailure != null)
+            {
+                PackageLog.Log($"Could not copy deployment outputs: {outputCopyFailure}");
+                RaiseFailEvent(outputCopyFailure.Message, outputCopyFailure);
+                return false;
+            }
+
+            PackageLog.Log("ALM4Dataverse deployment completed successfully.");
+            return true;
         }
 
         /// <summary>

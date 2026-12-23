@@ -313,7 +313,7 @@ if "%TEST_PAC_BAD_VERSION%"=="true" (
         Mock Invoke-WebRequest {}
         Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
         Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
-        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = '2.17.1' }"
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = '2.17.1' }"
 
         $output = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') 6>&1 | Out-String
 
@@ -323,11 +323,30 @@ if "%TEST_PAC_BAD_VERSION%"=="true" (
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'msiexec.exe' }
     }
 
-    It 'rejects prerelease PAC selection on the Windows MSI path' -Skip:(-not $IsWindows) {
+    It 'rejects prerelease PAC selection on the Windows MSI path when Package Deployer is enabled' -Skip:(-not $IsWindows) {
         Mock Test-AlmOperatingSystemWindows { $true }
-        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = 'prerelease' }"
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = 'prerelease' }"
 
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*prerelease*not supported*'
+    }
+
+    It 'keeps the dotnet tool PAC path on Windows when Package Deployer is disabled, including prerelease' -Skip:(-not $IsWindows) {
+        Mock Test-AlmOperatingSystemWindows { $true }
+        Mock Invoke-WebRequest {}
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ pacCliVersion = 'prerelease' }"
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter { $Operation -eq 'update' }
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'skips PAC CLI installation when SkipPacInstall is set for package deployment' {
+        Mock Invoke-WebRequest {}
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') -SkipPacInstall } | Should -Not -Throw
+        Should -Invoke dotnet -Times 0 -Exactly
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
     }
 
     It 'loads bundled PowerShell modules from the package modules folder' {

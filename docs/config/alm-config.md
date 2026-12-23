@@ -1926,11 +1926,12 @@ are copied back to the outer artifact directory when it is available.
   PAC selector and BUILD/DEPLOY job containers as
   [ALM-043](../config/warnings/alm-043-package-deployer-limitation.md). Resolve the
   warnings or suppress an accepted one in `warningSuppressions`.
-- On Windows, `installdependencies.ps1` uses the official Power Platform CLI MSI
-  launcher and its `pac install` command instead of the .NET tool package, because
-  `pac package deploy` is unavailable in the .NET tool build. Pin a version accepted by
-  the Windows launcher, or use `''` for the latest stable version; `'prerelease'` is not
-  supported by the Windows MSI path.
+- On Windows with `usePackageDeployer = $true`, `installdependencies.ps1` uses the
+  official Power Platform CLI MSI launcher and its `pac install` command instead of the
+  .NET tool package, because `pac package deploy` is unavailable in the .NET tool build.
+  Pin a version accepted by the Windows launcher, or use `''` for the latest stable
+  version; `'prerelease'` is not supported by the Windows MSI path. Repositories without
+  Package Deployer keep the .NET tool path on Windows.
 - `setup-github.ps1` generates GitHub BUILD and DEPLOY jobs on `windows-latest` when
   `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
   setup after enabling the setting to regenerate existing workflows and pipelines.
@@ -1953,6 +1954,14 @@ are copied back to the outer artifact directory when it is available.
 - Environment Analysis compares packaged files but marks Package Deployer lifecycle
   callbacks, native skip decisions and package deployment side effects **not assessed**
   in **Other configured items**.
+
+BUILD writes `Deploy-Package.ps1`, `deployment-context.example.json` and `DEPLOY.md`
+beside the package for customer or external-recipient deployments, listing the exact
+connection references and environment variables found in the packaged solutions and
+configured features. See
+[deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
+and the advanced
+[standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command).
 
 Default: `$false`.
 
@@ -2970,7 +2979,7 @@ its package identifier.
 
 ### PAC CLI Version
 
-The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). On Linux and macOS, the installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` and installs it automatically using the configured version. On Windows, it uses the official Power Platform CLI MSI launcher and `pac install` so `pac package deploy` is available for the [Package Deployer preview](#package-deployer-preview).
+The pipeline scripts require Power Apps CLI (`pac`) for solution operations (for example export/unpack). By default, the installer uses the .NET tool package `Microsoft.PowerApps.CLI.Tool` and installs it automatically using the configured version. On Windows, when `usePackageDeployer = $true`, it uses the official Power Platform CLI MSI launcher and `pac install` so `pac package deploy` is available for the [Package Deployer preview](#package-deployer-preview). Repositories without Package Deployer keep the .NET tool path on Windows, including the `prerelease` selector.
 
 ```powershell
 pacCliVersion = '2.17.1'
@@ -2979,10 +2988,10 @@ pacCliVersion = '2.17.1'
 **Version Specifications:**
 
 - Empty string (`''`): Installs the latest stable version
-- `'prerelease'`: Installs the latest prerelease version on Linux and macOS; the Windows MSI path does not support this selector and reports [ALM-043](warnings/alm-043-package-deployer-limitation.md) when Package Deployer is enabled
+- `'prerelease'`: Installs the latest prerelease version with the .NET tool path. The Windows MSI path used when `usePackageDeployer = $true` does not support this selector and reports [ALM-043](warnings/alm-043-package-deployer-limitation.md)
 - Specific version (for example `'2.17.1'`): Installs that exact version
 
-For reproducible builds/deployments, pin an explicit version. On Windows, confirm the exact version is accepted by the Windows MSI launcher; use `''` for the latest stable release when a different full-framework CLI version is required.
+For reproducible builds/deployments, pin an explicit version. On Windows with `usePackageDeployer = $true`, confirm the exact version is accepted by the Windows MSI launcher; use `''` for the latest stable release when a different full-framework CLI version is required.
 
 The selector is chosen in this order:
 
