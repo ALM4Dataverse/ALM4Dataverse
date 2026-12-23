@@ -739,6 +739,7 @@ function Get-SetupConfigurationWarningIssue {
                 Title            = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'Title')
                 Message          = $message
                 SetupStep        = Get-SetupConfigurationWarningSetupStep -Code $code
+                SolutionName     = ([string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'SolutionName')).Trim()
                 DocumentationUrl = [string](Get-OptionalObjectPropertyValue -InputObject $finding -PropertyName 'DocumentationUrl')
             })
     }
@@ -799,16 +800,26 @@ function Invoke-SetupConfigurationWarningReview {
                 -DefaultNo
             if (-not $confirmed) { return $false }
         }
-        $scope = Read-TextWithDefault `
-            -Prompt 'Suppression scope' `
-            -DefaultValue 'global' `
-            -PromptGuidanceLines @('Enter global, or solutions/<name> to limit the suppression to one solution.') `
-            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-            -PromptGuidanceRef $HelpRef
-        $normalizedScope = ConvertTo-SetupWarningSuppressionScope -Scope ([string]$scope)
-        if ([string]::IsNullOrWhiteSpace($normalizedScope)) {
-            Write-Host 'Scope must be global or solutions/<name>.' -ForegroundColor Yellow
-            return $false
+        $solutionName = ([string](Get-OptionalObjectPropertyValue -InputObject $SelectedIssue -PropertyName 'SolutionName')).Trim()
+        $specificScope = if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            ''
+        }
+        else {
+            ConvertTo-SetupWarningSuppressionScope -Scope "solutions/$solutionName"
+        }
+        $normalizedScope = 'global'
+        if (-not [string]::IsNullOrWhiteSpace($specificScope)) {
+            $scopeSelection = Select-FromMenu `
+                -Title 'Suppression scope' `
+                -Items @(
+                    "Only solution '$solutionName' ($specificScope)"
+                    'All solutions (global)'
+                ) `
+                -PromptGuidanceLines @("Choose whether to suppress this warning only for solution '$solutionName' (the default) or across all solutions.") `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            if ($null -eq $scopeSelection) { return $false }
+            $normalizedScope = if ([int]$scopeSelection -eq 0) { $specificScope } else { 'global' }
         }
         $reason = Read-TextWithDefault `
             -Prompt 'Justification for suppressing this warning' `

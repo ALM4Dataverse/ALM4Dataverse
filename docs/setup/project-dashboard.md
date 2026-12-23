@@ -44,12 +44,14 @@ review in guided setup. It lists each finding's severity, warning ID, message an
 setup step that edits it. Select a row to open its actions: **Open setup step** jumps into
 that part of setup, **Suppress warning** hides an accepted warning, and **Done** returns
 to the table. The row's secondary **Suppress** action opens the same suppression prompt
-directly from the table. Enter the scope (`global` or `solutions/<name>`) and a
-non-empty justification, then the finding disappears from the review and the dashboard bar
-updates. Suppressing an error-level warning first asks you to stop treating it as an error
-by removing its `warningErrors` rule; the suppression is kept in your setup changes and is
-written when you preview or apply, so cancelling setup leaves `alm-config.psd1` unchanged.
-Closing the review with **Done** returns to the dashboard. The review is available when the dashboard is opened
+directly from the table. Choose whether to suppress the warning only for the affected
+solution (the default) or everywhere (`global`), then enter a non-empty justification. The
+finding disappears from the review and the dashboard bar updates. If a warning has no
+solution scope, its suppression applies globally without a scope choice. Suppressing an
+error-level warning first asks you to stop treating it as an error by removing its
+`warningErrors` rule; the suppression is kept in your setup changes and is written when
+you preview or apply, so cancelling setup leaves `alm-config.psd1` unchanged. Closing the
+review with **Done** returns to the dashboard. The review is available when the dashboard is opened
 from guided setup. A direct `-Dashboard` launch remains read-only and reports that guided
 setup is needed. The console dashboard shows the same bar as a summary above the branch
 list and offers **Review warnings and errors** in its menu.

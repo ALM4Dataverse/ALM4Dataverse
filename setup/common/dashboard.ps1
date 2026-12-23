@@ -267,6 +267,7 @@ function Get-SetupDashboardDemoSnapshot {
             Title            = 'Unmapped solution component'
             Message          = "Solution 'ContosoApp' includes Code App 'Customer Portal', but no codeApps entry points to a project whose power.config.json appDisplayName matches it."
             SetupStep        = 'Configure plug-ins, Code Apps and web resources'
+            SolutionName     = 'ContosoApp'
             DocumentationUrl = ''
         }
         [pscustomobject]@{
@@ -276,6 +277,7 @@ function Get-SetupDashboardDemoSnapshot {
             Title            = 'Unmapped JavaScript web resource'
             Message          = "Solution 'ContosoApp' includes JavaScript web resource 'contoso_/scripts/customer.js', but no mappings entry covers it."
             SetupStep        = 'Configure plug-ins, Code Apps and web resources'
+            SolutionName     = 'ContosoApp'
             DocumentationUrl = ''
         }
         [pscustomobject]@{
@@ -285,6 +287,7 @@ function Get-SetupDashboardDemoSnapshot {
             Title            = 'Managed identity name missing'
             Message          = "A managed identity entry in solution 'contoso_core' has no name."
             SetupStep        = 'Configure solutions'
+            SolutionName     = 'contoso_core'
             DocumentationUrl = ''
         }
     )

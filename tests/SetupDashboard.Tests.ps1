@@ -30,6 +30,7 @@ Describe 'setup dashboard' {
         @($snapshot.Issues | Where-Object Severity -eq 'error').Count | Should -Be 1
         $snapshot.Issues[0].RuleId | Should -Be 'ALM-001'
         $snapshot.Issues[0].SetupStep | Should -Be 'Configure plug-ins, Code Apps and web resources'
+        $snapshot.Issues[0].SolutionName | Should -Be 'ContosoApp'
     }
 
     It 'derives dashboard warnings and errors from shared configuration diagnostics' {
@@ -160,25 +161,29 @@ Describe 'setup dashboard' {
         $script:reviewSections[0][1].IsAction | Should -BeTrue
     }
 
-    It 'suppresses a warning directly from its table row action' {
+    It 'suppresses a warning directly from its table row action using the affected solution by default' {
         $script:suppressReviewItems = [System.Collections.Generic.List[object]]::new()
         $script:suppressReviewSections = [System.Collections.Generic.List[object]]::new()
+        $script:suppressReviewScopes = [System.Collections.Generic.List[object]]::new()
         $script:suppressReviewState = @{
-            Issues       = @([pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-001'; Message = 'Unmapped app.'; SetupStep = 'Configure plug-ins, Code Apps and web resources' })
+            Issues       = @([pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-001'; Message = 'Unmapped app.'; SetupStep = 'Configure plug-ins, Code Apps and web resources'; SolutionName = 'ContosoApp' })
             Suppressions = [System.Collections.Generic.List[object]]::new()
         }
         $script:suppressReviewPrompts = [System.Collections.Generic.List[string]]::new()
         Mock Select-FromMenu {
             param($Title, $Items, $MenuSections, $PromptGuidanceLines)
-            $null = $Title, $PromptGuidanceLines
+            $null = $PromptGuidanceLines
+            if ($Title -eq 'Suppression scope') {
+                [void]$script:suppressReviewScopes.Add(@($Items))
+                return 0
+            }
             [void]$script:suppressReviewItems.Add(@($Items))
             [void]$script:suppressReviewSections.Add(@($MenuSections))
             return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Suppress' }
         }
         Mock Read-TextWithDefault {
-            param($Prompt, $DefaultValue)
+            param($Prompt)
             [void]$script:suppressReviewPrompts.Add([string]$Prompt)
-            if ($Prompt -eq 'Suppression scope') { return $DefaultValue }
             return 'Accepted for this repository.'
         }
 
@@ -193,11 +198,40 @@ Describe 'setup dashboard' {
             }
 
         $script:suppressReviewSections[0][0].Rows[0].Actions[0].Name | Should -Be 'Suppress'
-        $script:suppressReviewPrompts | Should -Be @('Suppression scope', 'Justification for suppressing this warning')
+        $script:suppressReviewScopes[0] | Should -Be @("Only solution 'ContosoApp' (solutions/ContosoApp)", 'All solutions (global)')
+        $script:suppressReviewPrompts | Should -Be @('Justification for suppressing this warning')
         $script:suppressReviewState.Suppressions.Count | Should -Be 1
         $script:suppressReviewState.Suppressions[0].Issue.RuleId | Should -Be 'ALM-001'
-        $script:suppressReviewState.Suppressions[0].Scope | Should -Be 'global'
+        $script:suppressReviewState.Suppressions[0].Scope | Should -Be 'solutions/ContosoApp'
         $script:suppressReviewState.Suppressions[0].Reason | Should -Be 'Accepted for this repository.'
+    }
+
+    It 'uses global scope without a scope choice when a warning has no solution' {
+        $script:globalOnlyScopes = [System.Collections.Generic.List[string]]::new()
+        $script:globalOnlyPrompts = [System.Collections.Generic.List[string]]::new()
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections, $PromptGuidanceLines)
+            $null = $Title, $Items, $MenuSections, $PromptGuidanceLines
+            return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Suppress' }
+        }
+        Mock Read-TextWithDefault {
+            param($Prompt)
+            [void]$script:globalOnlyPrompts.Add([string]$Prompt)
+            return 'Accepted globally.'
+        }
+        $issue = [pscustomobject]@{ Severity = 'warning'; SeverityLabel = 'Warning'; RuleId = 'ALM-017'; Message = 'Missing metadata.'; SetupStep = 'Configure Copilot Managed Runtime apps'; SolutionName = '' }
+
+        Invoke-SetupConfigurationWarningReview `
+            -Issues @($issue) `
+            -Suppress {
+                param($Issue, $Scope, $Reason)
+                $null = $Issue, $Reason
+                [void]$script:globalOnlyScopes.Add([string]$Scope)
+                return $true
+            }
+
+        $script:globalOnlyPrompts | Should -Be @('Justification for suppressing this warning')
+        $script:globalOnlyScopes | Should -Be @('global')
     }
 
     It 'confirms removing the error rule before suppressing an error-level warning' {
@@ -222,8 +256,8 @@ Describe 'setup dashboard' {
             return $true
         }
         Mock Read-TextWithDefault {
-            param($Prompt, $DefaultValue)
-            if ($Prompt -eq 'Suppression scope') { return $DefaultValue }
+            param($Prompt)
+            $null = $Prompt
             return 'Accepted error.'
         }
         $issue = [pscustomobject]@{ Severity = 'error'; SeverityLabel = 'Error'; RuleId = 'ALM-004'; Message = 'No solution.'; SetupStep = 'Configure solutions' }

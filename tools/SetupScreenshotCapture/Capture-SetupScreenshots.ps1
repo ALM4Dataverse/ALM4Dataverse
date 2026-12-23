@@ -275,7 +275,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'dashboard-warning-suppress'
             Provider = 'common'
-            ExpectedText = 'Suppression scope'
+            ExpectedText = "Only solution 'ContosoApp'"
             Rows = 32
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Up/Down=move'; Input = "$enter" }
@@ -284,7 +284,7 @@ function Get-CaptureScene {
             WebActions = @(
                 [ordered]@{ clickSelector = '[data-row-action="Suppress"]' }
             )
-            WebWaitText = 'Suppression scope'
+            WebWaitText = "Only solution 'ContosoApp'"
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
