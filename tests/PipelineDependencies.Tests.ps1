@@ -367,7 +367,7 @@ exit 0
         Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pac' }
         Mock Invoke-WebRequest {}
         Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
-        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ usePackageDeployer = $true }'
+        Set-Content -LiteralPath 'alm-config.psd1' -Value "@{ usePackageDeployer = `$true; pacCliVersion = '' }"
 
         $output = & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') 6>&1 | Out-String
         (Get-Content -LiteralPath $env:PAC_TEST_ARGS -Raw).Trim() | Should -Be 'install latest'
