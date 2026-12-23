@@ -211,26 +211,30 @@
             @{ Action = 'Assert'; Text = 'Configure Dataverse requirement'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Configure Dataverse requirement' }
             @{ Action = 'Wait'; Text = 'Dataverse requirement'; TimeoutSeconds = 60 }
-            @{ Action = 'Assert'; Text = 'Requires Dataverse: Yes'; TimeoutSeconds = 30 }
-            @{ Action = 'Select'; Text = 'Requires Dataverse: Yes' }
+            @{ Action = 'Assert'; Text = 'Requires Dataverse | Yes'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Requires Dataverse' }
             @{ Action = 'Wait'; Text = 'Must every configured Power Platform environment include Dataverse?'; TimeoutSeconds = 30 }
-            @{ Action = 'Keys'; Keys = 'n{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Requires Dataverse: No'; TimeoutSeconds = 30 }
+            @{ Action = 'Type'; Text = 'n' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Requires Dataverse | No'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
             @{ Action = 'Assert'; Text = '[ALM-042]'; TimeoutSeconds = 60 }
             @{ Action = 'Capture'; Label = 'dataverse-requirement-warning' }
             @{ Action = 'Select'; Text = 'Configure Dataverse requirement' }
             @{ Action = 'Wait'; Text = 'Dataverse requirement'; TimeoutSeconds = 30 }
-            @{ Action = 'Select'; Text = 'Requires Dataverse: No' }
+            @{ Action = 'Assert'; Text = 'Requires Dataverse | No'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Requires Dataverse' }
             @{ Action = 'Wait'; Text = 'Must every configured Power Platform environment include Dataverse?'; TimeoutSeconds = 30 }
-            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Requires Dataverse: Yes'; TimeoutSeconds = 30 }
+            @{ Action = 'Type'; Text = 'y' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Requires Dataverse | Yes'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Exit without applying changes' }
             @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
-            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
+            @{ Action = 'Type'; Text = 'y' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub setup exited before applying changes.'; TimeoutSeconds = 120 }
             @{ Action = 'Capture'; Label = 'exited-without-applying' }
         )
