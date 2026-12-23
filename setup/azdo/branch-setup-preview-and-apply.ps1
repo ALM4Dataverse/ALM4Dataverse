@@ -381,6 +381,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowNull()][pscustomobject]$CmrConfiguration,
+        [Parameter()][AllowNull()][pscustomobject]$DataverseRequirement,
         [Parameter()][AllowNull()][object]$FabricConfiguration = $null,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
@@ -399,8 +400,8 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
-    $requiresDataverse = if ($null -ne $CmrConfiguration) {
-        [bool](Get-OptionalObjectPropertyValue -InputObject $CmrConfiguration -PropertyName 'RequiresDataverse')
+    $requiresDataverse = if ($null -ne $DataverseRequirement) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $DataverseRequirement -PropertyName 'RequiresDataverse')
     }
     else {
         $true
@@ -504,6 +505,13 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $MainRepoWorkingRoot
     }
+    $dataverseRequirement = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirement'
+    if ($null -ne $dataverseRequirement) {
+        Assert-SetupDataverseRequirementConfiguration -Configuration $dataverseRequirement
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataverseRequirementChanged')) {
+            Set-SetupDataverseRequirementConfigurationSetting -Settings $ConfigurationSettings -Configuration $dataverseRequirement
+        }
+    }
     $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
     if ($null -ne $cmrConfiguration) {
         Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
@@ -527,8 +535,8 @@ function Invoke-AzDoBranchAwareSetupApply {
         }
     }
     $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot)
-    $requiresDataverse = if ($null -ne $cmrConfiguration) {
-        [bool](Get-OptionalObjectPropertyValue -InputObject $cmrConfiguration -PropertyName 'RequiresDataverse')
+    $requiresDataverse = if ($null -ne $dataverseRequirement) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $dataverseRequirement -PropertyName 'RequiresDataverse')
     }
     else {
         $true

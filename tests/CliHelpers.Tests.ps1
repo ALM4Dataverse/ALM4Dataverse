@@ -71,6 +71,13 @@ Describe 'alm4d configuration helpers' {
             $shapeIssues.Count | Should -BeGreaterThan 3
         }
 
+        It 'validates requiresDataverse as a Boolean' {
+            $invalid = @(Test-Alm4dConfigData -Config @{ requiresDataverse = 'no' })
+            @($invalid | Where-Object { $_.Severity -eq 'error' -and $_.Path -eq 'requiresDataverse' }).Count | Should -Be 1
+            $valid = @(Test-Alm4dConfigData -Config @{ requiresDataverse = $false })
+            @($valid | Where-Object { $_.Severity -eq 'error' -and $_.Path -eq 'requiresDataverse' }).Count | Should -Be 0
+        }
+
         It 'validates deployment ordering, named hooks and data job parallelism' {
             $valid = @{
                 hooks = @{
@@ -158,6 +165,17 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmCommandCapability -CommandName 'data add') | Should -Be 'configuration-data'
             (Get-AlmCommandCapability -CommandName 'tuning set') | Should -Be 'build-tuning'
             (Get-AlmCommandCapability -CommandName 'runtime set') | Should -Be 'runtime-dependencies'
+            (Get-AlmCommandCapability -CommandName 'dataverse-requirement set') | Should -Be 'dataverse-requirement'
+            (Get-AlmCommandCapability -CommandName 'dataverse-requirement show') | Should -Be 'dataverse-requirement'
+            (Get-AlmConfigKeyCapability -Key 'requiresDataverse') | Should -Be 'dataverse-requirement'
+            (Get-AlmConfigKeyCapability -Key 'dataverseDependentModules') | Should -Be 'dataverse-requirement'
+            (Get-AlmConfigKeyCapability -Key 'dataverseDependentPowerShellModules') | Should -Be 'dataverse-requirement'
+            (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'dataverse-requirement') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'dataverse-requirement') | Should -BeFalse
+            (Get-AlmVersionProfileFeatureLabel -Capability 'dataverse-requirement') | Should -Be 'Dataverse requirement'
+            (Test-AlmSetupFeatureConfigured -Capability 'dataverse-requirement' -Configuration @{ requiresDataverse = $false }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'dataverse-requirement' -Configuration @{ requiresDataverse = $true }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'dataverse-requirement' -Configuration @{ dataverseDependentModules = @('solutions') }) | Should -BeTrue
             (Get-AlmCommandCapability -CommandName 'asset add') | Should -Be 'assets'
             (Get-AlmCommandCapability -CommandName 'hook set') | Should -Be 'hooks'
             (Get-AlmCommandCapability -CommandName 'runner show') | Should -Be 'runner-configuration'
@@ -199,7 +217,13 @@ Describe 'alm4d configuration helpers' {
             $oldOrderConfig = @{ data = @(@{ tableName = 'items'; dependsOn = @('phase:postImport') }) }
             @(Get-AlmUnsupportedConfigKey -Config $oldOrderConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')) | Where-Object { $_.Key -eq 'deploymentOrder' } | Should -Not -BeNullOrEmpty
             @(Get-AlmUnsupportedConfigKey -Config $oldOrderConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
+            $oldDataverseConfig = @{ requiresDataverse = $false; dataverseDependentModules = @('solutions') }
+            @(Get-AlmUnsupportedConfigKey -Config $oldDataverseConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') | Where-Object { $_.Capability -eq 'dataverse-requirement' }).Count | Should -BeGreaterOrEqual 1
+            @(Get-AlmUnsupportedConfigKey -Config $oldDataverseConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'current')).Count | Should -Be 0
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('deployment-order') -FeatureName 'Configure deployment order') | Should -Match 'deployment ordering.*not supported'
+            (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('dataverse-requirement') -FeatureName 'Configure Dataverse requirement') | Should -Match 'Dataverse requirement.*not supported'
+            $dataverseGate = Get-AlmSetupVersionStepGate -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('dataverse-requirement') -FeatureName 'Configure Dataverse requirement' -Configuration @{ requiresDataverse = $false }
+            $dataverseGate.Warning | Should -Match 'custom configuration in alm-config\.psd1'
             (Get-AlmCommandCapability -CommandName 'branch list') | Should -Be 'core'
             (Get-AlmVersionProfileAliases) | Should -Contain 'stable'
             $oldProfile = Resolve-AlmVersionProfile -Ref 'v1.26.1'

@@ -110,6 +110,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupSharePointPnpEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupDataverseRequirementEditor {
+            if ($script:dataverseRequirementChanged) {
+                return [pscustomobject]@{
+                    Configuration = [pscustomobject]@{ RequiresDataverse = -not [bool]$Configuration.RequiresDataverse }
+                    Changed       = $true
+                    Issues        = @()
+                }
+            }
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Invoke-SetupCmrEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
@@ -411,6 +421,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:nestedWizardSteps = @()
         $script:dataEditorChanged = $false
         $script:dataJobSettingsChanged = $false
+        $script:dataverseRequirementChanged = $false
         $script:assetsAndHooksEditorChanged = $false
         $script:assetHookEditorCalls = 0
         $script:assetHookEditorDataPath = @()
@@ -426,6 +437,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:publishedRuntimeDependencyDefaults = '<not called>'
         $script:previewBuildExportTuning = '<not called>'
         $script:publishedBuildExportTuning = '<not called>'
+        $script:previewConfigurationSettings = $null
+        $script:publishedSetupSettings = $null
         $script:dataAvailableTables = @()
         $script:previewData = '<not called>'
         $script:publishedData = '<not called>'
@@ -439,7 +452,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning, $ConfigurationSettings)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
@@ -447,6 +460,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:previewBuildExportTuning = $BuildExportTuning
+                $script:previewConfigurationSettings = $ConfigurationSettings
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $Repository
                     Ref = $Ref
@@ -473,7 +487,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             }
             Mock Test-GitHubActionSecretExistence { return $false }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning, $SetupSettings)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
@@ -481,6 +495,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:publishedBuildExportTuning = $BuildExportTuning
+                $script:publishedSetupSettings = $SetupSettings
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -510,7 +525,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-VSTeamServiceEndpoint { return @($script:azdoServiceEndpoints) }
             Mock Test-AzDoPipelinePermissionAuthorized { return $true }
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning, $ConfigurationSettings)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
@@ -518,6 +533,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:previewBuildExportTuning = $BuildExportTuning
+                $script:previewConfigurationSettings = $ConfigurationSettings
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $SharedRepositoryName
                     Ref = $SharedRepositoryRef
@@ -575,7 +591,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 [pscustomobject]@{ name = $EnvironmentName; id = 7 }
             }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning, $SetupSettings)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
@@ -583,6 +599,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:publishedBuildExportTuning = $BuildExportTuning
+                $script:publishedSetupSettings = $SetupSettings
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -623,6 +640,43 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         Should -Invoke Get-DataverseSolutionsSelection -Times 2 -Exactly -ParameterFilter { $ExistingEnvironmentUrl -eq 'https://dev.example.com' }
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
+    }
+
+    It 'blocks applying an invalid Dataverse requirement before publication' {
+        $wizardState = [pscustomobject]@{
+            DataverseRequirement        = [pscustomobject]@{ RequiresDataverse = 'no' }
+            DataverseRequirementChanged = $true
+        }
+
+        if ($Provider -eq 'GitHub') {
+            {
+                Invoke-GitHubBranchAwareSetupApply `
+                    -CloneRoot $TestDrive `
+                    -CopyRoot $TestDrive `
+                    -DefaultBranch 'main' `
+                    -ExistingSetupState $script:existingState `
+                    -SharedWorkflowRepository 'owner/shared' `
+                    -SharedWorkflowReference 'stable' `
+                    -PromotionMode 'manual-gate-tag' `
+                    -WizardState $wizardState
+            } | Should -Throw '*Dataverse requirement configuration is invalid*requiresDataverse must be*'
+            Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
+        }
+        else {
+            {
+                Invoke-AzDoBranchAwareSetupApply `
+                    -MainRepoWorkingRoot $TestDrive `
+                    -MainRepo ([pscustomobject]@{ Name = 'repo' }) `
+                    -DefaultBranch 'main' `
+                    -AccessToken 'test-token' `
+                    -CopyRoot $TestDrive `
+                    -SharedRepositoryName 'shared' `
+                    -SharedRepositoryRef 'main' `
+                    -UseAlm4DataverseExtension $true `
+                    -WizardState $wizardState
+            } | Should -Throw '*Dataverse requirement configuration is invalid*requiresDataverse must be*'
+            Should -Invoke Publish-AzDoBranchSetupChange -Times 0 -Exactly
+        }
     }
 
     It 'blocks applying invalid SharePoint PnP paths before publication' {
@@ -772,13 +826,103 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
     It 'starts the branch and environment step complete for a complete saved configuration' {
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $branchStepIsComplete = $branchStep.IsComplete
+            if ($branchStepIsComplete -is [scriptblock]) { $branchStepIsComplete = & $branchStepIsComplete }
+            $script:branchStepIsComplete = [bool]$branchStepIsComplete
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 
         $null = & $Wizard @script:wizardParameters
 
         $script:branchStepIsComplete | Should -BeTrue
+    }
+
+    It 'places the Dataverse requirement step above environments and edits it there' {
+        Mock Invoke-SetupWizard {
+            $steps = @($Steps)
+            $script:dataverseStepIndex = [Array]::IndexOf(@($steps.Name), 'Configure Dataverse requirement')
+            $script:branchStepIndex = [Array]::IndexOf(@($steps.Name), 'Choose branches and environments')
+            $dataverseStep = $steps[$script:dataverseStepIndex]
+            $script:dataverseStepSummaryBefore = & $dataverseStep.Summary
+            $script:dataverseRequirementChanged = $true
+            & $dataverseStep.Action | Out-Null
+            $script:dataverseStepSummaryAfter = & $dataverseStep.Summary
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataverseStepIndex | Should -BeGreaterOrEqual 0
+        $script:dataverseStepIndex | Should -BeLessThan $script:branchStepIndex
+        $script:dataverseStepSummaryBefore | Should -Be 'Requires Dataverse: Yes'
+        $script:dataverseStepSummaryAfter | Should -Be 'Requires Dataverse: No'
+    }
+
+    It 'shows the ALM-044 warning when Dataverse is disabled with dependent settings configured' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    solutions = @(@{ name = 'Example' })
+    d365Apps = @(@{ uniqueName = 'msdyn_SalesApp' })
+    hooks = @{}
+}
+'@
+        Mock Invoke-SetupWizard {
+            $step = @($Steps | Where-Object { $_.Name -eq 'Configure Dataverse requirement' })[0]
+            $script:dataverseStepWarning = @(& $step.Warning) -join ' '
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataverseStepWarning | Should -Match '^\[ALM-044\]'
+        $script:dataverseStepWarning | Should -Match 'solutions, d365Apps'
+    }
+
+    It 'blocks preview when the Dataverse requirement is not Boolean' {
+        Mock Get-SetupDataverseRequirementConfiguration { [pscustomobject]@{ RequiresDataverse = 'no' } }
+        Mock Write-Host { $script:previewValidationMessage = [string]$Object }
+        $script:previewValidationMessage = ''
+        $script:previewResult = $null
+        Mock Invoke-SetupWizard {
+            $script:previewResult = & $PreviewAction
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewResult | Should -BeFalse
+        $script:previewValidationMessage | Should -Match 'Dataverse requirement.*requiresDataverse must be \$true or \$false'
+        if ($Provider -eq 'GitHub') {
+            Should -Invoke Get-GitHubSetupArtifactsPreview -Times 0 -Exactly
+        }
+        else {
+            Should -Invoke Get-AzDoSetupArtifactsPreview -Times 0 -Exactly
+        }
+    }
+
+    It 'writes a changed Dataverse requirement through preview and apply' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value '@{ requiresDataverse = $false }'
+        $script:dataverseRequirementChanged = $true
+        $result = & $Wizard @script:wizardParameters
+
+        $script:previewConfigurationSettings.Contains('requiresDataverse') | Should -BeTrue
+        $script:previewConfigurationSettings['requiresDataverse'] | Should -BeTrue
+        $script:publishedSetupSettings.Contains('requiresDataverse') | Should -BeTrue
+        $script:publishedSetupSettings['requiresDataverse'] | Should -BeTrue
+        $result.RequiresDataverse | Should -BeTrue
+    }
+
+    It 'does not write an unchanged Dataverse requirement' {
+        $script:dataverseRequirementChanged = $false
+        $result = & $Wizard @script:wizardParameters
+
+        $script:previewConfigurationSettings.Contains('requiresDataverse') | Should -BeFalse
+        $script:publishedSetupSettings.Contains('requiresDataverse') | Should -BeFalse
+        $result.RequiresDataverse | Should -BeTrue
     }
 
     It 'keeps branch environment peers available from the warning callback' {
@@ -810,7 +954,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     ) {
         & $Prepare
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $branchStepIsComplete = $branchStep.IsComplete
+            if ($branchStepIsComplete -is [scriptblock]) { $branchStepIsComplete = & $branchStepIsComplete }
+            $script:branchStepIsComplete = [bool]$branchStepIsComplete
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 
@@ -1929,6 +2076,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $null = & $Wizard @script:wizardParameters
 
         foreach ($stepName in @(
+                'Configure Dataverse requirement',
                 'Configure Dynamics 365 apps',
                 'Configure Solution Checker',
                 'Configure SharePoint PnP templates',

@@ -17,21 +17,13 @@ for the commands, see [`alm4d cmr`](../cli/cmr.md).
 > promotion and approvals still apply, but targets are CMR apps, not environments. See
 > [Copilot Managed Runtime apps in ALM](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-managed-runtime/) in the Enterprise ALM guide.
 
-## Dataverse requirement and runtime versions
+## CMR runtime versions
 
-- **Requires Dataverse** sets `requiresDataverse`. Choose **Yes** when every configured
-  Power Platform environment includes Dataverse. Choose **No** for environments without
-  Dataverse. In that mode EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis work
-  with Dataverse-independent features such as CMR apps, SharePoint PnP templates and
-  hooks. Shared-default lists control which settings and PowerShell modules are
-  rejected or skipped. Hooks can be marked `skipWhenDataverseDisabled = $true` so they
-  skip when Dataverse is off. Dataverse-dependent settings fail with a clear error.
-  When you configure a branch environment, guided setup lists Power Platform
-  environments from the Power Platform admin API (including environments without
-  Dataverse), lets you select one, or accepts a manually entered environment ID. The
-  environment ID is stored as `POWER_PLATFORM_ENVIRONMENT_ID`. Service-account steps are
-  skipped, and Azure DevOps environments use client-secret authentication in their
-  variable group instead of a Power Platform service connection.
+Whether environments include Dataverse is a separate repository decision, not a CMR
+setting. Configure it in
+[Configure Dataverse requirement in guided setup](../setup/dataverse-requirement.md)
+and see [Dataverse requirement](../config/alm-config.md#dataverse-requirement) for its
+behavior. CMR apps work in both modes.
 
 - **CMR CLI version** sets `cmrCliVersion`. Enter an exact npm version such as `1.2.0`,
   `latest` or `prerelease`, or an empty value for the latest stable release. Enter
@@ -199,7 +191,7 @@ COMPARE omits that section.
 
 BUILD, DEPLOY and guided setup validate the same rules, including:
 
-- `requiresDataverse` is Boolean and CMR runtime version syntax is valid;
+- `requiresDataverse` is Boolean (see [Dataverse requirement](../config/alm-config.md#dataverse-requirement)) and CMR runtime version syntax is valid;
 - every app has a valid unique key and its `sourceNamePattern`, when supplied, is a
   valid regular expression;
 - deployment mode is `artifact` or `source`;
@@ -229,6 +221,8 @@ placeholders until it is present. See
 
 ## Configure in guided setup
 
-The editor walkthrough, screenshots and per-environment value checks are in
+The repository Dataverse requirement is configured separately in
+[Configure Dataverse requirement in guided setup](../setup/dataverse-requirement.md).
+The CMR editor walkthrough, screenshots and per-environment value checks are in
 [Configure Copilot Managed Runtime apps in guided setup](../setup/cmr.md). The same
-settings are available from [`alm4d cmr`](../cli/cmr.md) commands.
+CMR app settings are available from [`alm4d cmr`](../cli/cmr.md) commands.

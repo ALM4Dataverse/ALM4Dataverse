@@ -109,6 +109,7 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-115 | An npm project has no detected tests. | BUILD and setup | [npm project has no tests](warnings/alm-115-npm-project-tests-missing.md) |
 | ALM-116 | A .NET project has no detected tests. | BUILD and setup | [.NET project has no tests](warnings/alm-116-dotnet-project-tests-missing.md) |
 | ALM-117 | A detected technology has no enabled dependency update configuration. | BUILD and setup | [Dependency updates are not configured](warnings/alm-117-dependency-update-configuration-missing.md) |
+| ALM-044 | Settings that need Dataverse are configured while Dataverse is disabled. | BUILD and setup | [Settings that need Dataverse are configured while Dataverse is disabled](warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md) |
 
 Static analysis warnings (`ALM-100` to `ALM-114`) report recommended project analysis configuration for detected npm and .NET projects. See [recommended static analysis](../concepts/static-analysis.md) for how the packages, defaults and checks fit together. BUILD assesses them from checked-in project files; guided setup validates the `staticAnalysis` configuration itself. They can be suppressed or escalated like any other configuration warning.
 

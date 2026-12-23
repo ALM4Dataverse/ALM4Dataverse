@@ -1068,8 +1068,14 @@ function Select-SetupE2eMenuItem {
     $escaped = [regex]::Escape($Text)
     # Match from the item label, not anywhere in it; "Preview changes" is also
     # present in the disabled "Apply changes (preview changes first)" label.
-    $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped
+    # Labels may append a parameter after a colon, a summary after ' - ' or table
+    # cells after ' | ', and screens pad lines with spaces. Other continuations,
+    # including repository-name characters such as -, . or _, mean a different row.
+    $labelBoundary = '(?=:|\s+-\s|\s+\||\s*$)'
+    $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
+    $targetPattern = '^\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'
+    $upKeys = ConvertTo-SetupE2eInputText -Keys '{UP}'
     $backspaceKey = [string][char]127
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $navigated = 0
@@ -1083,7 +1089,7 @@ function Select-SetupE2eMenuItem {
         }
 
         $hasMenuSelection = @($lines | Where-Object { $_ -match '^\s*>\s' }).Count -gt 0
-        $targetOnScreen = @($lines | Where-Object { $_ -match $escaped }).Count -gt 0
+        $targetOnScreen = @($lines | Where-Object { $_ -match $targetPattern }).Count -gt 0
         $searchable = @($lines | Where-Object { $_ -match 'Start typing to filter options|Type=filter' }).Count -gt 0
 
         # Filter once a searchable menu is rendered. Long menus put the target below
@@ -1098,7 +1104,9 @@ function Select-SetupE2eMenuItem {
             # Give the interactive search a moment to repaint and highlight its best
             # match before navigating in the unfiltered list, which can select a
             # stale neighbouring row.
-            $filterGraceDeadline = [DateTime]::UtcNow.AddSeconds(2)
+            # Long setup menus with warning summaries can take several seconds to filter
+            # and repaint before the search result highlight is reliable.
+            $filterGraceDeadline = [DateTime]::UtcNow.AddSeconds(5)
             if ($SettleMilliseconds -gt 0) {
                 Start-Sleep -Milliseconds $SettleMilliseconds
             }
@@ -1130,8 +1138,23 @@ function Select-SetupE2eMenuItem {
             if ($navigated -ge $MaxSteps) {
                 throw "Menu item '$Text' was not highlighted after $navigated navigation steps."
             }
-            Send-SetupE2eInput -Session $Session -InputText $downKeys
+            $selectedIndex = -1
+            $targetIndex = -1
+            for ($lineIndex = 0; $lineIndex -lt $lines.Count; $lineIndex++) {
+                if ($selectedIndex -lt 0 -and $lines[$lineIndex] -match '^\s*>\s') { $selectedIndex = $lineIndex }
+                if ($targetIndex -lt 0 -and $lines[$lineIndex] -match $targetPattern) { $targetIndex = $lineIndex }
+            }
+            $navigationKeys = if ($targetIndex -ge 0 -and $selectedIndex -ge 0 -and $targetIndex -lt $selectedIndex) { $upKeys } else { $downKeys }
+            $previousSelectedLine = if ($selectedIndex -ge 0) { [string]$lines[$selectedIndex] } else { '' }
+            Send-SetupE2eInput -Session $Session -InputText $navigationKeys
             $navigated++
+            $highlightDeadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(1500, $SettleMilliseconds))
+            while ([DateTime]::UtcNow -lt $highlightDeadline) {
+                Start-Sleep -Milliseconds 50
+                $updatedLines = @(Get-SetupE2eScreen -Session $Session)
+                $updatedSelected = @($updatedLines | Where-Object { $_ -match '^\s*>\s' } | Select-Object -First 1)
+                if ($updatedSelected.Count -gt 0 -and [string]$updatedSelected[0] -ne $previousSelectedLine) { break }
+            }
         }
 
         if ($SettleMilliseconds -gt 0) {

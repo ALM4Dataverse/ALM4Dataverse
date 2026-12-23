@@ -117,10 +117,46 @@ Describe 'Dataverse requirement configuration' {
             assets            = @('hooks')
             sharepointpnp     = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core' }) }
             organizationSettings = @{}
+            securityAssignments = @{
+                securityRoles          = @()
+                columnSecurityProfiles = @()
+                teamMemberships        = @()
+                excludeEnvironments    = @()
+                maxParallel            = 1
+            }
         }
         Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD' | Should -BeTrue
 
         Assert-AlmDataverseIndependentConfiguration -Config @{ requiresDataverse = $true; solutions = @(@{ name = 'Core' }) } -Operation 'BUILD' | Should -BeFalse
+    }
+
+    It 'treats configured securityAssignments values as Dataverse-dependent' {
+        $normalized = @{
+            requiresDataverse       = $false
+            dataverseDependentModules = @('securityAssignments')
+            securityAssignments     = @{
+                securityRoles          = @()
+                columnSecurityProfiles = @()
+                teamMemberships        = @()
+                excludeEnvironments    = @()
+                maxParallel            = 1
+            }
+        }
+        Assert-AlmDataverseIndependentConfiguration -Config $normalized -Operation 'BUILD' | Should -BeTrue
+
+        foreach ($configured in @(
+                @{ securityRoles = @(@{ mode = 'Add'; roles = @('System Administrator'); principal = @{ type = 'User'; name = 'user@example.com' } }) }
+                @{ excludeEnvironments = @('DEV') }
+                @{ customProperty = 'keep' }
+            )) {
+            $config = @{
+                requiresDataverse         = $false
+                dataverseDependentModules = @('securityAssignments')
+                securityAssignments       = $configured
+            }
+            { Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD' } |
+                Should -Throw '*securityAssignments*'
+        }
     }
 
     It 'reads Dataverse-dependent modules from the shared defaults' {

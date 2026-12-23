@@ -135,6 +135,8 @@ function Get-SetupRuntimeDependencyDefaults {
         CmrCliVersion      = ''
         CmrNodeVersion     = ''
         FabricCliVersion   = ''
+        DataverseDependentModules = @()
+        DataverseDependentPowerShellModules = @()
         ScriptDependencies = [ordered]@{}
         NuGetDependencies = [ordered]@{}
     }
@@ -157,6 +159,12 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     if ($config.ContainsKey('fabricCliVersion') -and $null -ne $config.fabricCliVersion) {
         $defaults.FabricCliVersion = [string]$config.fabricCliVersion
+    }
+    if ($config.ContainsKey('dataverseDependentModules') -and $null -ne $config.dataverseDependentModules) {
+        $defaults.DataverseDependentModules = @($config.dataverseDependentModules | ForEach-Object { [string]$_ })
+    }
+    if ($config.ContainsKey('dataverseDependentPowerShellModules') -and $null -ne $config.dataverseDependentPowerShellModules) {
+        $defaults.DataverseDependentPowerShellModules = @($config.dataverseDependentPowerShellModules | ForEach-Object { [string]$_ })
     }
     foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
         if ($config.ContainsKey($toolKey) -and $null -ne $config[$toolKey]) {
