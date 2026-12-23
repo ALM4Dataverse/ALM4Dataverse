@@ -934,6 +934,20 @@ function Invoke-SetupVersionPreflight {
     if ($SkipPrompt -or $NonInteractive) {
         return $resolved
     }
+    if ([string]::IsNullOrWhiteSpace($Ref)) {
+        # A repository without an existing configuration has no configured version yet.
+        # Treat it as the running setup version so setup can continue to the shared
+        # repository selection instead of asking the user to upgrade an empty value.
+        $unconfiguredState = Resolve-AlmSetupVersionState -Ref 'current' -CallerTemplateVersion $CallerTemplateVersion
+        $unconfiguredState.Warnings = @()
+        return @{
+            Ref                   = ''
+            Changed               = $false
+            Action                = 'Keep'
+            VersionState          = $unconfiguredState
+            CallerTemplateVersion = $CallerTemplateVersion
+        }
+    }
     $choices = @(Get-AlmSetupVersionChoices -VersionState $versionState)
     if ($choices.Count -le 1 -and $choices.Count -gt 0 -and $choices[0].Action -eq 'Keep') {
         return $resolved
