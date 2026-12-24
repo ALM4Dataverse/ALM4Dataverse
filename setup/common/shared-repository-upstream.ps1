@@ -484,7 +484,7 @@ function Read-SharedRepositoryUpstreamGitHubAuthentication {
         [Parameter(Mandatory)][string]$UpstreamRepository,
         [Parameter()][string]$ErrorMessage = '',
         [Parameter()][string]$Notice = '',
-        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/usage/updating.md',
         [Parameter()][string]$PromptGuidanceRef = ''
     )
 
@@ -535,7 +535,7 @@ function Resolve-SharedRepositoryUpstreamRelease {
         [Parameter(Mandatory)][string]$UpstreamRepository,
         [Parameter()][string]$ExistingToken = '',
         [Parameter()][switch]$AllowLoginToken,
-        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/usage/updating.md',
         [Parameter()][string]$PromptGuidanceRef = ''
     )
 
@@ -804,7 +804,7 @@ function Select-SharedRepositoryUpstreamRelease {
         [Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]]$Releases,
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][string[]]$PromptGuidanceLines = @(),
-        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/usage/updating.md',
         [Parameter()][string]$PromptGuidanceRef = ''
     )
 
@@ -922,7 +922,7 @@ function Read-SharedRepositoryUpstreamRepositoryName {
         [Parameter()][string]$DetectedRepository = '',
         [Parameter()][string]$PreferredRepository = '',
         [Parameter()][string]$FallbackRepository = 'ALM4Dataverse/ALM4Dataverse',
-        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/usage/updating.md',
         [Parameter()][string]$PromptGuidanceRef = ''
     )
 
@@ -995,7 +995,7 @@ function Resolve-SharedRepositoryUpstreamTarget {
         [Parameter()][switch]$AllowLoginToken,
         [Parameter()][switch]$IncludeAllReleases,
         [Parameter()][string]$SelectionTitle = 'Select the upstream release',
-        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/setup/shared-repository-updates.md',
+        [Parameter()][string]$PromptGuidanceDocRelativePath = 'docs/usage/updating.md',
         [Parameter()][string]$PromptGuidanceRef = ''
     )
 

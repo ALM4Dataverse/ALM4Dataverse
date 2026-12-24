@@ -1107,7 +1107,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                 -EnvironmentUrl $devEnvironmentUrl `
                 -TenantId $TenantId `
                 -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions']) `
-                -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+                -HelpDocRelativePath 'docs/usage/security-assignments.md' `
                 -HelpRef $documentationRef
             if ($null -eq $result) { return }
             $wizardState.SecurityAssignments = $result.Configuration
@@ -1117,7 +1117,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
     $environmentValueSourcesStep = [pscustomobject]@{
         Name = 'Configure environment value sources'
         Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
-        HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
+        HelpDocRelativePath = 'docs/usage/environment-value-sources.md'
         IsComplete = $true
         IsOptional = $true
         UnavailableReason = $environmentValueSourceGate.Reason
@@ -1140,7 +1140,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                 -SecretVariableNames $secretVariableNames `
                 -DefaultBranch $DefaultBranch `
                 -TenantId $TenantId `
-                -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+                -HelpDocRelativePath 'docs/usage/environment-value-sources.md' `
                 -HelpRef $documentationRef
             if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
                 Assert-SetupEnvironmentValueSources -Sources $updatedSources -Suppressions @($wizardState.ConfigurationSettings['warningSuppressions'])
@@ -1165,7 +1165,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                 $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
                     -Provider GitHub `
                     -InitialConfiguration $wizardState.RunnerConfiguration `
-                    -HelpDocRelativePath 'docs/config/alm-config.md' `
+                    -HelpDocRelativePath 'docs/setup/advanced-settings.md#job-runners' `
                     -HelpRef $documentationRef
             }.GetNewClosure()
         }
@@ -2002,7 +2002,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure solutions'
                 Help = Get-SetupStepHelpText -Name 'Configure solutions'
-                HelpDocRelativePath = 'docs/config/alm-config.md'
+                HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md'
                 IsOptional = $true
                 InputSignature = {
                     @($wizardState.BranchStates | ForEach-Object {
@@ -2114,7 +2114,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure Solution Checker'
                 Help = Get-SetupStepHelpText -Name 'Configure Solution Checker'
-                HelpDocRelativePath = 'docs/config/alm-config.md'
+                HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md#solution-checker'
                 IsOptional = $true
                 UnavailableReason = $solutionCheckerGate.Reason
                 UnavailableWarning = $solutionCheckerGate.Warning
@@ -2124,7 +2124,7 @@ function Invoke-GitHubBranchAwareSetup {
                     $wizardState.SolutionCheckerSettings = Invoke-SetupSolutionCheckerSettingsEditor `
                         -InitialSettings $wizardState.SolutionCheckerSettings `
                         -Scope Global `
-                        -HelpDocRelativePath 'docs/config/alm-config.md' `
+                        -HelpDocRelativePath 'docs/setup/solutions-and-solution-checker.md#solution-checker' `
                         -HelpRef $documentationRef
                     $wizardState.SolutionCheckerSettingsConfigured = $true
                 }
@@ -2155,7 +2155,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure Copilot Managed Runtime apps'
                 Help = Get-SetupStepHelpText -Name 'Configure Copilot Managed Runtime apps'
-                HelpDocRelativePath = 'docs/setup/cmr.md'
+                HelpDocRelativePath = 'docs/usage/copilot-managed-runtime-apps.md'
                 IsOptional = $true
                 InputSignature = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
                 Summary = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
@@ -2191,7 +2191,7 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupCmrEditor -Configuration $wizardState.Cmr -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupCmrEditor -Configuration $wizardState.Cmr -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef $documentationRef
                     if ($null -eq $result) { return }
                     $wizardState.Cmr = $result.Configuration
                     if ($result.Changed) {
@@ -2203,7 +2203,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
                 Help = Get-SetupStepHelpText -Name 'Configure plug-ins, Code Apps and web resources'
-                HelpDocRelativePath = 'docs/config/alm-config.md'
+                HelpDocRelativePath = 'docs/setup/component-mappings.md'
                 IsOptional = $true
                 UnavailableReason = $componentMappingGate.Reason
                 UnavailableWarning = $componentMappingGate.Warning
@@ -2262,7 +2262,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -RepositoryRoot $CloneRoot `
                         -RepositoryBranch $DefaultBranch `
                         -RefreshDiscovery $refreshDiscovery `
-                        -HelpDocRelativePath 'docs/config/alm-config.md' `
+                        -HelpDocRelativePath 'docs/setup/component-mappings.md' `
                         -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $mappingResult) { return }
@@ -2350,7 +2350,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure assets and hooks'
                 Help = Get-SetupStepHelpText -Name 'Configure assets and hooks'
-                HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
+                HelpDocRelativePath = 'docs/usage/writing-hooks.md'
                 IsOptional = $true
                 UnavailableReason = $assetsAndHooksGate.Reason
                 UnavailableWarning = $assetsAndHooksGate.Warning
@@ -2383,7 +2383,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -Configuration $wizardState.AssetsAndHooks `
                         -DataPath $dataPaths `
                         -RepositoryBranch $DefaultBranch `
-                        -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+                        -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
                         -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $editResult) {
@@ -2401,7 +2401,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure UI tests'
                 Help = Get-SetupStepHelpText -Name 'Configure UI tests'
-                HelpDocRelativePath = 'docs/setup/playwright-tests.md'
+                HelpDocRelativePath = 'docs/usage/adding-ui-tests.md'
                 IsOptional = $true
                 UnavailableReason = $playwrightGate.Reason
                 UnavailableWarning = $playwrightGate.Warning
@@ -2429,7 +2429,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure SharePoint PnP templates'
                 Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
-                HelpDocRelativePath = 'docs/config/alm-config.md'
+                HelpDocRelativePath = 'docs/usage/sharepoint-pnp-templates.md'
                 IsOptional = $true
                 UnavailableReason = $sharePointPnpGate.Reason
                 UnavailableWarning = $sharePointPnpGate.Warning
@@ -2442,7 +2442,7 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $wizardState.SharePointPnp }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/usage/sharepoint-pnp-templates.md' -HelpRef $documentationRef
                     if ($null -eq $result) {
                         & $requestSetupWizardBackCommand
                         return
@@ -2455,7 +2455,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure Power BI and Fabric workspaces'
                 Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
-                HelpDocRelativePath = 'docs/setup/fabric.md'
+                HelpDocRelativePath = 'docs/usage/powerbi-fabric.md'
                 IsOptional = $true
                 UnavailableReason = $fabricGate.Reason
                 UnavailableWarning = $fabricGate.Warning
@@ -2468,7 +2468,7 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' -HelpRef $documentationRef
                     if ($null -eq $result) {
                         & $requestSetupWizardBackCommand
                         return
@@ -2483,7 +2483,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure deployment assurance'
                 Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
-                HelpDocRelativePath = 'docs/setup/deployment-assurance.md'
+                HelpDocRelativePath = 'docs/usage/deployment-assurance.md'
                 IsOptional = $true
                 UnavailableReason = $deploymentAssuranceGate.Reason
                 UnavailableWarning = $deploymentAssuranceGate.Warning
@@ -2497,7 +2497,7 @@ function Invoke-GitHubBranchAwareSetup {
                 Action = {
                     param($menuTarget)
                     $knownEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentName -BranchStates @($wizardState.BranchStates))
-                    $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $wizardState.Assurance -KnownEnvironments $knownEnvironments -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $wizardState.Assurance -KnownEnvironments $knownEnvironments -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/usage/deployment-assurance.md' -HelpRef $documentationRef
                     if ($null -eq $result) { return }
                     $wizardState.Assurance = $result.Configuration
                     if ($result.Changed) {

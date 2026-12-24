@@ -10,7 +10,7 @@ The examples below show three common patterns. The environment names and
 deployment targets are examples; configure each branch's pipelines/workflows
 and environment credentials for your own organization.
 
-> **Concepts first:** [Choose the branch model](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branching-and-promotion-models/) that lets makers work in parallel without overwriting unexported changes. Then map those branches here. Decide [where solutions should split](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions-and-branching/) and [which environments you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/environment-topology/) too.
+> **Concepts first:** [Choose the branch model](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branching-and-promotion-models/) that lets makers work in parallel without overwriting unexported changes. Then map those branches here. Decide [where solutions should split](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions/) and [which environments you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/environment-topology/) too.
 
 ## Branch And Environment Names
 
@@ -33,7 +33,7 @@ promote numbered builds to downstream targets.
 BUILD versions use the configured `buildVersion.branches` MAJOR.MINOR value for the
 full branch name, or `buildVersion.default` when the branch has no entry. Add an
 entry when a branch begins a distinct release line; see the
-[SemVer settings](../config/alm-config.md#build-semver).
+[SemVer settings](../setup/build-export-tuning.md#version-base-and-branch-overrides).
 
 > [!NOTE]
 > **Advanced: solution version mapping.** The branch MAJOR.MINOR also defines

@@ -168,7 +168,7 @@
     # environmentMode = 'All' to run everywhere. Account slots are named in
     # accounts; accountAuthentication selects Password + TOTP or certificate
     # sign-in, and setup stores their usernames and secrets in provider storage.
-    # See docs/config/alm-config.md#playwright-ui-tests.
+    # See docs/usage/adding-ui-tests.md.
     playwright = @{
         enabled            = $false
         path               = 'tests/playwright'

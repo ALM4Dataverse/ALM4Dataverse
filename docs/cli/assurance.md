@@ -21,8 +21,8 @@ and is off by default. It requires a supported ALM4Dataverse version profile wit
 deployment assurance capability; older pinned versions report the feature as unsupported.
 Backup checkpoints are opt-in and run only for named `DEPLOY` environments. COMPARE
 displays read-only preflight findings only when preflight is enabled and never creates a deployment attempt, receipt or
-backup checkpoint. See the [setup guide](../setup/deployment-assurance.md) and the
-[configuration reference](../config/alm-config.md#deployment-assurance).
+backup checkpoint. See the [setup guide](../usage/deployment-assurance.md) and the
+[configuration reference](../usage/deployment-assurance.md).
 
 ## Shared Options And Behavior
 
@@ -34,4 +34,4 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Deployment assurance setup guide](../setup/deployment-assurance.md)
+- [Deployment assurance setup guide](../usage/deployment-assurance.md)

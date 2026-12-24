@@ -36,7 +36,7 @@ A failed deployment of build 184 and a pointer to build 171 can coexist with a s
 | GitHub environment unavailable or approval absent | Check repository visibility and plan support. Manual promotion does not remove the supplied jobs' dependence on GitHub environments. |
 
 References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-permissions),
-[GitHub prerequisites](../setup/automated-setup.md), and [import timeouts](../config/alm-config.md#import-timeout).
+[GitHub prerequisites](../setup/automated-setup.md), and [import timeouts](../setup/build-export-tuning.md#import-timeout).
 
 ## Authentication And Target Settings
 

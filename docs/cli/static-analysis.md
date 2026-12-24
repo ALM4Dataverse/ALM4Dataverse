@@ -25,7 +25,7 @@ BUILD to report `ALM-100` to `ALM-114` configuration warnings for project gaps.
 overrides, additional packages, config file names and accepted analysis modes can be
 edited from **Advanced > Static analysis** in guided setup or directly in the
 `staticAnalysis` block of `alm-config.psd1`; see the
-[configuration reference](../config/alm-config.md#recommended-static-analysis) and the
+[configuration reference](../setup/static-analysis.md) and the
 [recommended static analysis setup guide](../setup/static-analysis.md).
 
 These commands require a supported ALM4Dataverse version profile with the
@@ -41,5 +41,5 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Configuration reference](../config/alm-config.md#recommended-static-analysis)
+- [Configuration reference](../setup/static-analysis.md)
 - [Recommended static analysis setup](../setup/static-analysis.md)

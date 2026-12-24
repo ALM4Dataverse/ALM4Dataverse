@@ -99,7 +99,7 @@ legitimately active past `expiresAt`, while an abandoned dirty run must be inspe
 before its lock is cleared. Use distinct `lock.name` values only for truly independent
 resource pools; if the two platforms share any repository or Dataverse environment, keep
 the same `shared` lock. The reusable agent instructions are in the
-[E2E testing skill](../../.github/skills/e2e-testing/SKILL.md).
+[E2E testing skill](../skills/e2e-testing/SKILL.md).
 
 ## Configuration
 
@@ -267,7 +267,7 @@ against the wrong prompt.
   change `.github/workflows`, and uploads the `apply-config-files` artifact only when the
   pull request cannot be created. The repository must allow Actions to create pull
   requests; guided setup enables this. Preview runs and runs with no changes open no
-  pull request. See [apply configuration](../config/github-secrets.md#apply-configuration).
+  pull request. See [apply configuration](../../docs/config/github-secrets.md#apply-configuration).
 - A workflow dispatch needs the workflow file on the default branch. Push the scaffold
   file, then dispatch it by its exact file name, or the API answers `404 workflow not
   found on the default branch`.

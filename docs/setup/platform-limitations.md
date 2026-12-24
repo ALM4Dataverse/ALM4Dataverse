@@ -6,8 +6,49 @@ Check these boundaries before creating repositories or promising a deployment ro
 | --- | --- | --- |
 | Azure DevOps | Azure DevOps Services, a shared Azure Repos copy, service connections and variable groups | Use the same Microsoft Entra tenant for the setup account, organization and Dataverse environments. Azure DevOps Server is not the tested route. See [organization requirements](azdo-organisation-requirements.md). |
 | GitHub | Environments, credentials and a promotion strategy | Private Free repositories lack the required environments. Private Pro and Team environments don't include required reviewers. Manual gate tags prove order only. See [plan restrictions](github-manual-setup.md#github-licence-limitations). |
-| Cloud | [Cloud selection](../config/alm-config.md#cloud-selection) changes service and authentication endpoints | Only the public cloud is tested end to end. A selectable endpoint doesn't establish support for every service, identity flow or tool in that cloud. |
-| Execution capacity | [Job runner settings](../config/alm-config.md#job-runners) select hosted, self-hosted or container jobs where supported | You supply and authorize private pools, runners and images. Verify tools, network access, isolation and job duration. Setup doesn't provision the machines. |
+| Cloud | [Cloud selection](#cloud-selection) changes service and authentication endpoints | Only the public cloud is tested end to end. A selectable endpoint doesn't establish support for every service, identity flow or tool in that cloud. |
+| Execution capacity | [Job runner settings](advanced-settings.md#job-runners) select hosted, self-hosted or container jobs where supported | You supply and authorize private pools, runners and images. Verify tools, network access, isolation and job duration. Setup doesn't provision the machines. |
 | Target environment | Setup maps a branch to existing environments and configures release resources | A platform environment is not a Dataverse environment. Provision Dataverse, licenses, connections and capacity first. Check exceptions for [Dataverse-independent repositories](dataverse-requirement.md). |
 
 Compare [prices and job limits](platform-pricing-and-limits.md) and [which platform fits your controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/choosing-azure-devops-or-github/).
+
+## Cloud selection
+
+`cloud` selects the Microsoft cloud used by the pipeline scripts and guided setup. It
+applies to the Power Platform API, the Power Platform admin API, Dynamics 365 app
+package inventory and installation, CMR commands and managed
+Git URLs, Dataverse environment discovery, Microsoft Graph identity provisioning, Azure
+CLI and Az PowerShell authentication, PAC authentication and the `AZURE_AUTHORITY_HOST`
+used by workload identity.
+
+| Value | Power Platform API | Dataverse discovery | Microsoft Graph | Authentication cloud |
+| --- | --- | --- | --- | --- |
+| `public` | `https://api.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `test` | `https://api.test.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `preprod` | `https://api.preprod.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `usgov` | `https://api.gov.powerplatform.microsoft.us` | `https://globaldisco.crm9.dynamics.com` | `https://graph.microsoft.us` | Azure Government |
+| `usgovhigh` | `https://api.high.powerplatform.microsoft.us` | `https://globaldisco.crm.microsoftdynamics.us` | `https://graph.microsoft.us` | Azure Government |
+| `usgovdod` | `https://api.appsplatform.us` | `https://globaldisco.crm.appsplatform.us` | `https://graph.microsoft.us` | Azure Government |
+| `china` | `https://api.powerplatform.partner.microsoftonline.cn` | `https://globaldisco.crm.dynamics.cn` | `https://microsoftgraph.chinacloudapi.cn` | Azure China |
+
+CMR platform-managed Git URLs use the environment API host derived from the Power
+Platform API, for example `environment.api.powerplatform.com` for the public cloud.
+
+The default is `public`. The value must match the environments and identities used by the
+repository; signing in to a Microsoft Entra tenant from a different cloud fails rather
+than falling back to public. Guided setup shows **Select cloud** before the shared
+repository and branch steps and writes a changed choice to `alm-config.psd1` when you
+apply. An existing repository starts from its committed `cloud` value. Unattended runs
+and the initial sign-in of a new repository read `ALM_CLOUD` when no configuration value
+exists, so set it before the first run when that tenant belongs to another cloud.
+
+> [!IMPORTANT]
+> Only the **public** cloud has been tested so far. The `test`, `preprod`, `usgov`,
+> `usgovhigh`, `usgovdod` and `china` mappings use Microsoft's documented endpoints but
+> have not been validated against live tenants. Please report results or corrections by
+> [opening an issue](https://github.com/ALM4Dataverse/ALM4Dataverse/issues).
+
+Cloud-aware Dataverse environment discovery needs `Rnwood.Dataverse.Data.PowerShell`
+`4.1.0` or later, which supports the `Get-DataverseEnvironment -DiscoveryServiceUrl`
+parameter. The shared defaults pin `4.1.1`; the public cloud keeps working with earlier
+versions.

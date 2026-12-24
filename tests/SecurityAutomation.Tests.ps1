@@ -77,9 +77,9 @@ Describe 'Repository security automation' {
         $dependabot = Get-Content -LiteralPath (Join-Path $script:repoRoot '.github/dependabot.yml') -Raw
         $dependabot.Contains('package-ecosystem: "devcontainers"') | Should -BeTrue
         $dependabot.Contains('package-ecosystem: "github-actions"') | Should -BeTrue
-        $dependabot.Contains('docs/maintainers.md#dependency-coverage') | Should -BeTrue
+        $dependabot.Contains('.github/contributing/maintainers.md#dependency-coverage') | Should -BeTrue
 
-        $maintainers = Get-Content -LiteralPath (Join-Path $script:repoRoot 'docs/maintainers.md') -Raw
+        $maintainers = Get-Content -LiteralPath (Join-Path $script:repoRoot '.github/contributing/maintainers.md') -Raw
         $maintainers | Should -Match '(?m)^### Dependency Coverage'
         foreach ($surface in @(
             'PAC CLI'

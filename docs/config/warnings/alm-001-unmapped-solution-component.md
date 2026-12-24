@@ -20,7 +20,7 @@ A component already present at its exported location under the solution folder n
 
 BUILD reads checked-in solution files without connecting to Dataverse. Guided setup also reads the live solution components when it has a connection.
 
-See [guided component mappings](../../setup/component-mappings.md) and the [mappings reference](../alm-config.md#guided-component-mappings).
+See [guided component mappings](../../setup/component-mappings.md) and the [mappings reference](../../setup/component-mappings.md).
 
 **Verify the fix.** Rebuild and inspect the package to confirm it contains the intended output. For a new Code App, match its exported path to the project path in the solution entry.
 

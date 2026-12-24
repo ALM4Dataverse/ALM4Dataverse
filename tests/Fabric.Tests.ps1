@@ -927,7 +927,7 @@ Describe 'Fabric guided setup configuration' {
             return [array]::IndexOf($Items, 'Done')
         }
         $configuration = Get-SetupFabricConfiguration -Config (New-FabricTestConfig -ItemTypes @('SemanticModel', 'Report') -Unpublish $false)
-        $result = Invoke-SetupFabricEditor -Configuration $configuration -Defaults ([pscustomobject]@{ FabricCliVersion = '1.5.0' }) -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef 'main'
+        $result = Invoke-SetupFabricEditor -Configuration $configuration -Defaults ([pscustomobject]@{ FabricCliVersion = '1.5.0' }) -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' -HelpRef 'main'
         $script:fabricEditorSections[0].Layout | Should -Be 'Form'
         $script:fabricEditorSections[0].Rows[0].Cells | Should -Be @('Fabric CLI version', '1.5.0 (inherited)')
         $script:fabricEditorSections[1].Columns | Should -Be @('#', 'Workspace', 'Repository path', 'Workspace ID variable', 'Item types', 'Unpublish')
@@ -953,7 +953,7 @@ Describe 'Fabric guided setup configuration' {
         Mock Read-YesNo { $false }
         Mock Select-FromMenu { $null }
         $configuration = Get-SetupFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'; itemTypes = @('Report'); parameterFile = ''; unpublish = $false }) } }
-        $added = Invoke-SetupFabricEditor -Configuration $configuration -InitialEditTarget ([pscustomobject]@{ Kind = 'Add' }) -Defaults ([pscustomobject]@{ FabricCliVersion = '1.5.0' }) -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef 'main'
+        $added = Invoke-SetupFabricEditor -Configuration $configuration -InitialEditTarget ([pscustomobject]@{ Kind = 'Add' }) -Defaults ([pscustomobject]@{ FabricCliVersion = '1.5.0' }) -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' -HelpRef 'main'
         $added.Configuration.Workspaces.Count | Should -Be 2
         $added.Configuration.Workspaces[1].name | Should -Be 'marketing'
         $added.Configuration.Workspaces[1].itemTypes | Should -Be @('SemanticModel', 'Report')
@@ -961,7 +961,7 @@ Describe 'Fabric guided setup configuration' {
 
         $withCli = [pscustomobject]@{ FabricCliVersion = '1.5.0'; Workspaces = $added.Configuration.Workspaces; AdditionalFabricSettings = [ordered]@{} }
         Mock Select-FromMenu { return $null }
-        $edited = Invoke-SetupFabricEditor -Configuration $withCli -InitialEditTarget ([pscustomobject]@{ Kind = 'CliVersion' }) -Defaults ([pscustomobject]@{ FabricCliVersion = '1.6.0' }) -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef 'main'
+        $edited = Invoke-SetupFabricEditor -Configuration $withCli -InitialEditTarget ([pscustomobject]@{ Kind = 'CliVersion' }) -Defaults ([pscustomobject]@{ FabricCliVersion = '1.6.0' }) -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' -HelpRef 'main'
         $edited.Configuration.FabricCliVersion | Should -BeNullOrEmpty
     }
 }

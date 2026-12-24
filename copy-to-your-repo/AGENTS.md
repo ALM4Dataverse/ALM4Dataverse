@@ -45,7 +45,7 @@ link, for example `/v1.38.0/`. Use `/latest/` for the main branch preview.
   Values that setup reports as preserved are still supported; edit them manually and
   keep the comments that explain their contract. If a fork adds a new configuration key,
   expose and classify it in the fork's setup source as described in the shared
-  [maintainer guide](https://alm4dataverse.github.io/stable/maintainers/#configuration-format-changes).
+  [maintainer guide](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/.github/contributing/maintainers.md#configuration-format-changes).
 - Application workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
   from `alm-config.psd1`; editing them directly is not supported and they carry a shared
   template version that stops stale files. Change `alm-config.psd1`, commit it, and

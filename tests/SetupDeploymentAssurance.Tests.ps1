@@ -73,13 +73,13 @@ Describe 'Guided setup deployment assurance configuration' {
         $configuration = Get-SetupDeploymentAssuranceConfiguration -Config @{}
         Mock Write-Section {}
         Mock Select-FromMenu { return $null }
-        $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef 'main'
+        $result = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/usage/deployment-assurance.md' -HelpRef 'main'
         $result.Changed | Should -BeFalse
         $result.Configuration.Preflight | Should -BeFalse
 
         Mock Select-FromMenu { return 3 }
         Mock Read-YesNo { return $true }
-        $edited = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/setup/deployment-assurance.md' -HelpRef 'main' -InitialEditTarget ([pscustomobject]@{ Kind = 'Preflight' })
+        $edited = Invoke-SetupDeploymentAssuranceEditor -Configuration $configuration -KnownEnvironments $names -HelpDocRelativePath 'docs/usage/deployment-assurance.md' -HelpRef 'main' -InitialEditTarget ([pscustomobject]@{ Kind = 'Preflight' })
         $edited.Changed | Should -BeTrue
         $edited.Configuration.Preflight | Should -BeTrue
     }

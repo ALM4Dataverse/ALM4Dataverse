@@ -24,7 +24,7 @@ shown by `alm4d tuning show`. It requires `requiresDataverse` to stay enabled, W
 runners and at least one managed solution. Re-run setup or apply the committed
 configuration after enabling it so generated BUILD and DEPLOY workflows select a
 Windows runner. See [Package Deployer
-preview](../config/alm-config.md#package-deployer-preview).
+preview](../setup/build-export-tuning.md#package-deployer-preview).
 
 ## Shared Options And Behavior
 

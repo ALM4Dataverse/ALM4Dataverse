@@ -6,7 +6,8 @@
     Validates local Markdown links, fenced examples and configuration references.
 .PARAMETER Paths
     Explicit Markdown files; otherwise checks the root README, AGENTS, CONTRIBUTING
-    and SECURITY files, docs, the scaffolded AGENTS file and the scripts README.
+    and SECURITY files, docs, the contributor guides, the scaffolded AGENTS file and
+    the scripts README.
 .PARAMETER SkipCoverage
     Skips configuration/action/template reference checks, not links or examples.
 .DESCRIPTION
@@ -24,6 +25,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if ($Paths.Count -eq 0) {
     $Paths = @('README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md' | ForEach-Object { Join-Path $repoRoot $_ }) +
         @(Get-ChildItem (Join-Path $repoRoot 'docs') -Filter '*.md' -Recurse | Select-Object -ExpandProperty FullName) +
+        @(Get-ChildItem (Join-Path $repoRoot '.github/contributing') -Filter '*.md' | Select-Object -ExpandProperty FullName) +
         @((Join-Path $repoRoot 'copy-to-your-repo/AGENTS.md'), (Join-Path $PSScriptRoot 'README.md'))
 }
 
@@ -140,9 +142,21 @@ if (-not $SkipCoverage) {
     $configReference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
     $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
     $template = Import-PowerShellDataFile (Join-Path $repoRoot 'copy-to-your-repo/alm-config.psd1')
-    foreach ($key in @($defaults.Keys) + @($template.Keys) + @($defaults.solutionCheck.Keys) + @($template.hooks.Keys)) {
+    foreach ($key in @($defaults.Keys) + @($template.Keys)) {
         if (-not $configReference.Contains([string]$key)) {
             $failures.Add("Configuration reference is missing '$key'.")
+        }
+    }
+    # The index lists every top-level key; each feature page documents its nested keys.
+    foreach ($contract in @(
+            @{ Page = 'docs/setup/solutions-and-solution-checker.md'; Keys = @($defaults.solutionCheck.Keys) }
+            @{ Page = 'docs/usage/writing-hooks.md'; Keys = @($template.hooks.Keys) }
+        )) {
+        $featureReference = Get-Content (Join-Path $repoRoot $contract.Page) -Raw
+        foreach ($key in $contract.Keys) {
+            if (-not $featureReference.Contains([string]$key)) {
+                $failures.Add("'$($contract.Page)' is missing '$key'.")
+            }
         }
     }
 

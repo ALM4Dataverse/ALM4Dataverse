@@ -12,13 +12,13 @@ The setup map's **Advanced** step lets you configure:
   [Package Deployer preview](build-export-tuning.md#package-deployer-preview).
 - **Security assignments**: security role, column security profile and team membership
   rules applied to each environment during deployment. See
-  [Configure security assignments](security-assignments.md).
+  [Configure security assignments](../usage/security-assignments.md).
 - **Configuration ownership**: which configuration settings setup keeps unchanged and
   which it does not manage. Preview shows the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
 - **Environment value sources**: read non-sensitive variables from a repository JSON file
   and secrets from Azure Key Vault instead of GitHub or Azure DevOps storage. See
-  [environment value sources](environment-value-sources.md).
+  [environment value sources](../usage/environment-value-sources.md).
 - **Warning suppressions and error-level warnings**, which list configured suppressions
   (requiring a justification when adding or editing one) and warning IDs promoted to
   BUILD errors in browser or console setup; see
@@ -34,7 +34,7 @@ The setup map's **Advanced** step lets you configure:
   place unless changed; see
   [configure deployment order](deployment-ordering.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
-  [infrastructure modules](infrastructure-modules.md).
+  [infrastructure modules](../usage/adding-azure-resources.md).
 
 GitHub also offers **GitHub OIDC subject format** when workload identity federation (WIF)
 is used. Immutable subjects are recommended, but changing this repository-wide setting
@@ -62,17 +62,17 @@ edits require a justification. See
 [configuration warnings](../config/configuration-warnings.md#suppressing-warnings) and
 [escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors).
 
-![Warning suppressions and error-level warnings editor](./screenshots/warning-suppressions-editor.png)
+![Warning suppressions and error-level warnings editor](screenshots/warning-suppressions-editor.png)
 
-![Editing or removing a configured warning suppression](./screenshots/warning-suppression-actions.png)
+![Editing or removing a configured warning suppression](screenshots/warning-suppression-actions.png)
 
-![Editing the justification for a warning suppression](./screenshots/warning-suppression-edit.png)
+![Editing the justification for a warning suppression](screenshots/warning-suppression-edit.png)
 
-![Choosing a warning ID to suppress](./screenshots/warning-suppression-add.png)
+![Choosing a warning ID to suppress](screenshots/warning-suppression-add.png)
 
-![Choosing a warning ID to treat as an error](./screenshots/warning-error-add.png)
+![Choosing a warning ID to treat as an error](screenshots/warning-error-add.png)
 
-![Removing an error-level warning rule](./screenshots/warning-error-actions.png)
+![Removing an error-level warning rule](screenshots/warning-error-actions.png)
 
 ## Job runners
 
@@ -89,10 +89,55 @@ uses Package Deployer, skips package generation, and keeps the script deployment
 path on its configured runner. Other Package Deployer build or deployment attempts
 stop with a clear Windows requirement error.
 
-![GitHub Advanced settings with runner configuration](./screenshots/github-advanced-settings.png)
+![GitHub Advanced settings with runner configuration](screenshots/github-advanced-settings.png)
 
-![GitHub runner configuration editor](./screenshots/github-runner-configuration.png)
+![GitHub runner configuration editor](screenshots/github-runner-configuration.png)
 
-![Azure DevOps Advanced settings with runner configuration](./screenshots/azdo-advanced-settings.png)
+![Azure DevOps Advanced settings with runner configuration](screenshots/azdo-advanced-settings.png)
 
-![Azure DevOps runner configuration editor](./screenshots/azdo-runner-configuration.png)
+![Azure DevOps runner configuration editor](screenshots/azdo-runner-configuration.png)
+
+Each platform can define a `default`, then override only selected job scopes in
+`jobs`. Supported scopes are `build`, `export`, `import`, and `deployment`. A
+missing setting preserves the existing hosted-runner defaults.
+
+```powershell
+runner = @{
+    GitHub = @{
+        default = @{
+            runsOn = @('ubuntu-latest')
+        }
+        jobs = @{
+            deployment = @{
+                runsOn = @('self-hosted', 'linux', 'x64', 'dataverse-deployment')
+            }
+        }
+    }
+    azDO = @{
+        default = @{
+            pool = @{
+                vmImage = 'windows-2022'
+            }
+        }
+        jobs = @{
+            deployment = @{
+                pool = @{
+                    name = 'Contoso-Production'
+                    demands = @('Agent.OS -equals Linux')
+                }
+            }
+        }
+    }
+}
+```
+
+GitHub `runsOn` labels must all match the selected self-hosted runner. Azure
+DevOps uses either `pool.vmImage` for a Microsoft-hosted agent or `pool.name`
+for a self-hosted pool; do not specify both. `pool.demands` restricts which
+agents in a self-hosted pool may run the job.
+
+Both platforms also accept an optional `container.image` in a default or job
+override. This selects a job container; it does not replace the host runner or
+agent pool. The image must be available to the selected platform and runner,
+and must include the tools required by the jobs it runs, such as PowerShell,
+Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.

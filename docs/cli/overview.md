@@ -351,7 +351,7 @@ data for scripts and agents.
 Check the action result as well as the command name:
 
 - `generate request` produces a blocked plan. Use [setup or APPLY-CONFIG](../setup/apply-committed-config.md) to regenerate application files.
-- `shared create` seeds a copy from upstream. `shared update` supports fast-forward only. Rebase, reset and `shared history backup` produce blocked plans. Use [shared repository setup](../setup/shared-repository-updates.md) for those decisions. APPLY-CONFIG doesn't update shared history.
+- `shared create` seeds a copy from upstream. `shared update` supports fast-forward only. Rebase, reset and `shared history backup` produce blocked plans. Use [shared repository setup](../usage/updating.md) for those decisions. APPLY-CONFIG doesn't update shared history.
 - [IMPORT](../usage/importing-changes.md) is available through the platform workflow or pipeline. Don't assume every workflow has a corresponding request command. Use `schema --json` to check your version.
 
 The `run watch` command reports the current run state once rather than streaming updates.
@@ -392,4 +392,4 @@ With `--output json`, standard output is one JSON envelope with `status`, `data`
 
 For agent-specific guidance, see [Using the CLI from agents](agents.md). For
 contributor design and command-classification rules, see the maintainer document
-[platform CLI plan](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/development/platform-cli-plan.md).
+[platform CLI plan](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/.github/contributing/platform-cli-plan.md).

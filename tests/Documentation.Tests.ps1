@@ -20,18 +20,19 @@ Describe 'Documentation validation' {
         $settings = Get-AlmPlaywrightTestConfiguration -Config @{}
         $template = Import-PowerShellDataFile (Join-Path $repoRoot 'copy-to-your-repo/alm-config.psd1')
         $reference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
+        $browserTests = Get-Content (Join-Path $repoRoot 'docs/usage/adding-ui-tests.md') -Raw
 
         # The runtime expands an empty runOn list. Comparing with the raw
         # defaults file would describe a different first run to operators.
         $stages = "@('" + ($settings.RunOn -join "', '") + "')"
-        $reference | Should -Match ('(?m)^\| `runOn` \| Array \| `' + [regex]::Escape($stages) + '`')
+        $browserTests | Should -Match ('(?m)^\| `runOn` \| Array \| `' + [regex]::Escape($stages) + '`')
         $mode = [regex]::Escape("'$($template.GitHubDeploymentPromotionMode)'")
         $reference | Should -Match ('(?m)^\| `GitHubDeploymentPromotionMode` \| String \| `' + $mode + '`')
     }
 
     It 'indexes build workarounds by their editor, configuration key and CLI command' {
         $reference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw
-        $reference | Should -Match '(?m)^\| \[Build workarounds\]\(.*build-export-tuning\.md#build-concurrency-workarounds-and-version-collision-guard\) \| \[`workarounds`\]\(#workarounds\) \| \[workaround\]\(.*cli/workaround\.md\)'
+        $reference | Should -Match '(?m)^\| \[Build workarounds\]\(.*build-export-tuning\.md#build-concurrency-workarounds-and-version-collision-guard\) \| \[`workarounds`\]\(\.\./setup/build-export-tuning\.md#agent-file-attachment-workaround\) \| \[workaround\]\(.*cli/workaround\.md\)'
     }
 
     It 'accepts local anchors, escaped paths and valid fenced examples without fetching external links' {

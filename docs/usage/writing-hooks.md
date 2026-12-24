@@ -1,12 +1,9 @@
-# Writing Hooks
+# Hooks And Assets
 
 Hooks are PowerShell scripts that ALM4Dataverse runs at fixed points in EXPORT, BUILD,
 DEPLOY and IMPORT. Use them for work that isn't a solution component: custom data moves,
-organization changes, data migrations, extra build outputs, or checks.
-
-This guide covers writing, registering, testing and debugging a hook. The
-[hook reference](../config/alm-config.md#hooks) lists every hook point, the operations
-that run it, and the exact `$Context` values it receives.
+organization changes, data migrations, extra build outputs, or checks. Assets are extra
+files that BUILD copies into the artifact, including your deployment hooks.
 
 > [!TIP]
 > Check the available settings before writing a hook. Configuration data,
@@ -15,18 +12,13 @@ that run it, and the exact `$Context` values it receives.
 > configuration-record versioning needs the `data` setting, not a hook; see
 > [Version configuration data](versioning-configuration-data.md).
 
-> [!IMPORTANT]
-> Guided setup can select hook scripts and stages; see
-> [Configure deployment assets and hooks](../setup/assets-and-hooks.md). Listing a hook
-> does not package its script, so also add the script or its folder to `assets` or `data`.
-
-> **Concepts first:** Decide [whether the logic belongs in a hook, a pipeline or configuration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/composing-delivery-actions/).
+> **Concepts first:** Decide [whether the logic belongs in a hook, a pipeline or configuration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/your-own-pipelines/).
 
 ## Choose The Hook Point
 
 | You want to... | Use |
 | --- | --- |
-| Capture simple configuration records into source control | The [`data`](../config/alm-config.md#configuration-data) setting, not a hook |
+| Capture simple configuration records into source control | The [`data`](versioning-configuration-data.md) setting, not a hook |
 | Do per-solution work during export, such as extra files for that solution | `postExportSolution` or `parallelExportSolution` |
 | Generate or validate files before packing | `preBuild` |
 | Inspect or add to the packed artifact | `postBuild` |
@@ -38,7 +30,7 @@ that run it, and the exact `$Context` values it receives.
 | Run work after SharePoint PnP provisioning and before CMR apps | `afterSharePoint` |
 | Run custom data logic or finish setup after import | `postDeploy` |
 | Verify application behavior after built-in deployment checks | `postDeployVerification` |
-| Give hook scripts explicit dependency order within a stage | Named hook hashtable entries with `name`, `script` and `dependsOn` (see [Deployment dependencies](../config/alm-config.md#deployment-dependencies)) |
+| Give hook scripts explicit dependency order within a stage | Named hook hashtable entries with `name`, `script` and `dependsOn` (see [Deployment dependencies](../setup/deployment-ordering.md)) |
 
 Deployment hooks run in **three** situations: DEPLOY to a target, IMPORT to a
 development environment, and BUILD validation against its validation environment.
@@ -122,6 +114,81 @@ Environment Analysis compares configured deployment hook files between the last
 deployed build and the proposed build. It reports added, changed and removed files
 without running them, so hook effects remain unassessed.
 
+Unsupported properties and non-Boolean markers fail before any hook runs.
+
+## Configure In Guided Setup
+
+The optional **Configure assets and hooks** step edits `assets` and `hooks`. Select **Assets**
+or a hook stage to add, reorder or remove entries. Setup reports a hook that isn't packaged and
+blocks Apply until you fix it. A misspelled stage is kept but marked **Unsupported**, because
+nothing would run it.
+
+![Assets and hook stages in the editor menu](../setup/screenshots/assets-and-hooks-menu.png)
+
+Assets are repository files or folders copied verbatim into the build artifact. They keep
+their repository layout. Choose **Add an asset** to browse the application repository and
+select a file or folder. In browser setup, **Upload file** adds a
+local file of up to 8 MB. It doesn't overwrite existing files, and it rejects files that
+`.gitignore` excludes.
+
+Hook scripts run at fixed lifecycle stages. Select a stage, then choose **Add a script**.
+Repository scripts are selected from the same repository browser and must be files. Choose
+**Scaffold a hook script** to create a new PowerShell script for the stage and add both the
+script and its packaging asset automatically; review the starter before committing.
+**Advanced:** if you need a script supplied by the shared ALM4Dataverse repository rather
+than your application repository, the `[alm]` option accepts a typed path to it because
+those scripts are not shown in the repository browser. See
+[hooks](#hook-stages).
+
+![Hook stage menu with script actions](../setup/screenshots/assets-and-hooks-hook-stage.png)
+
+The stage table shows each script's **Skipped without Dataverse** value. Select a script
+and choose **Skip when Dataverse is disabled** to mark it with
+`skipWhenDataverseDisabled = $true`; choose **Run when Dataverse is disabled** to remove
+the marker. Marked scripts are skipped when `requiresDataverse = $false` and run normally
+when it is `$true`. Unmarked scripts run in both modes and receive no Dataverse connection
+when Dataverse is disabled.
+
+> [!CAUTION]
+> Hooks are trusted code that runs with pipeline credentials. Review every script before it
+> is committed, and keep secrets out of scripts and assets.
+
+## Hook Stages
+
+| Hook | Run by | When |
+| --- | --- | --- |
+| `preExport` | EXPORT | Before any solution is exported. |
+| `preExportSolution` | EXPORT | Before each solution's package exports begin. |
+| `parallelExportSolution` | EXPORT | Started alongside each solution's package exports. EXPORT waits for it before unpacking and comparing that solution. With sequential export, it runs synchronously before the solution is exported. |
+| `postExportSolution` | EXPORT | After each solution is unpacked and compared. With parallel export, hooks for different solutions can run concurrently with remaining exports. |
+| `postExport` | EXPORT | After all solutions are exported, unpacked and versioned, and after configured `data` entries are exported. |
+| `preBuild` | BUILD, IMPORT | Before solutions are packed. |
+| `postBuild` | BUILD, IMPORT | After solutions are packed and assets copied. |
+| `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
+| `preImport` | DEPLOY, IMPORT, BUILD validation | After package preparation and before solutions are staged. |
+| `preSolutionImport` | DEPLOY, IMPORT, BUILD validation | Before each solution is staged. Receives `SolutionName` and `SolutionIndex`. |
+| `postSolutionImport` | DEPLOY, IMPORT, BUILD validation | After each solution is staged. Receives `SolutionName` and `SolutionIndex`. |
+| `postImport` | DEPLOY, IMPORT, BUILD validation | After all solutions are staged and before `dataMigrations`. |
+| `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
+| `postSolutionUpgrade` | DEPLOY, IMPORT, BUILD validation | After each managed solution upgrade. Receives `SolutionName` and `SolutionIndex`. |
+| `afterUpgrade` | DEPLOY, IMPORT, BUILD validation | After managed solution upgrades and before process activation. |
+| `afterActivation` | DEPLOY, IMPORT, BUILD validation | After processes are activated and before publishing customizations. |
+| `afterPublish` | DEPLOY, IMPORT, BUILD validation | After customizations are published and before Power Pages/code app uploads. |
+| `beforeData` | DEPLOY, IMPORT, BUILD validation | After Power Pages/code app uploads and before declarative `data` deployment. |
+| `afterData` | DEPLOY, IMPORT, BUILD validation | After declarative `data` upserts/deletions and before SharePoint PnP deployment. |
+| `afterSharePoint` | DEPLOY, IMPORT, BUILD validation | After SharePoint PnP deployment and before CMR app deployment. |
+| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, configured `data`/SharePoint PnP/CMR work completed, and before post-deployment settings. |
+| `postDeployVerification` | DEPLOY, IMPORT, BUILD validation | After built-in verification checks and the mandatory managed-identity assertion. A failing verification hook fails deployment verification. |
+
+Hooks run in their resolved order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
+
+> [!CAUTION]
+> **Advanced: migration timing.** Multi-solution managed deployments stage imports in
+> dependency order and apply upgrades in reverse order after `dataMigrations`. A single
+> solution uses `Auto` mode, which may complete its upgrade before this hook. Do not
+> assume removed components remain available; design and test a staged migration release
+> when the migration requires them.
+
 ## What A Hook Can Use
 
 A `postDeployVerification` hook runs after built-in deployment verification. It
@@ -159,7 +226,7 @@ own sign-in, because the pipeline skips Azure sign-in unless an enabled Key Vaul
 source or infrastructure module operation needs it (and `requiresDataverse = $false`
 deployments reject configured infrastructure modules).
 
-Extra PowerShell modules come from [`scriptDependencies`](../config/alm-config.md#script-dependencies);
+Extra PowerShell modules come from [`scriptDependencies`](../setup/runtime-dependencies.md#powershell-modules);
 they are installed and version-locked with the build.
 
 ### Named Hook Entries
@@ -231,6 +298,66 @@ casing for every target, for example uppercase `CONTOSOTARGETNAME`, which also m
 Azure DevOps's uppercase variable names on both Windows and Linux. On Windows the case
 does not matter, but a script that works on Windows can fail on Linux if it reads a
 different casing from the configured name.
+
+## Hook Context
+
+Each hook script receives a `$Context` parameter containing:
+
+- `HookType`: The type of hook being executed
+- `BaseDirectory`: The base directory for the hook (source or artifacts root)
+- `Config`: The merged alm-config.psd1 configuration, including shared/fork defaults. Module entries stay unresolved (scope and parameter environment-variable names) so resolved infrastructure values and secrets are not placed in hook context or default hook diagnostic logs.
+- Additional context specific to the hook type:
+  - **preBuild, postBuild**: `SourceDirectory`, `ArtifactStagingDirectory`
+  - **preExport, postExport**: `SourceDirectory`, `ArtifactStagingDirectory`, `TempDirectory`, `EnvironmentName`
+  - **preExportSolution, parallelExportSolution, postExportSolution**: the export context above, plus `SolutionName`, `SolutionConfig`, and `SolutionIndex`
+  - Per-solution hooks also receive a cloned `Connection`. In parallel export mode, the hook worker sets that clone as its default connection for the duration of the hook, so existing Dataverse commands resolve to the right client. Hooks can also pass `$Context.Connection` explicitly. Parallel hooks receive the shared `OperationBudget` and `CancellationToken`.
+  - `postExportSolution` hook output is collected by solution in `SolutionHookResults` and passed to the `postExport` hook.
+  - `parallelExportSolution` hook output is collected by solution in `ParallelExportSolutionHookResults` and passed to the `postExport` hook.
+  - **preDeploy, preImport, preSolutionImport, postSolutionImport, postImport, dataMigrations, postSolutionUpgrade, afterUpgrade, afterActivation, afterPublish, beforeData, afterData, afterSharePoint, postDeploy**: `ArtifactsPath`, `UseUnmanagedSolutions`. The switch is true for IMPORT, which forces unmanaged packages; DEPLOY and BUILD validation leave it false, even when a solution is configured with `deployUnmanaged`.
+  - **preSolutionImport, postSolutionImport, postSolutionUpgrade** additionally receive `SolutionName` and `SolutionIndex` (one-based configured solution order).
+  - **postDeployVerification**: the restricted deployment context `HookType`, `BaseDirectory`, `Operation`, `TargetEnvironment`, `BuildIdentity`, `DeploymentId`, `ReceiptPath`, `ArtifactsPath` and `UseUnmanagedSolutions` (plus `StepName` for a named entry). It does not include `Config`, resolved runtime values, connection maps or secrets, and receipts store only a generic failure message rather than hook exception text.
+  - Named hashtable hook entries additionally receive `StepName` with their configured `name`. `HookType` remains the stage name for both legacy and named entries.
+
+Per-solution hooks for different solutions may run concurrently when `export.parallel` is enabled. `parallelExportSolution` also runs concurrently with package exports for the same solution; EXPORT waits for it before unpacking. Keep hook side effects solution-scoped and use the provided `OperationBudget` for Dataverse operations. Hooks listed for a single phase run in their configured order; solution-to-solution completion order is not guaranteed. With sequential exports, all per-solution hooks run synchronously.
+
+## Assets
+
+Extra folders or files to include in build artifacts. Without Terraform modules,
+assets are copied verbatim. With Terraform modules configured, BUILD excludes
+Terraform state files and `.terraform` directories from assets and automatically
+packaged `data` folders. Assets inside a Terraform module path also omit `.git`, `.aws`
+and `.azure` directories and files that look like Terraform variables or saved plans
+(`*.tfvars`, `*.tfvars.json`, `tfplan`, `*.tfplan`), environment files (`.env`,
+`.env.*`, `.npmrc`, `.terraformrc`, `terraform.rc`), credentials or service-account
+files (`credentials*`, `serviceaccount.json`, names containing `privatekey`,
+`clientsecret` or their separator variants), key and certificate extensions (`.pem`,
+`.key`, `.pfx`, `.p12`, `.p8`, `.jks`, `.crt`, `.cer`, `.der`, `.cert`) and SSH private
+keys (`id_rsa`, `id_ecdsa`, `id_ed25519` with an optional suffix). State files match
+names containing `tfstate` such as `terraform.tfstate` and backups. Other asset contents
+are copied as-is. This filename filtering is not secret-content detection; never place
+secrets in assets.
+
+```powershell
+assets = @(
+    'config',
+    'documentation'
+)
+```
+
+Paths are relative to the repository root and retain that layout inside the artifact.
+Every listed path must exist or the build fails. Folders configured in
+[`data`](versioning-configuration-data.md) are packaged automatically and do not need an `assets`
+entry; listing a parent folder such as `data` still works and is not copied twice.
+
+> [!IMPORTANT]
+> Include every application-owned deployment hook and its supporting files in `assets`.
+> Listing a hook does not automatically package its script. Do not include credentials
+> or environment-specific secrets in assets. Also exclude Terraform variable
+> files and saved plans. When Terraform modules are configured, BUILD omits files whose
+> names contain `tfstate` and `.terraform` directories, even if explicitly
+> listed as assets or found in automatically packaged data folders. Without
+> Terraform modules, assets and data folders are not filtered. This filename filtering is
+> not secret-content detection; keep sensitive files out of all packaged paths.
 
 ## Test A Hook
 
@@ -315,7 +442,7 @@ refactor or module upgrade can't change behaviour silently:
    not Dataverse.
 
 This is the same code-level discipline the guide describes for compiled Dataverse
-code in [deployment hooks and scripts](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/deployment-hooks-scripts/)
+code in [deployment hooks and scripts](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-assets-hooks/)
 and [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
 
 ## Debug A Failing Hook
@@ -335,7 +462,7 @@ them with the `[alm]` placeholder, for example `'[alm]/custom-hooks/audit.ps1'`,
 them to the fork's `alm-config-defaults.psd1`. Keep shared hooks outside maintainer-only
 entries that are omitted from build artifacts, such as `cli`, `docs`, `setup`, `tests`,
 `tools` and `scripts`. See
-[hook script paths](../config/alm-config.md#hook-script-path-placeholder) and
+[hook script paths](#share-hooks-across-applications) and
 [updating and customizing](updating.md#choose-the-smallest-extension-point).
 
 ## Examples

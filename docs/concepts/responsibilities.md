@@ -5,7 +5,7 @@ environments. It doesn't run your environments, decide whether your tests are su
 release it. This page lists what you remain responsible for, so you can plan for it
 before production depends on the automation.
 
-Start with [the principles behind the controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/) and [how to choose a route](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/choosing-an-approach/). Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/assessing-an-existing-process/). Can someone other than the author retrieve the package and prove who accepted it?
+Start with [the principles behind the controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/) and [how to choose a route](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approach-comparison/). Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/). Can someone other than the author retrieve the package and prove who accepted it?
 
 ## What ALM4Dataverse Does
 

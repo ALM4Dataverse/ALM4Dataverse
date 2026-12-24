@@ -419,31 +419,31 @@ Describe 'Scaffold actions in setup editors' {
         $configuration = [pscustomobject]@{ Modules = @(); ShapeError = '' }
         $script:menuChoices.Enqueue('Scaffold Bicep module'); $script:menuChoices.Enqueue('subscription'); $script:menuChoices.Enqueue('Done')
         $script:textChoices.Enqueue('infra/main')
-        Invoke-SetupModuleEditor -Configuration $configuration -RepositoryRoot $root -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' -HelpRef main | Should -BeTrue
+        Invoke-SetupModuleEditor -Configuration $configuration -RepositoryRoot $root -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' -HelpRef main | Should -BeTrue
         $configuration.Modules[0].type | Should -Be 'bicep'
         $configuration.Modules[0].scope.type | Should -Be 'subscription'
 
         $script:menuChoices.Enqueue('Scaffold Terraform module'); $script:menuChoices.Enqueue('resourceGroup'); $script:menuChoices.Enqueue('Done')
         $script:textChoices.Enqueue('infra/terraform')
-        $null = Invoke-SetupModuleEditor -Configuration $configuration -RepositoryRoot $root -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' -HelpRef main
+        $null = Invoke-SetupModuleEditor -Configuration $configuration -RepositoryRoot $root -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' -HelpRef main
         $configuration.Modules[1].type | Should -Be 'terraform'
 
         $sharePoint = [pscustomobject]@{ SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'; Sets = @() }
         $script:menuChoices.Enqueue('Scaffold template set'); $script:menuChoices.Enqueue('Done')
         $script:textChoices.Enqueue('site'); $script:textChoices.Enqueue('sharepoint/site')
-        $spResult = Invoke-SetupSharePointPnpEditor -Configuration $sharePoint -RepositoryRoot $root -HelpDocRelativePath 'docs/setup/sharepoint-pnp.md' -HelpRef main
+        $spResult = Invoke-SetupSharePointPnpEditor -Configuration $sharePoint -RepositoryRoot $root -HelpDocRelativePath 'docs/usage/sharepoint-pnp-templates.md' -HelpRef main
         $spResult.Configuration.Sets[0].name | Should -Be 'site'
 
         $fabricConfiguration = [pscustomobject]@{ FabricCliVersion = ''; Workspaces = @(); AdditionalFabricSettings = [ordered]@{} }
         $script:menuChoices.Enqueue('Scaffold Fabric workspace'); $script:menuChoices.Enqueue('Done')
         $script:textChoices.Enqueue('sales'); $script:textChoices.Enqueue('fabric/sales')
-        $fabricResult = Invoke-SetupFabricEditor -Configuration $fabricConfiguration -RepositoryRoot $root -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef main
+        $fabricResult = Invoke-SetupFabricEditor -Configuration $fabricConfiguration -RepositoryRoot $root -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' -HelpRef main
         $fabricResult.Configuration.Workspaces[0].name | Should -Be 'sales'
 
         $hookConfiguration = [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
         $script:menuChoices.Enqueue('Scaffold a hook script'); $script:menuChoices.Enqueue('Back to assets and hooks')
         $script:textChoices.Enqueue('hooks/preDeploy.ps1')
-        Invoke-SetupDeploymentHookStageMenu -Stage 'preDeploy' -RepositoryRoot $root -Configuration $hookConfiguration -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' -HelpRef main
+        Invoke-SetupDeploymentHookStageMenu -Stage 'preDeploy' -RepositoryRoot $root -Configuration $hookConfiguration -HelpDocRelativePath 'docs/usage/writing-hooks.md' -HelpRef main
         $hookConfiguration.Hooks['preDeploy'] | Should -Contain 'hooks/preDeploy.ps1'
         $hookConfiguration.Assets | Should -Contain 'hooks/preDeploy.ps1'
     }

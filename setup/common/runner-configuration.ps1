@@ -210,7 +210,7 @@ function Invoke-SetupRunnerConfigurationEditor {
     param(
         [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialConfiguration = @{},
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/advanced-settings.md#job-runners',
         [Parameter()][string]$HelpRef = 'main'
     )
 

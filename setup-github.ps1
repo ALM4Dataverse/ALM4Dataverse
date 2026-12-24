@@ -1040,12 +1040,12 @@ else {
     $initialSetupSteps += [pscustomobject]@{
         Name = 'Select cloud'
         Help = Get-SetupStepHelpText -Name 'Select cloud'
-        HelpDocRelativePath = 'docs/config/alm-config.md'
+        HelpDocRelativePath = 'docs/setup/platform-limitations.md#cloud-selection'
         Summary = { Get-SetupCloudConfigurationSummary -Cloud (Get-SetupCloudConfiguration) }
         Action = {
             $null = Invoke-SetupCloudConfigurationEditor `
                 -CurrentCloud (Get-SetupCloudConfiguration) `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/setup/platform-limitations.md#cloud-selection' `
                 -HelpRef $ALM4DataverseRef
         }
         IsComplete = $true

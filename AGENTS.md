@@ -6,7 +6,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 
 ## Orientation
 
-- Read the [source map](docs/maintainers.md#source-map) to find where a behavior lives.
+- Read the [source map](.github/contributing/maintainers.md#source-map) to find where a behavior lives.
 - **Guided setup UI and screenshots.** Build setup screens with the shared rich menu
   vocabulary, never as ad-hoc plain option lists. Every collection and catalogue picker
   uses `Select-FromMenu -MenuSections` with a `Table` section that has useful columns and
@@ -17,7 +17,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   fields and action indices in Pester. Add capture scenes for the table, form, picker,
   edit and removal flows, seed real rows, and regenerate the affected browser and console
   screenshots for every new or changed setup screen. See
-  [guided setup UI and screenshots](docs/maintainers.md#guided-setup-ui-and-screenshots).
+  [guided setup UI and screenshots](.github/contributing/maintainers.md#guided-setup-ui-and-screenshots).
 - A user-visible contract usually spans the runtime script under `pipelines/scripts`,
   the Azure DevOps template under `pipelines/templates`, the GitHub action under
   `.github/actions`, the setup entrypoints (`setup-azdo.ps1`, `setup-github.ps1`) and
@@ -31,7 +31,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   and tests in the same change. Do not leave a setup capability without a deliberate
   CLI contract. Keep one structured documentation page per top-level command group
   in `docs/cli/` using the pattern in
-  [CLI documentation](docs/maintainers.md#cli-documentation), and update it whenever
+  [CLI documentation](.github/contributing/maintainers.md#cli-documentation), and update it whenever
   commands, options, arguments, metadata or behavior change.
 - **Deployment analysis coverage.** Whenever deployment behavior is added or changed,
   consider whether Environment Analysis can compare its effects and deployment impact.
@@ -56,7 +56,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   pipelines to be regenerated, bump the version in `setup/common/shared-template-version.ps1`,
   `pipelines/templates/steps/validate-shared-template-version.yml` and
   `.github/actions/common/validate-caller-version.ps1` together. The tests enforce
-  that all three literals agree; see [shared template version](docs/maintainers.md#shared-template-version).
+  that all three literals agree; see [shared template version](.github/contributing/maintainers.md#shared-template-version).
 - Builds snapshot the shared runtime (`pipelines/scripts`, `alm-config-defaults.psd1`
   and any non-excluded shared files) into the artifact, excluding `.git`, Git-ignored
   files in Git checkouts and maintainer-only paths. When adding a top-level file or
@@ -69,7 +69,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 - **Shared setup E2E resources and mandatory live E2E gate.** Before using
   `tools/SetupE2e`, follow the [E2E testing skill](.github/skills/e2e-testing/SKILL.md)
   and the shared-resource lock protocol in
-  [setup end-to-end harness](docs/development/setup-e2e.md#shared-resource-lock). Only
+  [setup end-to-end harness](.github/contributing/setup-e2e.md#shared-resource-lock). Only
   one PR or run may use the shared test repositories and environments at a time; clean
   up under the lock and release it only after verification. Changes affecting setup
   flows, identity provisioning, generated workflow and pipeline files, deployment/export/build/dependency
@@ -86,7 +86,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   focused setup guide and the matching `docs/cli` command group page in the same
   change. When a key stays manual on purpose, classify it as preserved in setup and
   explain why in the docs. See
-  [configuration format changes](docs/maintainers.md#configuration-format-changes).
+  [configuration format changes](.github/contributing/maintainers.md#configuration-format-changes).
 - **Configuration warnings share one catalogue.** Setup and BUILD warnings must be
   rules in `pipelines/scripts/configuration-diagnostics.ps1`, not separate UI- or
   build-only checks. Every warning needs a unique `ALM-NNN` ID and its own
@@ -96,7 +96,7 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   that is possible; only mark a warning live-only when it genuinely needs a live
   connection, and document the reason. Add or update the focused setup and BUILD tests
   with the rule. See
-  [configuration warnings](docs/maintainers.md#configuration-warnings).
+  [configuration warnings](.github/contributing/maintainers.md#configuration-warnings).
 
 ## Checks
 
@@ -110,16 +110,17 @@ Run from the repository root in PowerShell 7.2 or newer, without platform creden
   requests only, excluding automated `upstream-release` pull requests.
 - `./.github/scripts/test-documentation.ps1` checks Markdown links and anchors, fenced
   PowerShell, YAML and JSON, and that every configuration key, hook, action input and
-  template parameter is documented in `docs/config`.
+  template parameter is documented in the configuration index, feature page or
+  pipeline reference that owns it.
 - `git diff --check`.
 
 For a focused run, pass `-Path` to `Invoke-Pester` with the relevant `tests/*.Tests.ps1`
-files. See [local checks](docs/maintainers.md#local-checks) and
-[PowerShell development](docs/development/powershell.md).
+files. See [local checks](.github/contributing/maintainers.md#local-checks) and
+[PowerShell development](.github/contributing/powershell.md).
 
 ## Documentation
 
-Before changing a user-visible capability, follow [the documentation release review](docs/maintainers.md#documentation-release-review).
+Before changing a user-visible capability, follow [the documentation release review](.github/contributing/maintainers.md#documentation-release-review).
 Keep the README focused on fit, first deployment and operating an existing installation.
 Use [Start Here](docs/start-here.md) for the task map and [Find a setting](docs/config/alm-config.md#find-a-setting)
 for the editor, key, CLI command, default and warning links. Update both when a task changes.
@@ -137,9 +138,12 @@ warning page. A passing Markdown check does not establish that a command is supp
 
 Write all documentation in clear, friendly language for its intended reader. Explain
 necessary technical terms on first use and prefer familiar words to internal jargon.
-Keep guides task-focused and put exhaustive detail in the `docs/config` references;
-link rather than repeat facts. Preserve existing documentation file paths, because
-setup output and application `AGENTS.md` files link to them.
+Give each feature one page that covers guided setup, `alm-config.psd1` settings,
+behavior and limits. `docs/config/alm-config.md` is the index of settings: add one row
+there and put the detail on the feature page. Link rather than repeat facts. Setup output
+and application `AGENTS.md` files link to documentation paths, so when a page moves,
+update every link in the same change and add a redirect in the documentation site
+repository. Contributor detail lives in `.github/contributing/`, outside the published site.
 
 Keep [Automated Setup](docs/setup/automated-setup.md) focused on the basic first-run
 journey for both Azure DevOps and GitHub. The quickstarts take readers through the first deployment.
@@ -200,7 +204,7 @@ user-facing pages must be written for the person completing the task, not for ma
 - Use plain language. Expand acronyms and explain necessary technical terms on first use. Keep
   internal script/function/class names, workflow YAML conditions, platform, API or protocol details,
   implementation notes and maintainer test observations out of user guides unless the user must act
-  on them; put maintainer detail in `docs/maintainers.md`, `docs/development/` or the relevant
+  on them; put maintainer detail in `.github/contributing/` or the relevant
   reference instead.
 - Keep guides, references and generated summaries consistent. Remove contradictions, repeated
   instructions and stale commands or UI labels. Check option names, anchors and commands against the
@@ -220,7 +224,7 @@ user-facing pages must be written for the person completing the task, not for ma
 
 ## Comments and Help
 
-Follow the [commenting standard](docs/development/powershell.md#commenting-standard)
+Follow the [commenting standard](.github/contributing/powershell.md#commenting-standard)
 for all new and modified code.
 Write each comment individually after reading its implementation and relevant
 calling code and tests; never script-generate or bulk-insert commentary. Explain contracts

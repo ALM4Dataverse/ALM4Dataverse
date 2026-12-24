@@ -36,7 +36,7 @@ shown by `alm4d playwright account list`. For password authentication these are
 > Strongly prefer **Password + TOTP** or **Certificate** authentication. Do not use
 > password-only accounts: they remove the second factor and keep a reusable password
 > in CI secret storage. See
-> [Set up test accounts](../config/alm-config.md#set-up-test-accounts) and the
+> [Set up test accounts](../usage/adding-ui-tests.md#set-up-test-accounts) and the
 > Microsoft Entra guides for
 > [OATH/TOTP tokens](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens)
 > and
@@ -57,5 +57,5 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Playwright UI tests setup guide](../setup/playwright-tests.md)
-- [Playwright UI tests configuration reference](../config/alm-config.md#playwright-ui-tests)
+- [Playwright UI tests setup guide](../usage/adding-ui-tests.md)
+- [Playwright UI tests configuration reference](../usage/adding-ui-tests.md)

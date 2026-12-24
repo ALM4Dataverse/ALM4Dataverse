@@ -9,8 +9,8 @@ disable-model-invocation: true
 # Shared-resource setup E2E testing
 
 Use the real harness only under the shared-resource lock. The full reference is the
-[setup end-to-end harness](../../../docs/development/setup-e2e.md) and the
-[lock protocol](../../../docs/development/setup-e2e.md#shared-resource-lock).
+[setup end-to-end harness](../../../.github/contributing/setup-e2e.md) and the
+[lock protocol](../../../.github/contributing/setup-e2e.md#shared-resource-lock).
 
 ## Non-negotiable rules
 
@@ -78,7 +78,7 @@ Use the real harness only under the shared-resource lock. The full reference is 
    directory. Do not add raw artifacts to Git.
 5. **Clean up under the lock.** The harness keeps the lock after the run by default.
    Remove or recycle the resources created by the scenario as described in the
-   [cleanup section](../../../docs/development/setup-e2e.md#cleanup): Azure DevOps
+   [cleanup section](../../../.github/contributing/setup-e2e.md#cleanup): Azure DevOps
    pipelines/environments/service connections/variable groups/repositories (purge
    recycled repositories), GitHub disposable repositories/environments, and Dataverse
    application users or role assignments. Verify the known-clean baseline. Only use

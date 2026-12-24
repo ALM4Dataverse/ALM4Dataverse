@@ -22,7 +22,7 @@ later won't undo confirmed work. Preview identifies it as **Already applied**.
 
 Updating an existing shared repository, including seeding an empty one, waits for
 Apply. The separate shared-only create and update routes also defer their writes to
-Apply. See [when shared repository changes happen](shared-repository-updates.md#when-changes-happen).
+Apply. See [when shared repository changes happen](../usage/updating.md#choose-an-update-strategy).
 
 Have the following ready:
 
@@ -72,7 +72,7 @@ Setup needs network access to your Git platform and Microsoft services.
 > repository starts from its committed `cloud` value; a new repository starts on
 > `public`. For an unattended run, or to sign in to a different cloud before the first
 > interactive step, set `ALM_CLOUD` first. Only the public cloud has been tested so far;
-> see [Cloud selection](../config/alm-config.md#cloud-selection) for the current support
+> see [Cloud selection](platform-limitations.md#cloud-selection) for the current support
 > note and feedback link.
 
 **First run:** start with the released wizard, choose your application and shared repositories, map development and one test target, select solutions, then preview and apply. [Skip to the wizard](#guided-setup) if it's already open. Optional features can wait until the first test deployment works.
@@ -216,7 +216,7 @@ unlock required steps in order; an existing repository starts from its saved con
 **Back** returns to the previous prompt. You can leave optional settings at their defaults
 and revisit them later. The terminal and browser show the activity log.
 
-![Guided setup map for a new GitHub repository](./screenshots/github-menu-new-repository.png)
+![Guided setup map for a new GitHub repository](screenshots/github-menu-new-repository.png)
 
 ### 1. Select the application and shared repositories
 
@@ -248,7 +248,7 @@ and revisit them later. The terminal and browser show the activity log.
      shared repository is initialized from the selected version. Private GitHub
      repositories start empty and are seeded automatically.
    - For an existing shared repository, choose an offered update strategy or read
-     [shared repository updates](shared-repository-updates.md). On GitHub and Azure
+     [shared repository updates](../usage/updating.md). On GitHub and Azure
      DevOps, choosing Rebase or Reset also asks whether to create a backup branch before
      Preview; if chosen, the branch is created during Apply, immediately before the
      history change. Existing shared-repository history updates and seeding of an
@@ -279,7 +279,7 @@ Open **Choose branches and environments**:
    directly to a branch. Choose `main + develop` and put DEV on `develop`. If setup cannot
    read the branch rules, it shows no warning.
 
-   ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
+   ![Branch strategy prompt when main requires pull requests](screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
    The menu lists environments returned by discovery. Choose **Enter an environment URL**
    to enter a full `https://` Dataverse environment URL without embedded credentials for
@@ -327,7 +327,7 @@ Keep client secrets in the platform's secret store, never in `alm-config.psd1` o
 control. For existing identities, manual creation, validation and platform-specific
 permissions, see [authentication options](authentication-options.md). For optional
 repository-file variables and Azure Key Vault secret sources, see
-[environment value sources](environment-value-sources.md) under **Advanced**.
+[environment value sources](../usage/environment-value-sources.md) under **Advanced**.
 
 ### 3. Choose solutions
 
@@ -363,33 +363,33 @@ the relevant guide:
 > `terraform apply -auto-approve`. A release approval does not approve a saved Terraform
 > plan, and Azure changes can remain if a later Dataverse step fails. If you need to
 > approve the exact plan, use a separately gated infrastructure job. See
-> [Bicep and Terraform modules](infrastructure-modules.md).
+> [Bicep and Terraform modules](../usage/adding-azure-resources.md).
 
 | What you want to configure | Guide |
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
 | Dataverse requirement and environments without Dataverse | [Dataverse requirement](dataverse-requirement.md) |
-| Copilot Managed Runtime apps (PREVIEW, experimental) and CMR runtime versions | [CMR apps](cmr.md) |
+| Copilot Managed Runtime apps (PREVIEW, experimental) and CMR runtime versions | [CMR apps](../usage/copilot-managed-runtime-apps.md) |
 | Organization and Power Platform settings | [Organization and Power Platform settings](configuration-settings.md) |
-| Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](environment-value-sources.md) |
+| Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](../usage/environment-value-sources.md) |
 | Connection references and environment-variable values | [Dataverse environment values](dataverse-runtime-values.md) |
 | Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
 | Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |
-| Configuration data | [Configure data](data-configuration.md) |
-| Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
-| SharePoint PnP templates | [SharePoint PnP templates](sharepoint-pnp.md) |
-| Power BI and Fabric workspaces | [Power BI and Fabric workspaces](fabric.md) |
-| Playwright UI tests and per-environment test accounts | [Playwright UI tests](playwright-tests.md) |
-| Deployment preflight, verification and backup checkpoints (PREVIEW) | [Deployment assurance](deployment-assurance.md) |
+| Configuration data | [Configure data](../usage/versioning-configuration-data.md) |
+| Deployment assets and hooks | [Assets and hooks](../usage/writing-hooks.md) |
+| SharePoint PnP templates | [SharePoint PnP templates](../usage/sharepoint-pnp-templates.md) |
+| Power BI and Fabric workspaces | [Power BI and Fabric workspaces](../usage/powerbi-fabric.md) |
+| Playwright UI tests and per-environment test accounts | [Playwright UI tests](../usage/adding-ui-tests.md) |
+| Deployment preflight, verification and backup checkpoints (PREVIEW) | [Deployment assurance](../usage/deployment-assurance.md) |
 | Recommended static analysis for npm and .NET projects | [Recommended static analysis](static-analysis.md) |
 | Warning suppressions or BUILD errors from selected warning IDs | [Warning suppressions and error-level warnings](advanced-settings.md#warning-suppressions-and-error-level-warnings) |
-| Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
+| Bicep or Terraform modules | [Infrastructure modules](../usage/adding-azure-resources.md) |
 | Runtime and dependency versions | [Runtime and dependency versions](runtime-dependencies.md) |
 | Build, export and deployment tuning | [Build, export and deployment tuning](build-export-tuning.md) |
 | Package Deployer (PREVIEW) deployment | [Package Deployer preview](build-export-tuning.md#package-deployer-preview) |
 | Deployment order and named hook steps | [Deployment order](deployment-ordering.md) |
-| Security role, column profile and team assignments | [Security assignments](security-assignments.md) |
+| Security role, column profile and team assignments | [Security assignments](../usage/security-assignments.md) |
 | Advanced options overview | [Advanced settings](advanced-settings.md) |
 | Existing identities, authentication and reuse warnings | [Authentication options](authentication-options.md) |
 | Applying a committed configuration without the wizard | [Apply a Committed Configuration](apply-committed-config.md) |
@@ -429,7 +429,7 @@ environment again (retrying may prompt for Azure sign-in when no cached token ex
 Dataverse user and role changes. Apply confirmation warns when these unassessed writes
 are not included in the reviewed action count.
 
-![GitHub setup preview showing the repository and external-resource plan](./screenshots/github-setup-change-review.png)
+![GitHub setup preview showing the repository and external-resource plan](screenshots/github-setup-change-review.png)
 
 Preview identifies affected variables and secrets by name, never secret values, and
 shows the affected Dataverse environments, tenant, application/client ID, service-account
@@ -572,7 +572,7 @@ do:
 - A repository pinned to a fixed version ref runs setup, moves the ref forwards to the new
   version, and applies the changes.
 
-See [Shared Repository Updates](shared-repository-updates.md) and
+See [Shared Repository Updates](../usage/updating.md) and
 [Keep a shared copy up to date](../usage/updating.md#keep-a-shared-copy-up-to-date) for
 details.
 

@@ -31,8 +31,8 @@ Connection-reference overrides can change only existing source connection-refere
 See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
 selectors, output modes, on/off values, plans and change sets, version compatibility and
 help. The full configuration contract is in
-[Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps)
-and [Connection references](../config/alm-config.md#connection-references).
+[Copilot Managed Runtime Apps](../usage/copilot-managed-runtime-apps.md)
+and [Connection references](../usage/copilot-managed-runtime-apps.md#connection-references).
 
 ## Related Pages
 

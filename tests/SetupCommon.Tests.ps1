@@ -9782,7 +9782,7 @@ Describe 'Setup deployment assets and hooks' {
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeFalse
@@ -9856,7 +9856,7 @@ Describe 'Setup deployment assets and hooks' {
         Read-SetupDeploymentHookScriptPath `
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' | Should -Be '[alm]/custom-hooks/shared.ps1'
         Should -Invoke Read-TextWithDefault -Times 1 -Exactly -ParameterFilter {
             [string]::IsNullOrEmpty($DefaultValue)
@@ -9873,7 +9873,7 @@ Describe 'Setup deployment assets and hooks' {
         Read-SetupDeploymentHookScriptPath `
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' | Should -Be '[alm]/custom-hooks/shared.ps1'
     }
 
@@ -9893,7 +9893,7 @@ Describe 'Setup deployment assets and hooks' {
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
@@ -9914,7 +9914,7 @@ Describe 'Setup deployment assets and hooks' {
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'Assets' })
 
@@ -9938,7 +9938,7 @@ Describe 'Setup deployment assets and hooks' {
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $result.Configuration.Hooks['postDeploy'] | Should -Be @('scripts/pre.ps1', 'scripts/post.ps1')
@@ -9964,7 +9964,7 @@ Describe 'Setup deployment assets and hooks' {
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $result.Configuration.Hooks.Contains('notAStage') | Should -BeFalse
@@ -9982,7 +9982,7 @@ Describe 'Setup deployment assets and hooks' {
             -RepositoryRoot $script:assetRepoRoot `
             -Title 'Choose a hook script' `
             -RequireFile `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' | Should -Be 'scripts/post.ps1'
     }
 
@@ -9992,7 +9992,7 @@ Describe 'Setup deployment assets and hooks' {
         Read-SetupDeploymentRepositoryPath `
             -RepositoryRoot $script:assetRepoRoot `
             -Title 'Choose an asset' `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' | Should -Be 'scripts'
     }
 
@@ -10018,7 +10018,7 @@ Describe 'Setup deployment assets and hooks' {
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $script:capturedStageMenuSections[1].Columns | Should -Be @('Repository path', 'Skipped without Dataverse')
@@ -10033,7 +10033,7 @@ Describe 'Setup deployment assets and hooks' {
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $configuration.Hooks['postDeploy'][0] | Should -Be 'scripts/post.ps1'
@@ -10050,7 +10050,7 @@ Describe 'Setup deployment assets and hooks' {
         Invoke-SetupDeploymentAssetsMenu `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $configuration.Assets | Should -Be @('custom')
@@ -10071,7 +10071,7 @@ Describe 'Setup deployment assets and hooks' {
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $configuration.Hooks['postDeploy'] | Should -Be @('scripts/pre.ps1')
@@ -10082,7 +10082,7 @@ Describe 'Setup deployment assets and hooks' {
             -Stage 'postDeploy' `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test'
 
         $configuration.Hooks.Contains('postDeploy') | Should -BeFalse
@@ -10096,7 +10096,7 @@ Describe 'Setup deployment assets and hooks' {
         Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef 'test' | Should -BeNullOrEmpty
     }
 }
@@ -12452,7 +12452,7 @@ Describe 'Setup CMR configuration' {
         $result = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
             -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.24.0' }) `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
@@ -12469,13 +12469,13 @@ Describe 'Setup CMR configuration' {
         Mock Select-FromMenu { $menuQueue.Dequeue() }
         Mock Read-TextWithDefault { '--reset--' }
 
-        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         $result.Configuration.CmrCliVersion | Should -BeNullOrEmpty
         $result.Configuration.CmrNodeVersion | Should -BeNullOrEmpty
         $result.Changed | Should -BeTrue
 
         Mock Select-FromMenu { $null }
-        $unchanged = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $unchanged = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         $unchanged.Changed | Should -BeFalse
         @($unchanged.Configuration.Apps).Count | Should -Be 0
     }
@@ -12501,7 +12501,7 @@ Describe 'Setup CMR configuration' {
         $result = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
@@ -12521,7 +12521,7 @@ Describe 'Setup CMR configuration' {
         $invalidAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef 'test'
         $invalidAttempt.Changed | Should -BeFalse
         @($invalidAttempt.Configuration.Apps).Count | Should -Be 0
@@ -12535,7 +12535,7 @@ Describe 'Setup CMR configuration' {
         $invalidPatternAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{}) `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef 'test'
         $invalidPatternAttempt.Changed | Should -BeFalse
         @($invalidPatternAttempt.Configuration.Apps).Count | Should -Be 0
@@ -12548,7 +12548,7 @@ Describe 'Setup CMR configuration' {
         $duplicateAttempt = Invoke-SetupCmrEditor `
             -Configuration (Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = $newKey; sourceNamePattern = '^Portal$' }) }) `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef 'test'
         $duplicateAttempt.Changed | Should -BeFalse
         @($duplicateAttempt.Configuration.Apps).Count | Should -Be 1
@@ -12591,7 +12591,7 @@ Describe 'Setup CMR configuration' {
             return ''
         }
 
-        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
         $app = @($result.Configuration.Apps)[0]
@@ -12612,7 +12612,7 @@ Describe 'Setup CMR configuration' {
             CmrNodeVersion    = '24.24.0'
             Apps              = @()
         }
-        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         $result.Changed | Should -BeFalse
     }
 
@@ -12646,7 +12646,7 @@ Describe 'Setup CMR configuration' {
             return ''
         }
 
-        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
         $app = @($result.Configuration.Apps)[0]
@@ -12796,7 +12796,7 @@ Describe 'Setup CMR configuration' {
             if ($Prompt -match "Value for data source 'contact' field 'tableName'") { return "'`$(CMR_TABLE)'" }
             throw "Unexpected prompt: $Prompt"
         }
-        Invoke-SetupCmrConnectionReferenceOverridesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        Invoke-SetupCmrConnectionReferenceOverridesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         $override = $app.connectionReferenceOverrides['shared-ref']
         $override.authenticationType | Should -Be 'ServicePrincipalOauth'
         $override.dataSets.current.datasetName | Should -Be 'target-current'
@@ -12818,7 +12818,7 @@ Describe 'Setup CMR configuration' {
             if ($Prompt -match "Value for CMR app setting 'showHeader'") { return '$false' }
             throw "Unexpected prompt: $Prompt"
         }
-        Invoke-SetupCmrAppSettingsEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        Invoke-SetupCmrAppSettingsEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         $app.appSettings.showHeader | Should -BeFalse
 
         $script:cmrMenuResponses = [System.Collections.Generic.Queue[object]]::new()
@@ -12836,7 +12836,7 @@ Describe 'Setup CMR configuration' {
             if ($Prompt -match 'Build output path') { return 'settings.json' }
             throw "Unexpected prompt: $Prompt"
         }
-        Invoke-SetupCmrConfigurationFilesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        Invoke-SetupCmrConfigurationFilesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test'
         @($app.configurationFiles).Count | Should -Be 1
         $app.configurationFiles[0].path | Should -Be 'public/settings.json'
         $app.configurationFiles[0].buildPath | Should -Be 'settings.json'
@@ -12868,7 +12868,7 @@ Describe 'Setup CMR configuration' {
             }
             throw "Unexpected menu '$Title'."
         }
-        Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test' | Out-Null
+        Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' -HelpRef 'test' | Out-Null
         $labels = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[0] })
         $values = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[1] })
         $labels | Should -Contain 'Connection reference overrides'

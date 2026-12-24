@@ -21,7 +21,7 @@ warning remains, setup lists them and lets you go back or continue. These checks
 live-only warnings `ALM-034` to `ALM-038` in
 [configuration warnings](../config/configuration-warnings.md).
 
-> **Concepts first:** Decide [which identity needs which access](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/deployment-identities/). If your team is new to this, start with [identity and trust](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/identity-and-trust/).
+> **Concepts first:** Decide [which identity needs which access](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/deployment-identities/). If your team is new to this, start with [identity and trust](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
 
 ## Service Account
 

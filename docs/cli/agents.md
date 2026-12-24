@@ -8,7 +8,7 @@ for the task-oriented guide, or open the matching page from the
 [command group reference](overview.md#command-group-reference) for a group's commands,
 arguments and options.
 
-> **Concepts first:** Read [security with AI agents](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/security-with-ai-agents/) and [why agent-authored changes need a different review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/why-pro-code-with-ai-agents/).
+> **Concepts first:** Read [security with AI agents](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/) and [why agent-authored changes need a different review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/moving-to-pro-code/).
 
 ## Discover Commands
 
@@ -186,7 +186,7 @@ from another unless exported with `plan export` and imported with `plan import`.
 
 - `generate request` and `shared history backup` currently produce blocked plans.
   Use setup or [APPLY-CONFIG](../setup/apply-committed-config.md) to regenerate files.
-  Use [shared repository setup](../setup/shared-repository-updates.md) for history backups.
+  Use [shared repository setup](../usage/updating.md) for history backups.
   Don't edit generated files to bypass a blocked plan.
   `shared create` creates and seeds a shared repository copy when the target does not
   exist; `shared update --strategy fast-forward` updates a configured shared repository

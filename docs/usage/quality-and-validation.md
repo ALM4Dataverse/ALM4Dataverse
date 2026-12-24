@@ -17,7 +17,7 @@ flowchart LR
 
 This is a suggested production policy. Configure the actual gates in your Git platform. A scheduled COMPARE run is separate from this sequence. [Choose tests by the failures they catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
 
-> **Concepts first:** Decide [what test data and gates you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/test-data-and-quality-gates/) and [what people should review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/review-and-quality/).
+> **Concepts first:** Decide [what test data and gates you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) and [what people should review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
 
 ## Checks At A Glance
 

@@ -4,7 +4,7 @@ Dataverse plug-ins can call Azure resources without stored credentials by using 
 [Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
 > **Concepts first:** a plug-in managed identity is runtime identity supplied per
 > environment, distinct from the deployment identity. See
-> [plug-ins, custom controls and managed identities](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/plugins-controls-identities/)
+> [plug-ins, custom controls and managed identities](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/)
 > in the Enterprise ALM guide.
 
 The platform combines five pieces:
@@ -194,6 +194,30 @@ or the preview PAC verification command.
 `version` is optional. Omit it to keep the value exported from DEV. Setting `version = 2`
 patches a legacy record; update the FIC in the same change because the expected subject
 changes.
+
+| Property | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | Primary name of the `managedidentity` record in the solution. Names must be unique. |
+| `applicationId` | Yes | Target Entra application (client) ID. A literal GUID or one `$(ENV_VAR)` placeholder. |
+| `tenantId` | No | Target tenant ID. Defaults to `$(AZURE_TENANT_ID)` at deployment. |
+| `certificatePath` | No | Public signing certificate used to compute FIC values. Use a `.cer`, `.crt` or `.der` file; `.pfx`/`.p12` is rejected. |
+| `certificateType` | No | `TrustedIssuer` (default) or `SelfSigned` (development only). |
+| `version` | No | Patch the record's FIC format version (`0`, `1` or `2`). Omit to keep the exported value. Version 2 is recommended. |
+| `component.type` | No | `PluginPackage` or `PluginAssembly`. Omit to verify any bound component. |
+| `component.name` | With type | Package `uniquename` or assembly simple name. |
+| `federatedCredentialCheck` | No | `warn` (default), `error` or `off`. Controls FIC reporting and the optional PAC verification. |
+
+A present `managedIdentities` array opts the solution into strict validation. Every
+`managedidentity` component in the solution must have one entry, and every entry must
+match one component. Use `managedIdentities = @()` to assert that a solution contains
+none. Omitting the key leaves the feature off. Removing an entry while the solution still
+contains the record fails deployment; remove the component from the solution in DEV and
+export again. Deployment never deletes identities or bindings.
+
+Because strict validation covers every `managedidentity` in the solution, a solution that
+also contains a service endpoint or another consumer type should keep the key absent until
+those component types are supported. The current component types are `PluginPackage` and
+`PluginAssembly`.
 
 ## Step 6: Set environment values
 

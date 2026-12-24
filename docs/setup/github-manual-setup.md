@@ -235,7 +235,7 @@ Workflow jobs run on `ubuntu-latest` and request `timeout-minutes: 360` at job l
 pass a timeout as a composite-action input. Generated DEPLOY groups and the shared
 development-environment group used by EXPORT and IMPORT do not cancel in-progress work,
 because server-side imports can continue after cancellation. Cancel a deployment manually
-only after understanding its recovery steps. See [timeouts](../config/alm-config.md#import-timeout).
+only after understanding its recovery steps. See [timeouts](build-export-tuning.md#import-timeout).
 
 > [!NOTE]
 > EXPORT normally uses the workflow's built-in `GITHUB_TOKEN` to start BUILD. Dataverse

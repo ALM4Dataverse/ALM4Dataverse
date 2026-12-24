@@ -10,7 +10,7 @@ EXPORT, BUILD and DEPLOY reject the configuration, so no package can be exported
 
 ## Solution
 
-In guided setup, open **Configure Dataverse requirement** and set **Requires Dataverse** to **Yes** if this repository needs Dataverse, then review the listed settings. Alternatively edit `alm-config.psd1`: remove the listed settings, or set `requiresDataverse = $true` so the dependency is declared. See [Dataverse requirement](../alm-config.md#dataverse-requirement) for the full behavior.
+In guided setup, open **Configure Dataverse requirement** and set **Requires Dataverse** to **Yes** if this repository needs Dataverse, then review the listed settings. Alternatively edit `alm-config.psd1`: remove the listed settings, or set `requiresDataverse = $true` so the dependency is declared. See [Dataverse requirement](../../setup/dataverse-requirement.md) for the full behavior.
 
 The default dependent settings are:
 

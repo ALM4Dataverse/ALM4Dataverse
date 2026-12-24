@@ -21,7 +21,7 @@ can be agreed. Many needs are met without changing shared code, by configuration
 [hook](docs/usage/writing-hooks.md) or a fork's defaults; see the
 [smallest extension point](docs/usage/updating.md#choose-the-smallest-extension-point).
 
-Read the [maintainer guide](docs/maintainers.md) for the source map. One user-visible
+Read the [maintainer guide](.github/contributing/maintainers.md) for the source map. One user-visible
 contract usually spans the runtime script, the Azure DevOps template, the GitHub action,
 the copied callers, the setup generators and the reference docs. Change them together,
 for both platforms.
@@ -46,7 +46,7 @@ git diff --check
 `-SkipCoverage` is passed) the coverage gate: each `.ps1` or `.psm1` file you add or
 modify needs at least 65% command coverage across the whole file. CI enforces that gate
 on pull requests, except pull requests labeled `upstream-release` opened by upstream
-release tracking. See [PowerShell development](docs/development/powershell.md) for test
+release tracking. See [PowerShell development](.github/contributing/powershell.md) for test
 organization, analyzer policy and coverage details.
 
 Don't run setup, release or dependency-update scripts against real organizations as a
@@ -57,7 +57,7 @@ test; they change real resources.
 - **Tests:** add or update Pester tests for every behavior change, including failure
   and missing-setting cases under strict mode.
 - **Comments and help:** follow the
-  [commenting standard](docs/development/powershell.md#commenting-standard). Write each
+  [commenting standard](.github/contributing/powershell.md#commenting-standard). Write each
   comment by hand after reading the code, its callers and its tests.
 - **Documentation:** update the affected guide and reference pages in the same pull
   request. Write in friendly, clear language, keep guides task-focused, and link to

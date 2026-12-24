@@ -1,6 +1,6 @@
 # Maintainer Scripts
 
-See the [maintainer guide](../../docs/maintainers.md) for prerequisites, release
+See the [maintainer guide](../../.github/contributing/maintainers.md) for prerequisites, release
 preparation/publication, test boundaries, and dependency-update operation.
 
 ## Files
@@ -15,7 +15,7 @@ preparation/publication, test boundaries, and dependency-update operation.
 The [Track Upstream Release workflow](../workflows/track-upstream-release.yml) runs scripts
 from [scripts/upstream-release](../../scripts/upstream-release), which the Azure DevOps
 pipeline shares; see [track upstream releases](../../docs/usage/updating.md#track-upstream-releases)
-and its [implementation notes](../../docs/maintainers.md#upstream-release-tracking).
+and its [implementation notes](../../.github/contributing/maintainers.md#upstream-release-tracking).
 
 ## Automated Dependency Update Workflow
 
@@ -23,18 +23,18 @@ The [workflow](../workflows/update-dependencies.yml) runs daily at **02:00 UTC**
 **Actions > Update Script Dependencies > Run workflow**. It checks `scriptDependencies`,
 not the PAC CLI version. New branches use `deps/update-<module>-to-<version>`; existing
 matching open PR branches are reused. Commits use `chore(deps): update <module> to <version>`.
-See [dependency coverage](../../docs/maintainers.md#dependency-coverage) for every
+See [dependency coverage](../../.github/contributing/maintainers.md#dependency-coverage) for every
 dependency surface and its documented intentional exclusions.
 
 > [!CAUTION]
 > The PR script rebases and pushes with `--force-with-lease`. Run it only in its intended
 > automation/disposable checkout with authorized GitHub credentials, not as a local test.
-> See [dependency maintenance](../../docs/maintainers.md#dependency-updates).
+> See [dependency maintenance](../../.github/contributing/maintainers.md#dependency-updates).
 
 ## Testing
 
 Run from the repository root in PowerShell 7.2 or newer. Install the pinned tools
-as described in [PowerShell development](../../docs/development/powershell.md#local-validation).
+as described in [PowerShell development](../../.github/contributing/powershell.md#local-validation).
 
 ```powershell
 & ./scripts/Test-PowerShell.ps1

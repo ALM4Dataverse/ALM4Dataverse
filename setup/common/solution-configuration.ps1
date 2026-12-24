@@ -303,7 +303,7 @@ function Select-OrderedSolution {
         [Parameter()][System.Collections.IDictionary]$SolutionSettings,
         [Parameter()][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -346,7 +346,7 @@ function Select-OrderedSolution {
                 'Select the solution(s) you want to manage in this repo.',
                 'Order is important. If solution A depends on solution B, then B should be earlier in the list than A. This ensures that deployment processes them in the correct sequence.'
             ) `
-            -GuidanceDocRelativePath 'docs/config/alm-config.md'
+            -GuidanceDocRelativePath 'docs/setup/solutions-and-solution-checker.md'
 
         $menuItems = [System.Collections.Generic.List[string]]::new()
         $menuActions = [System.Collections.Generic.List[object]]::new()
@@ -509,7 +509,7 @@ function Invoke-SetupSolutionActions {
         [Parameter()][System.Collections.IDictionary]$SolutionSettings,
         [Parameter()][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1167,7 +1167,7 @@ function Read-SetupManagedIdentityEntry {
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][string]$SolutionName,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1464,7 +1464,7 @@ function Invoke-SetupManagedIdentitySettingsEditor {
         [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1649,7 +1649,7 @@ function Invoke-SetupSolutionAdvancedSettings {
         [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -2022,7 +2022,7 @@ function Invoke-SetupSolutionSubItemAction {
         [Parameter(Mandatory)][string]$SolutionName,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -2750,7 +2750,7 @@ function Invoke-SetupSolutionCheckerSettingsEditor {
     param(
         [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialSettings,
         [Parameter()][ValidateSet('Global', 'Solution')][string]$Scope = 'Global',
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md',
         [Parameter()][string]$HelpRef
     )
 

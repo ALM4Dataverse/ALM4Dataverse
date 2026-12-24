@@ -1,6 +1,6 @@
 # Only ecosystems with tracked manifests belong in Dependabot. Other repository
 # dependency pins are covered by the custom updater or intentionally reviewed manually;
-# see docs/maintainers.md#dependency-coverage.
+# see .github/contributing/maintainers.md#dependency-coverage.
 version: 2
 updates:
   - package-ecosystem: "devcontainers"

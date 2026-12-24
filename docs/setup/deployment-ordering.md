@@ -1,17 +1,8 @@
-# Configure deployment order in guided setup
+# Deployment Order
 
-Guided setup exposes deployment ordering under **Advanced** as **Configure deployment
-order**. The standard deployment order works for most applications, so this step is
-optional and no configuration is required for existing repositories.
-
-The step reads the committed item `dependsOn` values and `hooks` when opened. Closing
-without changes or saving unrelated setup settings leaves existing configuration
-unchanged; setup writes item dependencies and named hook steps only for values you
-actually change.
-
-For the complete property rules, reference identifiers and phase list, see
-[Deployment dependencies](../config/alm-config.md#deployment-dependencies)
-and [Hooks](../config/alm-config.md#hooks).
+The standard order works for most applications, so you rarely need this page. Read it when a
+step has to run earlier or later than its default. Guided setup edits the order under
+**Advanced > Configure deployment order**.
 
 ## Concepts
 
@@ -66,8 +57,7 @@ flowchart TB
 
 ### Advanced overrides
 
-Configured items and named hook steps can add `dependsOn` directly on themselves. There
-is no separate placement map or deployment container key. For example:
+Add `dependsOn` to a configured item or a named hook step. For example:
 
 - a data entry can depend on `phase:solutionsStaged`;
 - a SharePoint PnP set can depend on `data:contoso_settings`;
@@ -76,41 +66,39 @@ is no separate placement map or deployment container key. For example:
 - a named hook step can depend on another hook, `solution:*`, a wildcard such as
   `data:*`, or a phase anchor.
 
-```mermaid
-flowchart TB
-    subgraph Phases [Fixed lifecycle phase spine]
-        S1["preDeploy"] --> S2["preImport"]
-        S2 --> S3["postImport"]
-        S3 --> S4["dataMigrations"]
-        S4 --> S5["afterUpgrade"]
-        S5 --> S6["afterActivation"]
-        S6 --> S7["afterPublish"]
-        S7 --> S8["beforeData"]
-        S8 --> S9["afterData"]
-        S9 --> S10["afterSharePoint"]
-        S10 --> S11["afterCmrApps"]
-        S11 --> S12["postDeploy"]
-        S12 --> S13["postDeploySettings"]
-    end
-    subgraph Items [Item-local dependsOn]
-        M["module:path<br/>default: preDeploy"] --> Map["Each configured item declares optional dependsOn<br/>data:items dependsOn phase:solutionsStaged<br/>sharepoint:core-site dependsOn data:items<br/>codeSite:portal dependsOn phase:customizationsPublished<br/>cmrApp:key dependsOn sharepoint:core-site"]
-        D["data:name<br/>default: beforeData"] --> Map
-        P["sharepoint:name<br/>default: afterData"] --> Map
-    end
-    subgraph HookEntries [Hook entries inside one stage]
-        L["Legacy script path string"] --> N1["Named entry without dependsOn<br/>waits for the preceding entry"]
-        N1 --> N2["Named entry with dependsOn<br/>waits for referenced steps or dependencies"]
-        N2 --> Order["Resolved hook entry order"]
-    end
-    subgraph Within [Order inside every phase]
-        H1["Hook entries in resolved order"] --> H2["Assigned modules"]
-        H2 --> H3["Assigned data"]
-        H3 --> H4["Assigned SharePoint, sites and apps"]
-    end
-    Map --> S3
-    Map --> S7
-    Map --> S10
-    Order --> H1
+```powershell
+@{
+    data = @(
+        @{
+            name      = 'contoso_settings'
+            dependsOn = @('phase:solutionsStaged')
+        }
+        @{
+            name      = 'contoso_details'
+            dependsOn = @('contoso_settings')   # existing bare data reference still works
+        }
+    )
+
+    sharepointpnp = @{
+        sets = @(
+            @{
+                name      = 'core-site'
+                path      = 'sharepoint/core-site'
+                dependsOn = @('data:contoso_settings')
+            }
+        )
+    }
+
+    hooks = @{
+        postDeploy = @(
+            @{
+                name      = 'verify-reference'
+                script    = 'hooks/verify.ps1'
+                dependsOn = @('data:contoso_details', 'hook:seed-reference')
+            }
+        )
+    }
+}
 ```
 
 An item's explicit `dependsOn` replaces its default placement; its phase is the latest
@@ -126,42 +114,48 @@ move code sites, classic sites or CMR apps before `afterPublish`. Per-solution h
 phase or solution milestone that completes only after every solution reaches that
 point. The runtime and guided setup validate these rules before deployment or Apply.
 
-![Guided setup deployment order plan](./screenshots/deployment-order-plan.png)
+## References
 
-## Effective deployment plan
+Supported item identifiers are case-insensitive:
 
-The first table is read-only and shows the resolved order for the next build: required
-built-in steps, each deployment phase, configured items at their effective phase, and
-named hook steps. Each row shows:
+- `module:<path>` refers to a `modules` entry's repository `path`. Duplicate module
+  paths are rejected.
+- `data:<name>` refers to a `data` entry's `name` (or default `tableName`).
+- `sharepoint:<name>` refers to a `sharepointpnp.sets` entry's `name`.
+- `codeSite:<path>` refers to a solution `codeSites` path. The entry can be a string
+  shorthand or a hashtable with `path` and optional `dependsOn`.
+- `classicSite:<name>` refers to a `classicPowerPagesSites` entry's `name`.
+- `cmrApp:<key>` refers to a `cmrApps` entry's `key`; the entry can be a string
+  shorthand or a hashtable with `key` and optional `dependsOn`.
+- `hook:<name>` refers to a named hook entry. In a hook's own `dependsOn`, the
+  `hook:` prefix is optional.
+- `solution:<name>` refers to a configured solution; `solution:*` refers to all
+  configured solutions.
 
-- the step or item name;
-- its type (built-in, hook, module, configuration data, SharePoint PnP, code site,
-  classic site, CMR app or hook step);
-- the phase where it runs;
-- whether the position is **Default** or **Custom**;
-- dependencies from `dependsOn`.
+Collection wildcards such as `module:*`, `data:*`, `sharepoint:*`, `codeSite:*`,
+`classicSite:*`, `cmrApp:*` and `hook:*` depend on every configured step of that kind
+except the dependent step itself. A wildcard that matches nothing is an error.
 
-Selecting a plan row explains that the plan is read-only. Select a configured item or
-named hook step below it to change dependencies.
+`phase:<name>` anchors a step to the fixed deployment lifecycle. The canonical phases
+and their friendly aliases are:
 
-## Edit item dependencies
+| Canonical phase | Friendly alias | Position |
+| --- | --- | --- |
+| `preDeploy` | `preDeploymentSettings`, `appsInstalled` | After pre-deployment settings and the `preDeploy` hook. |
+| `preImport` | — | Before solutions are staged. |
+| `postImport` | `solutionsStaged` | After solutions are staged and before `dataMigrations`. |
+| `dataMigrations` | — | After staging and before managed upgrades. |
+| `afterUpgrade` | `solutionsUpgraded` | After managed upgrades and before activation. |
+| `afterActivation` | `processesActivated` | After process activation and before publish. |
+| `afterPublish` | `customizationsPublished` | After publish and before uploads/data. |
+| `beforeData` | `contentUploaded` | After content uploads and before declarative data. |
+| `afterData` | — | After declarative data and before SharePoint PnP. |
+| `afterSharePoint` | `sharePointDeployed` | After SharePoint PnP and before CMR apps. |
+| `afterCmrApps` | `cmrAppsDeployed` | After CMR apps and before the `postDeploy` hook. |
+| `postDeploy` | — | After the `postDeploy` hook and before post-deployment settings. |
+| `postDeploySettings` | `postDeploymentSettings` | After post-deployment settings and before verification. |
 
-The **Configured items** table lists data entries, infrastructure modules, SharePoint
-PnP sets, code sites, classic Power Pages sites and CMR apps whose dependencies can be
-edited. Selecting an item opens its dependency prompt:
-
-- Enter one or more comma-separated references, leave blank to keep the current value,
-  type `none` to replace defaults with an explicit empty dependency list, or type
-  `default` to remove `dependsOn` and restore the default placement.
-- Supported references are `data:<name>`, `module:<path>`, `sharepoint:<name>`,
-  `codeSite:<path>`, `classicSite:<name>`, `cmrApp:<key>`, `hook:<name>`,
-  `solution:<name>`, `solution:*`, `phase:<name>` and collection wildcards such as
-  `data:*`.
-- Existing settings on the item are unchanged; only its `dependsOn` value changes, blank
-  keeps the current value, and `default` removes the property rather than materializing
-  defaults.
-
-Default phases are:
+## Default phases
 
 | Item | Default phase | Earliest allowed phase |
 | --- | --- | --- |
@@ -172,14 +166,26 @@ Default phases are:
 | Classic Power Pages site | `afterPublish` | `afterPublish` |
 | CMR app | `afterSharePoint` | `afterPublish` |
 
-![Editing dependsOn for a configured item](./screenshots/deployment-order-item-dependency.png)
-
 Items in the same phase run in the order shown in the plan. Modules, data entries and
 SharePoint sets keep their historical category order unless a dependency requires a
 different order. Data entries without `dependsOn` keep the serial chain in listed order;
 data deletion markers are processed in reverse dependency order within their phase.
 
-## Add or edit named hook steps
+## Edit the order in guided setup
+
+The first table is read-only and shows the resolved order for the next build: required
+built-in steps, each deployment phase, configured items at their effective phase, and
+named hook steps.
+
+![Guided setup deployment order plan](screenshots/deployment-order-plan.png)
+
+Select an item under **Configured items** to change its dependencies. Leave the prompt blank to
+keep the current value, type `none` for an explicit empty list, or `default` to remove
+`dependsOn`.
+
+![Editing dependsOn for a configured item](screenshots/deployment-order-item-dependency.png)
+
+### Add or edit named hook steps
 
 Named hook steps are hashtable entries inside a stage's `hooks` array. Choose **Add
 named hook step** to create one:
@@ -196,16 +202,37 @@ Select an existing named hook step row to edit its fields, move it to another st
 remove it. Existing legacy string script paths remain valid and retain their listed
 order.
 
-Named hook steps and legacy hook scripts receive the usual hook `-Context`; `HookType`
-is the stage name and named entries also receive `StepName` with their configured
-`name`. Named hook dependencies within a stage are ordered by `dependsOn`; entries
-without `dependsOn` wait for the preceding entry in the stage.
-
-![Adding a named hook step](./screenshots/deployment-order-add-step.png)
+![Adding a named hook step](screenshots/deployment-order-add-step.png)
 
 > [!CAUTION]
 > Hooks are trusted PowerShell that runs with pipeline credentials. Review every script
 > before applying. Deployment failures do not roll back earlier changes.
+
+## Rules for named hook entries
+
+A named entry requires a globally unique name matching the same identifier rules as
+configuration data jobs (letters, digits, `_`, `.` and `-`), a non-empty script path,
+optional `dependsOn` using the same references, phases and wildcards as items, and
+optional Boolean `skipWhenDataverseDisabled` with the same behavior as legacy entries.
+Hook-to-hook dependencies must be in the same operation family (deployment, export,
+build or verification) and same or earlier hook stage. A deployment hook cannot depend
+on an item in the same or a later phase because hooks run before items in their phase.
+The per-solution stages `preSolutionImport`, `postSolutionImport` and
+`postSolutionUpgrade` run once for each solution, so they cannot depend on a phase or
+solution milestone that completes only after all configured solutions reach that point;
+for example, `postSolutionImport` cannot depend on `phase:postImport` or `solution:*`,
+and `postSolutionUpgrade` cannot depend on `phase:afterUpgrade`.
+
+Within a hook stage:
+
+- legacy string entries run in listed order;
+- a named entry without `dependsOn` waits for the preceding entry in that stage;
+- a named entry with `dependsOn` waits for its named hook dependencies in the same
+  stage (dependencies in earlier stages are already satisfied);
+- `hook:*` waits for every other configured deployment hook, including legacy entries
+  in the same stage.
+
+See [hooks and assets](../usage/writing-hooks.md#named-hook-entries) for the entry format.
 
 ## Validation and preview
 
@@ -235,10 +262,3 @@ classic sites, CMR apps or code sites, deployment references in data `dependsOn`
 named hook entries, or hooks in deployment stages added after v1.37.1. Legacy hook
 paths in `preDeploy`, `dataMigrations` and `postDeploy`, and bare data-only `dependsOn`
 references remain supported without this step.
-
-Additional deployment hook stages are configured under **Configure assets and hooks**:
-`preImport`, `preSolutionImport`, `postSolutionImport`, `postImport`,
-`postSolutionUpgrade`, `afterUpgrade`, `afterActivation`, `afterPublish`, `beforeData`,
-`afterData` and `afterSharePoint`, in addition to `preDeploy`, `dataMigrations` and
-`postDeploy`. Per-solution hooks receive `SolutionName` and `SolutionIndex` in their
-context.

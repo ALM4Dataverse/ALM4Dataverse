@@ -236,7 +236,7 @@ BUILD always packages source. Optional Solution Checker provides static analysis
 optional deployment validation exercises installation/upgrade against a configured
 Dataverse environment. Neither replaces functional tests. Validation modifies its target
 and does not reset it automatically. PR checks must also be configured separately.
-See [BUILD validation](usage/building-releases.md#build-validation). For a browser check of the newly installed version, configure [Playwright](setup/playwright-tests.md) at `postDeploy`.
+See [BUILD validation](usage/building-releases.md#build-validation). For a browser check of the newly installed version, configure [Playwright](usage/adding-ui-tests.md) at `postDeploy`.
 
 ## Is GitHub Free Enough?
 

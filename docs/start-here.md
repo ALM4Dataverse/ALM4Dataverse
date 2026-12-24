@@ -37,7 +37,7 @@ The stable pages describe the current release, not necessarily your pin.
   branch, tag, commit, compatibility profile, and template version relate.
 - [Glossary](concepts/glossary.md): meanings for environments, identities, packages,
   operations, and shared-source terms.
-- [Shared Repository Updates](setup/shared-repository-updates.md): how setup initializes
+- [Shared Repository Updates](usage/updating.md): how setup initializes
   or updates a shared repository.
 - [Updating And Customizing ALM4Dataverse](usage/updating.md): choose and update a shared
   version, fast-forward an unmodified fork, and roll out upgrades.
@@ -49,25 +49,25 @@ Setup guides cover the wizard editors and configuration options:
 - [Solutions And Solution Checker](setup/solutions-and-solution-checker.md)
 - [Component Mappings](setup/component-mappings.md)
 - [Dynamics 365 Apps](setup/d365-apps.md)
-- [Configuration Data](setup/data-configuration.md)
-- [Assets And Hooks](setup/assets-and-hooks.md) and [Deployment Ordering](setup/deployment-ordering.md)
+- [Configuration Data](usage/versioning-configuration-data.md)
+- [Assets And Hooks](usage/writing-hooks.md) and [Deployment Ordering](setup/deployment-ordering.md)
 - [Configuration Settings](setup/configuration-settings.md)
 - [Dataverse Requirement](setup/dataverse-requirement.md)
 - [Dataverse Runtime Values](setup/dataverse-runtime-values.md)
-- [Environment Value Sources](setup/environment-value-sources.md)
-- [Security Assignments](setup/security-assignments.md)
+- [Environment Value Sources](usage/environment-value-sources.md)
+- [Security Assignments](usage/security-assignments.md)
 - [Classic Power Pages Sites](setup/classic-power-pages.md) and
-  [Copilot Managed Runtime Apps](setup/cmr.md)
-- [Power BI And Fabric](setup/fabric.md), [SharePoint PnP](setup/sharepoint-pnp.md), and
-  [Azure Infrastructure Modules](setup/infrastructure-modules.md)
-- [Playwright UI Tests](setup/playwright-tests.md)
+  [Copilot Managed Runtime Apps](usage/copilot-managed-runtime-apps.md)
+- [Power BI And Fabric](usage/powerbi-fabric.md), [SharePoint PnP](usage/sharepoint-pnp-templates.md), and
+  [Azure Infrastructure Modules](usage/adding-azure-resources.md)
+- [Playwright UI Tests](usage/adding-ui-tests.md)
 - [Runtime And Dependency Versions](setup/runtime-dependencies.md),
   [Build, Export, And Deployment Tuning](setup/build-export-tuning.md), and
   [Advanced Settings](setup/advanced-settings.md)
 - [Package Deployer (PREVIEW)](setup/build-export-tuning.md#package-deployer-preview)
 - [Recommended Static Analysis](setup/static-analysis.md)
 - [Warning Suppressions And Error-Level Warnings](config/configuration-warnings.md)
-- [Deployment Assurance (PREVIEW)](setup/deployment-assurance.md)
+- [Deployment Assurance (PREVIEW)](usage/deployment-assurance.md)
 - [Apply a committed configuration](setup/apply-committed-config.md) without provisioning resources
 
 Use [ALM Configuration](config/alm-config.md) for every setting, default, merge rule, and
@@ -106,7 +106,7 @@ configuration example.
 - [Versioning And Pinning](concepts/versioning-and-pinning.md) explains the underlying
   choices.
 - [Upgrade Notes](usage/upgrade-notes.md) lists breaking changes that require action.
-- [Shared Repository Updates](setup/shared-repository-updates.md) explains setup's
+- [Shared Repository Updates](usage/updating.md) explains setup's
   fast-forward, rebase, reset, and backup behavior.
 
 ## Automate With The CLI
@@ -134,7 +134,7 @@ configuration example.
 
 ## Contribute Or Maintain
 
-- [Maintainer Guide](maintainers.md)
-- [PowerShell Development](development/powershell.md)
-- [Setup End-To-End Harness](development/setup-e2e.md)
+- [Maintainer Guide](../.github/contributing/maintainers.md)
+- [PowerShell Development](../.github/contributing/powershell.md)
+- [Setup End-To-End Harness](../.github/contributing/setup-e2e.md)
 - [Contributing](../CONTRIBUTING.md)

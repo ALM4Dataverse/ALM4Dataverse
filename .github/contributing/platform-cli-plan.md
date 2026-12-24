@@ -1,7 +1,7 @@
 # Platform CLI Plan
 
-**Status:** implemented in [`cli/`](../../cli); see the [CLI guide](../cli/overview.md)
-and [agent guide](../cli/agents.md). Generated workflow and pipeline regeneration and
+**Status:** implemented in [`cli/`](../../cli); see the [CLI guide](../../docs/cli/overview.md)
+and [agent guide](../../docs/cli/agents.md). Generated workflow and pipeline regeneration and
 shared-repository history backups or rewrites remain blocked plans delegated to the
 existing setup flows. `alm4d shared update` performs fast-forward updates of a configured
 shared repository copy.

@@ -2,15 +2,21 @@
 
 Version SharePoint site structure — lists, pages, web parts and terms — as PnP
 provisioning templates that travel through the same numbered build and ordered
-deployment as your Dataverse solutions. This page covers the lifecycle and
-prerequisites; the configuration keys are in
-[SharePoint PnP template sets](../config/alm-config.md#sharepoint-pnp-template-sets),
-and the editor is in [SharePoint PnP templates](../setup/sharepoint-pnp.md).
+deployment as your Dataverse solutions.
 
 > **Concepts first:** a template is deployment content with its own target values
 > (the site URL) that must stay out of source, like any other environment binding.
-> See [SharePoint templates](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/adjacent/sharepoint-templates/)
+> See [SharePoint templates](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/outside-dataverse/)
 > in the Enterprise ALM guide.
+
+## Configure In Guided Setup
+
+Use the optional **Configure SharePoint PnP templates** step, or
+[`alm4d sharepoint`](../cli/sharepoint.md). Add a row for each repository folder that holds
+templates, and override the site URL variable where a set belongs to another site.
+**Scaffold template set** creates a starter folder with a minimal template.
+
+![SharePoint PnP template set menu](../setup/screenshots/sharepoint-pnp-editor.png)
 
 ## How It Fits The Lifecycle
 
@@ -45,7 +51,8 @@ sharepointpnp = @{
 
 The repository configuration contains paths and environment-variable names only —
 never a site URL. Each set resolves its site URL from its own
-`siteUrlEnvironmentVariable`, or the top-level default `SHAREPOINT_SITE_URL`.
+`siteUrlEnvironmentVariable`, or the top-level default `SHAREPOINT_SITE_URL`. A set can also
+declare [`dependsOn`](../setup/deployment-ordering.md).
 
 ## Per-Environment Values
 
@@ -85,6 +92,4 @@ the assertion during long-running provisioning.
   [Environment Analysis](environment-analysis.md) for what reviewed-but-not-compared
   means.
 - A template applies structure, not content governance: review templates like code,
-  because applying one can overwrite later site changes. See
-  [Configure with guided setup](../setup/sharepoint-pnp.md) for the editor, and
-  [`alm4d sharepoint`](../cli/sharepoint.md) for the command-line equivalent.
+  because applying one can overwrite later site changes.
