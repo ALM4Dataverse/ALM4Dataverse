@@ -175,9 +175,11 @@ Repositories can also list warning IDs in `warningErrors` to make matching findi
 BUILD as errors; see
 [escalating warnings to errors](../config/configuration-warnings.md#escalating-warnings-to-errors).
 
-### Example: what to retain for build 184
+### What to retain for a release
 
-For the case service, record the source commit, release tag or pipeline run ID, solution versions and the dependency lock. Keep the package and the validation reports. If you used build 183 as the baseline, retain it too. A clean install and an upgrade from 183 test different paths. Don't promote a diagnostic artifact from a failed run. [Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
+The evidence matters as much as the package. See [what a release artefact must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifact-management/).
+
+Record the source commit, release tag or pipeline run ID, solution versions and the dependency lock. Keep the package and the validation reports. If you used an earlier build as the baseline, retain it too. A clean install and an upgrade from the baseline test different paths. Don't promote a diagnostic artifact from a failed run. [Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
 
 ## BUILD validation
 

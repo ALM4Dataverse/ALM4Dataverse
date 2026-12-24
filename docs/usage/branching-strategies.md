@@ -10,7 +10,7 @@ The examples below show three common patterns. The environment names and
 deployment targets are examples; configure each branch's pipelines/workflows
 and environment credentials for your own organization.
 
-> **Concepts first:** [Choose the branch model](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branching-and-promotion-models/) that lets makers work in parallel without overwriting unexported changes. Then map those branches here.
+> **Concepts first:** [Choose the branch model](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branching-and-promotion-models/) that lets makers work in parallel without overwriting unexported changes. Then map those branches here. Decide [where solutions should split](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions-and-branching/) and [which environments you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/environment-topology/) too.
 
 ## Branch And Environment Names
 

@@ -13,7 +13,7 @@ form with its own Edit action; Done remains below the fields. Existing mappings 
 unrelated checker settings are retained. Code App and Code Site paths are validated;
 [component mappings](component-mappings.md) can also discover and edit them.
 
-> **Concepts first:** [Choose how to handle omitted components](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solutions-and-packages/). Managed update and upgrade have different effects. The cleanup option below is for unmanaged imports.
+> **Concepts first:** [Choose how to handle omitted components](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solutions-and-packages/). Managed update and upgrade have different effects. The cleanup option below is for unmanaged imports. Check [which components each solution should include](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solution-layers-and-component-inclusion/) before exporting it.
 
 **Unmanaged cleanup** chooses what happens to components in a target unmanaged solution
 that are missing from the imported package. **Remove** is the default and only unlinks

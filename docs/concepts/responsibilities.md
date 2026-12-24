@@ -5,7 +5,7 @@ environments. It doesn't run your environments, decide whether your tests are su
 release it. This page lists what you remain responsible for, so you can plan for it
 before production depends on the automation.
 
-Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/assessing-an-existing-process/). Can someone other than the author retrieve the package and prove who accepted it?
+Start with [the principles behind the controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/) and [how to choose a route](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/choosing-an-approach/). Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/assessing-an-existing-process/). Can someone other than the author retrieve the package and prove who accepted it?
 
 ## What ALM4Dataverse Does
 
@@ -13,7 +13,7 @@ Before deciding which controls to automate, [trace a recent change from request 
 - Builds a numbered package from a commit and keeps it unchanged (BUILD).
 - Deploys that exact package to each target in order, applying that target's
   connections, environment-variable values and process ownership (DEPLOY).
-- Rebuilds a development environment from source (IMPORT).
+- Updates a development environment from source (IMPORT). It does not reset the environment.
 - Runs your hooks at fixed points in those operations.
 - Records what was deployed where, using Git tags.
 
@@ -45,7 +45,7 @@ Before deciding which controls to automate, [trace a recent change from request 
   severities and justified suppressions. ALM4Dataverse reports missing recommended
   configuration as advisory warnings and can promote chosen warnings to errors, but it
   does not run ESLint or replace the analyzers, Solution Checker or application tests.
-  See [recommended static analysis](static-analysis.md) and
+  See [recommended static analysis](../setup/static-analysis.md) and
   [configuration warnings](../config/configuration-warnings.md).
 - **Making hooks safe to repeat.** Retries and redeployments run hooks again. See
   [writing hooks](../usage/writing-hooks.md).

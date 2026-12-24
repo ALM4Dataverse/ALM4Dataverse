@@ -18,7 +18,7 @@ is not an environment value item. Guided setup selects or accepts manual entry f
 the branch environment editor and stores it directly as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
-> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/connections-and-connection-references/) before supplying an ID. Create and authorize the target connection separately.
+> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/connections-and-connection-references/) before supplying an ID. Create and authorize the target connection separately. If a value turns a feature on or off, [decide who owns the flag and when it goes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/feature-flags/).
 
 ## Find And Edit Values
 

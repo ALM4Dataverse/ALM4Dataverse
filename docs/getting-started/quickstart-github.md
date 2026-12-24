@@ -131,7 +131,7 @@ Check **Configure GitHub deployment strategy** or `GitHubDeploymentPromotionMode
 
 Never leave the build selector blank for a promotion or retry: it can select a newer successful build. See [choosing a build and target](../usage/deploying.md#choose-a-build-and-target).
 
-Record the deployed build and solution version. As a test user, complete one business task, such as closing a case. Confirm that the notification reaches the **test** mailbox exactly once. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
+Record the deployed build and solution version. As a test user, complete one real task in your app. If it sends anything to another system, confirm that it arrived in the **test** system. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
 
 ## 5. Add Production
 
@@ -156,7 +156,7 @@ When test deployments are working:
 - Learn what each file in your repository is for:
   [application repository layout](../concepts/application-repository.md).
 - Keep project analyzers aligned with the recommended baseline:
-  [recommended static analysis](../concepts/static-analysis.md).
+  [recommended static analysis](../setup/static-analysis.md).
 - Supply connection references, environment-variable values and secrets per target:
   [GitHub variables checklist](../setup/github-variables.md).
 - Choose how branches map to environments:

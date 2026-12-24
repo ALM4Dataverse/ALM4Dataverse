@@ -22,7 +22,7 @@ fixes, and suppression rules, see
 | COMPARE failed | Check whether the report identifies confirmed drift or whether the run itself failed. Environment Analysis is **PREVIEW**: results may be incomplete or incorrect. Don't infer that DEPLOY ran. |
 | The run succeeded but a user reports missing work | Compare the target version, owner and activation with the intended build. Check the destination for a delivery receipt before replaying anything. |
 
-For the case service, a failed attempt at 184 and a pointer to 183 can coexist with a successful import of 184. Reconcile each case closure against the test or production mailbox as appropriate. If there's already a message, don't send it again. [Decide when to restore service](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/governance-and-operations/) with the service owner.
+A failed deployment of build 184 and a pointer to build 171 can coexist with a successful import of 184. If a flow or hook sends data to another system, check what that system already received. Don't send it again. [Decide when to restore service](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/governance-and-operations/) with the service owner.
 
 ## Setup Or Resource Authorization
 

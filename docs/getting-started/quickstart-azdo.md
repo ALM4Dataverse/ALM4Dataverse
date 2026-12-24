@@ -133,7 +133,7 @@ environment and check that it works.
 To deploy a different build, run DEPLOY-main manually and pick the build under
 **Resources**; see [deploying](../usage/deploying.md).
 
-Record the deployed build and solution version. As a test user, complete one business task, such as closing a case. Confirm that the notification reaches the **test** mailbox exactly once. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
+Record the deployed build and solution version. As a test user, complete one real task in your app. If it sends anything to another system, confirm that it arrived in the **test** system. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
 
 ## 5. Add Production
 
@@ -158,7 +158,7 @@ When test deployments are working:
 - Learn what each file in your repository is for:
   [application repository layout](../concepts/application-repository.md).
 - Keep project analyzers aligned with the recommended baseline:
-  [recommended static analysis](../concepts/static-analysis.md).
+  [recommended static analysis](../setup/static-analysis.md).
 - Supply connection references, environment-variable values and secrets per target:
   [Azure DevOps variable groups](../config/azdo-environment-variable-group.md).
 - Choose how branches map to environments:

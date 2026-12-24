@@ -3251,8 +3251,8 @@ edits static analysis checks from **Advanced > Static analysis**: it can enable 
 disable the npm and .NET checks, maintain excluded project folders, edit scalar
 overrides and manage additional packages, config files and accepted analysis modes in
 tables with row actions. Setup never edits project ESLint or MSBuild files. See the
-[static analysis concept](../concepts/static-analysis.md) for the ownership model and
-the [static analysis setup guide](../setup/static-analysis.md) for project examples.
+[static analysis guide](../setup/static-analysis.md) for project examples and
+[what the checks prove](../setup/static-analysis.md#scope-and-limits).
 
 The shared defaults in
 [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) enable both ecosystems:

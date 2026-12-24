@@ -32,9 +32,10 @@ override or disable them. Applications can override scalar values or append to
 arrays in `alm-config.psd1`. Guided setup edits `staticAnalysis` from
 **Advanced > Static analysis** in browser and console setup, and reports it as
 setup-managed in the **Configuration ownership** view. Project ESLint and MSBuild
-files remain project-owned and are never modified by setup. For the ownership model,
-warning behaviour and limits, see the
-[recommended static analysis concept](../concepts/static-analysis.md).
+files remain project-owned and are never modified by setup. Check [what BUILD does and
+doesn't prove](#scope-and-limits) before relying on it.
+
+> **Concepts first:** Decide [which faults tests catch and which rules catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/unit-testing-and-static-analysis/).
 
 ## npm: JavaScript, TypeScript and React
 
@@ -285,6 +286,19 @@ analyzer required by `legacyAnalyzerPackage`. Forks can change
 `requiredAnalyzerPackages` in `alm-config-defaults.psd1`; an empty array requires no
 additional analyzer packages.
 
+## What the shared defaults expect
+
+- **npm** projects, or a workspace ancestor, declare
+  `@alm4dataverse/dataverse-analyzers`, `eslint` and `typescript`; provide one of the
+  accepted flat ESLint config files; import `@alm4dataverse/dataverse-analyzers`; and
+  define a `lint` script whose command matches `eslint`.
+- **.NET** projects reference `ALM4Dataverse.DataverseAnalyzers`; SDK-style projects
+  enable analyzers when required and use an accepted analysis mode or compound analysis
+  level; legacy projects set `EffectiveAnalysisLevel` and reference
+  `Microsoft.CodeAnalysis.NetAnalyzers` and `ALM4Dataverse.DataverseAnalyzers`.
+
+Array overrides append to the shared list rather than replacing it.
+
 ## Configure checks and exclusions
 
 Use **Advanced > Static analysis** in guided setup (browser or console) to edit the
@@ -322,3 +336,20 @@ catalogue, suppression syntax and error escalation.
 
 See [Recommended Static Analysis](../config/alm-config.md#recommended-static-analysis)
 for the full setting reference and exact checks.
+
+## Scope and limits
+
+The recommendations complement, rather than replace, a project's compiler and lint
+tooling, Solution Checker and application tests:
+
+- BUILD checks that the recommended packages and configuration are declared. It does not
+  run ESLint or compile projects to collect analyzer diagnostics; those diagnostics
+  appear when the project builds and lints with its own toolchain.
+- The analyzer packages do not download Dataverse metadata or inspect environment
+  configuration. Their rule documentation explains each rule's scope, default severity,
+  configuration options and limits.
+- Suppressing a configuration warning hides the configuration advisory, not the
+  analyzer diagnostics that running ESLint or compiling the project may still report.
+- Setup changes only `staticAnalysis` in `alm-config.psd1`; edits to `package.json`,
+  ESLint config, `.csproj`, `Directory.Build.props` and `.editorconfig` remain project
+  work reviewed in the application repository.

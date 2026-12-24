@@ -8,6 +8,8 @@ for the task-oriented guide, or open the matching page from the
 [command group reference](overview.md#command-group-reference) for a group's commands,
 arguments and options.
 
+> **Concepts first:** Read [security with AI agents](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/security-with-ai-agents/) and [why agent-authored changes need a different review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/why-pro-code-with-ai-agents/).
+
 ## Discover Commands
 
 Run these read-only commands without a target:

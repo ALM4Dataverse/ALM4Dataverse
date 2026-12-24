@@ -116,10 +116,10 @@ needed to add components to it.
 
 | Component | Configure in ALM4Dataverse | Verify separately |
 | --- | --- | --- |
-| Custom connector and cloud flow | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
-| Desktop flow | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
-| Canvas app | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
-| Copilot Studio agent | Add its solution after dependencies. See [attachment-name repair](../config/alm-config.md#workarounds). | Publish and test channels, knowledge permissions and model behavior separately. A harness migration is not an import option. |
+| [Custom connector](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/custom-connectors/) and [cloud flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-automate-cloud-flows/) | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
+| [Desktop flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/desktop-flows-rpa/) | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
+| [Canvas app](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-apps-canvas/) | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
+| [Copilot Studio agent](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-agents/) | Add its solution after dependencies. See [attachment-name repair](../config/alm-config.md#workarounds). | Publish and test channels, knowledge permissions and model behavior separately. A [harness migration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-harnesses/) is not an import option. [Choose one source of truth](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-environments-and-source-control/) first. |
 | Power Platform dataflow | Keep prerequisite solutions on the automated route. [Application users can't deploy dataflows](https://learn.microsoft.com/en-us/power-query/dataflows/dataflow-solution-awareness). Changing the package to unmanaged doesn't change the identity. | Use a separately controlled user import. [Restore target settings and reconcile a new refresh](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-platform-dataflows/) before continuing. |
 
 An approval can hold a release while a person performs a task. It doesn't perform the task or supply evidence that it worked.
@@ -348,7 +348,7 @@ selection and conditional installation.
 
 ## Power Pages sites
 
-Two kinds of Power Pages content are supported besides what travels in solutions.
+Two kinds of Power Pages content are supported besides what travels in solutions. See [how each site model changes a release](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/power-pages-sites/).
 
 - **Classic sites** (content stored as a folder of files, with the standard or enhanced
   data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with
