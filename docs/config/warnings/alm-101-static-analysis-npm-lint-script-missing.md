@@ -12,7 +12,7 @@ Developers and pipelines have no standard `npm run lint` command for the project
 
 In guided setup, open **Advanced > Static analysis** and review the npm lint script name and pattern, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Add a script such as `"lint": "eslint ."` to `package.json`, or edit `staticAnalysis.ecosystems.npm.lintScriptName` and `lintScriptPattern` to match the project's existing lint command.
+Guided setup and `alm4d scaffold` npm starters include a lint script and analyzer preset. For an existing project, add a script such as `"lint": "eslint ."` to `package.json`, or edit `staticAnalysis.ecosystems.npm.lintScriptName` and `lintScriptPattern` to match the project's existing lint command.
 
 **Verify the fix.** Run the configured lint script directly. A matching script name alone does not prove the script runs ESLint against your source.
 

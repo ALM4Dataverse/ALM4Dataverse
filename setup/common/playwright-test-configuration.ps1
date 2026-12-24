@@ -538,22 +538,10 @@ function New-SetupPlaywrightScaffold {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration
     )
 
-    $configuredPath = ([string]$Configuration.path).Replace('\', '/').Trim()
-    if ([string]::IsNullOrWhiteSpace($configuredPath) -or
-        [System.IO.Path]::IsPathRooted($configuredPath) -or
-        $configuredPath -match '^[A-Za-z]:' -or
-        @($configuredPath.Split('/') | Where-Object { $_ -in @('.', '..') }).Count -gt 0) {
-        throw "The Playwright test path '$($Configuration.path)' must be repository-relative without '.' or '..' segments."
-    }
-    $repositoryRootFull = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    $testRoot = Join-Path $RepositoryRoot $configuredPath
-    $testRootFull = [System.IO.Path]::GetFullPath($testRoot)
-    $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-    if (-not $testRootFull.StartsWith($repositoryRootFull + [System.IO.Path]::DirectorySeparatorChar, $pathComparison)) {
-        throw "The Playwright test path '$($Configuration.path)' must remain inside the repository."
-    }
+    $configuredPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath ([string]$Configuration.path) -Label 'Playwright test path'
+    $testRoot = Join-Path $RepositoryRoot ($configuredPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not $PSCmdlet.ShouldProcess($testRoot, 'Create Playwright starter project')) {
-        return [pscustomobject]@{ TestRoot = $testRoot; Created = @(); Skipped = @() }
+        return [pscustomobject]@{ TestRoot = $testRoot; Created = @(); Skipped = @(); Warnings = @(); DependencyUpdateConfig = $null }
     }
     $almRoot = Join-Path $testRoot 'alm'
     $testsRoot = Join-Path $testRoot 'tests'
@@ -566,15 +554,32 @@ function New-SetupPlaywrightScaffold {
   "name": "alm4dataverse-ui-tests",
   "private": true,
   "scripts": {
+    "lint": "eslint .",
     "test:ui": "playwright test",
-    "test:ui:report": "playwright show-report"
+    "test:ui:report": "playwright show-report",
+    "test": "playwright test"
   },
   "devDependencies": {
+    "@alm4dataverse/dataverse-analyzers": "^0.2.1",
     "@playwright/test": "^1.64.0",
     "@types/node": "^24.0.0",
-    "otpauth": "^9.3.4"
+    "eslint": "^10.0.0",
+    "otpauth": "^9.3.4",
+    "typescript": "^5.9.3"
   }
 }
+'@
+        'eslint.config.mjs'     = @'
+import dataverse from '@alm4dataverse/dataverse-analyzers'
+
+export default [
+    ...dataverse,
+    {
+        rules: {
+            // Optional project-specific overrides go after the recommended preset.
+        },
+    },
+]
 '@
         '.gitignore'            = @'
 node_modules/
@@ -1073,11 +1078,14 @@ Do not commit `.auth`, `node_modules`, reports or secrets.
         Set-Content -LiteralPath $fullPath -Value $files[$relativePath] -Encoding utf8 -NoNewline
         $created.Add($relativePath)
     }
+    $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
 
     return [pscustomobject]@{
-        TestRoot  = $testRoot
-        Created   = @($created)
-        Skipped   = @($skipped)
+        TestRoot               = $testRoot
+        Created                = @($created)
+        Skipped                = @($skipped)
+        Warnings               = @($dependencyConfig.Warnings)
+        DependencyUpdateConfig = $dependencyConfig
     }
 }
 

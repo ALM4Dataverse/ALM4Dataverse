@@ -140,6 +140,12 @@ does not stop at a reconciliation prompt. The scenario creates Entra app registr
 and a GitHub environment per deployment target, so use a disposable repository and
 tenant.
 
+`github-scaffold-projects` expects an existing configured repository and leaves shared
+resources unchanged. It opens **Advanced > Bicep and Terraform modules**, uses
+**Scaffold Bicep module** to create a starter in the setup working tree, and then exits
+without applying changes. Inspect the capture and transcript for the module list and
+scope prompts; the shared repository and Dataverse environments are not changed.
+
 `github-solutions-advanced-settings` expects an existing configured repository with a
 `scripts` folder that contains `e2e-post-deploy.ps1`, and a shared repository with
 `custom-hooks/e2e-pre-build.ps1`. It accepts the suggested shared workflow repository

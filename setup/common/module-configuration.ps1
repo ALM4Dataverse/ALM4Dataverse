@@ -244,10 +244,12 @@ function Invoke-SetupModuleEditor {
         }
         $doneStartIndex = $labels.Count
         $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $labels.Add('Scaffold Bicep module'); $actions.Add([pscustomobject]@{ Kind = 'ScaffoldBicep' })
+        $labels.Add('Scaffold Terraform module'); $actions.Add([pscustomobject]@{ Kind = 'ScaffoldTerraform' })
         $menuSections.Add([pscustomobject]@{
                 Title = 'More options'
                 StartIndex = $doneStartIndex
-                ItemCount = 1
+                ItemCount = 3
                 IsAction = $true
             })
 
@@ -282,6 +284,53 @@ function Invoke-SetupModuleEditor {
                     -HelpDocRelativePath $HelpDocRelativePath `
                     -HelpRef $HelpRef
                 if ($null -ne $module) { $currentModules.Add($module) }
+            }
+            'ScaffoldBicep' {
+                $type = 'bicep'
+                $path = Read-TextWithDefault -Prompt 'Infrastructure module folder (repository-relative)' -DefaultValue 'infrastructure/main' -PromptGuidanceLines @('Use a new folder such as infrastructure/main. Existing files are not overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $scopeSelection = Select-FromMenu -Title 'Deployment scope' -Items @('resourceGroup', 'subscription', 'managementGroup', 'tenant') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $scopeSelection) { continue }
+                try {
+                    $scaffold = New-SetupModuleSourceScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Type $type -ScopeType @('resourceGroup', 'subscription', 'managementGroup', 'tenant')[$scopeSelection]
+                    $scopeType = [string]$scaffold.Module.scopeType
+                    $scope = [ordered]@{ type = $scopeType }
+                    if ($scopeType -in @('resourceGroup', 'subscription')) { $scope['subscriptionId'] = 'AZURE_SUBSCRIPTION_ID' }
+                    if ($scopeType -eq 'resourceGroup') { $scope['resourceGroup'] = 'AZURE_RESOURCE_GROUP' }
+                    if ($scopeType -eq 'managementGroup') { $scope['managementGroupId'] = 'AZURE_MANAGEMENT_GROUP_ID' }
+                    if ($scopeType -ne 'resourceGroup') { $scope['location'] = 'AZURE_LOCATION' }
+                    $currentModules.Add([ordered]@{
+                            type       = $type
+                            path       = [string]$scaffold.Module.path
+                            scope      = $scope
+                            parameters = [ordered]@{ location = @{ env = 'AZURE_LOCATION'; optional = $true } }
+                        })
+                    Write-Host "Created $($scaffold.Created.Count) Bicep module starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'ScaffoldTerraform' {
+                $type = 'terraform'
+                $path = Read-TextWithDefault -Prompt 'Infrastructure module folder (repository-relative)' -DefaultValue 'infrastructure/main' -PromptGuidanceLines @('Use a new folder such as infrastructure/main. Existing files are not overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $scopeSelection = Select-FromMenu -Title 'Deployment scope' -Items @('resourceGroup', 'subscription', 'managementGroup', 'tenant') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $scopeSelection) { continue }
+                try {
+                    $scaffold = New-SetupModuleSourceScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Type $type -ScopeType @('resourceGroup', 'subscription', 'managementGroup', 'tenant')[$scopeSelection]
+                    $scopeType = [string]$scaffold.Module.scopeType
+                    $scope = [ordered]@{ type = $scopeType }
+                    if ($scopeType -in @('resourceGroup', 'subscription')) { $scope['subscriptionId'] = 'AZURE_SUBSCRIPTION_ID' }
+                    if ($scopeType -eq 'resourceGroup') { $scope['resourceGroup'] = 'AZURE_RESOURCE_GROUP' }
+                    if ($scopeType -eq 'managementGroup') { $scope['managementGroupId'] = 'AZURE_MANAGEMENT_GROUP_ID' }
+                    if ($scopeType -ne 'resourceGroup') { $scope['location'] = 'AZURE_LOCATION' }
+                    $currentModules.Add([ordered]@{
+                            type  = $type
+                            path  = [string]$scaffold.Module.path
+                            scope = $scope
+                        })
+                    Write-Host "Created $($scaffold.Created.Count) Terraform module starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
             'Edit' {
                 [void](Invoke-SetupModuleItemEditor `

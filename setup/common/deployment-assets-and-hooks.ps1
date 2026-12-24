@@ -1241,6 +1241,7 @@ function Invoke-SetupDeploymentHookStageMenu {
             $items.Add('Clear all scripts'); $actions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
         $items.Add('Back to assets and hooks'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+        $items.Add('Scaffold a hook script'); $actions.Add([pscustomobject]@{ Kind = 'Scaffold' })
         $menuSections.Add([pscustomobject]@{
                 Title      = 'More options'
                 StartIndex = $moreOptionsStartIndex
@@ -1323,6 +1324,21 @@ function Invoke-SetupDeploymentHookStageMenu {
                     continue
                 }
                 $Configuration.Hooks[$Stage] = @($scripts) + @((ConvertTo-SetupDeploymentHookEntryValue -Path $path))
+            }
+            'Scaffold' {
+                $defaultName = ($Stage.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+                $scriptPath = Read-TextWithDefault -Prompt 'Hook script path (repository-relative)' -DefaultValue "hooks/$defaultName.ps1" -PromptGuidanceLines @('Use a new .ps1 or .pwsh path. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($scriptPath)) { continue }
+                try {
+                    $scaffold = New-SetupHookScriptScaffold -RepositoryRoot $RepositoryRoot -ScriptPath $scriptPath -Stage $Stage
+                    $createdPath = [string]$scaffold.Hook.ScriptPath
+                    $Configuration.Hooks[$Stage] = @($scripts) + @((ConvertTo-SetupDeploymentHookEntryValue -Path $createdPath))
+                    if (@($Configuration.Assets) -notcontains [string]$scaffold.Hook.AssetPath) {
+                        $Configuration.Assets = @($Configuration.Assets) + @([string]$scaffold.Hook.AssetPath)
+                    }
+                    Write-Host "Created $($scaffold.Created.Count) hook starter file(s) at '$createdPath' and added it to assets." -ForegroundColor Green
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
             'Edit' {
                 $oldEntry = $scripts[$scriptIndex]

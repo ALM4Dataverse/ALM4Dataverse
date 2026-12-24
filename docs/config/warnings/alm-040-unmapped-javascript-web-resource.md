@@ -10,7 +10,7 @@ The JavaScript source may exist only inside the exported solution package. A lat
 
 ## Solution
 
-In guided setup, open **Configure plug-ins, Code Apps and web resources** and map the web resource to its source file or folder. Alternatively add a `mappings` entry in `alm-config.psd1`, or remove the resource from the solution if it is not maintained in this repository. A folder or file mapping whose source or destination matches the resource name or its folder prefix satisfies the rule.
+In guided setup, open **Configure plug-ins, Code Apps and web resources** and map the web resource to its source file or folder. To create a new starter, choose **Scaffold web resource project**; setup adds the mapping automatically. Alternatively add a `mappings` entry in `alm-config.psd1`, or remove the resource from the solution if it is not maintained in this repository. A folder or file mapping whose source or destination matches the resource name or its folder prefix satisfies the rule.
 
 BUILD reads the configuration and checked-in solution files without connecting to Dataverse. Guided setup uses the same rule and also includes these files in its component mapping candidates.
 

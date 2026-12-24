@@ -10,7 +10,7 @@ Components without mapped source code cannot be built with the solution. The ver
 
 ## Solution
 
-In guided setup, open **Configure plug-ins, Code Apps and web resources** and map each listed component to its source:
+In guided setup, open **Configure plug-ins, Code Apps and web resources** and map each listed component to its source. To create a new source project instead, use the editor's **Scaffold** actions, which add the mapping or solution entry automatically. A scaffolded Code App is only added to the solution after `pa app init` creates `power.config.json`, so finish initialization first when no environment ID is supplied:
 
 - **Code App:** choose **Add a Code App** and select the project folder that contains `power.config.json`. Alternatively add the folder path to the solution's `codeApps` array in `alm-config.psd1`. The project matches when its `power.config.json` `appDisplayName` equals the component display name.
 - **Code Site:** choose **Add a Code Site** and select the project folder that contains `powerpages.config.json`. Alternatively add the path to the solution's `codeSites` array in `alm-config.psd1`. The project matches when its `powerpages.config.json` `siteName` equals the component name.

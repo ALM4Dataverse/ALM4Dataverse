@@ -2113,7 +2113,7 @@ function Invoke-AzDoBranchAwareSetup {
             SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $wizardState.SharePointPnp }
             Action = {
                 param($menuTarget)
-                $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $ALM4DataverseRef
+                $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -RepositoryRoot $MainRepoWorkingRoot -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $ALM4DataverseRef
                 if ($null -eq $result) {
                     & $requestSetupWizardBackCommand
                     return
@@ -2139,7 +2139,7 @@ function Invoke-AzDoBranchAwareSetup {
             SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
             Action = {
                 param($menuTarget)
-                $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $ALM4DataverseRef
+                $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -RepositoryRoot $MainRepoWorkingRoot -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $ALM4DataverseRef
                 if ($null -eq $result) {
                     & $requestSetupWizardBackCommand
                     return

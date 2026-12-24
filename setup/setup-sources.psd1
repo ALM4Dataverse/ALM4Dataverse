@@ -18,6 +18,8 @@
         'common/solution-configuration.ps1'
         'common/d365-app-configuration.ps1'
         'common/component-mapping-configuration.ps1'
+        'common/source-project-scaffolding.ps1'
+        'common/source-project-scaffolds.ps1'
         'common/alm-config-reading-and-settings.ps1'
         'common/runner-configuration.ps1'
         'common/orgdb-org-settings-catalog.ps1'

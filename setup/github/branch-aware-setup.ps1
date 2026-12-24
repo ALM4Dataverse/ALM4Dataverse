@@ -2442,7 +2442,7 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $wizardState.SharePointPnp }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $documentationRef
                     if ($null -eq $result) {
                         & $requestSetupWizardBackCommand
                         return
@@ -2468,7 +2468,7 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = { Get-SetupFabricMenuItems -Configuration $wizardState.Fabric }
                 Action = {
                     param($menuTarget)
-                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $documentationRef
+                    $result = Invoke-SetupFabricEditor -Configuration $wizardState.Fabric -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -RepositoryRoot $CloneRoot -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef $documentationRef
                     if ($null -eq $result) {
                         & $requestSetupWizardBackCommand
                         return

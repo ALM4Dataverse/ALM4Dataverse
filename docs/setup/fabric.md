@@ -44,7 +44,8 @@ return to setup and keep the changes.
   to inherit the shared default.
 - **Add Fabric workspace** adds a row with a name, repository path, workspace ID
   environment variable, optional item types, optional parameter file and unpublish
-  setting.
+  setting. **Scaffold Fabric workspace** creates a new workspace folder and README
+  starter, then adds the row with a suggested workspace ID variable.
 
 The setup editor rejects duplicate or unsafe workspace names, paths that escape the
 repository, duplicate or overlapping workspace paths, invalid environment-variable

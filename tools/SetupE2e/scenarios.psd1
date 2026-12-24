@@ -240,6 +240,50 @@
         )
     }
 
+    # Requires an existing configured repository and leaves shared resources
+    # unchanged. Exercises the guided infrastructure-module scaffold against the real
+    # setup working tree without applying the generated files.
+    'github-scaffold-projects' = @{
+        Provider    = 'github'
+        Description = 'Scaffolds a Bicep infrastructure module starter from Advanced > Bicep and Terraform modules, then exits without applying changes.'
+        SetupArguments = @('-ALM4DataverseRef', 'main')
+        Steps       = @(
+            @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Configure an existing repository' }
+            @{ Action = 'Wait'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Select'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Wait'; Text = 'Use existing Azure login' }
+            @{ Action = 'Select'; Text = 'Use existing Azure login' }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
+            @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Bicep and Terraform modules' }
+            @{ Action = 'Wait'; Text = 'Add a module'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Scaffold Bicep module' }
+            @{ Action = 'Wait'; Text = 'Infrastructure module folder (repository-relative)'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'infrastructure/e2e-scaffold' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Deployment scope'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'resourceGroup' }
+            @{ Action = 'Wait'; Text = 'Configured modules'; TimeoutSeconds = 120 }
+            @{ Action = 'Assert'; Text = 'infrastructure/e2e-scaffold'; TimeoutSeconds = 30 }
+            @{ Action = 'Capture'; Label = 'scaffold-module' }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Back to setup' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Exit without applying changes' }
+            @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
+            @{ Action = 'Type'; Text = 'y' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'SETUP-E2E-EXIT:0'; TimeoutSeconds = 120 }
+        )
+    }
+
     # Requires the configured application repository to exist with no ALM4Dataverse
     # settings, and the shared repository fork to be disposable. App Registration
     # creation writes to Entra ID immediately and is not deferred until Apply.

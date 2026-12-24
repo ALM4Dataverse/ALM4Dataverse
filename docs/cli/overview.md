@@ -183,14 +183,16 @@ groups are:
 | Group | Commands |
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
-| Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
+| Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud`, `scaffold` |
 | Configuration | `branch`, `environment`, `identity`, `value`, `value-source`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `fabric`, `playwright`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `dataverse-requirement`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
 `Mutating` in the command tables means the command can change configuration, generated
-workflow and pipeline files, platform resources or plan state, so it plans first and needs confirmation. `No`
-means the command does not change the target repository or platform resources. Some
+workflow and pipeline files, platform resources or plan state, so it plans first and needs confirmation. The
+local `scaffold` commands are the exception: they write a new starter directly, reject
+`--change-set`, and do not need `--yes` or a version profile. `No` means the command does
+not change the target repository or platform resources. Some
 session and lifecycle commands marked `No` still change local CLI state: `context use`
 and `context remove` save or remove a target, `change-set remove` discards staged work,
 `plan import` writes an imported plan to local state, and `auth login`/`auth logout`
@@ -243,10 +245,12 @@ These options and rules apply across command groups unless a group page says oth
 - **Plans and change sets.** Mutating commands plan first and apply after confirmation.
   Pass `--change-set <name>` to stage several configuration or action intents for review
   with `change-set plan`. Execute a reviewed ID with `apply <plan-id>`; `change-set apply`
-  can compute a replacement plan if the target changed.
+  can compute a replacement plan if the target changed. Local `scaffold` commands write
+  directly and reject `--change-set`; see [scaffold commands](scaffold.md).
 - **Version compatibility.** Commands on targets check the configured ALM4Dataverse
   version profile and reject unsupported versions or features with
-  `version_profile_unsupported` or `feature_unsupported`. See
+  `version_profile_unsupported` or `feature_unsupported`. Local `scaffold` commands do
+  not require a version profile. See
   [version compatibility](#version-compatibility-and-version-pinning).
 - **Help and discovery.** Run `alm4d help <command>` for concise usage,
   `alm4d schema --output json` for the complete catalog, or read
@@ -262,7 +266,7 @@ options returned by `alm4d schema --output json`.
   [schema](schema.md), [completion](completion.md), [target](target.md),
   [context](context.md), [auth](auth.md), [doctor](doctor.md)
 - **Repository:** [repo](repo.md), [platform commands](provider.md), [shared](shared.md),
-  [publication](publication.md), [cloud](cloud.md)
+  [publication](publication.md), [cloud](cloud.md), [scaffold](scaffold.md)
 - **Configuration:** [branch](branch.md), [environment](environment.md),
   [identity](identity.md), [value](value.md), [value-source](value-source.md),
   [solution](solution.md),

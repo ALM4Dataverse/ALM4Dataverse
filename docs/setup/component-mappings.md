@@ -71,6 +71,38 @@ browsing because it exists only during BUILD.
 
 ![Repository folder browser with refresh action](./screenshots/component-mapping-browser.png)
 
+### Scaffolding starter projects
+
+The component-mapping editor can create a new source project instead of mapping an
+existing one. Choose **Scaffold plug-in project**, **Scaffold web resource project**,
+**Scaffold Code App project** or **Scaffold Code Site project**. Setup confirms the new
+repository-relative path, refuses to overwrite a non-empty folder, and adds the new
+mapping, Code App or Code Site to the selected solution configuration.
+
+![Prompt for a new plug-in project folder](./screenshots/component-mapping-scaffold-plugin.png)
+
+Setup uses published tools where available:
+
+- **Plug-in projects** use `pac plugin init` to create a plug-in package (preferred) or
+  traditional assembly project. Setup adds the recommended .NET analyzer settings,
+  analyzer package and a starter test project that references the plug-in project.
+- **Bundled web resources and code sites** use create-vite. Setup adds the Dataverse
+  ESLint preset, lint and test scripts, a starter test, lockfile and, for code sites, the
+  documented `powerpages.config.json` settings and post-build bundle cleanup.
+- **Power Apps Code Apps** use Microsoft's published Vite template and `npm`, with
+  optional `pa app init` when a Power Platform environment ID is supplied. Without an
+  environment ID, setup leaves the files ready and shows the exact `pa app init` command
+  to run before mapping the app.
+- **Static web resources** create a small HTML, JavaScript and CSS starter because no
+  published static web-resource generator exists.
+
+Generated projects satisfy the shared configuration warnings: mappings and solution
+entries prevent unmapped-source warnings, npm projects include the analyzer preset and
+lint configuration, .NET projects include analyzer packages and tests, and setup creates
+a root `renovate.json` with Renovate's recommended configuration when no dependency
+update configuration exists. Existing Renovate or Dependabot files are preserved and
+setup warns you to confirm they cover the new project.
+
 ### Mapping type
 
 Custom plug-in and web-resource mappings can use `FileToFile`, `Folder`, or
