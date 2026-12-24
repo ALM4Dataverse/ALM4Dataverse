@@ -226,7 +226,7 @@ For each non-sensitive Dataverse environment variable, provide a value for
 Selected environments can instead use the optional `environmentValueSources` setting to
 read non-sensitive variables from a repository JSON file and secrets from Azure Key Vault
 by configurable convention or per-variable mapping. GitHub variable and secret storage above remains the
-recommended default; see [Environment value sources](../setup/environment-value-sources.md).
+recommended default; see [Environment value sources](../usage/environment-value-sources.md).
 
 Store sensitive values as secrets and map each one explicitly to its
 `DataverseEnvVar_<schema_name>` runtime name in the action's `secrets-json` input. Only
@@ -274,9 +274,9 @@ connection in the source app. Connection metadata, datasets and app settings def
 the exported source app from the development environment and can be overridden per
 environment with `$(ENV_VAR)` placeholders in `connectionReferenceOverrides`,
 `appSettings` and `configurationFiles`. Missing IDs or placeholder values fail DEPLOY.
-See [CMR connection references](../config/alm-config.md#connection-references),
-[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides)
-and [configuration files](../config/alm-config.md#configuration-files).
+See [CMR connection references](../usage/copilot-managed-runtime-apps.md#connection-references),
+[per-environment metadata overrides](../usage/copilot-managed-runtime-apps.md#connection-reference-overrides)
+and [configuration files](../usage/copilot-managed-runtime-apps.md#configuration-files).
 
 Role assignment principal values, display-name placeholders, connection reference
 override placeholders, app setting placeholders and configuration file placeholders are
@@ -285,7 +285,7 @@ variable or explicitly selected secret mapped to that exact runtime name (for ex
 `CONTOSO_CMR_ADMINS`). Missing placeholder variables fail DEPLOY; an existing empty
 variable contributes no principals. Guided setup checks each environment's
 variables and secrets and can create or update these values in its **Environment values**
-item. See [CMR role assignments](../config/alm-config.md#role-assignments). When
+item. See [CMR role assignments](../usage/copilot-managed-runtime-apps.md#role-assignment-rules). When
 `requiresDataverse = $false`, guided setup selects or accepts a manually entered Power
 Platform environment ID for each branch environment and stores it as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the GitHub environment or prefixed repository
@@ -364,7 +364,7 @@ selected environment. Setup writes these automatically.
 The generated `TEST.yml` passes only the credential secret names for the selected
 `accountAuthentication` method through `secrets-json`. The runner never writes their
 values to logs, reports or `alm-config.psd1`. See
-[Playwright UI tests](alm-config.md#playwright-ui-tests).
+[Playwright UI tests](../usage/adding-ui-tests.md).
 
 ### Entra ID federated credential setup
 

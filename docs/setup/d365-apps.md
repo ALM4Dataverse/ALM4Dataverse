@@ -1,18 +1,19 @@
-# Configure Dynamics 365 apps
+# Dynamics 365 Apps
 
-Use the optional **Configure Dynamics 365 apps** step to select app packages that
-deployments must keep at a minimum version. The step shows configured apps in a
-table with their selected DEV version and minimum required version. Add one
-installed package at a time, or select a configured app to view and edit its
-settings.
+Declare the Dynamics 365 app packages your application needs, and the lowest version of
+each. DEPLOY installs or updates them before it changes anything else.
 
-![Selected Dynamics 365 app packages and their minimum versions](./screenshots/d365-apps-configuration.png)
+## Configure in guided setup
+
+Use the optional **Configure Dynamics 365 apps** step.
+
+![Selected Dynamics 365 app packages and their minimum versions](screenshots/d365-apps-configuration.png)
 
 If more than one configured branch has a DEV environment, setup first asks which
 branch to use for app discovery. The selected app list is stored in the shared
 `d365Apps` section of `alm-config.psd1`.
 
-![Choosing the branch whose DEV environment supplies the app list](./screenshots/d365-apps-source-branch.png)
+![Choosing the branch whose DEV environment supplies the app list](screenshots/d365-apps-source-branch.png)
 
 Existing entries remain editable when no branch has a DEV environment, but adding
 apps requires a configured DEV environment.
@@ -22,9 +23,9 @@ environment. Select a package to add it without a pinned minimum. The configured
 apps table has a direct **Remove** action for each app; selecting an app opens its
 settings:
 
-![Choosing an installed app package from DEV](./screenshots/d365-apps-add-app.png)
+![Choosing an installed app package from DEV](screenshots/d365-apps-add-app.png)
 
-![Dynamics 365 app minimum-version form and additional actions](./screenshots/d365-apps-app-actions.png)
+![Dynamics 365 app minimum-version form and additional actions](screenshots/d365-apps-app-actions.png)
 
 - Select **Minimum required version** to edit it. The version prompt defaults to
   the current DEV version when available. Enter two to four numeric parts, such
@@ -33,19 +34,61 @@ settings:
   DEV records that app's installed version in `alm-config.psd1`.
 - **Remove app** removes the package from the requirements list.
 
-An explicitly pinned minimum is retained by EXPORT. If an app has no pinned minimum,
-run EXPORT from its DEV environment before BUILD; BUILD requires every configured
-app to have a concrete minimum version.
-
 Setup finds the selected branch's DEV environment and reads the app packages installed
 there, using the endpoints of the configured
-[`cloud`](../config/alm-config.md#cloud-selection). Your signed-in user needs permission
+[`cloud`](platform-limitations.md#cloud-selection). Your signed-in user needs permission
 to view environments in the Power Platform admin center and view installed app packages
 in that DEV environment. If setup cannot show the package list, check that you are signed
 in to the right cloud, that the selected branch has a DEV environment, and that your
 account can view that environment and its installed packages, then retry. Existing
 entries remain editable without a DEV environment; only adding new apps needs one.
 
-For the configuration shape and deployment behavior, see
-[Dynamics 365 apps in the ALM configuration reference](../config/alm-config.md#dynamics-365-apps)
-and [deploying](../usage/deploying.md).
+## Settings
+
+Use the package `uniqueName`, not its display name.
+
+```powershell
+d365Apps = @(
+    # EXPORT fills minimumVersion from the connected development environment.
+    @{ uniqueName = 'msdyn_SalesApp' }
+
+    # Keep an explicit lower bound instead of following the DEV version.
+    @{ uniqueName = 'msdyn_CustomerService'; minimumVersion = '1.0.0.0' }
+)
+```
+
+Versions must have two to four numeric parts, such as `1.0.0.4`. BUILD requires
+every configured app to have a minimum version, so run EXPORT from DEV before
+building after adding an entry without `minimumVersion`. The EXPORT pipeline commits
+the updated config along with other export changes. Use the
+[D365 Apps Matrix](https://github.com/sss-dclemente/sss-pptb/tree/main/tools/d365-apps)
+or the [Power Platform app-management API](https://learn.microsoft.com/en-us/rest/api/power-platform/appmanagement/applications/get-environment-application-package)
+to find package unique names.
+
+## What DEPLOY does
+
+DEPLOY checks all configured apps before making other deployment changes. An app
+already at or above its minimum is left alone. If it is missing or below minimum,
+DEPLOY installs the newest version the target environment offers, then waits for
+the operation and verifies the installed version. The API does not select a
+specific version: the available package must meet the configured minimum or
+deployment stops before installing any app. Packages requiring a custom upgrade
+path are not upgraded automatically. An app package installation cannot be rolled
+back; an install failure can leave earlier app installations completed even though
+the remaining deployment did not proceed. Installing a package can import or
+upgrade its solutions and components. `importTimeoutSeconds` limits each app
+installation operation as well as each solution import.
+
+## Permissions
+
+Environment resolution requires the pipeline identity to have the Power Platform API
+`EnvironmentManagement.Environments.Read` permission. App package reads require
+`AppManagement.ApplicationPackages.Read`. Deployment also requires
+`AppManagement.ApplicationPackages.Install` and permission to administer the
+target environment. Environment Analysis reads installed and available versions
+without changing the target; missing API access is reported as unassessed. For user-context authentication, grant the corresponding delegated Power Platform
+API permissions. ALM4Dataverse pipelines use a service principal; register it with
+Power Platform and assign an RBAC role that grants the required access, following
+Microsoft's [Power Platform API authentication](https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2)
+and [RBAC role assignment](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment)
+guidance. The role also needs permission to administer apps in the target environment.

@@ -1,37 +1,12 @@
-# Configure runtime and dependency versions in guided setup
+# Runtime And Dependency Versions
 
-Both platform choices in [automated setup](automated-setup.md) include an **Advanced**
-step for the runtime versions and dependencies that jobs install: PAC CLI, Node.js,
-Azure CLI, Bicep CLI, Terraform CLI, PowerShell modules and NuGet packages.
+Choose the versions of PAC CLI, Node.js, Azure CLI, Bicep, Terraform, PowerShell modules and
+NuGet packages that jobs install. Leave a value unset to inherit
+[`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared change still reaches you.
+Guided setup edits them under **Advanced**.
 
-The step edits application overrides only. Values you leave unset inherit the shared
-defaults in [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared
-default change still reaches every repository that did not override it. Closing the step
-without a change leaves the committed value in place, and nothing is written until setup
-publishes the repository change. Applying a committed configuration uses the saved values
-without opening the editor.
-
-For the complete property rules, see
-[script dependencies](../config/alm-config.md#script-dependencies),
-[NuGet dependencies](../config/alm-config.md#nuget-dependencies),
-[PAC CLI version](../config/alm-config.md#pac-cli-version) and
-[`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
-
-> [!NOTE]
-> The repository setting `requiresDataverse` is edited in the
-> [Configure Dataverse requirement step](dataverse-requirement.md). The Copilot Managed
-> Runtime settings `cmrApps`, `cmrCliVersion` and `cmrNodeVersion` are edited in the
-> [Copilot Managed Runtime apps step](cmr.md). `fabric` and `fabricCliVersion` are
-> edited in the [Power BI and Fabric workspaces step](fabric.md); `cloud` is edited by setup. Connection
-> IDs and role assignment rules use the variables or secrets named by their
-> configuration placeholders.
-> CMR app automation uses the Power Platform API with the pipeline identity. Connection
-> definitions come from the exported source app, while per-environment target connection
-> IDs come from one `CMR_CONNECTION_REF_<app-key>` JSON variable per app. Role
-> assignment rules are configured per app with actual
-> platform role names and static values or `$(ENV_VAR)` placeholders. This has been
-> validated on the public cloud. See
-> [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).
+CMR and Fabric tools have their own settings: see [CMR runtime versions](../usage/copilot-managed-runtime-apps.md#cmr-runtime-versions) and
+[Fabric workspaces](../usage/powerbi-fabric.md).
 
 ## Which Jobs Resolve Each Dependency
 
@@ -48,52 +23,67 @@ dependency lock takes precedence over floating version selectors for later jobs.
 | PowerShell modules | BUILD, EXPORT, DEPLOY, IMPORT | Installs configured PowerShell Gallery modules before jobs run. Shared default modules must remain at or above their required version. BUILD records the exact loaded versions in the dependency lock. |
 | NuGet packages | BUILD, EXPORT, DEPLOY, IMPORT | Downloads exact package versions. Deployment and import load the assembly for filtered placeholders such as `$(NAME \| url_encode)` in organization settings values. |
 
-## Open the Advanced step
+## The dependency lock
 
-Select **Advanced** on the setup map. The submenu lists each dependency item with its
-current application value or the shared default it inherits.
+The build writes the exact loaded module versions, installed PAC version and, when Fabric workspaces are configured, the installed Fabric CLI package version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 
-![Advanced GitHub settings with runtime dependency items](./screenshots/github-advanced-settings.png)
-
-The GitHub Advanced step also contains the repository-wide OIDC subject choice. Azure
-DevOps has no equivalent because its authentication is configured per service connection.
+> [!NOTE]
+> **Advanced: reproducibility and caching.** Packages must still be obtainable from their
+> feeds. The lock does not freeze the hosted runner image or all external services/tools.
+> GitHub actions cache modules and the tools directory (PAC and NuGet libraries) by
+> operating system and version specifications; cache hits are an optimization, not a
+> substitute for the lock or installation step.
 
 ## PAC CLI version
 
-Select **PAC CLI version** to set an exact version, use the latest stable release (an empty
-value), use the latest prerelease, or reset to the shared default.
+```powershell
+pacCliVersion = '2.17.1'
+```
 
-An exact version must be a three-part numeric version with an optional prerelease suffix,
-for example `2.17.1` or `2.17.1-preview.1`. Ranges and wildcards are rejected.
+- Empty string (`''`): Installs the latest stable version
+- `'prerelease'`: Installs the latest prerelease version with the .NET tool path. The Windows MSI path used when `usePackageDeployer = $true` does not support this selector and reports [ALM-119](../config/warnings/alm-119-package-deployer-limitation.md)
+- Specific version (for example `'2.17.1'`): Installs that exact version
 
-On Windows with `usePackageDeployer = $true`, dependency installation uses PAC's official
-MSI launcher and its `pac install` command so `pac package deploy` is available for the
-Package Deployer preview. That path does not support `prerelease`; pin a version it
-accepts or use an empty value for the latest stable release. Repositories without Package
-Deployer keep the .NET tool path on Windows. See
-[PAC CLI version](../config/alm-config.md#pac-cli-version).
+For reproducible builds/deployments, pin an explicit version. On Windows with `usePackageDeployer = $true`, confirm the exact version is accepted by the Windows MSI launcher; use `''` for the latest stable release when a different full-framework CLI version is required.
+
+An exact version has three numeric parts and an optional prerelease suffix. Ranges and
+wildcards are rejected.
+
+> [!NOTE]
+> **Advanced: PAC on Azure DevOps.**
+> Azure DevOps templates intentionally set `PowerPlatformToolInstaller@2` with `AddToolsToPath: false`.
+> This prevents the Power Platform Build Tools `pac` from being added to `PATH` and ensures
+> the pinned `pacCliVersion` installed by the dependency installer is the one used.
 
 ## Node.js version
 
-Select **Node.js version** to set a major version such as `26` or an exact version such as
-`26.3.1`. A leading `v` is accepted and removed. Reset the item to inherit the shared
-default again.
-
-Node.js is installed only for BUILD and IMPORT that include code apps or Power Pages code
-sites. A repository without either keeps the value but does not install Node.js.
+`nodeVersion` accepts a major version such as `'26'` or an exact release such as
+`'26.0.0'`. For a major version, the installer reuses an already available compatible
+Node.js version or downloads the latest stable patch from nodejs.org. Exact versions
+are pinned. Downloads are checksum-verified and cached under the runner user's
+`.alm4dataverse/tools/node` directory. This setup runs only when the dependency installer
+is invoked with its build flag by BUILD or IMPORT and at least one `codeApps` or
+`codeSites` path is configured; EXPORT and deployment-only jobs do not install Node.js.
+Configured CMR apps install their separate `cmrNodeVersion` for EXPORT, BUILD, DEPLOY
+and IMPORT.
 
 ## PowerShell modules
 
-Select **PowerShell module dependencies** to add, update or remove application overrides.
-The menu table shows each configured override and the shared default for the same module.
-Select a row to edit its version or remove the override, or use its **Remove** action to
-remove it directly. **Add or update a module** is above the table; reset and **Back** are
-below it.
+```powershell
+scriptDependencies = @{
+    'PnP.PowerShell' = '3.4.0'      # Minimum for renewable platform-native federation
+    'PSFramework'    = ''           # Latest stable
+    'MyModule'       = 'prerelease' # Latest prerelease
+}
+```
 
-![PowerShell module dependency editor](./screenshots/runtime-dependency-modules.png)
+- Empty string (`''`): Installs the latest stable version
+- `'prerelease'`: Installs the latest prerelease version
+- Specific version (e.g., `'3.4.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
-Versions accept `''` for the latest stable release, `prerelease`, or an exact version such
-as `2.12.1` or `1.0.0-beta.1`. A module that is also a shared default cannot be pinned
+![PowerShell module dependency editor](screenshots/runtime-dependency-modules.png)
+
+A module that is also a shared default cannot be pinned
 below the shared version because dependency installation fails that job. Removing an
 override restores the shared default for that module; **Reset module overrides to shared
 defaults** removes every override after confirmation.
@@ -107,16 +97,31 @@ it to that shared default list in `alm-config-defaults.psd1`.
 
 ## NuGet packages
 
-Select **NuGet dependencies** to add, update or remove package overrides. The menu table
-shows each configured package override and its shared default. Select a row to edit or
-remove it, or use its **Remove** action to remove it directly. Package versions must be
-exact. The package must contain an assembly named after its identifier, and the downloaded
-assembly is loaded by deployment, so only add packages you trust.
+Libraries used by deployment runtime helpers are declared as exact NuGet package
+versions:
 
-![NuGet dependency editor](./screenshots/runtime-dependency-nuget.png)
+```powershell
+nugetDependencies = @{
+    DotLiquid = '2.3.260'
+}
+```
 
-Removing an override restores the shared default for that package. **Reset NuGet overrides
-to shared defaults** removes every override after confirmation.
+The dependency installer downloads each package from the NuGet flat container and
+extracts its same-named assembly from the first compatible `lib` folder
+(`netstandard2.0` for PowerShell 7, `net45` for Windows PowerShell) under
+`HOME/.alm4dataverse/tools/nuget`. The cache and the `scriptDependencies.lock.json`
+artifact record these exact versions, and the tools cache key includes them.
+`DotLiquid` is installed by the dependency step for filtered placeholders; the
+resolver can also download it on demand when a local run has not installed it.
+Because the default map includes `DotLiquid`, dependency installation prepares it
+even when a repository does not use a filtered placeholder.
+
+Versions must be exact; floating selectors and wildcards are rejected. The
+downloaded assembly is loaded by the deployment process, so only add packages you
+trust and keep the versions pinned. A package must contain an assembly named after
+its package identifier.
+
+![NuGet dependency editor](screenshots/runtime-dependency-nuget.png)
 
 ## Validation and warnings
 
@@ -142,17 +147,8 @@ choices:
 - **Caching.** Modules, PAC CLI and NuGet libraries are cached per version. The first job
   that needs a changed version downloads it; hosted runners start without the cache.
 
-## Preview and reset behavior
-
-Dependency changes are written to `alm-config.psd1` like any other setup setting. The
-preview diff shows the changed keys, and the review summary shows the effective values
-with their shared defaults and the jobs that use them.
+## Reset to the shared default
 
 Resetting an item removes its application key rather than writing today's default value.
 That keeps the repository aligned with future changes to `alm-config-defaults.psd1`.
 Overrides that remain in the file are preserved exactly unless you edit that item.
-
-You can also edit dependency values directly in `alm-config.psd1`, commit the change, and
-apply the configuration with APPLY-CONFIG. If your organization uses a fork of the shared
-repository, its defaults file supplies the values your application inherits unless you
-override them here.

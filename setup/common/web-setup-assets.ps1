@@ -57,7 +57,7 @@ $script:SetupWebUiHtml = @'
       Icons: Lucide v1.91.0 (https://lucide.dev), ISC license.
       Embedded locally so setup works offline and under the loopback CSP.
       Keep symbol IDs stable: setup JavaScript refers to them with icon('<name>').
-      To update, follow docs/maintainers.md#icon-set.
+      To update, follow .github/contributing/maintainers.md#icon-set.
     -->
     <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M20 6 9 17l-5-5" />

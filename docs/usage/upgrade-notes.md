@@ -7,7 +7,7 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
-## Unreleased
+## v1.54.0
 
 ### Generated Workflows And Pipelines Need Regeneration For Package Deployer Preview
 
@@ -117,8 +117,8 @@ place of `targetDisplayName`; move `cmr-apps/<appId>` to `cmr-apps/<key>` or re-
 EXPORT; rebuild the app artifact; and for each app whose source metadata uses shared
 connections configure one `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection
 reference names to target connection IDs per environment. See
-[CMR apps](../config/alm-config.md#copilot-managed-runtime-apps) and
-[CMR connection references](../config/alm-config.md#connection-references). The new
+[CMR apps](copilot-managed-runtime-apps.md) and
+[CMR connection references](copilot-managed-runtime-apps.md#connection-references). The new
 guided setup CMR step can edit these fields.
 
 ### Generated Workflows And Pipelines Need Regeneration For Environment Value Sources
@@ -221,7 +221,7 @@ a different shared-code version.
 **Do this:** replace `mappingFile` with a `mappings` list on the solution, and solution-level
 `buildCommands` with `buildCommand` on the mappings that produce the files. ALM4Dataverse
 generates the SolutionPackager mapping file. See
-[build processing](../config/alm-config.md#build-processing).
+[build processing](../setup/component-mappings.md#mapping-reference).
 
 ### Solution Mappings Require A Newer Data Module
 

@@ -15,12 +15,11 @@ resources and Code Apps, see [Adding Dataverse components](adding-dataverse-comp
 > explicitly, review privacy requirements, and never export passwords, tokens, or
 > customer data unintentionally.
 
-For every property and the exact execution order, see
-[configuration data](../config/alm-config.md#configuration-data). For custom data moves
-that the setting cannot express, see
-[Advanced data import and export with hooks](../config/example-hooks/data-import-export.md).
-
 > **Concepts first:** Separate [configuration from business data](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-assets-hooks/). Plan [migration and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-migration-and-reconciliation/) separately.
+
+For custom data moves that the setting cannot express, see
+[Advanced data import and export with hooks](../config/example-hooks/data-import-export.md). For organization
+and environment settings, use the [setting maps](../setup/configuration-settings.md) instead.
 
 ## How It Fits The Pipeline
 
@@ -85,14 +84,107 @@ tables that look them up:
 
 ## Configure In Guided Setup
 
-The GitHub and Azure DevOps guided setup wizards share a **Configure data** step. It lists
-the current jobs above the menu, offers the environment's tables in a searchable list, and
-edits advanced values per entry. Entry order can be changed with **Move a data entry**;
-the choice moves an entry above or below another entry, or to the top or bottom. See
-[Configure data in guided setup](../setup/data-configuration.md).
+GitHub and Azure DevOps setup share an optional **Configure data** step. Add an entry, or select
+a row to edit, move or remove it. If you change nothing, Apply leaves the committed value
+in place.
 
-The step reads the committed `data` value when it opens. If you do not change it, Apply
-leaves the committed value in place.
+![Configuration data table between the add and more-options menu sections](../setup/screenshots/data-configuration.png)
+
+### Choose A Table
+
+**Add a data entry** and **Edit a data entry** list every table in the selected DEV
+environment with its display name and logical name. Type in the search box to narrow a
+long list. When the table is not available in that environment, choose
+**Type a table logical name...** and enter the logical name directly.
+
+![Choosing a table from the environment list](../setup/screenshots/data-entry-add.png)
+
+The environment is the solution source selected in **Configure solutions**, with the first
+configured DEV environment as a fallback. If setup cannot reach the environment, the
+table list is unavailable and the step asks for a typed logical name instead.
+
+### Configure One Entry
+
+![Data entry form with current values and direct edit actions](../setup/screenshots/data-entry-menu.png)
+
+Each entry lets you set:
+
+- a **dependency name**, unique across entries; the table logical name is the default;
+- the **folder** for the JSON records, defaulting to `data/<tableName>`;
+- the **columns** to export, or blank for all non-system columns;
+- a **natural key** for file names and target matching;
+- how removed target records are handled: delete, deactivate, keep, or a custom
+  scriptblock;
+- the entries this job waits for, or `none` for an independent job.
+
+### Edit FetchXML
+
+Choose **Use a FetchXML query** or **Edit the FetchXML query** when the entry needs linked
+entities, grouped filters, or ordering that the column and filter options cannot express.
+FetchXML replaces columns, filters and ordering for that entry.
+
+![Editing a FetchXML query](../setup/screenshots/data-entry-fetchxml.png)
+
+The query must contain exactly one top-level entity and match the selected table. When a
+DEV environment is available, setup executes the query against it. If execution fails,
+setup shows the Dataverse error and lets you choose **Edit FetchXML again** or
+**Continue with this FetchXML**. Continuing keeps the query for EXPORT or DEPLOY, where it
+will fail again unless the environment changes.
+
+### Advanced Fields
+
+Choose **Advanced query, matching and deletion fields** to edit less common options with
+typed editors:
+
+| Area | What you can change |
+| --- | --- |
+| Export query | Exclude or filter rows and columns, limit the number of rows, sort results, and export only active records. Export options are hidden when the entry uses FetchXML because FetchXML controls the query. |
+| Matching target records | Choose which columns identify an existing record, add fallback match columns, map lookup columns, and ignore or skip updating selected properties. |
+| Write behavior | Allow or block create and update operations, update only existing records, create only missing records, or choose upsert behavior. |
+| Deletion | Set the state and status values used when deactivating a removed record, or supply a custom deletion scriptblock. |
+| Runtime parameters | Override the parameters passed to export, deployment and deletion commands. |
+
+Enter `--remove--` in a field to remove an override. **Advanced editing (PowerShell text)**
+edits one whole entry as a hashtable. Setup parses scriptblocks and maps without running
+them.
+
+### Convert A CMT Schema
+
+Choose **Convert a CMT schema** to create data entries from an existing Configuration
+Migration Tool (CMT) schema XML file. Setup opens the shared repository file browser so
+you can navigate folders, search and refresh, or type a repository-relative path, then
+select the schema XML file. In browser setup, choose **Upload file** to add a local `.xml`
+schema from your computer to the current repository folder and select it; uploads are
+limited to 8 MB and do not overwrite existing files. Files ignored by `.gitignore` are
+rejected because they would not be published. Uploaded files are included when setup
+publishes the repository. Setup reads the file locally; it does not connect to Dataverse,
+import a CMT package, or create, change or delete any record files under `data`.
+
+![Converting a CMT schema into data entries](../setup/screenshots/data-cmt-schema.png)
+
+See [what the conversion maps](#convert-from-a-cmt-schema).
+
+## Property Reference
+
+Entries deploy in the listed order. Deletion markers are processed in reverse.
+
+| Property | Phase | Behavior |
+| --- | --- | --- |
+| `name` | Both | Dependency identifier for this job. Defaults to `tableName`. Must be unique across entries; set it when multiple entries use the same table. |
+| `dependsOn` | Both | Names of other entries or [deployment dependency](../setup/deployment-ordering.md) references this job waits for. When omitted, the job waits for every entry listed before it, preserving fully serial execution. `@()` makes the job independent. Deployment-only references such as `phase:` and `hook:` affect DEPLOY only; EXPORT waits only for data entries. |
+| `tableName` | Both | Table logical name. Required unless `fetchXml` supplies a single entity. |
+| `path` | Both | Folder relative to the repository or artifact root. Defaults to `data/<tableName>`. Must be unique and must not contain `..` segments. |
+| `columns`, `excludeColumns` | Export | Columns to export or exclude. Defaults to all non-system columns. Do not set both. |
+| `filterValues`, `excludeFilterValues`, `excludeFilterOr`, `activeOnly` | Export | Passed to `Get-DataverseRecord`. Filters accept the cmdlet's `field:Operator` syntax and grouped `and`/`or`/`not` hashtables. |
+| `orderBy`, `top` | Export | Passed to `Get-DataverseRecord`. |
+| `fetchXml` | Export | Complete FetchXML query; see [FetchXML](#use-fetchxml). Cannot be combined with the simple query properties above. |
+| `idProperties` | Export | Column or columns used to name JSON files. Defaults to `@('Id')`. Use a natural key when IDs differ between environments, for example `@('contoso_name')` or `@('firstname', 'lastname')`. These columns must be exported: include them in `columns` or keep them out of `excludeColumns`. |
+| `matchOn` | Deploy | Identifies existing target records. A flat list (`@('contoso_name')`) is one match set; nested lists (`@(@('emailaddress1'), @('firstname', 'lastname'))`) are fallbacks tried in order. Defaults to `Id`, or to the configured `idProperties` when `idProperties` is not `Id`. The columns must be exported. |
+| `lookupColumns`, `ignoreProperties`, `noUpdateColumns` | Deploy | Passed to `Set-DataverseRecord`. Use `ignoreProperties` to break circular lookup assignments, then set them in a later entry. |
+| `noCreate`, `noUpdate`, `createOnly`, `upsert` | Deploy | Passed to `Set-DataverseRecord`. `upsert` requires a single `matchOn` set that is an alternate key. |
+| `onDelete` | Both | `'delete'` (default), `'deactivate'`, `'none'`, or a scriptblock. See [Removed records](#handle-removed-records). |
+| `deleteState` | Deploy | State/status applied by `onDelete = 'deactivate'`; defaults to `@{ statecode = 1 }`. |
+| `exportParameters`, `deployParameters`, `deleteParameters` | Both | Extra cmdlet parameters; see [Advanced cmdlet parameters](#advanced-cmdlet-parameters). |
 
 ## Use Natural Keys
 
@@ -130,7 +222,7 @@ Use `fetchXml` when you need linked entities, complex filter groups, or sorting 
 simple query properties cannot express. Advanced Find and FetchXML Builder both produce
 compatible queries. The guided setup FetchXML editor executes the query and reports
 Dataverse errors before saving; see
-[Edit FetchXML](../setup/data-configuration.md#edit-fetchxml).
+[Edit FetchXML](#edit-fetchxml).
 
 ```powershell
 @{
@@ -171,8 +263,6 @@ Dataverse errors before saving; see
 - Deployment reads the exported JSON folders and uses the same `matchOn`,
   `idProperties` and deletion rules.
 
-See [FetchXML](../config/alm-config.md#fetchxml) for the full property rules.
-
 ## Run Independent Jobs In Parallel
 
 By default each entry waits for every entry listed before it, so the plan is fully
@@ -208,18 +298,28 @@ defaults pin `4.1.1`, which supports cloning; if you override `scriptDependencie
 an older version, either update the module or set `dataJobs.maxParallel = 1` to run
 sequentially.
 
+Guided setup edits the limit under the data step's **Advanced settings**;
+`alm4d data parallel set --max-parallel <1-8>` does the same.
+
+![Data scheduling settings](../setup/screenshots/data-advanced-settings.png)
+
 ## Handle Removed Records
 
 When a record that was previously exported is no longer returned by the source query, it
-is written to the entry's `deletions` subfolder unless `onDelete = 'none'`. Set
-`onDelete` to delete target records (the default), deactivate them with `deleteState`, or
-run a scriptblock that receives `($Records, $Entry, $Context)`.
+is written to the entry's `deletions` subfolder unless `onDelete = 'none'`. Deployment
+processes deletion markers in reverse entry order:
 
-Deletion markers run from the last entry to the first because deletes may need the reverse
-of the order used to create or update records. Test them, repeated runs, and deactivation
+| `onDelete` | Behavior |
+| --- | --- |
+| `'delete'` (default) | `Remove-DataverseRecord -IfExists` deletes matching target records. |
+| `'deactivate'` | `Set-DataverseRecord -NoCreate` applies `deleteState` to matching target records. |
+| `'none'` | No deletion markers are written or processed. |
+| Scriptblock | Receives `($Records, $Entry, $Context)` and performs custom work. `$Records` is the deletion record array and `$Context` is the deployment hook context. |
+
+Deletes may need the reverse of the upsert dependency order, which is why they run from
+the last entry to the first. Test deletion markers, repeated runs, and deactivation
 state/status combinations in a non-production environment before enabling them in
-production. See [removed records](../config/alm-config.md#removed-records) for every
-option.
+production. Replayable operations such as `-IfExists` keep later releases safe.
 
 ## Folder Layout And File Columns
 
@@ -233,28 +333,45 @@ putting secrets or environment-specific values in any configured folder.
 ## Advanced Cmdlet Parameters
 
 `exportParameters`, `deployParameters` and `deleteParameters` pass additional parameters
-to the underlying cmdlets, and values can be scriptblocks that receive the operation
-context and emit exactly one value.
+to the underlying Dataverse data operations. Values can be scriptblocks that receive the
+operation context and emit exactly one value. The context contains `HookType`,
+`BaseDirectory`, `Config`, and the matching hook context: export scriptblocks receive
+`SourceDirectory`, `ArtifactStagingDirectory`, `TempDirectory` and `EnvironmentName`;
+deployment scriptblocks receive `ArtifactsPath` and `UseUnmanagedSolutions`.
 
 ```powershell
 @{
-    data = @(
-        @{
-            tableName        = 'team'
-            idProperties     = @('name')
-            ignoreProperties = @('administratorid')
-            deployParameters = @{
-                BypassBusinessLogicExecution = @('CustomSync', 'CustomAsync')
-                Retries                      = 3
-            }
-        }
-    )
+    tableName        = 'team'
+    idProperties     = @('name')
+    ignoreProperties = @('administratorid')
+    exportParameters = @{
+        Links = { param($Context) Get-ContosoTeamLink -Environment $Context.EnvironmentName }
+    }
+    deployParameters = @{
+        BypassBusinessLogicExecution = @('CustomSync', 'CustomAsync')
+        Retries                      = 3
+    }
 }
 ```
 
-See [advanced cmdlet parameters](../config/alm-config.md#advanced-cmdlet-parameters) for
-the scriptblock context and reserved parameter names. Scriptblocks are trusted
+`TableName`, `Connection` and `FetchXml` are reserved in `exportParameters`;
+`TableName`, `Connection`, `InputObject` and `Id` are reserved in `deployParameters`;
+and `TableName`, `Connection`, `InputObject`, `Id` and `IfExists` are reserved in
+`deleteParameters`. The pipeline supplies those values. Scriptblocks are trusted
 PowerShell, not a security boundary.
+
+## Compare Before Deploying
+
+Read-only environment analysis compares proposed JSON records with the target using
+the configured `matchOn` rules and reports exact create, update, delete and deactivate
+operations by record identity. It shows identity keys and changed column names, but
+not other record values, and honors `noCreate`, `noUpdate`, `createOnly`,
+`ignoreProperties` and `noUpdateColumns`.
+Ambiguous matches, lookup resolution, file-column attachments, custom cmdlet parameters
+and scriptblocks are listed as unassessed; analysis never executes deletion scripts or
+writes records.
+
+Environment Analysis is a preview. See [its limits](environment-analysis.md).
 
 ## Migrate From Hooks
 
@@ -297,20 +414,10 @@ deployment:
    Large, historical or cross-system movement belongs in a separate, evidenced
    migration process with its own rehearsal and reconciliation — see
    [Migrate From Hooks](#migrate-from-hooks) for the boundary, and
-   [Migration rehearsal, cutover and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/migration-rehearsal-and-reconciliation/)
+   [Migration rehearsal, cutover and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-migration-and-reconciliation/)
    for the cutover discipline.
 
 ## Convert From A CMT Schema
-
-If an existing Configuration Migration Tool (CMT) schema XML file describes configuration
-you want to move to `data`, use **Convert a CMT schema** in the guided setup
-[Configure data](../setup/data-configuration.md#convert-a-cmt-schema) step. Setup converts
-the schema into `data` entries in `alm-config.psd1` only. It does not import the CMT data
-package or create, change or delete files under the configured data folders, so run EXPORT
-after applying setup to populate the JSON folders from the connected development
-environment. From the command line, `alm4d data convert-cmt <schema-file>` performs the
-same conversion through a reviewed configuration change; see
-[data commands](../cli/data.md).
 
 The conversion maps CMT schema settings as follows:
 
@@ -330,6 +437,9 @@ records. Entities already present in `data` are skipped. CMT relationships and
 review lookup columns, dependencies and deployment parameters before applying the
 converted entries. CMT's primary-name fallback matching is not converted: entries without
 `updateCompare` fields use the normal `data` primary-ID matching unless you edit `matchOn`.
+
+Use **Convert a CMT schema** in guided setup, or `alm4d data convert-cmt <schema-file>`. The
+conversion changes `alm-config.psd1` only. Run EXPORT afterwards to fill the folders.
 
 ## Test The Result
 

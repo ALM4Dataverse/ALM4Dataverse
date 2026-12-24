@@ -14,7 +14,7 @@ invoked directly from `jobs`. Only `CLEANUP-RELEASES` is copied as-is from the s
 repository's `copy-to-your-repo` scaffold.
 
 Job placement is configured in the `runner` section of
-[`alm-config.psd1`](alm-config.md#job-runners). Setup resolves the platform default
+[`alm-config.psd1`](../setup/advanced-settings.md#job-runners). Setup resolves the platform default
 and any job-scope override into the generated workflow. The shared action or template
 does not choose a different runner at runtime.
 
@@ -502,7 +502,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `RepositoryName` | String | Empty | Azure DevOps only: application repository. Supply it with the other target parameters to target an existing repository in guided setup; unattended apply runs receive `Build.Repository.Name`. |
 
 Launchers can start setup and attach to the wizard without copying its tokenized URL. See
-[Launcher integration](../setup/launcher-integration.md) for the handshake, the fixed `Port`
+[Launcher integration](../../.github/contributing/launcher-integration.md) for the handshake, the fixed `Port`
 option and the embedded-wizard messages.
 
 Download a released script to review it and pass parameters. For example, after reviewing the downloaded GitHub setup script:

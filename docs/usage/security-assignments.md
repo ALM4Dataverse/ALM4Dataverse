@@ -1,12 +1,12 @@
 # Security Assignments
 
 `securityAssignments` applies environment-specific Dataverse security after data and the
-`postDeploy` hook. It connects solution components that ship in a solution to the users
+`postDeploy` hook, and before post-deployment settings. It connects solution components that ship in a solution to the users
 and teams that exist in each target environment.
 
 > **Concepts first:** role definitions ship in solutions, but assignments are
 > per-environment facts about principals that must exist. See
-> [security roles, teams and assignments](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/security-roles-assignments/)
+> [security roles, teams and assignments](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/deployment-identities/)
 > in the Enterprise ALM guide.
 
 Use it for:
@@ -28,6 +28,25 @@ also does not remove a team, role, or profile. Those remain environment administ
   membership. Setup's application user normally has System Administrator.
 - Prefer Microsoft Entra group teams for stable membership. Their membership is managed
   in Entra ID, outside this configuration.
+
+## Configure In Guided Setup
+
+Choose **Advanced > Security assignments**. Setup writes the rules to `alm-config.psd1`;
+DEPLOY, IMPORT and BUILD validation apply them later. Setup assigns nothing in Dataverse.
+
+![Security assignments editor with seeded role, profile, and membership rules](../setup/screenshots/security-assignments-menu.png)
+
+- Add role, column security profile or team membership rules. Role rules run in the listed
+  order, so use **Move up** and **Move down** to change it.
+- Pick users by UPN and teams by name from the DEV environment, or type them. Each target
+  must contain the same names. If names differ per target, use a
+  [`postDeploy` hook](writing-hooks.md) instead.
+- **Max parallel** sets how many users or teams can change at once. **Excluded
+  environments** lists the targets to skip.
+- **Review configuration and warnings** shows errors, which block Preview and Apply, and
+  the advisory warnings [`ALM-027` to `ALM-029`](../config/configuration-warnings.md).
+
+Clearing every rule writes an empty configuration, which changes nothing at deployment.
 
 ## Add Roles
 
@@ -201,6 +220,41 @@ pattern, not as unassessed.
 COMPARE never changes security. It uses the same planner as DEPLOY, so the report and the
 deployment use the same direct-assignment and per-business-unit rules.
 
+## Settings Reference
+
+| Setting | Type | Meaning |
+| --- | --- | --- |
+| `maxParallel` | Integer 1 to 8 | Maximum principals changed at once. Default `1`. Rules for one principal always run sequentially. |
+| `excludeEnvironments` | Array of wildcard strings | Case-insensitive `-like` patterns matched against `ALM_ENVIRONMENT_NAME`. Matching environments skip assignment planning and writes. Default `@()`. |
+| `securityRoles` | Array of rule hashtables | Role rules. Each rule targets exactly one principal. |
+| `securityRoles[].mode` | `Add`, `Replace`, or `Remove` | `Add` grants; `Remove` removes listed direct roles; `Replace` makes the listed roles the only direct roles in `roleBusinessUnit`. Default `Add`. |
+| `securityRoles[].roleBusinessUnit` | String | The business unit whose role copy is managed. Required for `Replace` and `Remove` with a user principal. Optional for `Add` (root unit) and for team principals (the team's unit). |
+| `securityRoles[].roles` | Array of role names | Non-empty. Names resolve in the selected business unit. |
+| `securityRoles[].principal` | Principal object | The user or team to change. |
+| `columnSecurityProfiles` | Array of rule hashtables | Additive column security profile assignments. |
+| `columnSecurityProfiles[].name` | String | Profile name, resolved in each target. |
+| `columnSecurityProfiles[].principal` | Principal object | The user or team to change. |
+| `teamMemberships` | Array of rule hashtables | Additive owner-team membership rules. |
+| `teamMemberships[].team` | String or hashtable | Owner team name, optionally with `businessUnit`. |
+| `teamMemberships[].principal` | Principal object | One user. `type` must be `User`. |
+
+The configuration shape is validated before exclusions are evaluated, so a malformed
+rule fails in every environment, including an excluded one.
+
+A principal is exactly one user or team:
+
+```powershell
+principal = @{ type = 'User'; name = 'maker@contoso.com' }
+principal = @{ type = 'Team'; name = 'Contoso App Team' }
+principal = @{ type = 'Team'; name = 'Contoso'; businessUnit = 'Contoso'; systemManaged = $true }
+```
+
+- A team name must identify one team. Use `businessUnit` when names repeat.
+- A system-managed/default team requires `systemManaged = $true`. A plain name that
+  resolves to a default team fails rather than granting broad access by accident.
+- Access teams cannot receive roles or profiles. Owner-team membership allows only a
+  regular owner team; default, access, and Microsoft Entra group teams are rejected.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -212,5 +266,5 @@ deployment use the same direct-assignment and per-business-unit rules.
 | Team membership rejected | Only regular owner teams are supported. Use Entra ID for group-team membership and business units for default teams. |
 | A team created by `data` is missing | The data entry runs after solutions. Confirm its team exists and the name matches, including business unit. |
 
-See [Deploying](deploying.md) for the deployment sequence and
-[ALM configuration](../config/alm-config.md#security-assignments) for every property.
+See [Deploying](deploying.md) for the deployment sequence and the
+[settings reference](#settings-reference) for every property.

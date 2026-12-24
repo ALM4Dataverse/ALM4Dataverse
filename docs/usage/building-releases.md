@@ -30,7 +30,7 @@ release tags.
 The shared configuration defaults `buildVersion.default` to `1.0`. Override
 that default or add full branch-name overrides in `alm-config.psd1` when
 branches need distinct version lines. See
-[BUILD SemVer configuration](../config/alm-config.md#build-semver) for details.
+[BUILD SemVer configuration](../setup/build-export-tuning.md#version-base-and-branch-overrides) for details.
 
 > [!NOTE]
 > **Advanced: version and artifact identity.** BUILD uses the CI run number as
@@ -177,7 +177,7 @@ BUILD as errors; see
 
 ### What to retain for a release
 
-The evidence matters as much as the package. See [what a release artefact must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifact-management/).
+The evidence matters as much as the package. See [what a release artefact must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/build-process/).
 
 Record the source commit, release tag or pipeline run ID, solution versions and the dependency lock. Keep the package and the validation reports. If you used an earlier build as the baseline, retain it too. A clean install and an upgrade from the baseline test different paths. Don't promote a diagnostic artifact from a failed run. [Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
 
@@ -317,7 +317,7 @@ higher) cause BUILD to fail (default: `Critical`), and
 `solutionCheck.maxParallel` limits how many solution checks run concurrently (default: `4`). The checker
 uses the runner's non-interactive Azure identity context. A Dataverse
 deployment validation environment is optional for PAC Solution Checker if that
-identity context is otherwise available. See [Solution Check configuration](../config/alm-config.md#solution-check-pac-solution-check)
+identity context is otherwise available. See [Solution Check configuration](../setup/solutions-and-solution-checker.md#solution-checker)
 for configuration examples, settings, authentication behavior, and reports.
 
 ### Monitor A BUILD
@@ -343,7 +343,7 @@ for configuration examples, settings, authentication behavior, and reports.
 - If you've configured any hook extensions in `alm-config.psd1`, these will be executed and can add to the build steps and the assets.
 - Any additional paths configured in `assets` will be copied to the build assets.
 - The configuration, shared scripts/defaults (excluding `.git` metadata, maintainer-only docs/setup/tests/tools/CLI, and Git-ignored files when copying from a Git checkout), and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
-- When `usePackageDeployer` is enabled, BUILD saves the locked PowerShell modules under `modules/` and `ALM4Dataverse.PackageDeployer.pdpkg.zip` is built or updated from the staged artifact for the preview Package Deployer path. BUILD and managed DEPLOY require a Windows runner when this setting is enabled and stop with a clear Windows requirement on other platforms. IMPORT never uses Package Deployer, skips package generation, and keeps the script deployment path. See [Package Deployer preview](../config/alm-config.md#package-deployer-preview).
+- When `usePackageDeployer` is enabled, BUILD saves the locked PowerShell modules under `modules/` and `ALM4Dataverse.PackageDeployer.pdpkg.zip` is built or updated from the staged artifact for the preview Package Deployer path. BUILD and managed DEPLOY require a Windows runner when this setting is enabled and stop with a clear Windows requirement on other platforms. IMPORT never uses Package Deployer, skips package generation, and keeps the script deployment path. See [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview).
 
 ### BUILD phase timings
 
@@ -359,7 +359,7 @@ and classic site upload, data and infrastructure deployment, and verification.
 
 Code App and code site builds run concurrently up to `build.maxParallel` with output
 replayed in configuration order; see
-[Build Processing](../config/alm-config.md#build-processing). Validation deployment
+[Build Processing](../setup/component-mappings.md#mapping-reference). Validation deployment
 mutations remain ordered: solutions import in dependency order, hooks run in configured
 order, baseline always precedes candidate, Power Pages sites upload one at a time
 because they share the target environment and PAC profile, and Playwright projects or
@@ -437,7 +437,7 @@ the solution version. The check is enabled by default and can be disabled with
 > for an existing release line, verify that previously published artifacts do not
 > already reuse a solution version for different content; the guard cannot infer
 > historical package contents from existing EXPORT reservation tags. See
-> [Build Processing](../config/alm-config.md#build-processing) for configuration.
+> [Build Processing](../setup/component-mappings.md#mapping-reference) for configuration.
 
 ### Agent file attachment name workaround
 
@@ -451,7 +451,7 @@ repairs packed archives before checks, fingerprinting and import; DEPLOY also re
 packed archives before import. This
 workaround is enabled by default and can be disabled with
 `workarounds.agentFileAttachmentPaths = $false`; see
-[Workarounds](../config/alm-config.md#workarounds) for details.
+[Workarounds](../setup/build-export-tuning.md#agent-file-attachment-workaround) for details.
 
 ## GitHub Release cleanup
 

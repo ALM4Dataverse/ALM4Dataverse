@@ -1,32 +1,16 @@
-# Configure the Dataverse requirement in guided setup
+# Dataverse Requirement
 
-Use the **Configure Dataverse requirement** step to tell setup whether every Power
-Platform environment in your repository includes Dataverse. The step appears on the
-setup map above **Choose branches and environments**, before setup lists or configures
-any branch environment.
+`requiresDataverse` says whether every Power Platform environment in the repository includes
+Dataverse. The default is `$true`.
 
-For the full behavior and supported features, see
-[Dataverse requirement](../config/alm-config.md#dataverse-requirement). For Copilot
-Managed Runtime (CMR) settings, see
-[Configure Copilot Managed Runtime apps](cmr.md).
+## Configure in guided setup
 
-## Open the step
+Select **Configure Dataverse requirement** on the setup map, above **Choose branches and
+environments**. Nothing is written until you apply.
 
-Select **Configure Dataverse requirement** on the setup map. The step row shows
-**Requires Dataverse: Yes** or **No**. Closing the step without changes leaves the
-committed value in place, and nothing is written until you preview and apply the
-repository change.
+![Dataverse requirement editor](screenshots/dataverse-requirement-editor.png)
 
-![Guided setup map with the Configure Dataverse requirement step](./screenshots/dataverse-requirement-step.png)
-
-The editor shows a **Requirement** form with the **Requires Dataverse** setting. Select
-the setting to change it, or choose **Done** to return without changing it.
-
-![Dataverse requirement editor](./screenshots/dataverse-requirement-editor.png)
-
-## Choose Yes or No
-
-**Requires Dataverse** sets `requiresDataverse` in `alm-config.psd1`.
+### Choose Yes or No
 
 - **Yes** is the default. Every configured Power Platform environment must include
   Dataverse. Setup lists Dataverse environments and configures Dataverse service
@@ -37,28 +21,57 @@ the setting to change it, or choose **Done** to return without changing it.
   `POWER_PLATFORM_ENVIRONMENT_ID`. Service-account, Dataverse user, role and Azure DevOps
   service-connection steps are skipped.
 
-![Confirming the Dataverse requirement](./screenshots/dataverse-requirement-prompt.png)
-
-With **No**, EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis support
-Dataverse-independent features such as CMR apps, SharePoint PnP template sets, assets
-and hooks. Dataverse-dependent settings such as solutions, Dynamics 365 apps and
-configuration data are rejected by EXPORT, BUILD, DEPLOY and IMPORT until you remove
-them or set **Requires Dataverse** back to **Yes**. Environment Analysis marks
-Dataverse-backed surfaces that it cannot compare as unassessed. If any dependent
-settings are still configured, setup and BUILD show the shared
-[`ALM-044`](../config/warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md)
-warning naming them. See
-[Dataverse requirement](../config/alm-config.md#dataverse-requirement) for the complete
-behavior and hooks.
-
 Change this setting before configuring branch environments. If you change it after
 configuring environments, reopen **Choose branches and environments** to review the
 environment selections and required values.
 
-## Validation and apply
+## What changes with No
 
-Preview and apply validate the same Boolean rule that the pipelines enforce. The editor
-does not change any environment or repository until you confirm **Apply changes**.
+- EXPORT, BUILD and DEPLOY allow Dataverse-independent features: CMR apps,
+  SharePoint PnP template sets, assets, and hooks that run around build, export or
+  deployment. The shared `dataverseDependentModules` list in
+  [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) names every module that
+  requires Dataverse: `solutions`, `d365Apps`, `data`, `classicPowerPagesSites`,
+  `modules`, `securityAssignments`, `usePackageDeployer` and the organization/Power
+  Platform setting maps. Any non-empty value for a listed module is reported as warning
+  [`ALM-044`](../config/warnings/alm-044-dataverse-dependent-settings-with-dataverse-disabled.md)
+  in guided setup and BUILD and fails EXPORT, BUILD and DEPLOY with an error naming the
+  incompatible settings. Empty `securityAssignments` defaults written by guided setup
+  (empty rule and exclusion arrays and `maxParallel = 1`) do not count as configured. Add new
+  Dataverse-dependent framework modules to that default list so validation stays
+  complete.
+- Hooks run without Dataverse unless an individual hook entry sets
+  `skipWhenDataverseDisabled = $true`; marked entries are skipped with a log message
+  when `requiresDataverse` is `$false`. Unmarked hooks run in both modes. Hook entries
+  are either a script path string or a hashtable with `path` and the optional Boolean
+  marker. In Dataverse-independent mode hooks do not receive a default Dataverse
+  connection or `DATAVERSE_URL`; mark hooks that need that connection context so they
+  skip, or pass the values they need through target environment variables. Hook stages
+  that run per solution only execute when Dataverse solutions are exported or deployed.
+  Environment Analysis reports a hook file or `skipWhenDataverseDisabled` marker change
+  as changed and marks hooks that the proposed Dataverse-independent deployment skips.
+- `dataverseDependentModules` and `dataverseDependentPowerShellModules` are
+  shared-default contracts rather than application settings. Guided setup preserves
+  them if manually present and reports them as preserved keys, because repositories
+  should not override the shared lists.
+- The dependency installer skips only the PowerShell modules listed in
+  `dataverseDependentPowerShellModules` (by default `Rnwood.Dataverse.Data.PowerShell`)
+  when `requiresDataverse` is `$false`. Other configured `scriptDependencies` modules,
+  such as `PnP.PowerShell` for SharePoint templates or hook dependencies, are still
+  installed and loaded. `Az.Accounts` stays enabled because Dataverse-independent
+  workload identity token acquisition and hooks can use it. PAC CLI, infrastructure
+  tools and Power Apps code app Node.js installation remain Dataverse-only.
+- The default Dataverse connection and `DATAVERSE_URL` are skipped. Target environment
+  ID resolution uses `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub environment variable or
+  repository variable, or Azure DevOps variable group variable) instead of WhoAmI.
+- Repositories with `requiresDataverse = $false` support Dataverse-independent
+  features such as `cmrApps` for EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
+  without Dataverse. Environment Analysis compares build artifacts and reports
+  Dataverse-backed surfaces that it cannot compare without a Dataverse environment.
+  Azure DevOps pipelines for these repositories skip the Power Platform service
+  connection and PAC installation; they authenticate from client-secret
+  `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` values stored in the
+  environment variable group.
 
 ## Change the requirement from the CLI
 
@@ -80,7 +93,7 @@ Set the requirement back to `yes` before configuring Dataverse-dependent feature
 
 ## Related guides
 
-- [Configure Copilot Managed Runtime apps](cmr.md) covers CMR apps, role assignment
+- [Configure Copilot Managed Runtime apps](../usage/copilot-managed-runtime-apps.md) covers CMR apps, role assignment
   rules and CMR runtime versions. CMR apps work with either Dataverse requirement.
 - [Dataverse and CMR environment values](dataverse-runtime-values.md) explains the
   per-environment values and when `POWER_PLATFORM_ENVIRONMENT_ID` is used.

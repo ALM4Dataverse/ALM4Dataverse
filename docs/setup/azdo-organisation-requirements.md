@@ -1,7 +1,7 @@
 # Azure DevOps Organization Requirements
 
 Before setting up ALM4Dataverse, your Azure DevOps organization needs to be configured.
-The default route uses **Azure DevOps Services** with Microsoft-hosted Windows agents on the public cloud. You can select an existing self-hosted pool in [job runner settings](../config/alm-config.md#job-runners); you supply the machines, permissions and capacity. Check [tenant and cloud boundaries](platform-limitations.md) before creating resources.
+The default route uses **Azure DevOps Services** with Microsoft-hosted Windows agents on the public cloud. You can select an existing self-hosted pool in [job runner settings](advanced-settings.md#job-runners); you supply the machines, permissions and capacity. Check [tenant and cloud boundaries](platform-limitations.md) before creating resources.
 
 ## Create An Azure DevOps Organization
 

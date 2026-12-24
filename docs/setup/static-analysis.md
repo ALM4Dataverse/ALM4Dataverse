@@ -286,19 +286,6 @@ analyzer required by `legacyAnalyzerPackage`. Forks can change
 `requiredAnalyzerPackages` in `alm-config-defaults.psd1`; an empty array requires no
 additional analyzer packages.
 
-## What the shared defaults expect
-
-- **npm** projects, or a workspace ancestor, declare
-  `@alm4dataverse/dataverse-analyzers`, `eslint` and `typescript`; provide one of the
-  accepted flat ESLint config files; import `@alm4dataverse/dataverse-analyzers`; and
-  define a `lint` script whose command matches `eslint`.
-- **.NET** projects reference `ALM4Dataverse.DataverseAnalyzers`; SDK-style projects
-  enable analyzers when required and use an accepted analysis mode or compound analysis
-  level; legacy projects set `EffectiveAnalysisLevel` and reference
-  `Microsoft.CodeAnalysis.NetAnalyzers` and `ALM4Dataverse.DataverseAnalyzers`.
-
-Array overrides append to the shared list rather than replacing it.
-
 ## Configure checks and exclusions
 
 Use **Advanced > Static analysis** in guided setup (browser or console) to edit the
@@ -307,7 +294,7 @@ excluded project folders and list overrides, and nested JavaScript and TypeScrip
 and .NET analyzer editors. It preserves unknown configuration members and never edits
 project ESLint or MSBuild files.
 
-![Static analysis editor showing check states, excluded project folders and actions](./screenshots/static-analysis-editor.png)
+![Static analysis editor showing check states, excluded project folders and actions](screenshots/static-analysis-editor.png)
 
 The main menu shows effective npm and .NET check status and a table of excluded project
 folders with Remove actions. Select **Configure JavaScript and TypeScript checks** to
@@ -318,7 +305,7 @@ names, analyzer packages and accepted analysis modes. Scalar values show their
 effective value and can be reset to the shared default; additional list entries append
 to the shared defaults.
 
-![JavaScript and TypeScript static analysis editor with form settings and list tables](./screenshots/static-analysis-npm-editor.png)
+![JavaScript and TypeScript static analysis editor with form settings and list tables](screenshots/static-analysis-npm-editor.png)
 
 The CLI exposes `alm4d static-analysis show` for effective settings and
 `alm4d static-analysis set` for `--npm`, `--dotnet`, `--exclude`, `--clear-exclude` and
@@ -334,8 +321,68 @@ intentionally uses a different setup. See
 [configuration warnings](../config/configuration-warnings.md) for the warning
 catalogue, suppression syntax and error escalation.
 
-See [Recommended Static Analysis](../config/alm-config.md#recommended-static-analysis)
-for the full setting reference and exact checks.
+## Settings reference
+
+Array values append to the shared list rather than replacing it.
+
+| Setting | Type | Default | Behavior |
+| --- | --- | --- | --- |
+| `staticAnalysis.exclude` | String or array of strings | `@()` | Repository-relative project directory wildcard patterns to skip in static analysis and project diagnostics. `*` matches across folder separators, for example `'legacy/*'`. |
+| `staticAnalysis.ecosystems.npm.enabled` | Boolean | `$true` | Enables the npm JavaScript, TypeScript and React checks. |
+| `staticAnalysis.ecosystems.npm.requiredPackages` | String or array of strings | [`@alm4dataverse/dataverse-analyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/javascript/), `eslint`, `typescript` | npm package names each project, or a workspace ancestor, must declare. |
+| `staticAnalysis.ecosystems.npm.presetImport` | String | `'@alm4dataverse/dataverse-analyzers'` | Package or path the project's ESLint config must import. |
+| `staticAnalysis.ecosystems.npm.eslintConfigFiles` | String or array of strings | `eslint.config.mjs`, `.js`, `.cjs`, `.mts`, `.cts`, `.ts` | Flat ESLint config file names accepted at the project root. |
+| `staticAnalysis.ecosystems.npm.lintScriptName` | String | `'lint'` | `package.json` script name checked for the lint command. |
+| `staticAnalysis.ecosystems.npm.lintScriptPattern` | String (regular expression) | `'eslint'` | Pattern the configured lint script command must match, for example `eslint` in `eslint .`. |
+| `staticAnalysis.ecosystems.dotnet.enabled` | Boolean | `$true` | Enables the .NET analyzer checks for SDK-style and legacy project files. |
+| `staticAnalysis.ecosystems.dotnet.projectFilePattern` | String | `'*.csproj'` | File name wildcard used to find .NET projects. |
+| `staticAnalysis.ecosystems.dotnet.buildPropsFile` | String | `'Directory.Build.props'` | MSBuild props file name read from repository ancestors and the project directory before the project file. |
+| `staticAnalysis.ecosystems.dotnet.enableAnalyzersProperty` | String | `'EnableNETAnalyzers'` | MSBuild property that must not be false; must be true when the project does not target only .NET 5 or later. |
+| `staticAnalysis.ecosystems.dotnet.analysisModeProperty` | String | `'AnalysisMode'` | MSBuild property checked against `acceptedAnalysisModes`. |
+| `staticAnalysis.ecosystems.dotnet.analysisLevelProperty` | String | `'AnalysisLevel'` | SDK-style compound analysis level alternative, such as `latest-Recommended`. |
+| `staticAnalysis.ecosystems.dotnet.legacyAnalysisLevelProperty` | String | `'EffectiveAnalysisLevel'` | Required non-blank property for legacy non-SDK project files, for example `9`. |
+| `staticAnalysis.ecosystems.dotnet.acceptedAnalysisModes` | String or array of strings | `Recommended`, `All`, `AllEnabledByDefault` | Accepted `AnalysisMode` values and compound `AnalysisLevel` suffixes. |
+| `staticAnalysis.ecosystems.dotnet.legacyAnalyzerPackage` | String | `'Microsoft.CodeAnalysis.NetAnalyzers'` | Analyzer NuGet package required for legacy project files through `PackageReference`, an `Analyzer` item or `packages.config`. |
+| `staticAnalysis.ecosystems.dotnet.legacyPackageConfigFile` | String | `'packages.config'` | Legacy NuGet package file read from the project directory for analyzer package evidence. |
+| `staticAnalysis.ecosystems.dotnet.requiredAnalyzerPackages` | String or array of strings | [`ALM4Dataverse.DataverseAnalyzers`](https://alm4dataverse.github.io/dataverse-analyzers/stable/getting-started/) | Dataverse analyzer packages every dotnet project must reference. Application entries append to the shared defaults; change the shared list in `alm-config-defaults.psd1` to alter the required packages. |
+
+## What BUILD verifies
+
+The check discovers `package.json` projects and files matching the dotnet
+`projectFilePattern` while skipping dependency and output folders such as
+`node_modules`, `dist`, `build`, `out`, `bin` and `obj`. Excluded patterns match
+the repository-relative project directory (`'.'` for a root project).
+
+For every detected npm project, all of these conditions must hold:
+
+- `package.json` is a valid JSON object.
+- The project, or a workspace ancestor `package.json` inside the repository,
+  declares every `ecosystems.npm.requiredPackages` package.
+- `package.json` defines the `ecosystems.npm.lintScriptName` script whose command
+  matches `ecosystems.npm.lintScriptPattern`.
+- The project has one of the `ecosystems.npm.eslintConfigFiles` files.
+- The ESLint config imports `ecosystems.npm.presetImport`, which defaults to
+  `@alm4dataverse/dataverse-analyzers`.
+
+For every detected .NET project, BUILD combines MSBuild properties and package
+references from ancestor `buildPropsFile` files (repository root down to the
+project directory) and then the project file itself:
+
+- Every required package in `ecosystems.dotnet.requiredAnalyzerPackages` must be
+  referenced through `PackageReference`, an `Analyzer` item or `packages.config`.
+  The shipped default is `ALM4Dataverse.DataverseAnalyzers`.
+- **SDK-style projects** (a `Project` `Sdk` attribute, an `Sdk` element, or an
+  `Import` with `Sdk`):
+  - `EnableNETAnalyzers` must not be `false`. It must be `true` unless every
+    configured `TargetFramework`/`TargetFrameworks` value is .NET 5 or later.
+  - `AnalysisMode` must be one of `acceptedAnalysisModes`, or `AnalysisLevel` must
+    end with `-Recommended`, `-All` or another accepted mode suffix.
+- **Legacy non-SDK project files**, typically .NET Framework projects using the
+  old project format:
+  - `EffectiveAnalysisLevel` must be set to a non-blank value such as `9`.
+  - `AnalysisMode` must be one of `acceptedAnalysisModes`.
+  - `Microsoft.CodeAnalysis.NetAnalyzers` must be referenced through
+    `PackageReference`, an `Analyzer` item, or `legacyPackageConfigFile`.
 
 ## Scope and limits
 

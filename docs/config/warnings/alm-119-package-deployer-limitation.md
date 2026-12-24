@@ -35,7 +35,7 @@ Additional requirements fail validation rather than warning: `usePackageDeployer
 requires `requiresDataverse = $true`, and the selected runner must be Windows (see
 [ALM-118](alm-118-package-deployer-runner.md)). The deployment host also needs
 PowerShell 7 on `PATH`; setup cannot inspect that from repository configuration.
-See [Package Deployer preview](../alm-config.md#package-deployer-preview).
+See [Package Deployer preview](../../setup/build-export-tuning.md#package-deployer-preview).
 
 **Verify the fix.** Confirm the warning is absent under **Advanced** in guided setup and
 during BUILD. Confirm BUILD produces

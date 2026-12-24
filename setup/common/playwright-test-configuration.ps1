@@ -362,7 +362,7 @@ function Invoke-SetupPlaywrightAccountValuesEditor {
         [Parameter(Mandatory)][object]$EnvironmentConfiguration,
         [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
         [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password',
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/playwright-tests.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/adding-ui-tests.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1185,7 +1185,7 @@ function Select-SetupPlaywrightAccountValuesTargetEnvironment {
             'Select a provider environment, then fill each account slot for that environment.',
             'Usernames are variables; passwords and TOTP seeds are provider secrets.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/playwright-tests.md' `
+        -PromptGuidanceDocRelativePath 'docs/usage/adding-ui-tests.md' `
         -PromptGuidanceRef $HelpRef
     if ($null -eq $selection -or $selection -eq $items.Count - 1) {
         return $null
@@ -1223,7 +1223,7 @@ function Select-SetupPlaywrightTestTargetEnvironment {
             'Choose the environment whose account values should be tested.',
             'The test uses the local Playwright project and warns instead of blocking setup when it cannot run or fails.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/playwright-tests.md' `
+        -PromptGuidanceDocRelativePath 'docs/usage/adding-ui-tests.md' `
         -PromptGuidanceRef $HelpRef
     if ($null -eq $selection -or $selection -eq $items.Count - 1) {
         return $null
@@ -1258,7 +1258,7 @@ function Select-SetupPlaywrightTestAccountSlot {
             'Choose one slot for a focused test or test all configured slots one after another.',
             'A failed or unavailable test only warns; it never blocks setup or apply.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/playwright-tests.md' `
+        -PromptGuidanceDocRelativePath 'docs/usage/adding-ui-tests.md' `
         -PromptGuidanceRef $HelpRef
     if ($null -eq $selection -or $selection -eq $items.Count - 1) {
         return $null
@@ -1508,7 +1508,7 @@ function Invoke-SetupPlaywrightTestEditor {
     )
 
     $changed = $false
-    $helpDoc = 'docs/setup/playwright-tests.md'
+    $helpDoc = 'docs/usage/adding-ui-tests.md'
     while ($true) {
         $stages = @($Configuration.runOn)
         $environmentText = if ([string]$Configuration.environmentMode -eq 'All') {

@@ -18,7 +18,7 @@ is not an environment value item. Guided setup selects or accepts manual entry f
 the branch environment editor and stores it directly as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
-> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/connections-and-connection-references/) before supplying an ID. Create and authorize the target connection separately. If a value turns a feature on or off, [decide who owns the flag and when it goes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/feature-flags/).
+> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/settings-and-secrets/) before supplying an ID. Create and authorize the target connection separately. If a value turns a feature on or off, [decide who owns the flag and when it goes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/feature-flags/).
 
 ## Find And Edit Values
 
@@ -59,9 +59,9 @@ connection IDs. Placeholders used by connection reference metadata overrides, ap
 settings and configuration files are stored the same way and resolved per target
 environment at DEPLOY.
 
-![Environment menu with a missing required value](./screenshots/dataverse-runtime-values-menu.png)
+![Environment menu with a missing required value](screenshots/dataverse-runtime-values-menu.png)
 
-![Selected solution and CMR environment values](./screenshots/dataverse-runtime-values-editor.png)
+![Selected solution and CMR environment values](screenshots/dataverse-runtime-values-editor.png)
 
 ## Where Values Are Stored
 
@@ -73,7 +73,7 @@ You can instead configure selected environments in **Advanced** >
 **Configure environment value sources** to read non-sensitive values from a repository
 JSON file (optionally on a branch) and secrets from Azure Key Vault; platform storage
 remains the recommended default. See
-[Environment value sources](environment-value-sources.md).
+[Environment value sources](../usage/environment-value-sources.md).
 
 - **GitHub environments (normal case):** values are saved as variables and secrets on the
   target GitHub environment. GitHub Actions does not pass secrets to workflows

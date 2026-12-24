@@ -805,7 +805,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Select shared repository'
-            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            HelpDocRelativePath = 'docs/usage/updating.md'
             Summary = {
                 $state = $script:SharedRepositoryOnlySetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { 'Not selected' }
@@ -900,7 +900,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                     } `
                     -AllowLoginToken `
                     -SelectionTitle "Select the upstream release to update '$repository' to" `
-                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
                     -PromptGuidanceRef $setup.Reference
                 $setup.UpstreamFullName = [string]$selectedUpstream.UpstreamRepository
                 $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
@@ -923,7 +923,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Assess shared repository update'
-            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            HelpDocRelativePath = 'docs/usage/updating.md'
             Summary = {
                 $setup = $script:SharedRepositoryOnlySetup
                 Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
@@ -968,7 +968,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Define shared repository update strategy'
-            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            HelpDocRelativePath = 'docs/usage/updating.md'
             Summary = {
                 $setup = $script:SharedRepositoryOnlySetup
                 Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
@@ -1035,7 +1035,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
                         'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                         'The selected update runs when you choose Apply.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
                     -PromptGuidanceRef $targetReference
                 if ($null -eq $selection) { Request-SetupWizardBack }
                 $selectedStrategy = [string]$strategies[$selection]
@@ -1156,7 +1156,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
             -RequirePreview `
             -ApplyAction $applyAction `
             -ApplyActionName 'Apply shared repository update' `
-            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpDocRelativePath 'docs/usage/updating.md' `
             -HelpRef $Reference `
             -RequireSequentialSteps
     }
@@ -1200,7 +1200,7 @@ function Invoke-GitHubSharedRepositoryOnlySetup {
         -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
         -NextStepLinks @(
             @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
         )
     return $result
 }
@@ -1318,7 +1318,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Configure new shared repository'
-            HelpDocRelativePath = 'docs/setup/shared-repository-updates.md'
+            HelpDocRelativePath = 'docs/usage/updating.md'
             Summary = {
                 $state = $script:GitHubSharedRepositoryCreateSetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Repository) -or [string]::IsNullOrWhiteSpace([string]$state.CreationMode)) { 'Not configured' }
@@ -1346,7 +1346,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
                         'Choose whether the shared workflow repository should be a public fork of upstream or a private repository.',
                         'The repository is created during Apply, after Preview and confirmation.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
                     -PromptGuidanceRef $setup.Reference
                 if ($null -eq $creationModeSelection) { Request-SetupWizardBack }
                 $state.CreationMode = if ($creationModeSelection -eq 0) { 'Fork' } else { 'Private' }
@@ -1369,7 +1369,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
                     -AllowLoginToken `
                     -IncludeAllReleases `
                     -SelectionTitle "Select the upstream release to seed '$($state.Repository)' from" `
-                    -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
                     -PromptGuidanceRef $setup.Reference
                 $setup.UpstreamFullName = [string]$selectedUpstream.UpstreamRepository
                 $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
@@ -1505,7 +1505,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
             -RequirePreview `
             -ApplyAction $applyAction `
             -ApplyActionName 'Create shared repository' `
-            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -HelpDocRelativePath 'docs/usage/updating.md' `
             -HelpRef $Reference `
             -RequireSequentialSteps
     }
@@ -1544,7 +1544,7 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
         -NextStepLinks @(
             @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-            @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+            @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
         )
     return $result
 }

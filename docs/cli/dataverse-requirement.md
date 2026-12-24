@@ -42,5 +42,5 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Dataverse requirement configuration](../config/alm-config.md#dataverse-requirement)
+- [Dataverse requirement configuration](../setup/dataverse-requirement.md)
 - [Configure the Dataverse requirement in guided setup](../setup/dataverse-requirement.md)

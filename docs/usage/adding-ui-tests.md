@@ -1,6 +1,8 @@
-# Adding Playwright UI Tests
+# Playwright UI Tests
 
-ALM4Dataverse packages your Playwright project in BUILD. [Choose the test stages and accounts](../setup/playwright-tests.md) before relying on a green run. Tests are off by default.
+Playwright tests can run against your deployed application during EXPORT or DEPLOY, or on
+demand against a development environment. BUILD packages the project. Tests are off by
+default and run only in the environments you choose.
 
 | Stage | What the run exercises |
 | --- | --- |
@@ -9,12 +11,224 @@ ALM4Dataverse packages your Playwright project in BUILD. [Choose the test stages
 | `postDeploy` | The newly deployed app after post-deployment settings. Select this explicitly to test the change. |
 | `standalone` | The selected development app on demand through the manual test job. |
 
-When enabled, the default `runOn` selection is `preExport` and `preDeploy`. Select environments too. Review [report and failure behavior](#reports-and-failure-behavior) before using the results as a gate.
+The default `runOn` selection is `preExport` and `preDeploy`. Add `postDeploy` if you want to
+test the change itself.
 
 > **Concepts first:** browser tests are the end-to-end layer of a test portfolio —
 > few, high-value journeys run as representative personas, with flakiness treated as a
 > defect. See [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) in the Enterprise
 > ALM guide for where this layer sits beside unit and integration tests.
+
+## Before you start
+
+- A Playwright project that signs in and tests your application. Setup can scaffold a
+  starter project, but you must replace the example test with real checks.
+- One or more dedicated test accounts in the same Microsoft Entra tenant. Each account
+  needs a username and either a password with an authenticator app TOTP seed or a
+  certificate. See [Set up test accounts](#set-up-test-accounts).
+- Permission to write GitHub environment secrets/variables or Azure DevOps
+  `Environment-<name>` variable-group values.
+
+> [!WARNING]
+> **Do not use password-only test accounts.** Strongly prefer **Password + TOTP** or
+> **Certificate** authentication. A password-only account skips the second factor and
+> keeps a reusable password in CI secret storage, so a leak gives immediate access.
+> When you use password authentication, enable MFA for the account and provide the
+> authenticator app TOTP seed. Automated password sign-in supports TOTP codes; push
+> notifications, number matching, FIDO keys and other interactive MFA methods cannot
+> run unattended. Certificate sign-in needs a tenant policy and certificate that
+> Microsoft Entra ID accepts for the account; see
+> [Configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
+> Conditional Access policies can also block hosted agents. Use dedicated
+> non-production accounts and exclude production unless you accept that risk.
+
+## Configure with guided setup
+
+1. Sign in and open the setup map.
+2. Choose **Configure UI tests**.
+3. Turn **Enabled** on.
+4. Choose **Authentication**. Strongly prefer **Password + TOTP** (a password and
+   authenticator app seed) or **Certificate** (Microsoft Entra ID certificate-based
+   authentication); do not use password-only accounts. This choice applies to every
+   account slot.
+5. Review the test folder. The default is `tests/playwright`.
+6. Choose whether tests run before EXPORT, before DEPLOY, after DEPLOY, or a
+   combination. Most teams start with before EXPORT and before DEPLOY.
+7. Keep **Fail operation when tests fail** on unless you only want reports.
+8. Add account slots. Use short lower-case names such as `maker`, `approver` or
+   `reader`. Each slot can use different credentials in every environment.
+9. Choose **Environments**. Opt-in is the default. Select the DEV and deployment
+   environments that should run the tests, or switch to all environments and list
+   exclusions.
+10. Choose **Fill account values per environment**. For password authentication enter
+    each slot's username, password and optional TOTP seed. For certificate
+    authentication enter the username, Base64 PFX certificate and optional PFX
+    password. Leave a secret blank to keep an existing value.
+11. Optionally choose **Test account sign-in**, select an environment and one slot or
+    all slots. Setup runs the local Playwright auth project. Missing values, Node.js,
+    dependencies, a browser or a failed sign-in only produce a warning; setup is never
+    blocked. Existing secret values that were not re-entered in this run cannot be
+    tested. Configuration warnings and the live-only account value check are listed in
+    [configuration warnings](../config/configuration-warnings.md).
+12. Choose **Scaffold Playwright project** if the folder does not exist yet.
+13. Return to the setup map, preview, and apply.
+
+![Playwright UI test editor showing stages, account slots and environment selection](../setup/screenshots/playwright-tests-editor.png)
+
+When you choose certificate authentication, the account table shows the certificate
+and PFX password variables instead of the password and TOTP variables.
+
+![Playwright UI test editor with certificate authentication selected](../setup/screenshots/playwright-tests-certificate-editor.png)
+
+The environment values are stored in platform storage, not `alm-config.psd1`. Names use
+the slot name (`ALM_TEST_<slot>_USERNAME`, `ALM_TEST_<slot>_PASSWORD` and so on); see
+[Set up test accounts](#set-up-test-accounts).
+
+The [Playwright CLI commands](../cli/playwright.md) expose the same settings and account slots.
+
+## What setup generates
+
+- The `playwright` section in `alm-config.psd1`.
+- A starter project when you choose the scaffold action. It uses native Playwright
+  sign-in helpers, [`otpauth`](https://www.npmjs.com/package/otpauth) for optional
+  TOTP, and Playwright `clientCertificates` for certificate sign-in. The helper handles
+  the current Entra ID visible-field, alternate-verification and certificate prompts.
+  The scaffold also includes `eslint.config.mjs`, the Dataverse analyzer preset, lint
+  and test scripts, and a root `renovate.json` when no dependency update configuration
+  exists, so a newly scaffolded project does not raise static-analysis or dependency
+  update warnings.
+- A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
+  exporting. It maps only the credential secrets for the selected authentication
+  method.
+- Platform variables and secrets for every configured environment.
+
+The generated test workflow or pipeline is owned by setup. Apply again after changing account slots
+or environments. Removing the feature removes only a generated `TEST.yml` that carries
+the setup notice.
+
+> [!IMPORTANT]
+> Scaffolding never overwrites an existing project. If you scaffolded before
+> certificate sign-in was available, update `alm/auth.setup.ts` and `alm/accounts.ts`
+> from the current starter before choosing **Certificate**. Scaffold into a temporary
+> folder to copy the current files, or merge the certificate handling into your
+> existing helper.
+
+## Set up test accounts
+
+Create dedicated test accounts in the same Microsoft Entra tenant as the
+environments under test, with only the access the tests need. Set
+`accountAuthentication` once for all slots, then fill every slot in each environment.
+
+**Password and TOTP**
+
+1. Create or choose a dedicated account and keep interactive access restricted to
+   test use. Do not reuse a daily administrator account.
+2. Enable MFA for the account. The recommended approach is a Conditional Access
+   policy; per-user MFA also works. See
+   [Enable per-user Microsoft Entra multifactor authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userstates).
+3. Register an authenticator app TOTP method for the account and capture the Base32
+   setup key. Store that key as `ALM_TEST_<SLOT>_TOTP_SECRET`. Prefer this over a
+   password-only account; password-only authentication is strongly discouraged. See
+   [How to manage OATH tokens in Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens),
+   [OATH token concepts](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-oath-tokens)
+   and
+   [Manage user authentication methods](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userdevicesettings).
+4. Store the account password as `ALM_TEST_<SLOT>_PASSWORD` and avoid methods that
+   need a human, such as push approval or number matching.
+
+**Certificate**
+
+1. Configure Microsoft Entra ID certificate-based authentication: trusted certificate
+   authorities, username binding and the authentication policy that allows (or
+   requires) certificates for the test account. Follow
+   [Set up Microsoft Entra certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication)
+   and
+   [Configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
+   The [CBA overview](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication)
+   explains the supported certificate fields and user bindings.
+2. Issue a user certificate from a trusted authority and bind it to the test account,
+   for example through the certificate's UPN subject alternative name or a configured
+   `certificateUserIds` value.
+3. Export the certificate and private key as a PFX file, then encode it as Base64:
+
+   ```powershell
+   $pfxBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\certs\test-account.pfx'))
+   ```
+
+4. Store the Base64 text as `ALM_TEST_<SLOT>_CERTIFICATE`. If the PFX has a password,
+   store it as `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`.
+5. Keep the account's username available as `ALM_TEST_<SLOT>_USERNAME`. The helper uses
+   it for diagnostics and for tenants that show the username page before the
+   certificate option.
+
+The scaffold presents the certificate to the public-cloud
+`https://login.microsoftonline.com` and `https://certauth.login.microsoftonline.com`
+origins. A sovereign-cloud tenant needs those origins adjusted in
+`alm/auth.setup.ts`.
+
+Some tenants still display a password option when CBA is enabled; that is a Microsoft
+limitation, not an ALM4Dataverse requirement. See
+[CBA limitations](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication-limitations).
+
+## Account slots
+
+A slot is a name such as `maker`, `approver` or `reader`. Every environment fills the
+same slots with its own users. `accountAuthentication` selects one method for all
+slots.
+
+Password authentication stores `ALM_TEST_<SLOT>_PASSWORD` and an optional
+`ALM_TEST_<SLOT>_TOTP_SECRET`. A slot without a TOTP seed is supported only for
+accounts without MFA and is **strongly discouraged**: password-only accounts remove
+the second factor and leave a reusable password in CI storage. Enable MFA and use an
+authenticator app TOTP seed, or use certificate authentication. If the tenant prompts
+for a code when no TOTP seed is configured, that slot fails with a clear sign-in error.
+
+Certificate authentication stores `ALM_TEST_<SLOT>_CERTIFICATE` (the Base64 PFX) and an
+optional `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`. Both methods need
+`ALM_TEST_<SLOT>_USERNAME`.
+
+The scaffolded sign-in helper handles the standard Entra ID username, password, TOTP,
+certificate and "Stay signed in?" prompts. It also reports the Entra ID error text when
+an account or credential is rejected. Tenant branding or a custom sign-in policy can
+change the fields; update the selectors in `alm/auth.setup.ts` if needed. Push
+notifications and number matching cannot be completed unattended.
+
+**Test account sign-in** in guided setup runs the local sign-in for one slot or all of them.
+Failures there are warnings only.
+
+![Choosing the environment for an account sign-in test](../setup/screenshots/playwright-tests-account-test.png)
+
+## Settings reference
+
+```powershell
+playwright = @{
+    enabled              = $true
+    path                 = 'tests/playwright'
+    runOn                = @('preExport', 'preDeploy')
+    failOperation        = $true
+    timeoutMinutes       = 30
+    accounts             = @('maker', 'approver')
+    accountAuthentication = 'Password'
+    environmentMode      = 'OptIn'
+    environments         = @('Dev-main', 'TEST')
+    excludedEnvironments = @()
+    devWorkflow          = $true
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | Boolean | `$false` | Turns UI tests on. |
+| `path` | String | `'tests/playwright'` | Repository-relative Playwright project containing `package.json`. BUILD packages source and lock files into the artifact for pre-deploy tests; `node_modules`, `.auth`, reports and test results are excluded. |
+| `runOn` | Array | `@('preExport', 'preDeploy')` | Stages: `preExport`, `preDeploy`, `postDeploy`. `preExport` runs after the pre-export hook and before solutions are captured. `preDeploy` runs after the pre-deploy hook and before imports. `postDeploy` runs after post-deploy hooks and settings, so it validates the newly imported version. |
+| `failOperation` | Boolean | `$true` | Stops EXPORT or DEPLOY when tests fail. When `$false`, reports are still produced and the operation continues with a warning. |
+| `timeoutMinutes` | Number | `30` | Passed to Playwright as `globalTimeout`. Pipeline job limits still apply. |
+| `accounts` | Array of slot names | `@()` | Named test accounts. Each slot becomes `ALM_TEST_<SLOT>_USERNAME` plus the credential names for the selected method. |
+| `accountAuthentication` | String | `'Password'` | `Password` signs in with a password and, when available, a TOTP seed. `Certificate` uses Microsoft Entra ID certificate-based authentication with a Base64 PFX certificate. Both methods need a username. See [Set up test accounts](#set-up-test-accounts). |
+| `environmentMode` | String | `'OptIn'` | `OptIn` runs only `environments`. `All` runs every environment except `excludedEnvironments`. |
+| `environments` | Array | `@()` | Platform environment names included in `OptIn` mode. Matching is case-insensitive. DEV names are `Dev-<branch>`. |
+| `excludedEnvironments` | Array | `@()` | Platform environment names skipped in `All` mode. |
+| `devWorkflow` | Boolean | `$true` | Generates the manual DEV test workflow or pipeline. Requires at least one account slot. |
 
 ## Project layout
 
@@ -86,50 +300,6 @@ and needs a certificate that the tenant trusts and binds to the test account.
 alternative that also supports password and certificate credentials, Azure Key Vault
 and cached storage state, but it does not generate TOTP codes.
 
-## Account slots
-
-A slot is a name such as `maker`, `approver` or `reader`. Every environment fills the
-same slots with its own users. `playwright.accountAuthentication` selects one method
-for all slots:
-
-- **Password** requires a username and password. A TOTP secret is optional only for
-  accounts without MFA; **password-only accounts are strongly discouraged**. Enable
-  MFA and configure an authenticator app TOTP seed. See
-  [OATH/TOTP token setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-manage-oath-tokens).
-- **Certificate** requires a username and a Base64 PFX certificate. The PFX password
-  is optional. See
-  [certificate-based authentication setup](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication)
-  and
-  [configure certificate authorities](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-configure-certificate-authorities).
-
-Both methods need a dedicated test account. Follow
-[Set up test accounts](../config/alm-config.md#set-up-test-accounts) for the Microsoft
-Entra ID configuration, including enabling MFA or certificate-based authentication and
-mapping the certificate to the account. Strongly prefer TOTP MFA or certificate
-authentication over password-only access.
-
-> [!IMPORTANT]
-> The scaffold never overwrites existing files. A project created before certificate
-> support needs the current `alm/auth.setup.ts` and `alm/accounts.ts`, or the
-> certificate handling merged into its own helper, before `accountAuthentication` is
-> set to `Certificate`.
-
-The scaffolded sign-in helper handles the standard Entra ID username, password, TOTP,
-certificate and "Stay signed in?" prompts. It also reports the Entra ID error text when
-an account or credential is rejected. Tenant branding or a custom sign-in policy can
-change the fields; update the selectors in `alm/auth.setup.ts` if needed. Push
-notifications and number matching cannot be completed unattended.
-
-## Test sign-in from setup
-
-Guided setup's **Test account sign-in** action runs the local auth project for one
-slot or all slots. It uses the values entered in the current setup run, so existing
-secrets that were not re-entered cannot be tested. Missing Node.js, dependencies,
-browsers or project files, and failed sign-ins, are warnings only; they never block
-setup.
-
-![Choosing the environment for an account sign-in test](../setup/screenshots/playwright-tests-account-test.png)
-
 ## Reports and failure behavior
 
 The runner writes an HTML report to `playwright-report/<stage>` and JUnit results to
@@ -147,6 +317,13 @@ artifacts and the stage results also appear on the pipeline's **Tests** tab.
 
 `playwright.failOperation = $true` stops EXPORT or DEPLOY; `$false` reports and
 continues. A manual DEV run always fails the workflow or pipeline when tests fail.
+
+## Manual DEV run
+
+Use the generated **TEST** workflow (GitHub Actions) or **TEST** pipeline (Azure
+DevOps). Choose the application branch whose `Dev-<branch>` environment should run,
+and optionally enter a Playwright `--grep` filter. The run uploads an HTML report and
+JUnit results, and fails when tests fail even if `failOperation` is `false`.
 
 ## Local run
 
@@ -193,6 +370,3 @@ pwsh ./pipelines/scripts/run-playwright-tests.ps1 `
   default.
 - Rotate TOTP seeds, passwords, certificates and PFX passwords like any other
   automation secret.
-
-See the [configuration reference](../config/alm-config.md#playwright-ui-tests) and
-[setup guide](../setup/playwright-tests.md).

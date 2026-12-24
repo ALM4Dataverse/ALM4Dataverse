@@ -59,7 +59,7 @@ and possible changes in the proposed build. A `COMPARE` run fails when confirmed
 is found, but it does not change the environment or gate separate DEPLOY runs. See the
 [environment analysis reference](../config/pipelines.md#environment-analysis).
 
-If [Playwright UI tests](../config/alm-config.md#playwright-ui-tests) are enabled for
+If [Playwright UI tests](adding-ui-tests.md) are enabled for
 this environment, `preDeploy` tests run after the `preDeploy` hook and before any
 solution import. `postDeploy` tests run after post-deploy settings. A failure stops the
 deployment when `failOperation` is `$true`. The report lists the test configuration as
@@ -77,7 +77,7 @@ full report anatomy, a sample report and per-surface coverage are in
 
 ## Choose A Build And Target
 
-Decide [how often to release and who admits a change](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-cadence-and-feature-flags/) first. Then promote the same build every time.
+Decide [how often to release and who admits a change](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approvals-and-promotion/) first. Then promote the same build every time.
 
 **Azure DevOps:** open the branch's DEPLOY pipeline and choose **Run pipeline**. In
 **Resources**, select the `build` resource's exact successful BUILD run. Select applicable
@@ -177,7 +177,7 @@ directory for upload.
 - Environment Analysis reports Package Deployer lifecycle behavior as **not assessed**
   in **Other configured items**; it still compares the solution packages.
 
-See [Package Deployer preview](../config/alm-config.md#package-deployer-preview) for
+See [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview) for
 configuration, artifact and compatibility details.
 
 ### Deploy A Package As A Customer Or External Recipient
@@ -372,8 +372,8 @@ Feature-specific context needed when that feature is configured:
 | --- | --- |
 | Dataverse solutions, activation, data, assets and hooks | Supply the base values above. Hooks run in the packaged environment with the default Dataverse connection, `DATAVERSE_URL` and the supplied environment variables. Provide every custom variable a hook reads, including a target-name variable if the hook needs to distinguish targets or operations; `$Context` does not include the target environment name or the DEPLOY/BUILD validation distinction. |
 | Power Pages classic and code sites | Supply `ALM_ENVIRONMENT_NAME` to select a classic site's deployment profile. Values used as `${OS.VARIABLE_NAME}` in a deployment profile must also be present in the environment. Code sites use the authenticated PAC profile. |
-| Code Apps | Solution-mode code apps need no extra values. `codeAppPublishMethod = 'pac'` uses the authenticated PAC profile and requires the identity to have the Power Platform API RBAC permissions described in [Code Apps](../config/alm-config.md#solutions). |
-| Dynamics 365 apps and Power Platform settings | Supply the Azure identity values. The identity needs the Power Platform API permissions described in [Dynamics 365 apps](../config/alm-config.md#dynamics-365-apps) and [Organization and Power Platform settings](../config/alm-config.md#organization-and-power-platform-settings). |
+| Code Apps | Solution-mode code apps need no extra values. `codeAppPublishMethod = 'pac'` uses the authenticated PAC profile and requires the identity to have the Power Platform API RBAC permissions described in [Code Apps](../setup/solutions-and-solution-checker.md#solution-settings). |
+| Dynamics 365 apps and Power Platform settings | Supply the Azure identity values. The identity needs the Power Platform API permissions described in [Dynamics 365 apps](../setup/d365-apps.md) and [Organization and Power Platform settings](../setup/configuration-settings.md). |
 | Bicep and Terraform modules | Supply every environment variable named by `scope.subscriptionId`, `scope.resourceGroup` and required `parameters`, plus any optional parameter variables you want to set. For Bicep, sign in to Azure CLI as the deployment identity. For Terraform, sign in with Azure CLI or supply the ARM credentials expected by the Terraform AzureRM configuration; the script maps `AZURE_TENANT_ID` to `ARM_TENANT_ID` and sets the module scope values. |
 | SharePoint PnP templates | Supply the site URL variable for each set (default `SHAREPOINT_SITE_URL`) and a federation context: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, a refreshable `AZURE_FEDERATED_TOKEN_FILE` and `AZURE_AUTHORITY_HOST`. A client secret or interactive Azure CLI sign-in alone is not accepted by the SharePoint PnP connection check. |
 | Power BI and Fabric workspaces | Supply `ALM_ENVIRONMENT_NAME`, the target workspace GUID variable named by each `workspaceIdEnvironmentVariable`, and the active `parameter.yml` `$ENV:` values. Supply the Azure identity values or sign in with Azure CLI; only the public cloud is currently tested for Fabric deployment. |
@@ -403,7 +403,7 @@ operations differ in their target and package selection: `DEPLOY` deploys the se
 build to a deployment environment, `IMPORT` builds from source and deploys unmanaged
 packages to a development environment, and BUILD validation deploys to its validation
 environment.
-Optional item and hook [`dependsOn` dependencies](../config/alm-config.md#deployment-dependencies)
+Optional item and hook [`dependsOn` dependencies](../setup/deployment-ordering.md)
 can move individual items or add dependency ordering to hooks without changing items
 that keep their defaults. See
 [deployment order concepts](../setup/deployment-ordering.md#concepts) for diagrams of
@@ -498,7 +498,7 @@ the default sequence and advanced overrides, and
 > **Advanced: single-solution migrations.** A single solution uses `Auto` import mode,
 > which can apply its upgrade before `dataMigrations`. The multi-solution staging window
 > does not exist in that case. Plan a separate migration release if your migration requires
-> components that the upgrade removes. See [hook ordering](../config/alm-config.md#hooks).
+> components that the upgrade removes. See [hook ordering](writing-hooks.md#hook-stages).
 
 ### Unmanaged changes in the target
 
@@ -525,7 +525,7 @@ changes instead:
 3. Block new changes with
    [`IsLockdownOfUnmanagedCustomizationEnabled`](adding-dataverse-components.md#organization-wide-settings).
 
-See [why direct changes hide or lose fixes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solution-layers-and-component-inclusion/)
+See [why direct changes hide or lose fixes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solution-layers/)
 for how to handle one you find.
 
 ### Unmanaged imports

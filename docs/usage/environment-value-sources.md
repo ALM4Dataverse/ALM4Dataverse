@@ -1,17 +1,29 @@
-# Environment value sources
+# Environment Value Sources
 
 GitHub or Azure DevOps variables and secrets are the recommended default for per-environment
 values. You can instead read variables from a repository JSON file and secrets from
-Azure Key Vault, separately for variables and secrets, globally for every environment
-and with optional per-environment overrides. This page is the behaviour contract —
-sources, precedence, reserved names and runtime loading. For the editor screens, see
-[Environment Value Sources](../setup/environment-value-sources.md) in guided setup; for
-the commands, see [`alm4d value-source`](../cli/value-source.md).
+Azure Key Vault, separately, for every environment and with optional per-environment
+overrides. The CLI equivalent is [`alm4d value-source`](../cli/value-source.md).
 
 > **Concepts first:** where a value lives decides who can change it, how that change is
 > reviewed, and how it rotates. See
 > [Environment-specific settings, values and secrets](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/settings-and-secrets/)
 > in the Enterprise ALM guide before choosing a source.
+
+## Configure In Guided Setup
+
+Open **Advanced** and select **Configure environment value sources**. The main screen shows
+the default sources and any environment overrides.
+
+![Environment variables and secrets storage screen showing the default sources and an environment override](../setup/screenshots/environment-value-sources-editor.png)
+
+For variables, choose the file path and the branch that holds it. For secrets, pick an
+accessible vault or type its name, set the naming convention, then map individual
+variables: use the convention, pick a secret, type a name or template, or disable it.
+
+![Default variables source editor with repository file path and branch fields](../setup/screenshots/environment-value-sources-variables-editor.png)
+
+![Key Vault secret mapping screen listing sensitive runtime variables and their mappings](../setup/screenshots/environment-value-sources-keyvault-secrets.png)
 
 ## Variables Sources
 
@@ -21,12 +33,6 @@ deployment values on a branch separate from the branches that build artifacts; c
 the current branch shows warning `ALM-030` because changing values there can invalidate
 artifact versions and labels. See
 [configuration warnings](../config/configuration-warnings.md).
-
-
-Choosing the branch shows the recommended separate-branch option and marks the current
-branch as not recommended:
-
-
 ```powershell
 environmentValueSources = @{
     variables = @{
@@ -76,7 +82,6 @@ request.
 Choose between GitHub or Azure DevOps secrets (default) and Azure Key Vault, with a secret-name
 convention and optional per-variable mappings.
 
-
 ```powershell
 environmentValueSources = @{
     secrets = @{
@@ -105,6 +110,8 @@ environmentValueSources = @{
 - `convention.template` defaults to `{environmentPrefix}-{name}` and must contain `{name}`
   exactly once. Placeholders: `{environment}`, `{environmentPrefix}`, and `{name}` (runtime
   variable name with underscores replaced by hyphens).
+  For example, `TEST-main` resolves `DataverseEnvVar_contoso_ApiKey` from
+  `TEST-MAIN-DataverseEnvVar-contoso-ApiKey`.
 - `convention.unprefixedFallback` (default `$true`) also loads unprefixed `{name}` secrets
   as lower-priority fallbacks. Environment-prefixed matches win.
 - `keyVault.secrets` optionally maps a runtime variable to a vault secret name template or
@@ -123,12 +130,6 @@ environmentValueSources = @{
   tokens for the cloud's Key Vault resource audience (`https://vault.azure.net` for the public
   cloud) while addressing the configured vault for REST calls. Secret values loaded from
   Key Vault must be single-line so they can be masked safely in build logs.
-
-In guided setup you can pick a vault from the signed-in Azure CLI session (or enter
-its name manually) and edit each mapping: use the convention, pick a secret, enter a
-name or template, or disable the variable. See the
-[setup guide](../setup/environment-value-sources.md).
-
 
 ## Per-Environment Overrides
 
@@ -183,8 +184,3 @@ configured target values without including them in the report.
   branch). Reading from a different repository is not currently supported.
 - Platform authentication secrets such as `AZURE_CLIENT_SECRET` continue to use GitHub or
   Azure DevOps storage so Azure login can run before Key Vault secrets are loaded.
-
-## Configure in guided setup
-
-The editor screens are in [Environment Value Sources](../setup/environment-value-sources.md);
-the same settings are available from [`alm4d value-source`](../cli/value-source.md) commands.

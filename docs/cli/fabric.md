@@ -36,4 +36,4 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Power BI and Fabric workspaces setup guide](../setup/fabric.md)
+- [Power BI and Fabric workspaces setup guide](../usage/powerbi-fabric.md)

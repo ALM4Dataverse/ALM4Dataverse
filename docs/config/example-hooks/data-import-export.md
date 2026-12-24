@@ -4,7 +4,7 @@
 > **Advanced.** For most configuration data, use the `data` setting. It
 > exports, packages and deploys configuration records without custom scripts. Start with
 > [Version configuration data](../../usage/versioning-configuration-data.md) and the
-> [configuration data reference](../alm-config.md#configuration-data).
+> [configuration data reference](../../usage/versioning-configuration-data.md).
 >
 > Use the hook approach on this page only when you need custom logic the `data` setting
 > cannot express, such as conditional exports, cross-table transformations, or custom
@@ -136,6 +136,6 @@ Test record creation and updates, relationships, deletion markers, and a second 
 target before enabling deletion in production.
 
 For schema-changing migrations that need both old and new columns, use the
-[`dataMigrations` hook](../alm-config.md#hooks) and review its single-solution timing
+[`dataMigrations` hook](../../usage/writing-hooks.md#hook-stages) and review its single-solution timing
 caveat. For the full lifecycle of hook-based records, see
 [Writing hooks](../../usage/writing-hooks.md).

@@ -43,7 +43,7 @@ Describe 'Setup security assignments' {
         @($issues | Where-Object Severity -eq 'Error' | Where-Object Message -Match 'duplicate').Count | Should -Be 1
 
         Mock Read-TextWithDefault { return 'Role A, role a, Role B' }
-        $roles = Select-SetupSecurityRoleSet -Catalog $null -BusinessUnit '' -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $roles = Select-SetupSecurityRoleSet -Catalog $null -BusinessUnit '' -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable'
         $roles | Should -Be @('Role A', 'Role B')
     }
 
@@ -68,7 +68,7 @@ Describe 'Setup security assignments' {
         $team = Select-SetupSecurityTeam `
             -Catalog $catalog `
             -AllowSystemManaged `
-            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpDocRelativePath 'docs/usage/security-assignments.md' `
             -HelpRef 'stable'
         $team.Name | Should -Be 'Team A'
         ($script:teamItems -join '|') | Should -Not -Match 'Access A'
@@ -90,7 +90,7 @@ Describe 'Setup security assignments' {
         $result = Read-SetupSecurityRoleRule `
             -Rule $rule `
             -Catalog $null `
-            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpDocRelativePath 'docs/usage/security-assignments.md' `
             -HelpRef 'stable'
         $result['unknownRule'] | Should -Be 'keep'
         $result.principal['extraPrincipal'] | Should -Be 'keep'
@@ -203,7 +203,7 @@ Describe 'Setup security assignments' {
         $result = Invoke-SetupSecurityAssignmentEditor `
             -Configuration ([ordered]@{}) `
             -EnvironmentUrl '' `
-            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpDocRelativePath 'docs/usage/security-assignments.md' `
             -HelpRef 'stable'
 
         $result.Changed | Should -BeTrue
@@ -262,7 +262,7 @@ Describe 'Setup security assignments' {
         $result = Invoke-SetupSecurityAssignmentEditor `
             -Configuration $configuration `
             -EnvironmentUrl '' `
-            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpDocRelativePath 'docs/usage/security-assignments.md' `
             -HelpRef 'stable'
 
         $result.Changed | Should -BeTrue
@@ -291,15 +291,15 @@ Describe 'Setup security assignments' {
             Roles         = @([pscustomobject]@{ roleid = 'role-a'; name = 'Role A'; businessunitid = 'bu-1'; isautoassigned = $false })
         }
         $catalog.Teams.Count | Should -Be 2
-        (Select-SetupSecurityUser -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable') | Should -Be 'user@example.com'
-        $team = Select-SetupSecurityTeam -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        (Select-SetupSecurityUser -Catalog $catalog -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable') | Should -Be 'user@example.com'
+        $team = Select-SetupSecurityTeam -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable'
         $team.Name | Should -Be 'Team A'
-        $profileName = Select-SetupSecurityProfile -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $profileName = Select-SetupSecurityProfile -Catalog $catalog -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable'
         $profileName | Should -Be 'Profile A'
-        (Select-SetupSecurityBusinessUnit -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable') | Should -Be 'BU1'
-        $roles = Select-SetupSecurityRoleSet -Catalog $catalog -BusinessUnit 'BU1' -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        (Select-SetupSecurityBusinessUnit -Catalog $catalog -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable') | Should -Be 'BU1'
+        $roles = Select-SetupSecurityRoleSet -Catalog $catalog -BusinessUnit 'BU1' -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable'
         $roles | Should -Be @('Role A')
-        $principal = Select-SetupSecurityPrincipal -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $principal = Select-SetupSecurityPrincipal -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/usage/security-assignments.md' -HelpRef 'stable'
         $principal.type | Should -Be 'User'
     }
 

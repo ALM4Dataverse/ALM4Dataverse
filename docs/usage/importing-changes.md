@@ -21,7 +21,7 @@ The `IMPORT` pipeline for each repo is used:
 > It packs the selected source and imports unmanaged solutions. Use [DEPLOY](deploying.md)
 > to promote a previously built package without rebuilding it.
 
-> **Concepts first:** [Resolve concurrent changes in source](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/repository-structure/) before synchronizing a development environment.
+> **Concepts first:** [Resolve concurrent changes in source](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/source-control/) before synchronizing a development environment.
 
 ## Before You Import
 
@@ -78,7 +78,7 @@ checker rules and
 Code Apps are built and published exactly as in BUILD and DEPLOY, so a configured app
 needs a committed npm lock file and must already be in its solution. See
 [Power Apps Code Apps](adding-dataverse-components.md#power-apps-code-apps) and the
-[`codeApps` setting](../config/alm-config.md#solutions). Configured
+[`codeApps` setting](../setup/solutions-and-solution-checker.md#solution-settings). Configured
 [Power BI and Fabric workspaces](powerbi-fabric.md) also deploy during IMPORT using the
 pinned Fabric CLI and the development target's configured workspace GUID.
 

@@ -14,7 +14,7 @@ flowchart LR
 
 > **Concepts first:** pinning is a reproducibility and supply-chain decision — what code
 > was reviewed, and when it changes. See
-> [dependencies and pinning](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/dependencies-and-pinning/)
+> [dependencies and pinning](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-supply-chain/)
 > and [scaling across repositories](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/scaling-across-repositories/)
 > in the Enterprise ALM guide.
 

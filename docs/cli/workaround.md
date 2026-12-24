@@ -21,7 +21,7 @@ fixed or the affected content is not used. The agent file attachment workaround 
 encoded attachment names during EXPORT, BUILD and deployment. It requires a supported
 ALM4Dataverse version profile with the `workarounds` capability; older pinned versions
 report the feature as unsupported. See the
-[configuration reference](../config/alm-config.md#workarounds) and
+[configuration reference](../setup/build-export-tuning.md#agent-file-attachment-workaround) and
 [build, export and deployment tuning](../setup/build-export-tuning.md).
 
 ## Shared Options And Behavior
@@ -34,4 +34,4 @@ help.
 
 - [CLI overview](overview.md)
 - [Using the CLI from agents](agents.md)
-- [Configuration reference](../config/alm-config.md#workarounds)
+- [Configuration reference](../setup/build-export-tuning.md#agent-file-attachment-workaround)

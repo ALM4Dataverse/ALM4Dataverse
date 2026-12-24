@@ -603,7 +603,7 @@ function Select-SetupKeyVaultName {
         [Parameter()][string]$CurrentValue = '',
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -657,7 +657,7 @@ function Invoke-SetupEnvironmentKeyVaultSecretEditor {
         [Parameter()][string]$EnvironmentName = 'TEST',
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -747,7 +747,7 @@ function Invoke-SetupEnvironmentKeyVaultMappingsEditor {
         [Parameter()][string]$EnvironmentName = 'TEST',
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -849,7 +849,7 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
         [Parameter()][AllowEmptyString()][string]$EnvironmentName = 'TEST',
         [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][switch]$AllowUseDefault,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -973,7 +973,7 @@ function Invoke-SetupEnvironmentSecretsSourceEditor {
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1088,7 +1088,7 @@ function Invoke-SetupEnvironmentOverrideEditor {
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
@@ -1160,7 +1160,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
         [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 

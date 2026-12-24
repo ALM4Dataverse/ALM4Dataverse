@@ -5,7 +5,7 @@ components that depend on them. ALM4Dataverse validates local modules during
 BUILD and deploys configured modules automatically during DEPLOY, before
 solution imports. For Dataverse components, see [Adding Dataverse components](adding-dataverse-components.md).
 
-> **Concepts first:** [Plan for partial deployment](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/adjacent/azure-infrastructure/). An Azure write can survive a failed solution import.
+> **Concepts first:** [Plan for partial deployment](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/outside-dataverse/). An Azure write can survive a failed solution import.
 
 ## Plan and develop
 
@@ -25,10 +25,12 @@ commit it or package it as an asset.
 
 ## Configure a module
 
-Add a module through **Advanced > Bicep and Terraform modules** or edit
-`alm-config.psd1`. A scope is explicit for every module. Parameter values name
-environment variables, not their values. Mark a parameter optional only when
-the module declares a default:
+Add a module through **Advanced > Bicep and Terraform modules**, with
+[`alm4d infrastructure-module`](../cli/infrastructure-module.md), or in `alm-config.psd1`. **Scaffold Bicep
+module** and **Scaffold Terraform module** create a starter folder; they refuse one that
+already contains files.
+
+![Prompt for a new infrastructure module folder](../setup/screenshots/module-scaffold-folder.png)
 
 ```powershell
 modules = @(
@@ -48,12 +50,21 @@ modules = @(
 )
 ```
 
+- `type` is `bicep` or `terraform`.
+- `path` is a repository-local file or folder. Registry and other source references are not
+  supported, because DEPLOY uses the files BUILD packaged.
+- `scope` is required. `subscriptionId` and `resourceGroup` hold environment-variable names,
+  not Azure values, and the variables must be present and non-empty. Management-group and
+  location settings are configuration values.
+- `parameters` maps each module parameter to the environment variable that supplies it. Mark
+  one optional only when the module declares a default.
+- `dependsOn` is optional; see [deployment order](../setup/deployment-ordering.md).
+
 Required variables fail when absent. An absent optional variable is omitted so
 the module default applies; a present empty value is passed through and must
 still match the parameter type. Bicep string values are passed literally; for
 other types, supply JSON such as `true`, `42`, `[1,2]`, or `{"name":"example"}`.
-See the [Bicep parameter reference](../config/alm-config.md#bicep-and-terraform-modules)
-for details. Configure
+See [Bicep parameter types](#bicep-parameter-types). Configure
 target-specific values as CI variables or secrets. See [GitHub secrets](../config/github-secrets.md)
 and [Azure DevOps variable groups](../config/azdo-environment-variable-group.md#secret-values).
 
@@ -73,13 +84,48 @@ and automatically packaged data folders, including explicitly listed paths. Asse
 a Terraform module path also exclude `.git`, `.aws` and `.azure` directories, variable
 and plan files such as `terraform.tfvars` and `tfplan`, environment files such as `.env`
 and `.npmrc`, credential files and private keys, and certificate files such as `.pfx`,
-`.pem` and `.cer`. The [assets reference](../config/alm-config.md#assets) lists the full
+`.pem` and `.cer`. See [assets](writing-hooks.md#assets) for the full
 set of filtered names and extensions. Other asset files are copied as-is.
 Never include variable files, saved plans, credentials, or other secrets in an
 asset. Check module folders too: filename filtering is not a substitute for
 keeping sensitive files out of the repository and build artifact.
 
+### Bicep parameter types
+
+For Bicep, DEPLOY reads parameter types from the compiled template. Environment
+values for `string` and `secureString` are literal, including values such as
+`true` or `123`. Use JSON for other types: for example, `42` for `int`, `true`
+or `false` for `bool`, `[1,2]` for `array`, and `{"name":"example"}` for
+`object` or `secureObject`. Nullable non-string parameters also accept JSON
+`null`. Invalid values, undeclared parameters, and missing template-required
+parameters fail deployment without reporting their values. Secret-bearing
+parameter files are access-restricted and removed after deployment. Resolved module
+scope and parameter values stay local to deployment or plan-only analysis; hooks receive
+the merged configuration with unresolved module declarations and environment-variable
+names, and default hook diagnostics redact resolved module values.
+
+### Terraform scope inputs
+
+Terraform modules receive the resolved scope through the reserved
+`TF_VAR_alm_scope_type`, `TF_VAR_alm_subscription_id`,
+`TF_VAR_alm_resource_group`, `TF_VAR_alm_location`, and
+`TF_VAR_alm_management_group_id` inputs. Use the corresponding Terraform
+variables when the module needs the declared target; `ARM_SUBSCRIPTION_ID` and
+the authenticated `ARM_TENANT_ID` are also set for Azure.
+The names `alm_scope_type`, `alm_subscription_id`, `alm_resource_group`,
+`alm_location`, and `alm_management_group_id` are reserved and cannot be used
+as module parameter names.
+
+### Tool downloads
+
+When infrastructure modules are configured, Bicep and Terraform archives are downloaded
+only after their vendor-published SHA-256 digests have been checked. The verified tools
+are cached under the runner user's `.alm4dataverse/tools` directory.
+
 ## Build and deploy
+
+> [!IMPORTANT]
+> DEPLOY runs Terraform with `apply -auto-approve`. Approving a release does not approve a saved Terraform plan. If you must apply the exact reviewed plan, leave that module out of this deployment and use a separate gated infrastructure job. Changes to Azure survive a later failure in Dataverse.
 
 BUILD runs Bicep validation and `terraform init -backend=false` plus
 `terraform validate`. DEPLOY runs Bicep through Azure CLI and runs Terraform
@@ -97,6 +143,4 @@ to BUILD and each deployment target; hooks cannot provide missing values after
 validation.
 
 Custom hooks remain available for other application-specific work, but a hook is
-not required to deploy configured infrastructure modules. See the [module setup
-guide](../setup/infrastructure-modules.md), [configuration reference](../config/alm-config.md#bicep-and-terraform-modules),
-[Building releases](building-releases.md), and [Deploying](deploying.md).
+not required to deploy configured infrastructure modules.

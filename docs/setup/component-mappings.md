@@ -12,7 +12,7 @@ mapping, Code App or Code Site appears as a selectable subitem with its own icon
 **Add a mapping**, **Add a Code App** and **Add a Code Site** start those add flows
 directly from the setup map.
 
-> **Concepts first:** Decide [who will support source projects](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/skills-and-support/), then see what changes for [bundled web resources](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/web-resources-frontend/) and [Code Apps](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/code-apps/).
+> **Concepts first:** Decide [who will support source projects](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/moving-to-pro-code/), then see what changes for [bundled web resources](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/) and [Code Apps](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/).
 
 ## Menu and prompt sequence
 
@@ -24,7 +24,7 @@ key screens.
 The warning is visible without opening the optional step, so users can continue with
 the rest of setup or address the missing mapping immediately.
 
-![Optional component-mapping step with an unmapped warning](./screenshots/component-mapping-main-menu.png)
+![Optional component-mapping step with an unmapped warning](screenshots/component-mapping-main-menu.png)
 
 ### Component mapping menu
 
@@ -34,11 +34,11 @@ unmapped row to map that component, or a configured row to open its actions. Con
 rows also have a direct **Remove** action. Add actions are above the table; refresh and
 **Done** are below it.
 
-![Available and configured component table between menu actions](./screenshots/component-mapping-menu.png)
+![Available and configured component table between menu actions](screenshots/component-mapping-menu.png)
 
 Unmapped Code Sites appear in the table with their solution and mapping status:
 
-![Unmapped Code Site as a selectable table row](./screenshots/component-mapping-code-site.png)
+![Unmapped Code Site as a selectable table row](screenshots/component-mapping-code-site.png)
 
 ### Locating source files
 
@@ -71,7 +71,7 @@ checkout and refuses to overwrite local changes. A typed relative path must exis
 repository root before Apply; an absolute or `%VARIABLE%` source is accepted without
 browsing because it exists only during BUILD.
 
-![Repository folder browser with refresh action](./screenshots/component-mapping-browser.png)
+![Repository folder browser with refresh action](screenshots/component-mapping-browser.png)
 
 ### Scaffolding starter projects
 
@@ -81,7 +81,7 @@ existing one. Choose **Scaffold plug-in project**, **Scaffold web resource proje
 repository-relative path, refuses to overwrite a non-empty folder, and adds the new
 mapping, Code App or Code Site to the selected solution configuration.
 
-![Prompt for a new plug-in project folder](./screenshots/component-mapping-scaffold-plugin.png)
+![Prompt for a new plug-in project folder](screenshots/component-mapping-scaffold-plugin.png)
 
 Setup uses published tools where available:
 
@@ -142,9 +142,9 @@ output folder. Code Sites do not use deployment profiles, so the site must read 
 environment-specific values at run time. The same paths can be edited from a solution's
 **Advanced settings** (**Code site paths**) and persist to `codeSites`.
 
-![Code Site folder browser](./screenshots/component-mapping-code-site-folder.png)
+![Code Site folder browser](screenshots/component-mapping-code-site-folder.png)
 
-![Code site paths prompt in a solution's advanced settings](./screenshots/solution-code-site-path-prompt.png)
+![Code site paths prompt in a solution's advanced settings](screenshots/solution-code-site-path-prompt.png)
 
 ### Editing configured entries
 
@@ -218,7 +218,7 @@ solutions = @(
 ```
 
 Code Apps use project paths and an optional publish method (`solution` patches the
-solution package before import, the default; `code` uses PAC code push after import):
+solution package before import, the default; `pac` uses PAC code push after import):
 
 ```powershell
 solutions = @(
@@ -243,5 +243,53 @@ solutions = @(
 
 </details>
 
-See the [configuration reference](../config/alm-config.md#guided-component-mappings)
-for validation and all supported mapping options.
+## Mapping reference
+
+- `type` (required): `Folder`, `FileToFile`, or `FileToPath`, matching the
+  SolutionPackager directive.
+- `source` (required): Path to the source file or folder. Relative paths are
+  resolved from the repository root; absolute paths and `%variable%`
+  environment-variable references are also supported. The guided source picker can
+  browse repository paths or accept an absolute path or `%VARIABLE%` reference that
+  only exists in the build environment.
+- `destination` (required): Path or pattern in the solution package. Relative
+  paths are resolved from that solution's folder; absolute paths and
+  `%variable%` references are also supported.
+- `buildCommand` (optional): Command to run before packing this mapping's
+  source during BUILD. EXPORT does not run build commands. It uses `executable`,
+  an `arguments` array, optional `workingDirectory`, optional `parallel`
+  (default `$true`), and an optional `name` used in build logs. Guided setup edits
+  all five fields and preserves any other keys in the existing command.
+
+Source paths are checked after build commands run. The mapping array's order is
+preserved in the generated mapping XML and therefore determines precedence
+when rules overlap.
+
+The directives follow the [official SolutionPackager mapping specification](https://learn.microsoft.com/en-us/power-platform/alm/solution-packager-tool):
+
+- `Folder` maps folder hierarchies and does not support wildcards or file names.
+- `FileToFile` requires a filename in both `map` and `to`; filename wildcards
+  are not supported, although the folder wildcard `\**` is.
+- `FileToPath` requires a filename or filename pattern in `map` (for example,
+  `*.ext` or `*.*`); `to` must be a folder path without a filename.
+- Earlier directives take precedence. A matched file must exist in at least
+  one alternative location or SolutionPackager reports an error.
+
+ALM4Dataverse generates the XML mapping file from `mappings` in a temporary
+location for packing and unpacking and removes it afterward; users do not
+maintain a separate mapping file. The former `mappingFile` and solution-level
+`buildCommands` settings are not accepted. BUILD and export package comparison
+require a version of `Rnwood.Dataverse.Data.PowerShell` that supports mapping-aware
+packaging and unpacking; the pipeline fails early with an instruction to update the
+module dependency if that support is unavailable. The mapping-aware unpack operations
+retain automatic `.msapp` folder preprocessing.
+
+Build commands use an executable and an argument array (not a shell command
+string); each argument is passed as a distinct process argument.
+`workingDirectory` is optional and defaults to the repository root; relative
+working directories are resolved from that root. Commands are grouped by
+consecutive `parallel` values in mapping order. Parallel commands run
+concurrently, limited by `build.maxParallel`; set an individual command's
+`parallel = $false` to run it sequentially. Groups execute in order, and all
+commands finish before solution packing begins. When `build.parallel = $false`,
+all commands run sequentially in solution and mapping order.

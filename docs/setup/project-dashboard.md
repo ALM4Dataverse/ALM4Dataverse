@@ -61,9 +61,9 @@ list and offers **Review warnings and errors** in its menu.
 See [configuration warnings](../config/configuration-warnings.md) for the rule catalogue,
 suppressions and error-level rules.
 
-![Configuration warnings review listing severity, rule, finding and setup step with edit and suppress actions](./screenshots/dashboard-warning-review.png)
+![Configuration warnings review listing severity, rule, finding and setup step with edit and suppress actions](screenshots/dashboard-warning-review.png)
 
-![Suppression scope prompt opened from the warnings table](./screenshots/dashboard-warning-suppress.png)
+![Suppression scope prompt opened from the warnings table](screenshots/dashboard-warning-suppress.png)
 
 ## Actions
 
@@ -111,8 +111,8 @@ expose the setup token without encryption. Use Azure Cloud Shell Web preview or 
 port forwarding for access from another machine; these keep the local listener behind the
 platform's authenticated encrypted tunnel.
 
-![PREVIEW project dashboard showing the configuration warning bar, branch, commit and environment status](./screenshots/github-dashboard.png)
+![PREVIEW project dashboard showing the configuration warning bar, branch, commit and environment status](screenshots/github-dashboard.png)
 
-![Release coverage showing each build against the branch's deployment environments](./screenshots/github-dashboard-builds.png)
+![Release coverage showing each build against the branch's deployment environments](screenshots/github-dashboard-builds.png)
 
 For setting up an application repository, see [Automated Setup](automated-setup.md).

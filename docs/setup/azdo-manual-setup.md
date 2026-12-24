@@ -266,8 +266,8 @@ List solutions by unique name in dependency order in `alm-config.psd1`:
 }
 ```
 
-Configure [Solution Checker](../config/alm-config.md#solution-check-pac-solution-check),
-the [`data`](../config/alm-config.md#configuration-data) entries, additional assets or
+Configure [Solution Checker](solutions-and-solution-checker.md#solution-checker),
+the [`data`](../usage/versioning-configuration-data.md) entries, additional assets or
 hooks, and unmanaged deployment only where needed.
 
 Branch environments drive the generated pipelines. Configure the `branches` map so each

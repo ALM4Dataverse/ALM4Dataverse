@@ -13,14 +13,14 @@ flowchart LR
 The `EXPORT` workflow or pipeline copies your configured solutions and any selected data
 from the development environment into your repository.
 
-> **Concepts first:** [Agree which copy is authoritative](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/source-of-truth/) before exporting over files another contributor is editing.
+> **Concepts first:** [Agree which copy is authoritative](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/source-control/) before exporting over files another contributor is editing.
 
 ## Before You Export
 
 - Save and publish the intended maker changes, and confirm the configured solutions contain all required components.
 - Check the selected branch and its development Dataverse URL. EXPORT writes to that branch directly; it does not open a pull request.
 - Coordinate with other makers using the same development environment. All configured solution changes are exported, not just yours.
-- If [Playwright UI tests](../config/alm-config.md#playwright-ui-tests) are enabled for this environment, they run after the `preExport` hook and before solutions are captured. A failure stops the export when `failOperation` is `$true`.
+- If [Playwright UI tests](adding-ui-tests.md) are enabled for this environment, they run after the `preExport` hook and before solutions are captured. A failure stops the export when `failOperation` is `$true`.
 
 > [!IMPORTANT]
 > Ensure the automation identity can export solutions, update solution versions,
@@ -103,7 +103,7 @@ that decides how it deploys:
 
 You don't choose between update and upgrade at deployment time. Check the version change in
 the EXPORT commit: an unexpected Minor increase means something has gone from the solution.
-See [update versus upgrade](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solutions-and-packages/).
+See [update versus upgrade](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions/).
 
 > [!NOTE]
 > **Advanced: version calculation and reservations.** The branch's configured
@@ -165,7 +165,7 @@ Set `export.parallel = $false` in `alm-config.psd1` for sequential exports.
 `export.maxParallel` controls simultaneous package exports;
 `export.maxConcurrentOperations` limits package exports and environment version
 updates together. Both limits accept integers from `1` to `8`. Custom hooks are
-outside these limits. See [Export Processing settings](../config/alm-config.md#export-processing).
+outside these limits. See [Export Processing settings](../setup/build-export-tuning.md#export-concurrency).
 
 Waiting for an export worker, an export hook worker or a shared operation slot is bounded
 by `importTimeoutSeconds` (default three hours). If a worker hangs, EXPORT fails with the

@@ -3661,7 +3661,7 @@ switch ($scene) {
             -RequirePreview `
             -ApplyAction { return $null } `
             -ApplyActionName 'Create shared repository' `
-            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' | Out-Null
+            -HelpDocRelativePath 'docs/usage/updating.md' | Out-Null
     }
     'shared-repository-only-create-completion' {
         $isAzDoCreation = $provider -eq 'azdo'
@@ -3682,7 +3682,7 @@ switch ($scene) {
                 -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
                 -NextStepLinks @(
                     @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
                 )
         }
         else {
@@ -3703,7 +3703,7 @@ switch ($scene) {
                 -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
                 -NextStepLinks @(
                     @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
                 )
         }
     }
@@ -3721,13 +3721,13 @@ switch ($scene) {
             -RequirePreview `
             -ApplyAction { return $null } `
             -ApplyActionName 'Apply shared repository update' `
-            -HelpDocRelativePath 'docs/setup/shared-repository-updates.md' | Out-Null
+            -HelpDocRelativePath 'docs/usage/updating.md' | Out-Null
     }
     'shared-upstream-repository-prompt' {
         Read-SharedRepositoryUpstreamRepositoryName `
             -DetectedRepository 'contoso/shared-upstream' `
             -PreferredRepository '' `
-            -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'shared-upstream-release-picker' {
@@ -3744,7 +3744,7 @@ switch ($scene) {
                 "Current upstream release 'v1.35.0' was taken from the .github/upstream-release.json tracking metadata.",
                 'Upstream releases after the current release are listed, including prereleases; the latest stable release is first.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'shared-upstream-authentication' {
@@ -3756,7 +3756,7 @@ switch ($scene) {
             Read-SharedRepositoryUpstreamGitHubAuthentication `
                 -UpstreamRepository 'contoso/private-upstream' `
                 -ErrorMessage "Could not list the releases of upstream repository 'contoso/private-upstream'. Response status code does not indicate success: 404 (Not Found)." `
-                -PromptGuidanceDocRelativePath 'docs/setup/shared-repository-updates.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
                 -PromptGuidanceRef $script:ALM4DataverseRef
         }
         finally {
@@ -3782,7 +3782,7 @@ switch ($scene) {
             -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
             -NextStepLinks @(
                 @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/shared-repository-updates.md') }
+                @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
             )
     }
     'cloud-selection' {
@@ -5147,7 +5147,7 @@ switch ($scene) {
             -Prompt 'Repository-relative template set folder to create' `
             -DefaultValue 'sharepoint/site' `
             -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/sharepoint-pnp.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/sharepoint-pnp-templates.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'fabric-scaffold-path' {
@@ -5155,7 +5155,7 @@ switch ($scene) {
             -Prompt 'Repository-relative workspace folder path to create' `
             -DefaultValue 'fabric/sales' `
             -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/fabric.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/powerbi-fabric.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'sharepoint-pnp-menu' {
@@ -5201,7 +5201,7 @@ switch ($scene) {
                 -Configuration $captureFabricConfiguration `
                 -InitialEditTarget $initialEditTarget `
                 -Defaults $captureFabricDefaults `
-                -HelpDocRelativePath 'docs/setup/fabric.md' `
+                -HelpDocRelativePath 'docs/usage/powerbi-fabric.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         if ($captureMode -eq 'Web') {
@@ -5232,21 +5232,21 @@ switch ($scene) {
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
             -InitialEditTarget $initialEditTarget `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'assets-and-hooks-menu' {
         Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'assets-and-hooks-asset-source' {
         Read-SetupDeploymentRepositoryPath `
             -RepositoryRoot $captureAssetRoot `
             -Title 'Choose an asset file or folder' `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'assets-and-hooks-hook-stage' {
@@ -5254,7 +5254,7 @@ switch ($scene) {
             -Stage 'postDeploy' `
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
-            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpDocRelativePath 'docs/usage/writing-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'assets-and-hooks-scaffold-script' {
@@ -5262,7 +5262,7 @@ switch ($scene) {
             -Prompt 'Hook script path (repository-relative)' `
             -DefaultValue 'hooks/postdeploy.ps1' `
             -PromptGuidanceLines @('Use a new .ps1 or .pwsh path. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/writing-hooks.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'deployment-assurance-step' {
@@ -5283,7 +5283,7 @@ switch ($scene) {
         Invoke-SetupDeploymentAssuranceEditor `
             -Configuration $captureAssuranceConfiguration `
             -KnownEnvironments $captureAssuranceEnvironments `
-            -HelpDocRelativePath 'docs/setup/deployment-assurance.md' `
+            -HelpDocRelativePath 'docs/usage/deployment-assurance.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'dataverse-requirement-step' {
@@ -5333,7 +5333,7 @@ switch ($scene) {
         Invoke-SetupCmrEditor `
             -Configuration $script:captureCmrConfiguration `
             -Defaults $script:captureCmrDefaults `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-app-editor' {
@@ -5341,7 +5341,7 @@ switch ($scene) {
             -Configuration $script:captureCmrConfiguration `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'App'; Index = 0 }) `
             -Defaults $script:captureCmrDefaults `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-connection-reference-overrides' {
@@ -5349,7 +5349,7 @@ switch ($scene) {
         Invoke-SetupCmrConnectionReferenceOverridesEditor `
             -App $captureCmrApp `
             -AppKey 'contoso-portal' `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-dataset-overrides' {
@@ -5359,7 +5359,7 @@ switch ($scene) {
             -ReferenceOverride $captureCmrOverride `
             -AppKey 'contoso-portal' `
             -ReferenceName 'shared-ref' `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-app-settings-overrides' {
@@ -5367,7 +5367,7 @@ switch ($scene) {
         Invoke-SetupCmrAppSettingsEditor `
             -App $captureCmrApp `
             -AppKey 'contoso-portal' `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'cmr-configuration-files' {
@@ -5375,7 +5375,7 @@ switch ($scene) {
         Invoke-SetupCmrConfigurationFilesEditor `
             -App $captureCmrApp `
             -AppKey 'contoso-portal' `
-            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'configuration-settings-menu' {
@@ -5429,7 +5429,7 @@ switch ($scene) {
             -InitialEditTarget $captureTarget `
             -KeyVaultNameProvider { @('contoso-alm-kv', 'contoso-test-kv') } `
             -KeyVaultSecretNameProvider { @('TEST-MAIN-DataverseEnvVar-contoso-ApiKey', 'TEST-MAIN-DataverseEnvVar-contoso-ApiSecret') } `
-            -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+            -HelpDocRelativePath 'docs/usage/environment-value-sources.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'data-entry-deletion' {
@@ -5929,7 +5929,7 @@ IsOptional = $true
         }
         Invoke-SetupModuleEditor `
             -Configuration $captureModules `
-            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-scaffold-folder' {
@@ -5937,14 +5937,14 @@ IsOptional = $true
             -Prompt 'Infrastructure module folder (repository-relative)' `
             -DefaultValue 'infrastructure/main' `
             -PromptGuidanceLines @('Use a new folder such as infrastructure/main. Existing files are not overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'module-scaffold-scope' {
         Select-FromMenu `
             -Title 'Deployment scope' `
             -Items @('resourceGroup', 'subscription', 'managementGroup', 'tenant') `
-            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'security-assignments-menu' {
@@ -5981,7 +5981,7 @@ IsOptional = $true
         Invoke-SetupSecurityAssignmentEditor `
             -Configuration $captureSecurityAssignments `
             -EnvironmentUrl '' `
-            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpDocRelativePath 'docs/usage/security-assignments.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-advanced-menu' {
@@ -6011,7 +6011,7 @@ IsOptional = $true
     }
     'module-location-editor' {
         Read-SetupModuleEntry `
-            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-path-browser' {
@@ -6024,7 +6024,7 @@ IsOptional = $true
             -Title 'Choose the module file or folder' `
             -AllowFiles `
             -RepositoryBranch '' `
-            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-parameter-editor' {
@@ -6034,7 +6034,7 @@ IsOptional = $true
         }
         Invoke-SetupModuleParameterEditor `
             -Parameters $captureParameters `
-            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpDocRelativePath 'docs/usage/adding-azure-resources.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'build-export-tuning-editor' {
@@ -7419,7 +7419,7 @@ IsOptional = $true
                 'Choose the Power Platform environment used for development, CMR app export and deployment.'
                 'Environments without Dataverse can be selected for Dataverse-independent repositories.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/cmr.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/copilot-managed-runtime-apps.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'deployment-short-name' {

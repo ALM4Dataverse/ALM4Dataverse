@@ -1,13 +1,13 @@
 # Adding Dataverse Components
 
 Use this guide to get common Dataverse components into an ALM4Dataverse release.
-For the full solution configuration reference, see [Solutions](../config/alm-config.md#solutions). For export, build, and
+For the full solution configuration reference, see [Solutions](../setup/solutions-and-solution-checker.md#solution-settings). For export, build, and
 deployment behavior, see [Exporting changes](exporting-changes.md),
 [Building releases](building-releases.md), and [Deploying](deploying.md).
 For Azure resources used by your application, see
 [Adding Azure resources](adding-azure-resources.md).
 
-> **Concepts first:** Use the [component playbooks](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components-and-platforms/) to identify what won't travel in the package and who verifies each component.
+> **Concepts first:** Use the [component playbooks](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/overview/) to identify what won't travel in the package and who verifies each component.
 
 Guided setup and the `alm4d scaffold` commands can create starter source projects for
 plug-ins, web resources, Power Apps Code Apps, Power Pages code sites, infrastructure
@@ -43,7 +43,7 @@ powerPlatformSettings = @{
 }
 ```
 
-See the detailed [organization and Power Platform settings configuration](../config/alm-config.md#organization-and-power-platform-settings)
+See the detailed [organization and Power Platform settings configuration](../setup/configuration-settings.md)
 before applying environment-wide changes. Power Platform API setting names have no
 complete public catalog; while changing a setting in the Power Platform admin center
 (PPAC), inspect the request in your browser's developer tools Network tab.
@@ -62,7 +62,7 @@ notebooks, lakehouses and data pipelines, are configured under `fabric`. BUILD p
 their Git-format item folders and DEPLOY runs the pinned Fabric CLI with target
 workspace GUIDs and parameter values supplied by each target environment. See
 [Deploying Power BI and Fabric workspaces](powerbi-fabric.md) and the
-[configuration reference](../config/alm-config.md#power-bi-and-fabric-workspaces).
+[configuration reference](powerbi-fabric.md).
 
 ## Configuration Data
 
@@ -85,7 +85,7 @@ imported. List referenced tables before the tables that look them up:
 
 See [Version configuration data](versioning-configuration-data.md) for scope, FetchXML,
 natural keys and removal handling, and the
-[configuration data reference](../config/alm-config.md#configuration-data) for every
+[configuration data reference](versioning-configuration-data.md) for every
 property.
 
 ## Solutions
@@ -116,11 +116,11 @@ needed to add components to it.
 
 | Component | Configure in ALM4Dataverse | Verify separately |
 | --- | --- | --- |
-| [Custom connector](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/custom-connectors/) and [cloud flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-automate-cloud-flows/) | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
-| [Desktop flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/desktop-flows-rpa/) | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
-| [Canvas app](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-apps-canvas/) | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
-| [Copilot Studio agent](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-agents/) | Add its solution after dependencies. See [attachment-name repair](../config/alm-config.md#workarounds). | Publish and test channels, knowledge permissions and model behavior separately. A [harness migration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-harnesses/) is not an import option. [Choose one source of truth](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/copilot-studio-environments-and-source-control/) first. |
-| Power Platform dataflow | Keep prerequisite solutions on the automated route. [Application users can't deploy dataflows](https://learn.microsoft.com/en-us/power-query/dataflows/dataflow-solution-awareness). Changing the package to unmanaged doesn't change the identity. | Use a separately controlled user import. [Restore target settings and reconcile a new refresh](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/power-platform-dataflows/) before continuing. |
+| [Custom connector](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/custom-connectors/) and [cloud flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/cloud-flows/) | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
+| [Desktop flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/desktop-flows/) | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
+| [Canvas app](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/canvas-apps/) | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
+| [Copilot Studio agent](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) | Add its solution after dependencies. See [attachment-name repair](../setup/build-export-tuning.md#agent-file-attachment-workaround). | Publish and test channels, knowledge permissions and model behavior separately. A [harness migration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) is not an import option. [Choose one source of truth](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) first. |
+| Power Platform dataflow | Keep prerequisite solutions on the automated route. [Application users can't deploy dataflows](https://learn.microsoft.com/en-us/power-query/dataflows/dataflow-solution-awareness). Changing the package to unmanaged doesn't change the identity. | Use a separately controlled user import. [Restore target settings and reconcile a new refresh](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/dataflows/) before continuing. |
 
 An approval can hold a release while a person performs a task. It doesn't perform the task or supply evidence that it worked.
 
@@ -164,7 +164,7 @@ Add the `mappings` property to the existing `ContosoPlugins` solution entry insi
 
 Use the actual package output filename and the package path and filename from the
 unpacked solution. `buildCommand` runs during BUILD, so build the package before EXPORT
-as well. See the [SolutionPackager mapping reference](../config/alm-config.md#build-processing)
+as well. See the [SolutionPackager mapping reference](../setup/component-mappings.md#mapping-reference)
 for path rules.
 
 ### Traditional Plug-in Assemblies
@@ -204,7 +204,7 @@ in DEV and exporting it again:
 
 The `buildCommand` runs during BUILD, not EXPORT. For an existing solution, the mapped
 source path must be available when EXPORT compares the previous package. See the
-[SolutionPackager mapping reference](../config/alm-config.md#build-processing).
+[SolutionPackager mapping reference](../setup/component-mappings.md#mapping-reference).
 
 ### Managed Identities
 
@@ -268,7 +268,7 @@ adding each change to the DEV solution and exporting it again:
 For an individual file, use `FileToFile` instead. These mappings put files into the
 solution package; they do not go in `assets`. Keep package paths consistent with the
 web-resource names referenced by the app. See the
-[mapping reference](../config/alm-config.md#build-processing) for path rules.
+[mapping reference](../setup/component-mappings.md#mapping-reference) for path rules.
 
 ### Bundled Web Resources (for example, Vite)
 
@@ -308,8 +308,8 @@ resolve correctly after upload to Dataverse, then test them from the deployed ap
 
 The `buildCommand` above runs during BUILD only. EXPORT does not run it, and mapped
 source paths for an existing solution must be available when EXPORT reconstructs and
-compares the previous package. See [Build Processing](../config/alm-config.md#build-processing)
-and [Export Processing](../config/alm-config.md#export-processing) for these mapping
+compares the previous package. See [Build Processing](../setup/component-mappings.md#mapping-reference)
+and [Export Processing](../setup/build-export-tuning.md#export-concurrency) for these mapping
 requirements and other supported options.
 
 ## Power Apps Code Apps
@@ -330,7 +330,7 @@ BUILD and IMPORT install dependencies and run each app's build before packaging 
 The artifact contains only `power.config.json` and the configured `buildPath`
 output needed by deployment; project metadata, dependencies, secret/credential
 files, and linked paths are excluded. Files under the build output whose names look
-like secrets or keys fail the build; the [`codeApps` setting](../config/alm-config.md#solutions)
+like secrets or keys fail the build; the [`codeApps` setting](../setup/solutions-and-solution-checker.md#solution-settings)
 lists the rejected names. This filename policy does not detect arbitrary secret content.
 By default, DEPLOY and IMPORT patch the built files into the app's existing component in
 the owning solution before importing it. The Code App must already be included as a root
@@ -342,13 +342,13 @@ The PAC method requires a tenant-scoped Power Platform API RBAC role; Dataverse
 permissions alone aren't sufficient. See
 [Assign roles to service principals](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
 The solution-package default avoids this broader permission requirement. See
-[solution settings](../config/alm-config.md#solutions) for details and
-[Node.js for Code Apps](../config/alm-config.md#nodejs-for-code-apps) for version
+[solution settings](../setup/solutions-and-solution-checker.md#solution-settings) for details and
+[Node.js for Code Apps](../setup/runtime-dependencies.md#nodejs-version) for version
 selection and conditional installation.
 
 ## Power Pages sites
 
-Two kinds of Power Pages content are supported besides what travels in solutions. See [how each site model changes a release](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/power-pages-sites/).
+Two kinds of Power Pages content are supported besides what travels in solutions. See [how each site model changes a release](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/power-pages/).
 
 - **Classic sites** (content stored as a folder of files, with the standard or enhanced
   data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with
@@ -356,11 +356,11 @@ Two kinds of Power Pages content are supported besides what travels in solutions
   a deployment profile chosen for the target environment. Commit the site folder,
   including `.portalconfig/manifest.yml` and the development environment's `.portalconfig/*-manifest.yml`, so
   deletions you make in development reach the other environments. See
-  [Classic Power Pages sites](../config/alm-config.md#classic-power-pages-sites) for the
+  [Classic Power Pages sites](../setup/classic-power-pages.md#classic-power-pages-sites) for the
   format, per-environment profiles and the delete-and-export workflow.
 - **Code sites** (single-page applications) are listed in a solution's `codeSites`
   setting and are built with npm and uploaded with `pac pages upload-code-site`. See
-  [Power Pages code sites](../config/alm-config.md#power-pages-code-sites).
+  [Power Pages code sites](../setup/classic-power-pages.md#power-pages-code-sites).
 
 Interactive setup can discover both from the development environment in the optional
 component-mappings step.

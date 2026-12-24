@@ -53,7 +53,7 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 When Playwright tests are enabled, setup also writes `DATAVERSE_URL` and lists the
 credential names for the selected `accountAuthentication` method in the generated
 `TEST.yml` pipeline. Values remain in the variable group. See
-[Playwright UI tests](alm-config.md#playwright-ui-tests).
+[Playwright UI tests](../usage/adding-ui-tests.md).
 
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
@@ -169,10 +169,10 @@ When `requiresDataverse = $false`, guided setup stores the selected or manually 
 operations can resolve the environment without a Dataverse URL. Connections must already
 exist in the target environment; these variables supply IDs, not credentials or
 connection creation. See
-[CMR connection references](../config/alm-config.md#connection-references),
-[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides),
-[configuration files](../config/alm-config.md#configuration-files) and
-[CMR role assignments](../config/alm-config.md#role-assignments).
+[CMR connection references](../usage/copilot-managed-runtime-apps.md#connection-references),
+[per-environment metadata overrides](../usage/copilot-managed-runtime-apps.md#connection-reference-overrides),
+[configuration files](../usage/copilot-managed-runtime-apps.md#configuration-files) and
+[CMR role assignments](../usage/copilot-managed-runtime-apps.md#role-assignment-rules).
 
 ### Environment Variable Values
 
@@ -285,7 +285,7 @@ Guided setup and the shared runtime also support optional global and per-environ
 sources in `environmentValueSources`: non-sensitive variables from a repository JSON file
 (optionally read from a branch) and secrets from Azure Key Vault with a configurable
 convention and optional per-variable mappings. Azure DevOps variable-group storage above remains the
-recommended default. See [Environment value sources](../setup/environment-value-sources.md).
+recommended default. See [Environment value sources](../usage/environment-value-sources.md).
 
 ## Permissions And Checks
 

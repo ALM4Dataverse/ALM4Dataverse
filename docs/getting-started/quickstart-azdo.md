@@ -137,7 +137,7 @@ Record the deployed build and solution version. As a test user, complete one rea
 
 ## 5. Add Production
 
-First decide [who must review changes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/branches-and-reviews/).
+First decide [who must review changes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/source-control/).
 If approval must precede entry to `main`, move routine exports to an integration branch,
 protect `main` and rehearse a reviewed merge. Require checks on the intended commit.
 Keep control of the release rules separate from production approval. Prove a rejected
