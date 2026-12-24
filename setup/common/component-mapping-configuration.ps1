@@ -1777,10 +1777,18 @@ function Invoke-SetupComponentMappingEditor {
         $actions.Add([pscustomobject]@{ Kind = 'AddCodeApp' })
         $items.Add('Add a Code Site')
         $actions.Add([pscustomobject]@{ Kind = 'AddCodeSite' })
+        $items.Add('Scaffold plug-in project')
+        $actions.Add([pscustomobject]@{ Kind = 'ScaffoldPlugin' })
+        $items.Add('Scaffold web resource project')
+        $actions.Add([pscustomobject]@{ Kind = 'ScaffoldWebResource' })
+        $items.Add('Scaffold Code App project')
+        $actions.Add([pscustomobject]@{ Kind = 'ScaffoldCodeApp' })
+        $items.Add('Scaffold Code Site project')
+        $actions.Add([pscustomobject]@{ Kind = 'ScaffoldCodeSite' })
         $menuSections.Add([pscustomobject]@{
                 Title      = 'Add'
                 StartIndex = 0
-                ItemCount  = 3
+                ItemCount  = 7
                 IsAction   = $true
             })
 
@@ -1952,6 +1960,95 @@ function Invoke-SetupComponentMappingEditor {
                     Add-SetupCodeSiteToSolution -Solution $currentSolutions[$solutionIndex] -Path $path
                     $changed = $true
                 }
+            }
+            'ScaffoldPlugin' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before scaffolding a plug-in project.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the plug-in project' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = Read-TextWithDefault -Prompt 'Plug-in project folder (repository-relative)' -DefaultValue 'plugins/Contoso.Plugins' -PromptGuidanceLines @('Use a new folder such as plugins/Contoso.Plugins. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $kindSelection = Select-FromMenu -Title 'Plug-in project type' -Items @('Plug-in package (recommended)', 'Traditional plug-in assembly') -PromptGuidanceLines @('Plug-in packages are the preferred packaging model.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $kindSelection) { continue }
+                $skipSigning = Read-YesNo -Prompt 'Skip strong-name signing for this plug-in package?' -PromptGuidanceLines @('Unsigned packages are supported; choose Yes only if you do not need signed assemblies or managed identities.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -DefaultNo
+                try {
+                    $scaffold = New-SetupPluginSourceScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Kind $(if ($kindSelection -eq 1) { 'Assembly' } else { 'Package' }) -SkipSigning:$skipSigning
+                    if ($null -ne $scaffold.Mapping) {
+                        Add-SetupComponentMappingToSolution -Solution $currentSolutions[$solutionIndex] -Mapping $scaffold.Mapping
+                    }
+                    Write-Host "Created $($scaffold.Created.Count) plug-in starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                    foreach ($warning in @($scaffold.Warnings)) { Write-Host $warning -ForegroundColor Yellow }
+                    $changed = $true
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'ScaffoldWebResource' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before scaffolding a web resource project.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the web resource project' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = Read-TextWithDefault -Prompt 'Web resource project folder (repository-relative)' -DefaultValue 'webresources/contoso' -PromptGuidanceLines @('Use a new folder such as webresources/contoso. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $resourceName = Read-TextWithDefault -Prompt 'Web resource name' -DefaultValue (Split-Path -Leaf $path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($resourceName)) { continue }
+                $kindSelection = Select-FromMenu -Title 'Web resource project type' -Items @('Bundled Vite project (recommended)', 'Static HTML, JavaScript and CSS files') -PromptGuidanceLines @('Bundled projects build during BUILD and map the dist output.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $kindSelection) { continue }
+                $template = 'vanilla-ts'
+                if ($kindSelection -eq 0) {
+                    $templateSelection = Select-FromMenu -Title 'Vite framework template' -Items @('Vanilla TypeScript', 'React TypeScript', 'Vue TypeScript') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    if ($null -eq $templateSelection) { continue }
+                    $template = @('vanilla-ts', 'react-ts', 'vue-ts')[$templateSelection]
+                }
+                try {
+                    $scaffold = New-SetupWebResourceScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Name $resourceName -Kind $(if ($kindSelection -eq 1) { 'Static' } else { 'Bundled' }) -Template $template
+                    if ($null -ne $scaffold.Mapping) {
+                        Add-SetupComponentMappingToSolution -Solution $currentSolutions[$solutionIndex] -Mapping $scaffold.Mapping
+                    }
+                    Write-Host "Created $($scaffold.Created.Count) web resource starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                    foreach ($warning in @($scaffold.Warnings)) { Write-Host $warning -ForegroundColor Yellow }
+                    $changed = $true
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'ScaffoldCodeApp' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before scaffolding a Code App project.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the Code App project' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = Read-TextWithDefault -Prompt 'Code App project folder (repository-relative)' -DefaultValue 'code-apps/contoso-code-app' -PromptGuidanceLines @('Use a new folder such as code-apps/contoso-code-app. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $displayName = Read-TextWithDefault -Prompt 'Code App display name' -DefaultValue (Split-Path -Leaf $path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($displayName)) { continue }
+                $environmentId = Read-TextWithDefault -Prompt 'Power Platform environment ID for pa app init (leave empty to initialize later)' -DefaultValue '' -AllowEmpty -PromptGuidanceLines @('When supplied, setup runs pa app init with the published Power Apps CLI. Otherwise initialize with pa app init before mapping the app.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                try {
+                    $scaffold = New-SetupCodeAppScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -DisplayName $displayName -EnvironmentId ([string]$environmentId)
+                    if ($null -ne $scaffold.Mapping -and [string]$scaffold.Mapping.Kind -eq 'CodeApp') {
+                        Add-SetupCodeAppToSolution -Solution $currentSolutions[$solutionIndex] -Path ([string]$scaffold.Mapping.Path)
+                        $currentSolutions[$solutionIndex]['codeAppPublishMethod'] = [string]$scaffold.Mapping.PublishMethod
+                    }
+                    Write-Host "Created $($scaffold.Created.Count) Code App starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                    foreach ($warning in @($scaffold.Warnings)) { Write-Host $warning -ForegroundColor Yellow }
+                    $changed = $true
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'ScaffoldCodeSite' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before scaffolding a Code Site project.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the Code Site project' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = Read-TextWithDefault -Prompt 'Code Site project folder (repository-relative)' -DefaultValue 'code-sites/contoso-portal' -PromptGuidanceLines @('Use a new folder such as code-sites/contoso-portal. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $siteName = Read-TextWithDefault -Prompt 'Power Pages site name' -DefaultValue (Split-Path -Leaf $path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($siteName)) { continue }
+                $templateSelection = Select-FromMenu -Title 'Code site front-end template' -Items @('React TypeScript (recommended)', 'Vue TypeScript', 'Vanilla TypeScript') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $templateSelection) { continue }
+                try {
+                    $scaffold = New-SetupCodeSiteScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -SiteName $siteName -Template @('react-ts', 'vue-ts', 'vanilla-ts')[$templateSelection]
+                    if (-not [string]::IsNullOrWhiteSpace([string]$scaffold.CodeSitePath)) {
+                        Add-SetupCodeSiteToSolution -Solution $currentSolutions[$solutionIndex] -Path ([string]$scaffold.CodeSitePath)
+                    }
+                    Write-Host "Created $($scaffold.Created.Count) Code Site starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                    foreach ($warning in @($scaffold.Warnings)) { Write-Host $warning -ForegroundColor Yellow }
+                    $changed = $true
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
             'Edit' {
                 if ($null -ne $actionItem) {

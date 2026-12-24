@@ -211,10 +211,14 @@ function Invoke-SetupSharePointPnpEditor {
     param(
         [Parameter(Mandatory)][pscustomobject]$Configuration,
         [Parameter()][AllowNull()][object]$InitialEditTarget,
+        [Parameter()][string]$RepositoryRoot = '',
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef
     )
 
+    if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        $RepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { (Get-Location).Path }
+    }
     $current = [pscustomobject]@{
         SiteUrlEnvironmentVariable = [string]$Configuration.SiteUrlEnvironmentVariable
         Sets = @(
@@ -263,6 +267,21 @@ function Invoke-SetupSharePointPnpEditor {
                     continue
                 }
                 $current.Sets += [ordered]@{ name = $name; path = $path; siteUrlEnvironmentVariable = $variable; export = $export }
+                continue
+            }
+            if ($kind -eq 'Scaffold') {
+                $name = Read-TextWithDefault -Prompt 'Template set name' -DefaultValue 'site' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $path = Read-TextWithDefault -Prompt 'Repository-relative template set folder to create' -DefaultValue "sharepoint/$name" -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($name) -or [string]::IsNullOrWhiteSpace($path) -or @($current.Sets | Where-Object { [string]$_.name -ieq $name }).Count -gt 0) {
+                    Write-Host "Template set name '$name' is invalid or already used." -ForegroundColor Red
+                    continue
+                }
+                try {
+                    $scaffold = New-SetupSharePointTemplateScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Name $name
+                    $current.Sets += $scaffold.SharePointSet
+                    Write-Host "Created $($scaffold.Created.Count) SharePoint template starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
                 continue
             }
             if ($kind -eq 'Set') {
@@ -425,12 +444,14 @@ function Invoke-SetupSharePointPnpEditor {
         $moreOptionsStartIndex = $editorItems.Count
         $editorItems.Add('Add template set')
         $editorActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $editorItems.Add('Scaffold template set')
+        $editorActions.Add([pscustomobject]@{ Kind = 'Scaffold' })
         $editorItems.Add('Done')
         $editorActions.Add([pscustomobject]@{ Kind = 'Done' })
         $menuSections.Add([pscustomobject]@{
                 Title = 'More options'
                 StartIndex = $moreOptionsStartIndex
-                ItemCount = 2
+                ItemCount = 3
                 IsAction = $true
             })
 
@@ -463,6 +484,7 @@ function Invoke-SetupSharePointPnpEditor {
         if ($menu.Kind -eq 'Done') { break }
         if ($menu.Kind -eq 'DefaultVariable') { $target = [pscustomobject]@{ Kind = 'DefaultVariable' }; continue }
         if ($menu.Kind -eq 'Add') { $target = [pscustomobject]@{ Kind = 'Add' }; continue }
+        if ($menu.Kind -eq 'Scaffold') { $target = [pscustomobject]@{ Kind = 'Scaffold' }; continue }
         if ($menu.Kind -eq 'Set') { $target = [pscustomobject]@{ Kind = 'Set'; Index = $menu.Index }; continue }
     }
 

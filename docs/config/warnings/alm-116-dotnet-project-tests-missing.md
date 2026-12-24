@@ -12,7 +12,7 @@ Changes to the project can break existing behavior without an automated check ca
 
 In guided setup, open **Advanced > Static analysis** and exclude this project folder if it is not expected to have tests. Alternatively edit `staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning with a justification.
 
-To add tests, create a test project that references this project, for example:
+New plug-in projects created with the guided setup or `alm4d scaffold plugin` include a test project that references the plug-in. For an existing project, create a test project that references it, for example:
 
 ```xml
 <ProjectReference Include="..\src\MyProject\MyProject.csproj" />

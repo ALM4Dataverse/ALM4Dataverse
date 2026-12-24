@@ -12,7 +12,7 @@ ESLint cannot analyse the project with the Dataverse baseline, so linting fails 
 
 In guided setup, open **Advanced > Static analysis** and review the accepted ESLint config file names, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`). Edit `staticAnalysis.ecosystems.npm.eslintConfigFiles` to accept a different file name.
+Guided setup and `alm4d scaffold` npm starters create this file. For an existing project, create one of the accepted flat config files, normally `eslint.config.mjs`, beside `package.json` and import the recommended preset from `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`). Edit `staticAnalysis.ecosystems.npm.eslintConfigFiles` to accept a different file name.
 
 **Verify the fix.** Start ESLint from the same working directory used by the build. Check the resolved configuration for a representative source file.
 

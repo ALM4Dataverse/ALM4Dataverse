@@ -9,6 +9,14 @@ For Azure resources used by your application, see
 
 > **Concepts first:** Use the [component playbooks](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components-and-platforms/) to identify what won't travel in the package and who verifies each component.
 
+Guided setup and the `alm4d scaffold` commands can create starter source projects for
+plug-ins, web resources, Power Apps Code Apps, Power Pages code sites, infrastructure
+modules, SharePoint PnP template sets, Fabric workspaces and deployment hooks. They use
+published tools where available and add the analyzer, lint, test and dependency-update
+configuration needed by the shared configuration warnings. See
+[guided component mappings](../setup/component-mappings.md#scaffolding-starter-projects)
+and [scaffold commands](../cli/scaffold.md).
+
 ## Organization-Wide Settings
 
 Some environment switches aren't solution components. Configure them in `alm-config.psd1`

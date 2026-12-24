@@ -566,15 +566,32 @@ function New-SetupPlaywrightScaffold {
   "name": "alm4dataverse-ui-tests",
   "private": true,
   "scripts": {
+    "lint": "eslint .",
     "test:ui": "playwright test",
-    "test:ui:report": "playwright show-report"
+    "test:ui:report": "playwright show-report",
+    "test": "playwright test"
   },
   "devDependencies": {
+    "@alm4dataverse/dataverse-analyzers": "^0.2.1",
     "@playwright/test": "^1.64.0",
     "@types/node": "^24.0.0",
-    "otpauth": "^9.3.4"
+    "eslint": "^10.0.0",
+    "otpauth": "^9.3.4",
+    "typescript": "^5.9.3"
   }
 }
+'@
+        'eslint.config.mjs'     = @'
+import dataverse from '@alm4dataverse/dataverse-analyzers'
+
+export default [
+    ...dataverse,
+    {
+        rules: {
+            // Optional project-specific overrides go after the recommended preset.
+        },
+    },
+]
 '@
         '.gitignore'            = @'
 node_modules/
@@ -1073,6 +1090,7 @@ Do not commit `.auth`, `node_modules`, reports or secrets.
         Set-Content -LiteralPath $fullPath -Value $files[$relativePath] -Encoding utf8 -NoNewline
         $created.Add($relativePath)
     }
+    $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
 
     return [pscustomobject]@{
         TestRoot  = $testRoot

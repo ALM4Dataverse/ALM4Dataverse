@@ -33,6 +33,95 @@ function Get-Alm4dGraphToken {
     Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'A Microsoft Graph token is required.' -Hint 'Sign in with alm4d auth login --provider azdo (Azure CLI) and retry.'
 }
 
+function Invoke-Alm4dScaffoldCommand {
+    <#
+    .SYNOPSIS
+        Creates a starter source project in a local repository target.
+    .DESCRIPTION
+        Shares the setup scaffold implementations so CLI and guided setup produce the
+        same files, analyzer configuration, tests and dependency update coverage. Only
+        local targets are accepted because remote targets resolve to ephemeral snapshots
+        that cannot publish new source files.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context)
+
+    $target = Get-Alm4dTargetForContext -Context $Context
+    if ($target.Mode -ne 'Local') {
+        Stop-Alm4d -ExitCode 2 -Code 'local_target_required' -Message 'scaffold commands require a local repository target.' -Hint 'Pass --local <path> and commit and publish the generated files with your normal Git workflow.'
+    }
+    $root = [string]$target.Path
+    $kind = (@($Context.Command -split ' ') | Select-Object -Last 1)
+    $projectPath = if (@($Context.Positionals).Count -gt 0) { [string]$Context.Positionals[0] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($projectPath)) {
+        Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message "scaffold $kind requires a repository-relative path."
+    }
+    try {
+        $result = switch ($kind) {
+            'playwright' {
+                New-SetupPlaywrightScaffold -RepositoryRoot $root -Configuration @{ path = $projectPath }
+            }
+            'plugin' {
+                New-SetupPluginSourceScaffold -RepositoryRoot $root -ProjectPath $projectPath -Kind ([string](Get-Alm4dOption -Context $Context -Name 'kind' -Default 'package')) -Author ([string](Get-Alm4dOption -Context $Context -Name 'author' -Default 'ALM4Dataverse')) -SkipSigning:([bool](Get-Alm4dOption -Context $Context -Name 'skip-signing' -Default $false))
+            }
+            'web-resource' {
+                $name = [string](Get-Alm4dOption -Context $Context -Name 'name' -Default (Split-Path -Leaf $projectPath))
+                New-SetupWebResourceScaffold -RepositoryRoot $root -ProjectPath $projectPath -Name $name -Kind ([string](Get-Alm4dOption -Context $Context -Name 'kind' -Default 'bundled')) -Template ([string](Get-Alm4dOption -Context $Context -Name 'template' -Default 'vanilla-ts'))
+            }
+            'code-app' {
+                $displayName = [string](Get-Alm4dOption -Context $Context -Name 'display-name' -Default (Split-Path -Leaf $projectPath))
+                New-SetupCodeAppScaffold -RepositoryRoot $root -ProjectPath $projectPath -DisplayName $displayName -EnvironmentId ([string](Get-Alm4dOption -Context $Context -Name 'environment-id' -Default '')) -Description ([string](Get-Alm4dOption -Context $Context -Name 'description' -Default ''))
+            }
+            'code-site' {
+                $siteName = [string](Get-Alm4dOption -Context $Context -Name 'site-name' -Default (Split-Path -Leaf $projectPath))
+                New-SetupCodeSiteScaffold -RepositoryRoot $root -ProjectPath $projectPath -SiteName $siteName -Template ([string](Get-Alm4dOption -Context $Context -Name 'template' -Default 'react-ts'))
+            }
+            'module' {
+                New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath $projectPath -Type ([string](Get-Alm4dOption -Context $Context -Name 'type' -Default 'bicep')) -ScopeType ([string](Get-Alm4dOption -Context $Context -Name 'scope-type' -Default 'resourceGroup')) -Name ([string](Get-Alm4dOption -Context $Context -Name 'name' -Default ''))
+            }
+            'sharepoint' {
+                $name = [string](Get-Alm4dOption -Context $Context -Name 'name' -Default (Split-Path -Leaf $projectPath))
+                New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath $projectPath -Name $name
+            }
+            'fabric' {
+                $name = [string](Get-Alm4dOption -Context $Context -Name 'name' -Default (Split-Path -Leaf $projectPath))
+                New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath $projectPath -Name $name
+            }
+            'hook' {
+                $stage = [string](Get-Alm4dOption -Context $Context -Name 'stage' -Default '')
+                if ([string]::IsNullOrWhiteSpace($stage)) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'scaffold hook requires --stage.' }
+                New-SetupHookScriptScaffold -RepositoryRoot $root -ScriptPath $projectPath -Stage $stage
+            }
+            default { Stop-Alm4d -ExitCode 1 -Code 'unsupported_command' -Message "No scaffold handler exists for '$kind'." }
+        }
+    }
+    catch {
+        if ($_.Exception -is [Alm4dCliException]) { throw }
+        Stop-Alm4d -ExitCode 2 -Code 'scaffold_failed' -Message $_.Exception.Message -Hint 'Check the path, required tools and existing files, then retry.'
+    }
+    $created = @(Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Created')
+    $skipped = @(Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Skipped')
+    $warnings = @(Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Warnings')
+    $resolvedProjectPath = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'ProjectPath')
+    if ([string]::IsNullOrWhiteSpace($resolvedProjectPath)) { $resolvedProjectPath = $projectPath }
+    $data = [ordered]@{
+        kind        = [string]$kind
+        projectPath = $resolvedProjectPath
+        created     = @($created)
+        skipped     = @($skipped)
+        warnings    = @($warnings)
+        mapping     = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Mapping'
+        module      = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Module'
+        codeSitePath = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'CodeSitePath'
+        hook        = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Hook'
+        sharePointSet = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'SharePointSet'
+        fabricWorkspace = Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'FabricWorkspace'
+    }
+    $human = @("Created $($created.Count) starter file(s) for '$kind' under '$resolvedProjectPath'.")
+    foreach ($warning in $warnings) { $human += "Warning: $warning" }
+    return New-Alm4dResult -Data $data -Human $human
+}
+
 function Get-Alm4dApiErrorExitCode {
     param([object]$ErrorRecord)
     $status = 0

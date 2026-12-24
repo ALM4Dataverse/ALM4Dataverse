@@ -536,6 +536,19 @@ function Initialize-Alm4dCommandRegistry {
     Register-Alm4dCommand -Command 'repo create' -Summary 'Plan creation of a provider repository.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ visibility = 'String'; initialize = 'Bool' } -Mutating $true
     Register-Alm4dCommand -Command 'repo initialize' -Summary 'Plan seeding an empty application repository.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Mutating $true
     Register-Alm4dCommand -Command 'provider project create' -Summary 'Plan creation of an Azure DevOps project.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ process = 'String'; visibility = 'String' } -MinPositionals 1 -MaxPositionals 1 -Mutating $true
+    foreach ($scaffold in @(
+            @('scaffold playwright', 'Create a starter Playwright UI test project.', @{}),
+            @('scaffold plugin', 'Create a Dataverse plug-in package or assembly starter project.', @{ kind = 'String'; author = 'String'; 'skip-signing' = 'Bool' }),
+            @('scaffold web-resource', 'Create a static or Vite-bundled web resource starter project.', @{ name = 'String'; kind = 'String'; template = 'String' }),
+            @('scaffold code-app', 'Create a Power Apps Code App starter project.', @{ 'display-name' = 'String'; 'environment-id' = 'String'; description = 'String' }),
+            @('scaffold code-site', 'Create a Power Pages code site starter project.', @{ 'site-name' = 'String'; template = 'String' }),
+            @('scaffold module', 'Create a Bicep or Terraform infrastructure module starter.', @{ type = 'String'; 'scope-type' = 'String'; name = 'String' }),
+            @('scaffold sharepoint', 'Create a SharePoint PnP template set starter.', @{ name = 'String' }),
+            @('scaffold fabric', 'Create a Power BI and Fabric workspace starter.', @{ name = 'String' }),
+            @('scaffold hook', 'Create a deployment hook script starter.', @{ stage = 'String' })
+        )) {
+        Register-Alm4dCommand -Command $scaffold[0] -Summary $scaffold[1] -Handler { param($c) Invoke-Alm4dScaffoldCommand -Context $c } -Kind 'Action' -Options $scaffold[2] -MinPositionals 1 -MaxPositionals 1 -Mutating $true
+    }
     Register-Alm4dCommand -Command 'provider extension ensure' -Summary 'Plan installation of an Azure DevOps extension.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ organization = 'String'; extension = 'String'; publisher = 'String' } -Mutating $true
     Register-Alm4dCommand -Command 'shared create' -Summary 'Plan and apply creation of a shared repository copy from upstream.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ visibility = 'String'; branch = 'String'; 'upstream-github' = 'String'; 'upstream-ref' = 'String' } -Mutating $true -RequiresAuth $true
     Register-Alm4dCommand -Command 'shared update' -Summary 'Plan and apply a fast-forward update of the shared repository from upstream.' -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options @{ strategy = 'String'; backup = 'Bool'; 'upstream-github' = 'String'; 'upstream-ref' = 'String' } -Mutating $true -RequiresAuth $true
@@ -648,7 +661,7 @@ function Invoke-Alm4dCli {
                 Positionals = @($commandArgs.Positionals); Options = $commandArgs.Options
                 Global = $global; StateDir = $resolvedStateDir; OutputFormat = $outputFormat
             }
-            $skipVersionGating = $commandName -in @('repo create', 'provider project create', 'provider extension ensure', 'repo initialize', 'shared create')
+            $skipVersionGating = $commandName -in @('repo create', 'provider project create', 'provider extension ensure', 'repo initialize', 'shared create') -or $commandName.StartsWith('scaffold ', [System.StringComparison]::OrdinalIgnoreCase)
             $hasResolvableConfig = $false
             if ([bool]$spec['Target'] -and $spec['Kind'] -notin @('Session', 'Lifecycle') -and -not $skipVersionGating) {
                 $target = Get-Alm4dTargetForContext -Context $context

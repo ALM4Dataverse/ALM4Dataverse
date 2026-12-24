@@ -12,6 +12,7 @@ The project's analyzer breadth is not controlled by the recommended baseline, so
 
 In guided setup, open **Advanced > Static analysis** and review the accepted analysis modes, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
+- Guided setup's plug-in scaffold writes a shared `Directory.Build.props` file with `AnalysisMode` set to `Recommended`.
 - In an SDK-style project, set `AnalysisMode` to `Recommended`, `All` or `AllEnabledByDefault`, or set `AnalysisLevel` to a compound value ending in one of those modes, for example `latest-Recommended`, in the project or a shared props file.
 - A legacy .NET Framework project must set `AnalysisMode` in the project or a shared props file; setting `AnalysisLevel` alone does not satisfy the baseline.
 

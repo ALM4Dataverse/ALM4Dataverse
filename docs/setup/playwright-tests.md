@@ -86,6 +86,10 @@ full naming scheme and slot semantics are single-sourced in
   sign-in helpers, [`otpauth`](https://www.npmjs.com/package/otpauth) for optional
   TOTP, and Playwright `clientCertificates` for certificate sign-in. The helper handles
   the current Entra ID visible-field, alternate-verification and certificate prompts.
+  The scaffold also includes `eslint.config.mjs`, the Dataverse analyzer preset, lint
+  and test scripts, and a root `renovate.json` when no dependency update configuration
+  exists, so a newly scaffolded project does not raise static-analysis or dependency
+  update warnings.
 - A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
   exporting. It maps only the credential secrets for the selected authentication
   method.

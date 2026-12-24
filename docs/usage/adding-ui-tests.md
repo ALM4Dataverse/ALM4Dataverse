@@ -24,6 +24,7 @@ Guided setup can scaffold this layout under `tests/playwright`:
 tests/playwright/
   package.json
   package-lock.json
+  eslint.config.mjs
   playwright.config.ts
   alm/
     auth.setup.ts
@@ -31,6 +32,9 @@ tests/playwright/
   tests/
     example.spec.ts
 ```
+
+The scaffold includes lint and test scripts, the Dataverse ESLint analyzer preset and a
+root `renovate.json` when the repository has no dependency update configuration.
 
 `auth.setup.ts` signs in every configured account and saves its browser state.
 `accounts.ts` exposes a fixture so one test can use several accounts:

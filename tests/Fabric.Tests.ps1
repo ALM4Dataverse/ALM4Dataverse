@@ -921,10 +921,10 @@ Describe 'Fabric guided setup configuration' {
         Mock Write-Section {}
         $script:fabricEditorSections = @()
         Mock Select-FromMenu {
-            param($Title, $MenuSections)
+            param($Title, $Items, $MenuSections)
             $null = $Title
             $script:fabricEditorSections = @($MenuSections)
-            return 3
+            return [array]::IndexOf($Items, 'Done')
         }
         $configuration = Get-SetupFabricConfiguration -Config (New-FabricTestConfig -ItemTypes @('SemanticModel', 'Report') -Unpublish $false)
         $result = Invoke-SetupFabricEditor -Configuration $configuration -Defaults ([pscustomobject]@{ FabricCliVersion = '1.5.0' }) -HelpDocRelativePath 'docs/setup/fabric.md' -HelpRef 'main'

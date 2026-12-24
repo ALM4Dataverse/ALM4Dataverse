@@ -1405,6 +1405,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'component-mapping-scaffold-plugin'
+            Provider = 'common'
+            ExpectedText = 'Plug-in project folder (repository-relative)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'solution-code-site-paths'
             Provider = 'common'
             ExpectedText = 'Add or edit code site paths'
@@ -4539,6 +4546,14 @@ switch ($scene) {
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-scaffold-plugin' {
+        Read-TextWithDefault `
+            -Prompt 'Plug-in project folder (repository-relative)' `
+            -DefaultValue 'plugins/Contoso.Plugins' `
+            -PromptGuidanceLines @('Use a new folder such as plugins/Contoso.Plugins. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-code-site' {
         $solution = @{ name = 'ContosoApp'; mappings = @(); codeApps = @(); codeSites = @() }

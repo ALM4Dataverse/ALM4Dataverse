@@ -183,7 +183,7 @@ groups are:
 | Group | Commands |
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
-| Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
+| Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud`, `scaffold` |
 | Configuration | `branch`, `environment`, `identity`, `value`, `value-source`, `solution`, `solution mapping`, `solution code-site`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `data parallel`, `asset`, `hook`, `sharepoint`, `fabric`, `playwright`, `infrastructure-module`, `setting`, `runner`, `tuning`, `workaround`, `runtime`, `dataverse-requirement`, `deployment`, `deployment-order`, `static-analysis`, `warning`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
@@ -262,7 +262,7 @@ options returned by `alm4d schema --output json`.
   [schema](schema.md), [completion](completion.md), [target](target.md),
   [context](context.md), [auth](auth.md), [doctor](doctor.md)
 - **Repository:** [repo](repo.md), [platform commands](provider.md), [shared](shared.md),
-  [publication](publication.md), [cloud](cloud.md)
+  [publication](publication.md), [cloud](cloud.md), [scaffold](scaffold.md)
 - **Configuration:** [branch](branch.md), [environment](environment.md),
   [identity](identity.md), [value](value.md), [value-source](value-source.md),
   [solution](solution.md),

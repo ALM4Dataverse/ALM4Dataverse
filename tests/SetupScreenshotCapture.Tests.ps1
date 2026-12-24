@@ -162,6 +162,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'data-configuration'
         $scenes.Name | Should -Contain 'data-advanced-settings'
         $scenes.Name | Should -Contain 'data-advanced-max-parallel'
+        $scenes.Name | Should -Contain 'component-mapping-scaffold-plugin'
         $scenes.Name | Should -Contain 'assets-and-hooks-step'
         $scenes.Name | Should -Contain 'playwright-tests-step'
         $scenes.Name | Should -Contain 'playwright-tests-editor'

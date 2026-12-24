@@ -240,6 +240,49 @@
         )
     }
 
+    # Requires an existing configured repository and leaves shared resources
+    # unchanged. Exercises the guided component-mapping scaffold against the real setup
+    # working tree without applying the generated files.
+    'github-scaffold-projects' = @{
+        Provider    = 'github'
+        Description = 'Scaffolds a static web resource starter from Configure plug-ins, Code Apps and web resources, then exits without applying changes.'
+        SetupArguments = @('-ALM4DataverseRef', 'main')
+        Steps       = @(
+            @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Configure an existing repository' }
+            @{ Action = 'Wait'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Select'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Wait'; Text = 'Use existing Azure login' }
+            @{ Action = 'Select'; Text = 'Use existing Azure login' }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
+            @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
+            @{ Action = 'Select'; Text = 'Configure plug-ins, Code Apps and web resources' }
+            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Scaffold web resource project' }
+            @{ Action = 'Wait'; Text = 'Solution for the web resource project'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = '{{solutionName}}' }
+            @{ Action = 'Wait'; Text = 'Web resource project folder (repository-relative)'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'webresources/e2e-scaffold' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Web resource name'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'e2e-scaffold' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Web resource project type'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Static HTML, JavaScript and CSS files' }
+            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Exit without applying changes' }
+            @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
+            @{ Action = 'Type'; Text = 'y' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'GitHub setup exited before applying changes.'; TimeoutSeconds = 120 }
+        )
+    }
+
     # Requires the configured application repository to exist with no ALM4Dataverse
     # settings, and the shared repository fork to be disposable. App Registration
     # creation writes to Entra ID immediately and is not deferred until Apply.

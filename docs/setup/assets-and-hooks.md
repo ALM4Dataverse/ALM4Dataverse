@@ -60,7 +60,9 @@ not include credentials, environment-specific values or build output in assets.
 ## Configure hooks
 
 Hook scripts run at fixed lifecycle stages. Select a stage, then choose **Add a script**.
-Repository scripts are selected from the same repository browser and must be files.
+Repository scripts are selected from the same repository browser and must be files. Choose
+**Scaffold a hook script** to create a new PowerShell script for the stage and add both the
+script and its packaging asset automatically; review the starter before committing.
 **Advanced:** if you need a script supplied by the shared ALM4Dataverse repository rather
 than your application repository, the `[alm]` option accepts a typed path to it because
 those scripts are not shown in the repository browser. See

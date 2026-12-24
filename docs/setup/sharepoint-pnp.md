@@ -17,7 +17,9 @@ or EXPORT setting. Remove a set directly from its row or from the set's action
 menu. The table keeps duplicate or invalid names distinguishable so setup can
 repair them. The default site URL variable appears above the sets as a field with
 its own **Edit** action. Add a set when the repository contains templates for
-another site. Select **Done** to return to setup and keep the changes.
+another site, or choose **Scaffold template set** to create a starter folder with a
+minimal top-level XML template that can be replaced with a PnP PowerShell export.
+Select **Done** to return to setup and keep the changes.
 
 EXPORT writes one XML file named after the set folder inside that folder. The
 file name stays the same if you rename the set. BUILD and DEPLOY require every

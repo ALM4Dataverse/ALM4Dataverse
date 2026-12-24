@@ -480,10 +480,14 @@ function Invoke-SetupFabricEditor {
         [Parameter(Mandatory)][pscustomobject]$Configuration,
         [Parameter()][AllowNull()][object]$InitialEditTarget,
         [Parameter()][AllowNull()][object]$Defaults,
+        [Parameter()][string]$RepositoryRoot = '',
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef
     )
 
+    if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        $RepositoryRoot = if ($script:SetupRepositoryRoot) { [string]$script:SetupRepositoryRoot } else { (Get-Location).Path }
+    }
     $current = [pscustomobject]@{
         FabricCliVersion         = $Configuration.FabricCliVersion
         Workspaces               = @(foreach ($workspace in @($Configuration.Workspaces)) { $copy = [ordered]@{}; foreach ($key in $workspace.Keys) { $copy[[string]$key] = $workspace[$key] }; $copy })
@@ -536,6 +540,21 @@ function Invoke-SetupFabricEditor {
                     parameterFile = $parameterFile
                     unpublish = [bool]$unpublish
                 }
+                continue
+            }
+            if ($kind -eq 'Scaffold') {
+                $name = Read-TextWithDefault -Prompt 'Fabric workspace name' -DefaultValue 'sales' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $path = Read-TextWithDefault -Prompt 'Repository-relative workspace folder path to create' -DefaultValue "fabric/$name" -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($name) -or @($current.Workspaces | Where-Object { [string]$_['name'] -ieq $name }).Count -gt 0) {
+                    Write-Host "Fabric workspace name '$name' is invalid or already used." -ForegroundColor Red
+                    continue
+                }
+                try {
+                    $scaffold = New-SetupFabricWorkspaceScaffold -RepositoryRoot $RepositoryRoot -ProjectPath $path -Name $name
+                    $current.Workspaces += $scaffold.FabricWorkspace
+                    Write-Host "Created $($scaffold.Created.Count) Fabric workspace starter file(s) under '$($scaffold.ProjectPath)'." -ForegroundColor Green
+                }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
                 continue
             }
             if ($kind -eq 'Workspace' -and $null -ne $workspaceIndex -and [int]$workspaceIndex -ge 0 -and [int]$workspaceIndex -lt $current.Workspaces.Count) {
@@ -647,9 +666,11 @@ function Invoke-SetupFabricEditor {
         $moreStartIndex = $editorItems.Count
         $editorItems.Add('Add Fabric workspace')
         $editorActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $editorItems.Add('Scaffold Fabric workspace')
+        $editorActions.Add([pscustomobject]@{ Kind = 'Scaffold' })
         $editorItems.Add('Done')
         $editorActions.Add([pscustomobject]@{ Kind = 'Done' })
-        $menuSections.Add([pscustomobject]@{ Title = 'More options'; StartIndex = $moreStartIndex; ItemCount = 2; IsAction = $true })
+        $menuSections.Add([pscustomobject]@{ Title = 'More options'; StartIndex = $moreStartIndex; ItemCount = 3; IsAction = $true })
 
         $selection = Select-FromMenu `
             -Title 'Power BI and Fabric workspaces' `
@@ -676,6 +697,7 @@ function Invoke-SetupFabricEditor {
         if ($menu.Kind -eq 'Done') { break }
         if ($menu.Kind -eq 'CliVersion') { $target = [pscustomobject]@{ Kind = 'CliVersion' }; continue }
         if ($menu.Kind -eq 'Add') { $target = [pscustomobject]@{ Kind = 'Add' }; continue }
+        if ($menu.Kind -eq 'Scaffold') { $target = [pscustomobject]@{ Kind = 'Scaffold' }; continue }
         if ($menu.Kind -eq 'Workspace') { $target = [pscustomobject]@{ Kind = 'Workspace'; Index = $menu.Index }; continue }
     }
 
