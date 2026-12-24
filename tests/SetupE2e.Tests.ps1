@@ -574,6 +574,7 @@ Describe 'Setup E2E engine' {
         @{ Name = 'colon parameter'; Line = '> Use existing GitHub login: rnwood'; Text = 'Use existing GitHub login' }
         @{ Name = 'summary suffix'; Line = '> V Configure Dataverse requirement - Requires Dataverse: Yes'; Text = 'Configure Dataverse requirement' }
         @{ Name = 'table row'; Line = '  > Requires Dataverse | Yes | Edit'; Text = 'Requires Dataverse' }
+        @{ Name = 'semicolon summary'; Line = '> Advanced - GitHub OIDC subjects; security assignments'; Text = 'Advanced - GitHub OIDC subjects' }
     ) {
         $session = Initialize-SetupE2eTestSession -Screen @($Line, '  Sign in with a different GitHub account')
         try {

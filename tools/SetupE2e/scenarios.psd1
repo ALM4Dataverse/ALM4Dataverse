@@ -259,7 +259,7 @@
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Bicep and Terraform modules' }
             @{ Action = 'Wait'; Text = 'Add a module'; TimeoutSeconds = 120 }

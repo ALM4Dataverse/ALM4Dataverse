@@ -1071,7 +1071,7 @@ function Select-SetupE2eMenuItem {
     # Labels may append a parameter after a colon, a summary after ' - ' or table
     # cells after ' | ', and screens pad lines with spaces. Other continuations,
     # including repository-name characters such as -, . or _, mean a different row.
-    $labelBoundary = '(?=:|\s+-\s|\s+\||\s*$)'
+    $labelBoundary = '(?=:|;|\s+-\s|\s+\||\s*$)'
     $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
     $targetPattern = '^\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped + $labelBoundary
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'
