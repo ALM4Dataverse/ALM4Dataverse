@@ -392,4 +392,4 @@ With `--output json`, standard output is one JSON envelope with `status`, `data`
 
 For agent-specific guidance, see [Using the CLI from agents](agents.md). For
 contributor design and command-classification rules, see the maintainer document
-[platform CLI plan](../development/platform-cli-plan.md).
+[platform CLI plan](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/development/platform-cli-plan.md).

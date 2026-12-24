@@ -20,6 +20,8 @@ For every property and the exact execution order, see
 that the setting cannot express, see
 [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md).
 
+> **Concepts first:** Separate [configuration from business data](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-assets-hooks/). Plan [migration and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-migration-and-reconciliation/) separately.
+
 ## How It Fits The Pipeline
 
 1. **EXPORT** queries each entry and writes one JSON file per record. It also writes

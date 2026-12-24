@@ -45,7 +45,7 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `alm4d.ps1` | **Setup** | Run this launcher from an application clone to start the CLI. Run `./alm4d.ps1` for help or `./alm4d.ps1 setup` to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
-| Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. Projects own their analyzer packages and configuration; ALM4Dataverse checks the recommended baseline and reports `ALM-100` to `ALM-114` warnings. See [recommended static analysis](static-analysis.md). |
+| Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. Projects own their analyzer packages and configuration; ALM4Dataverse checks the recommended baseline and reports `ALM-100` to `ALM-114` warnings. See [recommended static analysis](../setup/static-analysis.md). |
 | Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup or APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
@@ -55,7 +55,7 @@ Source projects own their analyzer packages and ESLint or MSBuild configuration.
 ALM4Dataverse checks that detected npm and .NET projects use the recommended baseline
 and reports gaps as advisory configuration warnings without editing project files.
 Guided setup and the CLI edit only the `staticAnalysis` settings in `alm-config.psd1`.
-See [recommended static analysis](static-analysis.md) for the packages, shared
+See [recommended static analysis](../setup/static-analysis.md) for the packages, shared
 defaults, ownership boundary and warning behaviour.
 
 ## What Never Goes In The Repository
@@ -82,6 +82,6 @@ needs at deploy time must therefore be listed in `assets`. See
 
 - [Glossary](glossary.md)
 - [ALM configuration reference](../config/alm-config.md)
-- [Recommended static analysis concept](static-analysis.md)
+- [Recommended static analysis concept](../setup/static-analysis.md)
 - [Configuration warnings](../config/configuration-warnings.md)
 - [Writing hooks](../usage/writing-hooks.md)

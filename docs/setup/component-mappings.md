@@ -12,6 +12,8 @@ mapping, Code App or Code Site appears as a selectable subitem with its own icon
 **Add a mapping**, **Add a Code App** and **Add a Code Site** start those add flows
 directly from the setup map.
 
+> **Concepts first:** Decide [who will support source projects](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/skills-and-support/), then see what changes for [bundled web resources](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/web-resources-frontend/) and [Code Apps](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/code-apps/).
+
 ## Menu and prompt sequence
 
 The browser and console use the same labels and actions. The examples below show the

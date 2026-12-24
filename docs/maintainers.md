@@ -74,9 +74,10 @@ follow [the live test boundaries](#live-verification-boundaries). Pick affected 
 - CLI plan: stage in a disposable clone, review the ID, change the target and confirm
   that applying that ID stops. Applying a change set by name may replan.
 
-Keep the case-service example consistent with the guide: 184 replaces 183, rehearsal
-data is corrected outside the package, production times out and the team reconciles
-notifications before replay. Run [local checks](#local-checks) and inspect the rendered
+Use neutral examples that make sense for any application. The guide's running example
+belongs in the guide; don't retell it here. Where two builds are needed, leave a gap
+between their numbers, because production rarely runs the build immediately before the
+candidate. Run [local checks](#local-checks) and inspect the rendered
 tables, command examples and mobile navigation. Link and syntax checks alone can't
 tell whether an instruction is safe to follow.
 
@@ -93,7 +94,7 @@ tell whether an instruction is safe to follow.
 | [Azure DevOps setup](../setup-azdo.ps1), [GitHub setup](../setup-github.ps1), [shared setup modules](../setup) | Interactive provisioning and workflow and pipeline generation. |
 | [Setup screenshot capture](../tools/SetupScreenshotCapture) | Capture setup screens as documentation PNGs. |
 | [Setup end-to-end harness](../tools/SetupE2e) | Drive and record the real setup scripts against disposable organizations under the shared-resource lock; see [setup end-to-end harness](development/setup-e2e.md) and the [E2E testing skill](../.github/skills/e2e-testing/SKILL.md). |
-| [CLI module](../cli) and [CLI docs](cli/overview.md) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md), [command group reference](cli/overview.md#command-group-reference) and [platform CLI plan](development/platform-cli-plan.md). |
+| [CLI module](../cli) and [CLI docs](cli/overview.md) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md), [command group reference](cli/overview.md#command-group-reference) and [platform CLI plan](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/development/platform-cli-plan.md). |
 | [Dev Container](../.devcontainer) | Maintainer container with PowerShell, Git, GitHub CLI and screenshot dependencies; also mounts the Git common directory when the checkout is a linked worktree. |
 | [Release preparation](../prepare-release.ps1) | Generate standalone setup assets from a source checkout. |
 | [Documentation site repository](https://github.com/alm4dataverse/alm4dataverse.github.io) | Versioned MkDocs Material site tooling, compatibility data export, shared theme and GitHub Pages publication; see [documentation site](#documentation-site). |

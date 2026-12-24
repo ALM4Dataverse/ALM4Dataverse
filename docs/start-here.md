@@ -123,7 +123,6 @@ configuration example.
 - [ALM Configuration](config/alm-config.md)
 - [Pipelines, Actions, And Scripts](config/pipelines.md)
 - [Configuration Warnings](config/configuration-warnings.md)
-- [Recommended Static Analysis](concepts/static-analysis.md)
 - [Git Tag Catalog](config/git-tags.md)
 - [GitHub Variables And Secrets](config/github-secrets.md)
 - [Azure DevOps Variable Groups](config/azdo-environment-variable-group.md)

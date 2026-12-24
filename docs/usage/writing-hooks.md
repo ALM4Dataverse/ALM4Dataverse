@@ -20,6 +20,8 @@ that run it, and the exact `$Context` values it receives.
 > [Configure deployment assets and hooks](../setup/assets-and-hooks.md). Listing a hook
 > does not package its script, so also add the script or its folder to `assets` or `data`.
 
+> **Concepts first:** Decide [whether the logic belongs in a hook, a pipeline or configuration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/composing-delivery-actions/).
+
 ## Choose The Hook Point
 
 | You want to... | Use |

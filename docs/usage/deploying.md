@@ -40,7 +40,7 @@ The diagram shows a release policy, not a promise that your platform enforces it
 
 1. Select a successful build from the intended source branch and record its exact identity.
 2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.
-3. Review solution removals, data migrations, organization settings, Dynamics 365 app installs or upgrades, and other hooks in that build. App package installation cannot be rolled back; managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.
+3. Review solution removals, data migrations, organization settings, Dynamics 365 app installs or upgrades, and other hooks in that build. App package installation cannot be rolled back; managed deployments [overwrite most unmanaged changes](#unmanaged-changes-in-the-target) to the components they contain, and upgrades can remove components and data.
 4. Check that no other import is still running against the target and that approval/concurrency controls are configured.
 5. Take or confirm the appropriate environment backup and test a recovery plan for production changes.
 
@@ -76,6 +76,8 @@ full report anatomy, a sample report and per-surface coverage are in
 [Environment Analysis](environment-analysis.md).
 
 ## Choose A Build And Target
+
+Decide [how often to release and who admits a change](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-cadence-and-feature-flags/) first. Then promote the same build every time.
 
 **Azure DevOps:** open the branch's DEPLOY pipeline and choose **Run pipeline**. In
 **Resources**, select the `build` resource's exact successful BUILD run. Select applicable
@@ -440,7 +442,9 @@ the default sequence and advanced overrides, and
    `deployUnmanaged` or the operation is `IMPORT`. The table describes ALM4Dataverse's
    **managed deployment policy**, not a rule that Dataverse infers from the version
    number. Check for a newer installed version before promotion; don't assume a downgrade
-   will work. [Unmanaged imports](#unmanaged-imports) have different cleanup rules.
+   will work. EXPORT chooses the version change for you: removing something raises Minor, so
+   DEPLOY upgrades. See [version increments](exporting-changes.md#version-increments).
+   [Unmanaged imports](#unmanaged-imports) have different cleanup rules.
 
    | Target state | Deployment action |
    | --- | --- |
@@ -496,6 +500,34 @@ the default sequence and advanced overrides, and
 > does not exist in that case. Plan a separate migration release if your migration requires
 > components that the upgrade removes. See [hook ordering](../config/alm-config.md#hooks).
 
+### Unmanaged changes in the target
+
+Managed imports set Dataverse's overwrite option, so DEPLOY can remove a change somebody
+made directly in the target. Find out what is there before you deploy, not afterwards.
+
+| Situation | What DEPLOY does |
+| --- | --- |
+| Someone edited a component that is in the solution being imported | Overwrites or removes the direct edit. |
+| The edit is to a form, site map, ribbon or app module | Dataverse merges these components, so the direct edit can survive. |
+| Another managed solution sits on top of this one for that component | The option doesn't affect that component. |
+| The edit is to a component outside the package | Leaves it alone. |
+| The same solution version is already installed | Skips the import, so nothing is overwritten. |
+| The solution is deployed unmanaged | Doesn't set the option. |
+
+There is no setting to turn this off for managed deployments. Microsoft
+[doesn't recommend the option](https://learn.microsoft.com/en-us/power-platform/alm/performance-recommendations)
+as a routine answer to unmanaged changes, partly because it slows imports. Prevent the
+changes instead:
+
+1. Run [Environment Analysis](environment-analysis.md) (**PREVIEW**) and look for unmanaged
+   customizations. Results may be incomplete or incorrect.
+2. Copy anything worth keeping back into development and export it.
+3. Block new changes with
+   [`IsLockdownOfUnmanagedCustomizationEnabled`](adding-dataverse-components.md#organization-wide-settings).
+
+See [why direct changes hide or lose fixes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solution-layers-and-component-inclusion/)
+for how to handle one you find.
+
 ### Unmanaged imports
 
 For IMPORT and solutions deployed unmanaged, check `unmanagedCleanup` before running. `Remove` (default) unlinks missing components from the solution. `Delete` can also remove eligible unshared components from the environment. Review the planned changes, check `unmanaged-cleanup-report.json` and investigate failures before retrying. This isn't a general cleanup of unmanaged layers over managed solutions. See [solution options](../setup/solutions-and-solution-checker.md) and [IMPORT](importing-changes.md).
@@ -537,9 +569,9 @@ build tags to work around the old naming collision.
 
 ### Example: test passed but production timed out
 
-The case service ran build 183. The team selected 184, verified test and approved production. The runner timed out during import. The last successful production pointer still refers to 183. That tells you which deployment finished successfully, **not** which components are installed now.
+Suppose production runs build 171 and the runner times out while importing build 184. The last successful production pointer still refers to 171. That tells you which deployment finished successfully, **not** which components are installed now.
 
-Keep the exact run ID, check [solution history and active operations](troubleshooting.md#solution-import-upgrade-or-process-activation) and inspect any [deployment receipt](deployment-assurance.md#receipts-and-recovery). If the client stopped before publishing a receipt, use server history and destination records. Don't start a second writer. Once the import finishes, check which hooks ran and whether the notification was delivered before choosing a retry. A later successful BUILD isn't a replacement for 184.
+Keep the exact run ID, check [solution history and active operations](troubleshooting.md#solution-import-upgrade-or-process-activation) and inspect any [deployment receipt](deployment-assurance.md#receipts-and-recovery). If the client stopped before publishing a receipt, use server history and destination records. Don't start a second writer. Once the import finishes, check which hooks ran and what they changed in other systems before choosing a retry. A later successful BUILD isn't a replacement for 184.
 
 ## Retry, Redeploy, And Recovery
 

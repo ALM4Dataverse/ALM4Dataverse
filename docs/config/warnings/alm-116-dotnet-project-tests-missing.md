@@ -30,7 +30,7 @@ To hide an accepted warning, add a `warningSuppressions` entry as described in
 
 ## Related pages
 
-- [Recommended static analysis](../../concepts/static-analysis.md)
+- [Recommended static analysis](../../setup/static-analysis.md)
 - [ALM configuration reference](../alm-config.md#recommended-static-analysis)
 - [Quality and validation](../../usage/quality-and-validation.md)
 - [Configuration warnings](../configuration-warnings.md)

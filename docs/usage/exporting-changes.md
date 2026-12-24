@@ -94,9 +94,16 @@ commits any changes produced by hooks or other configured sources.
 
 ### Version Increments
 
-EXPORT increments changed solution versions according to the branch's configured
-base and detected change type. During deployment, matching solution Major.Minor
-versions permit updates; a different Major.Minor can require an upgrade.
+EXPORT works out whether your change adds to the solution or takes something away, and
+that decides how it deploys:
+
+- **You only added or changed components.** Revision goes up. DEPLOY applies an update.
+- **You removed something, such as a column.** Minor goes up. DEPLOY stages an upgrade,
+  which removes the component and any data in it from the target.
+
+You don't choose between update and upgrade at deployment time. Check the version change in
+the EXPORT commit: an unexpected Minor increase means something has gone from the solution.
+See [update versus upgrade](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/artifacts/solutions-and-packages/).
 
 > [!NOTE]
 > **Advanced: version calculation and reservations.** The branch's configured

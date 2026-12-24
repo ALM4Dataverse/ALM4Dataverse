@@ -17,12 +17,14 @@ flowchart LR
 
 This is a suggested production policy. Configure the actual gates in your Git platform. A scheduled COMPARE run is separate from this sequence. [Choose tests by the failures they catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
 
+> **Concepts first:** Decide [what test data and gates you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/test-data-and-quality-gates/) and [what people should review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/review-and-quality/).
+
 ## Checks At A Glance
 
 | Check | When it runs | What it checks | What it does not prove |
 | --- | --- | --- | --- |
 | [Configuration warnings](../config/configuration-warnings.md) | Guided setup and BUILD | Repository configuration, solution source, static analysis setup, and live platform facts available to setup. | That environments are ready, that the package deploys, or that the application works. |
-| [Recommended static analysis](../concepts/static-analysis.md) | BUILD checks project declarations; your own toolchain runs the analyzers. | Whether npm and .NET projects declare the recommended packages and settings. | That the code has no analyzer findings; BUILD does not run ESLint or compile projects to collect diagnostics. |
+| [Recommended static analysis](../setup/static-analysis.md) | BUILD checks project declarations; your own toolchain runs the analyzers. | Whether npm and .NET projects declare the recommended packages and settings. | That the code has no analyzer findings; BUILD does not run ESLint or compile projects to collect diagnostics. |
 | [Solution Checker](building-releases.md#pac-solution-checker) | Optional BUILD check | Package-level checks from Microsoft Power Apps Checker. | Runtime behavior or environment-specific upgrade success. |
 | [BUILD validation](building-releases.md#build-validation) | Optional BUILD step | Deploys the candidate, and optionally a baseline, into a non-production validation environment. | A clean environment or complete rollback; validation updates its target in place. |
 | [Environment Analysis](environment-analysis.md) (**PREVIEW**) | Manual or scheduled `COMPARE` | Drift between an environment and its last deployed build, plus the proposed build's deployment impact. | A simulated import or a deployment gate; results may be incomplete or incorrect. |
@@ -55,7 +57,7 @@ the packed result:
   static analysis declarations, and other repository-verifiable checks. BUILD never
   connects to Dataverse, Entra ID, or another external service to decide offline rules;
   live-only rules are reported as not assessed.
-- [Recommended static analysis](../concepts/static-analysis.md) reports `ALM-100` to
+- [Recommended static analysis](../setup/static-analysis.md) reports `ALM-100` to
   `ALM-114` when detected npm or .NET projects do not declare the expected analyzer
   packages, lint script, ESLint configuration, or MSBuild settings.
 - Project diagnostics report `ALM-115` and `ALM-116` when detected npm or .NET
@@ -77,7 +79,7 @@ the packed result:
   DEPLOY changes a target, verify the target afterwards, write deployment receipts, and
   create an optional backup checkpoint.
 - [Adding Playwright UI Tests](adding-ui-tests.md) covers end-user flows in selected
-  environments. BUILD packages the project. `preDeploy` tests the existing app before import. To check build 184 after it replaces 183, enable `postDeploy` and verify which target ran. Check `failOperation` to see whether failure stops the operation.
+  environments. BUILD packages the project. `preDeploy` tests the existing app before import. To check the newly installed build, enable `postDeploy` and verify which target ran. Check `failOperation` to see whether failure stops the operation.
 - [Deploying](deploying.md) covers retry, redeploy, and recovery after a failed release.
 
 ## Related Pages
@@ -87,5 +89,5 @@ the packed result:
 - [Environment Analysis](environment-analysis.md)
 - [Deployment Assurance](deployment-assurance.md)
 - [Configuration Warnings](../config/configuration-warnings.md)
-- [Recommended Static Analysis](../concepts/static-analysis.md)
+- [Recommended Static Analysis](../setup/static-analysis.md)
 - [Responsibilities And Limits](../concepts/responsibilities.md)

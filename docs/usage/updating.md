@@ -40,6 +40,8 @@ Most readers need one of these paths:
 
 ## Understand What Is Pinned
 
+Changing the shared version changes code that runs with deployment access. See [release supply-chain security](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-supply-chain/) and [who should own shared automation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/pro-code/release-and-team-model/).
+
 ### Find the shared repository and version
 
 For an application created or updated by setup, `alm-config.psd1` records the shared
