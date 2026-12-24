@@ -227,7 +227,9 @@ Describe 'Plug-in and component scaffolds' {
         $root = Join-Path $TestDrive 'other-repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         $bicep = New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath 'infra/main' -Type bicep -ScopeType subscription -Name 'main'
-        Get-Content -LiteralPath (Join-Path $root 'infra/main/main.bicep') -Raw | Should -Match "targetScope = 'subscription'"
+        $bicepSource = Get-Content -LiteralPath (Join-Path $root 'infra/main/main.bicep') -Raw
+        $bicepSource | Should -Match "targetScope = 'subscription'"
+        $bicepSource | Should -Match 'deployment\(\)\.location'
         $bicep.Module.path | Should -Be 'infra/main/main.bicep'
 
         $terraform = New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath 'infra/network' -Type terraform -ScopeType resourceGroup -Name 'network'
@@ -274,6 +276,17 @@ Describe 'Plug-in and component scaffolds' {
         { New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath 'infra/demo' -Name 'bad name' -Type bicep } | Should -Throw '*invalid*'
         { New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath 'sharepoint/demo' -Name 'bad/name' } | Should -Throw '*invalid*'
         { New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath 'fabric/demo' -Name 'bad/name' } | Should -Throw '*invalid*'
+
+        foreach ($existingPath in @('infra/existing', 'sharepoint/existing', 'fabric/existing')) {
+            New-Item -ItemType Directory -Path (Join-Path $root $existingPath) -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $root "$existingPath/existing.txt"), 'keep')
+        }
+        { New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath 'infra/existing' -Type bicep } | Should -Throw '*already contains files*'
+        { New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath 'sharepoint/existing' -Name 'existing' } | Should -Throw '*already contains files*'
+        { New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath 'fabric/existing' -Name 'existing' } | Should -Throw '*already contains files*'
+
+        $null = New-SetupHookScriptScaffold -RepositoryRoot $root -ScriptPath 'hooks/demo.ps1' -Stage 'preDeploy'
+        { New-SetupHookScriptScaffold -RepositoryRoot $root -ScriptPath 'hooks/demo.ps1' -Stage 'preDeploy' } | Should -Throw '*already exists*'
     }
 }
 

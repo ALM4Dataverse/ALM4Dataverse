@@ -489,6 +489,9 @@ function New-SetupModuleSourceScaffold {
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     $moduleName = if ([string]::IsNullOrWhiteSpace($Name)) { Split-Path -Leaf $normalizedPath } else { $Name }
     if ($moduleName -notmatch '^[A-Za-z][A-Za-z0-9_-]*$') { throw "Module name '$moduleName' is invalid." }
+    if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
+        throw "Infrastructure module path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
+    }
     if (-not $PSCmdlet.ShouldProcess($normalizedPath, "Create $Type infrastructure module starter")) {
         return New-SetupScaffoldProjectResult -Kind 'Module' -ProjectPath $normalizedPath
     }
@@ -498,7 +501,7 @@ function New-SetupModuleSourceScaffold {
 targetScope = '$ScopeType'
 
 @description('Deployment location.')
-param location string = resourceGroup().location
+param location string = deployment().location
 
 // TODO: add resources for this module.
 output moduleName string = '$moduleName'
@@ -556,6 +559,9 @@ function New-SetupSharePointTemplateScaffold {
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'SharePoint template set'
     if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\\/:*?"<>|]') { throw "SharePoint template set name '$Name' is invalid." }
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
+        throw "SharePoint template set path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
+    }
     if (-not $PSCmdlet.ShouldProcess($normalizedPath, 'Create SharePoint PnP template set starter')) {
         return New-SetupScaffoldProjectResult -Kind 'SharePoint' -ProjectPath $normalizedPath
     }
@@ -596,6 +602,9 @@ function New-SetupFabricWorkspaceScaffold {
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'Fabric workspace'
     if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\\/:*?"<>|]') { throw "Fabric workspace name '$Name' is invalid." }
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
+        throw "Fabric workspace path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
+    }
     if (-not $PSCmdlet.ShouldProcess($normalizedPath, 'Create Fabric workspace starter folder')) {
         return New-SetupScaffoldProjectResult -Kind 'Fabric' -ProjectPath $normalizedPath
     }
@@ -632,6 +641,9 @@ function New-SetupHookScriptScaffold {
     if ($normalizedPath -notmatch '\.(ps1|pwsh)$') { throw "Hook script '$normalizedPath' must use a .ps1 or .pwsh extension." }
     if ([string]::IsNullOrWhiteSpace($Stage)) { throw 'Hook stage is required.' }
     $targetPath = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    if (Test-Path -LiteralPath $targetPath) {
+        throw "Hook script '$normalizedPath' already exists. Choose a new path so setup does not overwrite existing work."
+    }
     if (-not $PSCmdlet.ShouldProcess($normalizedPath, "Create $Stage hook starter script")) {
         return New-SetupScaffoldProjectResult -Kind 'Hook' -ProjectPath $normalizedPath
     }

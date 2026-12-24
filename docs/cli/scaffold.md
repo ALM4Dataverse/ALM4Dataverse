@@ -7,7 +7,9 @@ configuration warnings.
 
 These commands write files directly into the local checkout and do not stage a plan.
 Review and commit the generated files with your normal Git workflow. They require a
-local target and refuse to overwrite an existing non-empty project folder.
+local target. New component, module, SharePoint and Fabric project folders and hook
+scripts must not already exist or contain files. The Playwright command creates only
+missing files so it can upgrade an existing UI test folder without replacing files.
 
 ## Commands
 
