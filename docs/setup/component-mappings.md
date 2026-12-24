@@ -100,7 +100,8 @@ Generated projects satisfy the shared configuration warnings: mappings and solut
 entries prevent unmapped-source warnings, npm projects include the analyzer preset and
 lint configuration, .NET projects include analyzer packages and tests, and setup creates
 a root `renovate.json` with Renovate's recommended configuration when no dependency
-update configuration exists. Existing Renovate or Dependabot files are preserved.
+update configuration exists. Existing Renovate or Dependabot files are preserved and
+setup warns you to confirm they cover the new project.
 
 ### Mapping type
 

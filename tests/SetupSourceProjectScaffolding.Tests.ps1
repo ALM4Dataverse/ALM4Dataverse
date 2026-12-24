@@ -7,13 +7,16 @@ BeforeAll {
         param([string]$Root, [string]$FilePath, [string[]]$Arguments, [string]$WorkingDirectory)
         $null = @($Root, $FilePath, $Arguments, $WorkingDirectory)
         $leaf = ''
+        $createViteIndex = -1
+        for ($index = 0; $index -lt $Arguments.Count; $index++) {
+            if ([string]$Arguments[$index] -match '^create-vite@') { $createViteIndex = $index; break }
+        }
         $outputIndex = [array]::IndexOf($Arguments, '-o')
         if ($outputIndex -ge 0 -and ($outputIndex + 1) -lt $Arguments.Count) { $leaf = [string]$Arguments[$outputIndex + 1] }
-        elseif ($Arguments -contains 'create-vite@latest') {
-            $index = [array]::IndexOf($Arguments, 'create-vite@latest')
-            if (($index + 1) -lt $Arguments.Count) { $leaf = [string]$Arguments[$index + 1] }
+        elseif ($createViteIndex -ge 0) {
+            if (($createViteIndex + 1) -lt $Arguments.Count) { $leaf = [string]$Arguments[$createViteIndex + 1] }
         }
-        elseif ($Arguments -contains 'degit') {
+        elseif ($Arguments -contains 'degit@3.10.1') {
             $leaf = [string]$Arguments[$Arguments.Count - 1]
         }
         if ($FilePath -eq 'pac') {
@@ -22,20 +25,25 @@ BeforeAll {
             [System.IO.File]::WriteAllText((Join-Path $project "$leaf.csproj"), '<Project Sdk="Microsoft.NET.Sdk"></Project>')
             [System.IO.File]::WriteAllText((Join-Path $project 'Plugin1.cs'), 'public class Plugin1 {}')
         }
-        elseif ($FilePath -eq 'npm' -and $Arguments -contains 'create-vite@latest') {
+        elseif ($FilePath -eq 'npm' -and $createViteIndex -ge 0) {
             $project = Join-Path $WorkingDirectory $leaf
             New-Item -ItemType Directory -Path (Join-Path $project 'src') -Force | Out-Null
             [System.IO.File]::WriteAllText((Join-Path $project 'package.json'), '{"name":"template","scripts":{"build":"vite build"},"devDependencies":{"vite":"^7.0.0"}}')
             [System.IO.File]::WriteAllText((Join-Path $project 'src/main.ts'), 'console.log("hello")')
+            [System.IO.File]::WriteAllText((Join-Path $project 'README.md'), '# Template README')
+            if ($Arguments -contains '--eslint') {
+                [System.IO.File]::WriteAllText((Join-Path $project 'eslint.config.js'), 'export default []')
+            }
         }
         elseif ($FilePath -eq 'npm' -and $Arguments -contains 'install') {
             [System.IO.File]::WriteAllText((Join-Path $WorkingDirectory 'package-lock.json'), '{"lockfileVersion":3}')
         }
-        elseif ($FilePath -eq 'npx' -and $Arguments -contains 'degit') {
+        elseif ($FilePath -eq 'npx' -and $Arguments -contains 'degit@3.10.1') {
             $project = Join-Path $WorkingDirectory $leaf
             New-Item -ItemType Directory -Path (Join-Path $project 'src') -Force | Out-Null
             [System.IO.File]::WriteAllText((Join-Path $project 'package.json'), '{"name":"code-app","scripts":{"build":"tsc -b && vite build"},"dependencies":{"@microsoft/power-apps":"^1.2.5"}}')
             [System.IO.File]::WriteAllText((Join-Path $project 'eslint.config.js'), 'export default []')
+            [System.IO.File]::WriteAllText((Join-Path $project 'README.md'), '# Microsoft template README')
             [System.IO.File]::WriteAllText((Join-Path $project 'src/App.tsx'), 'export default function App() { return null }')
         }
         elseif ($FilePath -eq 'npx' -and $Arguments -contains 'init') {
@@ -53,6 +61,11 @@ Describe 'Source project scaffolding helpers' {
         { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath '../outside' } | Should -Throw '*repository-relative*'
         { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath 'plugins/.git/hooks' } | Should -Throw '*repository-relative*'
         { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath 'C:/outside' } | Should -Throw '*repository-relative*'
+        { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath '/outside' } | Should -Throw '*repository-relative*'
+        { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath '\outside' } | Should -Throw '*repository-relative*'
+        { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath '\\server\share\outside' } | Should -Throw '*repository-relative*'
+        { Resolve-SetupScaffoldTargetPath -RepositoryRoot $root -RelativePath 'C:\outside' } | Should -Throw '*repository-relative*'
+        { New-SetupPlaywrightScaffold -RepositoryRoot $root -Configuration @{ path = '.git/hooks' } } | Should -Throw '*repository-relative*'
     }
 
     It 'writes missing files and skips existing files without overwriting' {
@@ -69,6 +82,7 @@ Describe 'Source project scaffolding helpers' {
         $again.Skipped | Should -Contain 'src/main.ts'
         $again.Created | Should -Contain 'new.txt'
         Get-Content -LiteralPath (Join-Path $root 'src/main.ts') -Raw | Should -Be 'first'
+        { New-SetupScaffoldFileSet -RootPath $root -Files ([ordered]@{ '../escape.txt' = 'no' }) } | Should -Throw '*relative*'
     }
 
     It 'creates dependency update configuration only when none exists' {
@@ -79,12 +93,34 @@ Describe 'Source project scaffolding helpers' {
         Test-Path -LiteralPath (Join-Path $root 'renovate.json') | Should -BeTrue
         $content = Get-Content -LiteralPath (Join-Path $root 'renovate.json') -Raw | ConvertFrom-Json
         $content.extends | Should -Contain 'config:recommended'
-        (Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $root).Action | Should -Be 'Preserved'
+        $preserved = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $root
+        $preserved.Action | Should -Be 'Preserved'
+        ($preserved.Warnings -join ' ') | Should -Match 'Confirm it covers the new project'
 
         $other = Join-Path $TestDrive 'dependency-config-existing'
         New-Item -ItemType Directory -Path (Join-Path $other '.github') -Force | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $other '.github/dependabot.yml'), "version: 2`n")
         (Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $other).Action | Should -Be 'Preserved'
+    }
+
+    It 'builds pinned non-interactive create-vite arguments' {
+        $vanilla = Get-SetupScaffoldCreateViteArguments -Leaf 'web' -Template 'vanilla-ts'
+        $vanilla | Should -Be @('exec', '--yes', '--', 'create-vite@9.4.2', 'web', '--template', 'vanilla-ts', '--no-immediate', '--no-interactive')
+        $react = Get-SetupScaffoldCreateViteArguments -Leaf 'portal' -Template 'react-ts'
+        $react | Should -Contain '--template'
+        $react | Should -Contain 'react-ts'
+        $react | Should -Contain '--eslint'
+        $react | Should -Contain '--no-devtools'
+        $react | Should -Contain '--no-interactive'
+        @($react | Where-Object { $_ -eq '--' }).Count | Should -Be 1
+    }
+
+    It 'rejects invalid scaffold display names' {
+        { Assert-SetupScaffoldDisplayName -Name ' ' -Label 'Name' } | Should -Throw '*required*'
+        { Assert-SetupScaffoldDisplayName -Name ' sales ' -Label 'Name' } | Should -Throw '*whitespace*'
+        { Assert-SetupScaffoldDisplayName -Name '..' -Label 'Name' } | Should -Throw '*invalid*'
+        { Assert-SetupScaffoldDisplayName -Name '!!!' -Label 'Name' } | Should -Throw '*letter or digit*'
+        Assert-SetupScaffoldDisplayName -Name 'Sales Workspace' -Label 'Name' | Should -Be 'Sales Workspace'
     }
 
     It 'updates generated package JSON and exposes analyzer defaults' {
@@ -141,11 +177,16 @@ Describe 'Plug-in and component scaffolds' {
         Test-Path -LiteralPath (Join-Path $root 'plugins/Contoso.Plugins/tests/Contoso.Plugins.Tests/Contoso.Plugins.Tests.csproj') | Should -BeTrue
         $result.Mapping.source | Should -Be 'plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupkg'
         $result.Mapping.buildCommand.executable | Should -Be 'dotnet'
+        $result.Created | Should -Contain 'Directory.Build.props'
+        $result.Created | Should -Contain 'Directory.Build.targets'
+        Get-Content -LiteralPath (Join-Path $root 'plugins/Contoso.Plugins/Directory.Build.targets') -Raw | Should -Match 'Compile Remove="tests/\*\*/\*\.cs"'
+        $result.Created | Should -Not -Contain 'plugins/Contoso.Plugins/Directory.Build.props'
+        $result.DependencyUpdateConfig.Action | Should -Be 'Created'
         Should -Invoke Invoke-SetupScaffoldTool -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'pac' -and $Arguments -contains 'plugin' }
         Test-Path -LiteralPath (Join-Path $root 'renovate.json') | Should -BeTrue
     }
 
-    It 'creates a signed assembly option and rejects existing or invalid projects' {
+    It 'creates an assembly with signing skipped and rejects existing or invalid projects' {
         $root = Join-Path $TestDrive 'plugin-assembly-repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         $result = New-SetupPluginSourceScaffold -RepositoryRoot $root -ProjectPath 'plugins/Contoso.Plugin' -Kind Assembly -SkipSigning
@@ -177,8 +218,27 @@ Describe 'Plug-in and component scaffolds' {
         $package.devDependencies.'@alm4dataverse/dataverse-analyzers' | Should -Not -BeNullOrEmpty
         Test-Path -LiteralPath (Join-Path $root 'webresources/site/eslint.config.mjs') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $root 'webresources/site/src/scaffold.test.ts') | Should -BeTrue
+        Get-Content -LiteralPath (Join-Path $root 'webresources/site/README.md') -Raw | Should -Match 'Bundled Dataverse web resource starter'
+        $result.Created | Should -Contain 'package.json'
+        $result.Created | Should -Contain 'package-lock.json'
+        $result.Created | Should -Contain 'src/scaffold.test.ts'
         $result.Mapping.source | Should -Be 'webresources/site/dist'
         $result.Mapping.buildCommand.workingDirectory | Should -Be 'webresources/site'
+        Should -Invoke Invoke-SetupScaffoldTool -Times 1 -Exactly -ParameterFilter {
+            $FilePath -eq 'npm' -and $Arguments[0] -eq 'exec' -and $Arguments -contains 'create-vite@9.4.2' -and $Arguments -contains '--template' -and $Arguments -contains 'vanilla-ts' -and $Arguments -contains '--no-interactive' -and @($Arguments | Where-Object { $_ -eq '--' }).Count -eq 1
+        }
+    }
+
+    It 'creates a React bundled web resource without the template linter and warns when update config is preserved' {
+        $root = Join-Path $TestDrive 'bundled-react-web-repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $root 'renovate.json'), '{"extends":["config:recommended"]}')
+        $result = New-SetupWebResourceScaffold -RepositoryRoot $root -ProjectPath 'webresources/site' -Name 'site' -Kind Bundled -Template 'react-ts'
+        Test-Path -LiteralPath (Join-Path $root 'webresources/site/eslint.config.js') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $root 'webresources/site/eslint.config.mjs') | Should -BeTrue
+        $result.DependencyUpdateConfig.Action | Should -Be 'Preserved'
+        ($result.Warnings -join ' ') | Should -Match 'Confirm it covers the new project'
+        Should -Invoke Invoke-SetupScaffoldTool -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'react-ts' -and $Arguments -contains '--eslint' -and $Arguments -contains '--no-devtools' }
     }
 
     It 'creates a code site with Microsoft configuration and bundle cleanup' {
@@ -191,6 +251,9 @@ Describe 'Plug-in and component scaffolds' {
         $config.defaultLandingPage | Should -Be 'index.html'
         Test-Path -LiteralPath (Join-Path $root 'code-sites/portal/scripts/postbuild.js') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $root 'code-sites/portal/package-lock.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $root 'code-sites/portal/eslint.config.js') | Should -BeFalse
+        Get-Content -LiteralPath (Join-Path $root 'code-sites/portal/README.md') -Raw | Should -Match 'Power Pages code site starter'
+        $result.Created | Should -Contain 'package-lock.json'
         $result.CodeSitePath | Should -Be 'code-sites/portal'
     }
 
@@ -202,8 +265,12 @@ Describe 'Plug-in and component scaffolds' {
         $package.devDependencies.'@microsoft/power-apps-cli' | Should -Be '^1.6.0'
         Test-Path -LiteralPath (Join-Path $root 'code-apps/demo/eslint.config.js') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $root 'code-apps/demo/eslint.config.mjs') | Should -BeTrue
+        Get-Content -LiteralPath (Join-Path $root 'code-apps/demo/README.md') -Raw | Should -Match 'Power Apps Code App starter'
+        $result.Created | Should -Contain 'package.json'
+        $result.Created | Should -Contain 'package-lock.json'
         $result.Mapping | Should -BeNullOrEmpty
         ($result.Warnings -join ' ') | Should -Match 'pa app init'
+        Should -Invoke Invoke-SetupScaffoldTool -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'npx' -and $Arguments -contains 'degit@3.10.1' }
     }
 
     It 'initializes a code app when an environment is supplied and notes failures' {
@@ -237,7 +304,7 @@ Describe 'Plug-in and component scaffolds' {
         $terraform.Module.type | Should -Be 'terraform'
 
         $sp = New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath 'sharepoint/site' -Name 'site'
-        Test-Path -LiteralPath (Join-Path $root 'sharepoint/site/template.xml') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $root 'sharepoint/site/site.xml') | Should -BeTrue
         $sp.SharePointSet.name | Should -Be 'site'
 
         $fabric = New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath 'fabric/sales' -Name 'Sales Workspace'
@@ -248,6 +315,7 @@ Describe 'Plug-in and component scaffolds' {
         Test-Path -LiteralPath (Join-Path $root 'hooks/preDeploy.ps1') | Should -BeTrue
         $hook.Hook.AssetPath | Should -Be 'hooks/preDeploy.ps1'
         { New-SetupHookScriptScaffold -RepositoryRoot $root -ScriptPath 'hooks/readme.txt' -Stage 'preDeploy' } | Should -Throw '*.ps1*'
+        { New-SetupHookScriptScaffold -RepositoryRoot $root -ScriptPath 'hooks/bogus.ps1' -Stage 'bogus' } | Should -Throw '*Unknown hook stage*'
     }
 
     It 'keeps generated projects compliant with shared static-analysis and dependency warnings' {
@@ -271,11 +339,15 @@ Describe 'Plug-in and component scaffolds' {
         $root = Join-Path $TestDrive 'invalid-repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         { New-SetupWebResourceScaffold -RepositoryRoot $root -ProjectPath 'web/bad' -Name 'bad/name' -Kind Static } | Should -Throw '*invalid*'
+        { New-SetupWebResourceScaffold -RepositoryRoot $root -ProjectPath 'web/bad' -Name "O'Brien" -Kind Static } | Should -Throw '*may contain only*'
+        { New-SetupWebResourceScaffold -RepositoryRoot $root -ProjectPath 'web/bad' -Name 'bad name' -Kind Static } | Should -Throw '*letters*'
         { New-SetupCodeSiteScaffold -RepositoryRoot $root -ProjectPath 'sites/demo' -SiteName ' ' } | Should -Throw '*required*'
         { New-SetupCodeAppScaffold -RepositoryRoot $root -ProjectPath 'apps/demo' -DisplayName ' ' } | Should -Throw '*required*'
         { New-SetupModuleSourceScaffold -RepositoryRoot $root -ProjectPath 'infra/demo' -Name 'bad name' -Type bicep } | Should -Throw '*invalid*'
         { New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath 'sharepoint/demo' -Name 'bad/name' } | Should -Throw '*invalid*'
+        { New-SetupSharePointTemplateScaffold -RepositoryRoot $root -ProjectPath 'sharepoint/demo' -Name '..' } | Should -Throw '*invalid*'
         { New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath 'fabric/demo' -Name 'bad/name' } | Should -Throw '*invalid*'
+        { New-SetupFabricWorkspaceScaffold -RepositoryRoot $root -ProjectPath 'fabric/demo' -Name '!!!' } | Should -Throw '*letter or digit*'
 
         foreach ($existingPath in @('infra/existing', 'sharepoint/existing', 'fabric/existing')) {
             New-Item -ItemType Directory -Path (Join-Path $root $existingPath) -Force | Out-Null

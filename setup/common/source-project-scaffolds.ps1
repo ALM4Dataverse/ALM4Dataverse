@@ -39,7 +39,7 @@ function Set-SetupScaffoldPackageJson {
 function Get-SetupScaffoldProjectFiles {
     <#
     .SYNOPSIS
-        Returns repository-relative file paths currently present below a scaffold root.
+        Returns scaffold-project-relative file paths currently present below a scaffold root.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the collection of files below a scaffold path.')]
     [CmdletBinding()]
@@ -50,7 +50,12 @@ function Get-SetupScaffoldProjectFiles {
     )
 
     if (-not (Test-Path -LiteralPath $RootPath -PathType Container)) { return [string[]]@() }
-    $rootFull = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $repositoryFull = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if (-not $rootFull.StartsWith($repositoryFull + [System.IO.Path]::DirectorySeparatorChar, $comparison)) {
+        throw "Scaffold root path '$RootPath' must remain inside repository '$RepositoryRoot'."
+    }
     return [string[]]@(
         Get-ChildItem -LiteralPath $RootPath -Recurse -File -Force |
             ForEach-Object { [System.IO.Path]::GetRelativePath($rootFull, $_.FullName).Replace('\', '/') } |
@@ -126,6 +131,13 @@ function New-SetupPluginSourceScaffold {
   </ItemGroup>
 </Project>
 '@
+        'Directory.Build.targets' = @'
+<Project>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
+  </ItemGroup>
+</Project>
+'@
         "tests/$name.Tests/$name.Tests.csproj" = @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -152,7 +164,7 @@ namespace $name.Tests
         [Fact]
         public void PluginCanBeConstructed()
         {
-            var plugin = new $name.Plugin1(string.Empty, string.Empty);
+            var plugin = new global::$name.Plugin1(string.Empty, string.Empty);
             Assert.NotNull(plugin);
         }
     }
@@ -169,7 +181,7 @@ Register and test the plug-in in a development environment, then add the built o
     $result = New-SetupScaffoldFileSet -RootPath $targetRoot -Files $files
     $created = @(Get-SetupScaffoldProjectFiles -RepositoryRoot $RepositoryRoot -RootPath $targetRoot)
     $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
-    if ($dependencyConfig.Action -eq 'Created') { $created += [string]$dependencyConfig.Path }
+    $warnings = @($dependencyConfig.Warnings)
 
     $buildCommand = [ordered]@{
         name             = "Build $name plug-in"
@@ -193,7 +205,7 @@ Register and test the plug-in in a development environment, then add the built o
             buildCommand = $buildCommand
         }
     }
-    return New-SetupScaffoldProjectResult -Kind 'Plugin' -ProjectPath $normalizedPath -Created $created -Skipped @($result.Skipped) -Mapping $mapping
+    return New-SetupScaffoldProjectResult -Kind 'Plugin' -ProjectPath $normalizedPath -Created $created -Skipped @($result.Skipped) -Warnings $warnings -Mapping $mapping -DependencyUpdateConfig $dependencyConfig
 }
 
 function New-SetupWebResourceScaffold {
@@ -217,8 +229,9 @@ function New-SetupWebResourceScaffold {
     )
 
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'Web resource project'
-    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\\/:*?"<>|]') {
-        throw "Web resource name '$Name' is invalid."
+    $Name = Assert-SetupScaffoldDisplayName -Name $Name -Label 'Web resource name'
+    if ($Name -notmatch '^[A-Za-z0-9_.-]+$') {
+        throw "Web resource name '$Name' may contain only letters, digits, underscores, periods and hyphens."
     }
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
@@ -228,7 +241,6 @@ function New-SetupWebResourceScaffold {
         return New-SetupScaffoldProjectResult -Kind 'WebResource' -ProjectPath $normalizedPath
     }
 
-    $created = [System.Collections.Generic.List[string]]::new()
     $metadata = Get-SetupScaffoldNpmAnalyzerPackageJson
     if ($Kind -eq 'Static') {
         $files = [ordered]@{
@@ -254,10 +266,9 @@ function New-SetupWebResourceScaffold {
             'README.md' = "# $Name`n`nStatic Dataverse web resource starter. Map this folder with a Folder mapping to the solution web resource destination.`n"
         }
         $result = New-SetupScaffoldFileSet -RootPath $targetRoot -Files $files
-        $created.AddRange([string[]]@($result.Created))
-        $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+        $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
         $mapping = [ordered]@{ type = 'Folder'; source = $normalizedPath; destination = "WebResources\$Name" }
-        return New-SetupScaffoldProjectResult -Kind 'WebResource' -ProjectPath $normalizedPath -Created @($created.ToArray()) -Skipped @($result.Skipped) -Mapping $mapping
+        return New-SetupScaffoldProjectResult -Kind 'WebResource' -ProjectPath $normalizedPath -Created @($result.Created) -Skipped @($result.Skipped) -Warnings @($dependencyConfig.Warnings) -Mapping $mapping -DependencyUpdateConfig $dependencyConfig
     }
 
     $parentDirectory = Split-Path -Parent $targetRoot
@@ -265,7 +276,7 @@ function New-SetupWebResourceScaffold {
         New-Item -ItemType Directory -Path $parentDirectory -Force | Out-Null
     }
     $leaf = Split-Path -Leaf $targetRoot
-    $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments @('exec', '--yes', '--', 'create-vite@latest', $leaf, '--', '--template', $Template) -WorkingDirectory $parentDirectory
+    $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments (Get-SetupScaffoldCreateViteArguments -Leaf $leaf -Template $Template) -WorkingDirectory $parentDirectory
     $packagePath = Join-Path $targetRoot 'package.json'
     if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
         throw "create-vite completed but '$normalizedPath/package.json' was not created."
@@ -276,15 +287,19 @@ function New-SetupWebResourceScaffold {
         typescript                = $metadata.TypeScriptVersion
         vitest                    = $metadata.VitestVersion
     }
+    foreach ($templateFile in @('eslint.config.js', 'README.md')) {
+        $templateFilePath = Join-Path $targetRoot $templateFile
+        if (Test-Path -LiteralPath $templateFilePath -PathType Leaf) { Remove-Item -LiteralPath $templateFilePath -Force }
+    }
     $testFile = if (Test-Path -LiteralPath (Join-Path $targetRoot 'src') -PathType Container) { 'src/scaffold.test.ts' } else { 'scaffold.test.ts' }
     $extra = New-SetupScaffoldFileSet -RootPath $targetRoot -Files ([ordered]@{
             'eslint.config.mjs' = $metadata.EslintConfig
             $testFile           = $metadata.TestFile
             'README.md'         = "# $Name`n`nBundled Dataverse web resource starter. Run ``npm install`` then ``npm run build``; map the ``dist`` folder to the solution web resource destination.`n"
         })
-    $created.AddRange([string[]]@($extra.Created))
     $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments @('install', '--package-lock-only', '--ignore-scripts') -WorkingDirectory $targetRoot
-    $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+    $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+    $created = @(Get-SetupScaffoldProjectFiles -RepositoryRoot $RepositoryRoot -RootPath $targetRoot)
     $mapping = [ordered]@{
         type         = 'Folder'
         source       = "$normalizedPath/dist"
@@ -296,7 +311,7 @@ function New-SetupWebResourceScaffold {
             workingDirectory = $normalizedPath
         }
     }
-    return New-SetupScaffoldProjectResult -Kind 'WebResource' -ProjectPath $normalizedPath -Created @($created.ToArray()) -Skipped @($extra.Skipped) -Mapping $mapping
+    return New-SetupScaffoldProjectResult -Kind 'WebResource' -ProjectPath $normalizedPath -Created $created -Skipped @($extra.Skipped) -Warnings @($dependencyConfig.Warnings) -Mapping $mapping -DependencyUpdateConfig $dependencyConfig
 }
 
 function New-SetupCodeSiteScaffold {
@@ -319,7 +334,7 @@ function New-SetupCodeSiteScaffold {
     )
 
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'Code site project'
-    if ([string]::IsNullOrWhiteSpace($SiteName)) { throw 'Power Pages site name is required.' }
+    $SiteName = Assert-SetupScaffoldDisplayName -Name $SiteName -Label 'Power Pages site name'
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
         throw "Code site project path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
@@ -333,12 +348,16 @@ function New-SetupCodeSiteScaffold {
         New-Item -ItemType Directory -Path $parentDirectory -Force | Out-Null
     }
     $leaf = Split-Path -Leaf $targetRoot
-    $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments @('exec', '--yes', '--', 'create-vite@latest', $leaf, '--', '--template', $Template) -WorkingDirectory $parentDirectory
+    $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments (Get-SetupScaffoldCreateViteArguments -Leaf $leaf -Template $Template) -WorkingDirectory $parentDirectory
     $packagePath = Join-Path $targetRoot 'package.json'
     if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
         throw "create-vite completed but '$normalizedPath/package.json' was not created."
     }
     $metadata = Get-SetupScaffoldNpmAnalyzerPackageJson
+    foreach ($templateFile in @('eslint.config.js', 'README.md')) {
+        $templateFilePath = Join-Path $targetRoot $templateFile
+        if (Test-Path -LiteralPath $templateFilePath -PathType Leaf) { Remove-Item -LiteralPath $templateFilePath -Force }
+    }
     Set-SetupScaffoldPackageJson -Path $packagePath -Scripts @{
         postbuild = 'node scripts/postbuild.js'
         lint      = 'eslint .'
@@ -382,8 +401,9 @@ if (patterns.length > 0) {
             'README.md'              = "# $SiteName`n`nPower Pages code site starter. Run ``npm install`` and ``npm run build``, then use ``pac pages upload-code-site --rootPath .``.`n"
         })
     $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments @('install', '--package-lock-only', '--ignore-scripts') -WorkingDirectory $targetRoot
-    $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
-    return New-SetupScaffoldProjectResult -Kind 'CodeSite' -ProjectPath $normalizedPath -Created @($extra.Created) -Skipped @($extra.Skipped) -CodeSitePath $normalizedPath
+    $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+    $created = @(Get-SetupScaffoldProjectFiles -RepositoryRoot $RepositoryRoot -RootPath $targetRoot)
+    return New-SetupScaffoldProjectResult -Kind 'CodeSite' -ProjectPath $normalizedPath -Created $created -Skipped @($extra.Skipped) -Warnings @($dependencyConfig.Warnings) -CodeSitePath $normalizedPath -DependencyUpdateConfig $dependencyConfig
 }
 
 function New-SetupCodeAppScaffold {
@@ -408,7 +428,7 @@ function New-SetupCodeAppScaffold {
     )
 
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'Code App project'
-    if ([string]::IsNullOrWhiteSpace($DisplayName)) { throw 'Code App display name is required.' }
+    $DisplayName = Assert-SetupScaffoldDisplayName -Name $DisplayName -Label 'Code App display name'
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
         throw "Code App project path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
@@ -422,7 +442,7 @@ function New-SetupCodeAppScaffold {
         New-Item -ItemType Directory -Path $parentDirectory -Force | Out-Null
     }
     $leaf = Split-Path -Leaf $targetRoot
-    $null = Invoke-SetupScaffoldTool -FilePath 'npx' -Arguments @('--yes', 'degit', 'github:microsoft/PowerAppsCodeApps/templates/vite', $leaf) -WorkingDirectory $parentDirectory
+    $null = Invoke-SetupScaffoldTool -FilePath 'npx' -Arguments @('--yes', 'degit@3.10.1', 'github:microsoft/PowerAppsCodeApps/templates/vite', $leaf) -WorkingDirectory $parentDirectory
     $packagePath = Join-Path $targetRoot 'package.json'
     if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
         throw "Microsoft Code App template was not created under '$normalizedPath'."
@@ -435,8 +455,10 @@ function New-SetupCodeAppScaffold {
         typescript                = $metadata.TypeScriptVersion
         vitest                    = $metadata.VitestVersion
     }
-    $templateEslint = Join-Path $targetRoot 'eslint.config.js'
-    if (Test-Path -LiteralPath $templateEslint -PathType Leaf) { Remove-Item -LiteralPath $templateEslint -Force }
+    foreach ($templateFile in @('eslint.config.js', 'README.md')) {
+        $templateFilePath = Join-Path $targetRoot $templateFile
+        if (Test-Path -LiteralPath $templateFilePath -PathType Leaf) { Remove-Item -LiteralPath $templateFilePath -Force }
+    }
     $testFile = if (Test-Path -LiteralPath (Join-Path $targetRoot 'src') -PathType Container) { 'src/scaffold.test.ts' } else { 'scaffold.test.ts' }
     $extra = New-SetupScaffoldFileSet -RootPath $targetRoot -Files ([ordered]@{
             'eslint.config.mjs' = $metadata.EslintConfig
@@ -444,8 +466,9 @@ function New-SetupCodeAppScaffold {
             'README.md'         = "# $DisplayName`n`nPower Apps Code App starter from Microsoft's Vite template. Run ``npm install``, then ``npx pa app init`` before building locally.`n"
         })
     $null = Invoke-SetupScaffoldTool -FilePath 'npm' -Arguments @('install', '--package-lock-only', '--ignore-scripts') -WorkingDirectory $targetRoot
-    $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+    $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
     $warnings = [System.Collections.Generic.List[string]]::new()
+    foreach ($dependencyWarning in @($dependencyConfig.Warnings)) { $warnings.Add([string]$dependencyWarning) }
     $mapping = $null
     if (-not [string]::IsNullOrWhiteSpace($EnvironmentId)) {
         $initArguments = @('--yes', '--package', '@microsoft/power-apps-cli@1.6.0', 'pa', 'app', 'init', '--non-interactive', '--display-name', $DisplayName, '--environment-id', $EnvironmentId, '--build-path', './dist')
@@ -463,7 +486,8 @@ function New-SetupCodeAppScaffold {
     if (Test-Path -LiteralPath (Join-Path $targetRoot 'power.config.json') -PathType Leaf) {
         $mapping = [ordered]@{ Kind = 'CodeApp'; Path = $normalizedPath; PublishMethod = 'solution' }
     }
-    return New-SetupScaffoldProjectResult -Kind 'CodeApp' -ProjectPath $normalizedPath -Created @($extra.Created) -Skipped @($extra.Skipped) -Warnings @($warnings.ToArray()) -Mapping $mapping
+    $created = @(Get-SetupScaffoldProjectFiles -RepositoryRoot $RepositoryRoot -RootPath $targetRoot)
+    return New-SetupScaffoldProjectResult -Kind 'CodeApp' -ProjectPath $normalizedPath -Created $created -Skipped @($extra.Skipped) -Warnings @($warnings.ToArray()) -Mapping $mapping -DependencyUpdateConfig $dependencyConfig
 }
 
 function New-SetupModuleSourceScaffold {
@@ -534,9 +558,9 @@ output "module_name" {
         $modulePath = "$normalizedPath/main.tf"
     }
     $result = New-SetupScaffoldFileSet -RootPath $targetRoot -Files $files
-    $null = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
+    $dependencyConfig = Add-SetupScaffoldDependencyUpdateConfig -RepositoryRoot $RepositoryRoot
     $module = [ordered]@{ type = $Type; path = $modulePath; scopeType = $ScopeType }
-    return New-SetupScaffoldProjectResult -Kind 'Module' -ProjectPath $normalizedPath -Created @($result.Created) -Skipped @($result.Skipped) -Module $module
+    return New-SetupScaffoldProjectResult -Kind 'Module' -ProjectPath $normalizedPath -Created @($result.Created) -Skipped @($result.Skipped) -Warnings @($dependencyConfig.Warnings) -Module $module -DependencyUpdateConfig $dependencyConfig
 }
 
 function New-SetupSharePointTemplateScaffold {
@@ -557,7 +581,7 @@ function New-SetupSharePointTemplateScaffold {
     )
 
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'SharePoint template set'
-    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\\/:*?"<>|]') { throw "SharePoint template set name '$Name' is invalid." }
+    $Name = Assert-SetupScaffoldDisplayName -Name $Name -Label 'SharePoint template set name'
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
         throw "SharePoint template set path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
@@ -565,8 +589,9 @@ function New-SetupSharePointTemplateScaffold {
     if (-not $PSCmdlet.ShouldProcess($normalizedPath, 'Create SharePoint PnP template set starter')) {
         return New-SetupScaffoldProjectResult -Kind 'SharePoint' -ProjectPath $normalizedPath
     }
+    $templateFileName = "$(Split-Path -Leaf $normalizedPath).xml"
     $files = [ordered]@{
-        'template.xml' = @'
+        $templateFileName = @'
 <?xml version="1.0" encoding="utf-8"?>
 <pnp:Provisioning xmlns:pnp="http://schemas.dev.office.com/PnP/21/01/ProvisioningSchema">
   <pnp:Preferences />
@@ -575,7 +600,7 @@ function New-SetupSharePointTemplateScaffold {
   </pnp:Templates>
 </pnp:Provisioning>
 '@
-        'README.md' = "# $Name`n`nSharePoint PnP starter template set. Replace template.xml with the template exported or authored with PnP PowerShell.`n"
+        'README.md'       = "# $Name`n`nSharePoint PnP starter template set. Replace $templateFileName with the template exported or authored with PnP PowerShell.`n"
     }
     $result = New-SetupScaffoldFileSet -RootPath $targetRoot -Files $files
     $set = [ordered]@{ name = $Name; path = $normalizedPath; siteUrlEnvironmentVariable = ''; export = $true }
@@ -600,7 +625,7 @@ function New-SetupFabricWorkspaceScaffold {
     )
 
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ProjectPath -Label 'Fabric workspace'
-    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\\/:*?"<>|]') { throw "Fabric workspace name '$Name' is invalid." }
+    $Name = Assert-SetupScaffoldDisplayName -Name $Name -Label 'Fabric workspace name'
     $targetRoot = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-SetupScaffoldEmptyOrMissingPath -Path $targetRoot)) {
         throw "Fabric workspace path '$normalizedPath' already contains files. Choose a new path so setup does not overwrite existing work."
@@ -640,6 +665,10 @@ function New-SetupHookScriptScaffold {
     $normalizedPath = Resolve-SetupScaffoldTargetPath -RepositoryRoot $RepositoryRoot -RelativePath $ScriptPath -Label 'Hook script'
     if ($normalizedPath -notmatch '\.(ps1|pwsh)$') { throw "Hook script '$normalizedPath' must use a .ps1 or .pwsh extension." }
     if ([string]::IsNullOrWhiteSpace($Stage)) { throw 'Hook stage is required.' }
+    $knownStages = @(Get-AlmConfigurationHookStageName)
+    if ($Stage -notin $knownStages) {
+        throw "Unknown hook stage '$Stage'. Supported stages are: $($knownStages -join ', ')."
+    }
     $targetPath = Join-Path $RepositoryRoot ($normalizedPath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (Test-Path -LiteralPath $targetPath) {
         throw "Hook script '$normalizedPath' already exists. Choose a new path so setup does not overwrite existing work."

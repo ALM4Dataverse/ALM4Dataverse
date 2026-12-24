@@ -12,7 +12,7 @@ The project does not use the shared Dataverse lint baseline. Rules that catch co
 
 In guided setup, open **Advanced > Static analysis** and review the preset import setting, or exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Import `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`) in `eslint.config.mjs` and spread it into the exported configuration before any project overrides. Edit `staticAnalysis.ecosystems.npm.presetImport` to point at a different preset.
+Guided setup and `alm4d scaffold` npm starters create an `eslint.config.mjs` that imports and spreads the preset. For an existing project, import `@alm4dataverse/dataverse-analyzers` (or the configured `staticAnalysis.ecosystems.npm.presetImport`) in `eslint.config.mjs` and spread it into the exported configuration before any project overrides. Edit `staticAnalysis.ecosystems.npm.presetImport` to point at a different preset.
 
 **Verify the fix.** Inspect ESLint's effective configuration for a file covered by the preset. Installing the package alone does not enable its rules.
 

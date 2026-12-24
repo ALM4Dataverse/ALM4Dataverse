@@ -1412,6 +1412,34 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'component-mapping-scaffold-web-resource'
+            Provider = 'common'
+            ExpectedText = 'Web resource project folder (repository-relative)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-scaffold-web-resource-type'
+            Provider = 'common'
+            ExpectedText = 'Web resource project type'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-scaffold-code-app'
+            Provider = 'common'
+            ExpectedText = 'Code App project folder (repository-relative)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-scaffold-code-site'
+            Provider = 'common'
+            ExpectedText = 'Code Site project folder (repository-relative)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'solution-code-site-paths'
             Provider = 'common'
             ExpectedText = 'Add or edit code site paths'
@@ -1729,6 +1757,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'assets-and-hooks-scaffold-script'
+            Provider = 'common'
+            ExpectedText = 'Hook script path (repository-relative)'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'deployment-assurance-step'
             Provider = 'common'
             ExpectedText = 'Configure deployment assurance'
@@ -1915,6 +1950,13 @@ function Get-CaptureScene {
             WebWaitText = "Repository path for 'core-site'"
         },
         [pscustomobject]@{
+            Name = 'sharepoint-pnp-scaffold-folder'
+            Provider = 'common'
+            ExpectedText = 'Repository-relative template set folder to create'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'fabric-step'
             Provider = 'common'
             ExpectedText = 'Configure Power BI and Fabric workspaces'
@@ -1968,6 +2010,13 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Name' }
             )
             WebWaitText = 'Fabric workspace name'
+        },
+        [pscustomobject]@{
+            Name = 'fabric-scaffold-path'
+            Provider = 'common'
+            ExpectedText = 'Repository-relative workspace folder path to create'
+            Rows = 32
+            Interactions = @()
         },
         [pscustomobject]@{
             Name = 'configuration-settings-menu'
@@ -2363,6 +2412,20 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Configured modules'
             Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-scaffold-folder'
+            Provider = 'common'
+            ExpectedText = 'Infrastructure module folder (repository-relative)'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-scaffold-scope'
+            Provider = 'common'
+            ExpectedText = 'Deployment scope'
+            Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
@@ -4555,6 +4618,38 @@ switch ($scene) {
             -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
+    'component-mapping-scaffold-web-resource' {
+        Read-TextWithDefault `
+            -Prompt 'Web resource project folder (repository-relative)' `
+            -DefaultValue 'webresources/contoso' `
+            -PromptGuidanceLines @('Use a new folder such as webresources/contoso. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-scaffold-web-resource-type' {
+        Select-FromMenu `
+            -Title 'Web resource project type' `
+            -Items @('Bundled Vite project (recommended)', 'Static HTML, JavaScript and CSS files') `
+            -PromptGuidanceLines @('Bundled projects build during BUILD and map the dist output.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-scaffold-code-app' {
+        Read-TextWithDefault `
+            -Prompt 'Code App project folder (repository-relative)' `
+            -DefaultValue 'code-apps/contoso-code-app' `
+            -PromptGuidanceLines @('Use a new folder such as code-apps/contoso-code-app. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-scaffold-code-site' {
+        Read-TextWithDefault `
+            -Prompt 'Code Site project folder (repository-relative)' `
+            -DefaultValue 'code-sites/contoso-portal' `
+            -PromptGuidanceLines @('Use a new folder such as code-sites/contoso-portal. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
     'component-mapping-code-site' {
         $solution = @{ name = 'ContosoApp'; mappings = @(); codeApps = @(); codeSites = @() }
         $candidate = [pscustomobject]@{ Kind = 'Code Site'; SolutionName = 'ContosoApp'; DisplayName = 'Contoso Portal'; MatchTokens = @('Contoso Portal') }
@@ -5047,6 +5142,22 @@ switch ($scene) {
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
+    'sharepoint-pnp-scaffold-folder' {
+        Read-TextWithDefault `
+            -Prompt 'Repository-relative template set folder to create' `
+            -DefaultValue 'sharepoint/site' `
+            -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/sharepoint-pnp.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'fabric-scaffold-path' {
+        Read-TextWithDefault `
+            -Prompt 'Repository-relative workspace folder path to create' `
+            -DefaultValue 'fabric/sales' `
+            -PromptGuidanceLines @('Use a new folder. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/fabric.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
     'sharepoint-pnp-menu' {
         $steps = @(
             [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
@@ -5145,6 +5256,14 @@ switch ($scene) {
             -Configuration $captureAssetConfiguration `
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'assets-and-hooks-scaffold-script' {
+        Read-TextWithDefault `
+            -Prompt 'Hook script path (repository-relative)' `
+            -DefaultValue 'hooks/postdeploy.ps1' `
+            -PromptGuidanceLines @('Use a new .ps1 or .pwsh path. Existing files are never overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'deployment-assurance-step' {
         $steps = @(
@@ -5812,6 +5931,21 @@ IsOptional = $true
             -Configuration $captureModules `
             -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-scaffold-folder' {
+        Read-TextWithDefault `
+            -Prompt 'Infrastructure module folder (repository-relative)' `
+            -DefaultValue 'infrastructure/main' `
+            -PromptGuidanceLines @('Use a new folder such as infrastructure/main. Existing files are not overwritten.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-scaffold-scope' {
+        Select-FromMenu `
+            -Title 'Deployment scope' `
+            -Items @('resourceGroup', 'subscription', 'managementGroup', 'tenant') `
+            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'security-assignments-menu' {
         $captureSecurityAssignments = [ordered]@{

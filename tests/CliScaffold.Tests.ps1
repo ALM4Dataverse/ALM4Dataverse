@@ -79,6 +79,28 @@ Describe 'alm4d scaffold commands' {
         $missingStage = Invoke-Alm4dCli -Arguments @('scaffold', 'hook', 'hooks/other.ps1', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
         $missingStage.ExitCode | Should -Be 2
         $missingStage.Envelope.errors[0].code | Should -Be 'missing_option'
+
+        $badStage = Invoke-Alm4dCli -Arguments @('scaffold', 'hook', 'hooks/bad.ps1', '--stage', 'bogus', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $badStage.ExitCode | Should -Be 2
+        $badStage.Envelope.errors[0].code | Should -Be 'scaffold_failed'
+        $badStage.Envelope.errors[0].message | Should -Match 'Unknown hook stage'
+    }
+
+    It 'reports preserved dependency update configuration warnings through the envelope' {
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'renovate.json'), '{"extends":["config:recommended"]}')
+        $result = Invoke-Alm4dCli -Arguments @('scaffold', 'web-resource', 'webresources/site/', '--kind', 'static', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $result.ExitCode | Should -Be 0
+        $result.Envelope.data.dependencyUpdateConfig.action | Should -Be 'Preserved'
+        @($result.Envelope.warnings).Count | Should -Be 1
+        $result.Envelope.warnings[0] | Should -Match 'Confirm it covers the new project'
+        $result.Envelope.data.created | Should -Contain 'index.html'
+    }
+
+    It 'rejects change sets for scaffold commands' {
+        $result = Invoke-Alm4dCli -Arguments @('scaffold', 'fabric', 'fabric/sales', '--change-set', 'demo', '--local', $script:Repo, '--output', 'json') -StateDir $script:State
+        $result.ExitCode | Should -Be 2
+        $result.Envelope.errors[0].code | Should -Be 'invalid_option'
+        Test-Path -LiteralPath (Join-Path $script:Repo 'fabric/sales') | Should -BeFalse
     }
 
     It 'scaffolds a plug-in with the shared PAC CLI workflow' {
@@ -97,13 +119,14 @@ Describe 'alm4d scaffold commands' {
         }
     }
 
-    It 'requires a local target for scaffold commands' {
+    It 'requires a local target before resolving a remote snapshot' {
         InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State } {
             param($StateDir)
-            Mock Get-Alm4dTargetForContext { @{ Mode = 'GitHub'; Path = ''; Provider = 'GitHub' } }
-            $result = Invoke-Alm4dCli -Arguments @('scaffold', 'fabric', 'fabric/sales', '--local', 'C:/placeholder', '--output', 'json') -StateDir $StateDir
+            Mock Resolve-Alm4dTarget { throw 'remote snapshot must not be resolved' }
+            $result = Invoke-Alm4dCli -Arguments @('scaffold', 'fabric', 'fabric/sales', '--github', 'owner/repository', '--output', 'json') -StateDir $StateDir
             $result.ExitCode | Should -Be 2
             $result.Envelope.errors[0].code | Should -Be 'local_target_required'
+            Should -Invoke Resolve-Alm4dTarget -Times 0 -Exactly
         }
     }
 }

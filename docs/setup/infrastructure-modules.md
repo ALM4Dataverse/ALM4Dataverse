@@ -11,6 +11,8 @@ to create a starter module folder with `main.bicep` or `main.tf` and a README, t
 it to the module list with scope defaults you can edit. The scaffold refuses a folder
 that already contains files so existing work is never overwritten.
 
+![Prompt for a new infrastructure module folder](./screenshots/module-scaffold-folder.png)
+
 Configured modules appear as rows in the editor table. Select a row to edit its
 details or parameters, or use the row's **Remove** action; removal is also available
 inside the selected module's action menu. **Done** returns to Advanced settings.

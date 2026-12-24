@@ -12,7 +12,7 @@ The recommended .NET analyzers do not run for the project, so code-quality and s
 
 In guided setup, open **Advanced > Static analysis** and exclude the project folder if it should not be checked. Alternatively edit the matching `staticAnalysis` settings in `alm-config.psd1`.
 
-Guided setup's plug-in scaffold writes a `Directory.Build.props` file with `<EnableNETAnalyzers>true</EnableNETAnalyzers>`. For an existing project, set that property in the project or an ancestor `Directory.Build.props` file. Edit `staticAnalysis.ecosystems.dotnet.enableAnalyzersProperty` to check a different property, or edit `staticAnalysis.exclude` to skip the project.
+Guided setup's plug-in scaffold and `alm4d scaffold plugin` write a `Directory.Build.props` file with `<EnableNETAnalyzers>true</EnableNETAnalyzers>`. For an existing project, set that property in the project or an ancestor `Directory.Build.props` file. Edit `staticAnalysis.ecosystems.dotnet.enableAnalyzersProperty` to check a different property, or edit `staticAnalysis.exclude` to skip the project.
 
 **Verify the fix.** Verify the effective `EnableNETAnalyzers` value for the target framework and build configuration. Check an actual compiler diagnostic as well as the declaration.
 

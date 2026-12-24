@@ -12,7 +12,7 @@ Dependencies can become outdated and miss security fixes or compatibility update
 
 In guided setup, open **Advanced > Static analysis** and exclude this project folder if dependency updates are not expected there. Alternatively edit `staticAnalysis.exclude` in `alm-config.psd1`, or suppress this warning with a justification when updates are managed elsewhere.
 
-Guided setup and `alm4d scaffold` add a root `renovate.json` with Renovate's recommended configuration when no dependency update configuration exists. For an existing configuration, add or enable the matching ecosystem or manager in the repository's update configuration. On GitHub, Dependabot uses `.github/dependabot.yml`; for example, cover npm and NuGet:
+Guided setup and `alm4d scaffold` add a root `renovate.json` with Renovate's recommended configuration when no dependency update configuration exists. Existing update configuration is preserved and the scaffold warns you to confirm it covers the new project. For an existing configuration, add or enable the matching ecosystem or manager in the repository's update configuration. On GitHub, Dependabot uses `.github/dependabot.yml`; for example, cover npm and NuGet:
 
 ```yaml
 version: 2

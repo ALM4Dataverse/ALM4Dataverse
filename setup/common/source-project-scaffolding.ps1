@@ -15,11 +15,15 @@ function Resolve-SetupScaffoldTargetPath {
         [Parameter()][string]$Label = 'Project'
     )
 
-    $normalized = ([string]$RelativePath).Trim().Replace('\', '/').Trim('/')
-    if ([string]::IsNullOrWhiteSpace($normalized)) {
+    $trimmed = ([string]$RelativePath).Trim()
+    if ([string]::IsNullOrWhiteSpace($trimmed)) {
         throw "$Label path is required."
     }
-    if ($normalized.StartsWith('/') -or $normalized -match '^[A-Za-z]:' -or @($normalized.Split('/') | Where-Object { $_ -in @('', '.', '..', '.git') }).Count -gt 0) {
+    if ($trimmed.StartsWith('/') -or $trimmed.StartsWith('\') -or $trimmed -match '^[A-Za-z]:') {
+        throw "$Label path '$RelativePath' must be repository-relative without '.' or '..' segments or Git metadata."
+    }
+    $normalized = $trimmed.Replace('\', '/').TrimEnd('/')
+    if ([string]::IsNullOrWhiteSpace($normalized) -or @($normalized.Split('/') | Where-Object { $_ -in @('', '.', '..', '.git') }).Count -gt 0) {
         throw "$Label path '$RelativePath' must be repository-relative without '.' or '..' segments or Git metadata."
     }
 
@@ -54,6 +58,9 @@ function New-SetupScaffoldFileSet {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     foreach ($relativePath in @($Files.Keys)) {
         $fileRelativePath = ([string]$relativePath).Replace('\', '/').TrimStart('/')
+        if ([string]::IsNullOrWhiteSpace($fileRelativePath) -or $fileRelativePath.StartsWith('/') -or $fileRelativePath -match '^[A-Za-z]:' -or @($fileRelativePath.Split('/') | Where-Object { $_ -in @('', '.', '..', '.git') }).Count -gt 0) {
+            throw "Scaffold file path '$relativePath' must be relative without '.' or '..' segments or Git metadata."
+        }
         $destination = Join-Path $RootPath ($fileRelativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
         if (Test-Path -LiteralPath $destination) {
             $skipped.Add($fileRelativePath)
@@ -140,7 +147,11 @@ function Add-SetupScaffoldDependencyUpdateConfig {
     )
     foreach ($candidate in $existingCandidates) {
         if (Test-Path -LiteralPath (Join-Path $RepositoryRoot ($candidate -replace '/', [System.IO.Path]::DirectorySeparatorChar)) -PathType Leaf) {
-            return [pscustomobject]@{ Action = 'Preserved'; Path = $candidate }
+            return [pscustomobject]@{
+                Action   = 'Preserved'
+                Path     = $candidate
+                Warnings = @("Existing dependency update configuration '$candidate' was preserved. Confirm it covers the new project or add the matching manager and path so ALM-117 does not remain.")
+            }
         }
     }
 
@@ -153,7 +164,62 @@ function Add-SetupScaffoldDependencyUpdateConfig {
 }
 '@
     $result = New-SetupScaffoldFileSet -RootPath $RepositoryRoot -Files ([ordered]@{ 'renovate.json' = $content })
-    return [pscustomobject]@{ Action = 'Created'; Path = 'renovate.json'; Created = @($result.Created) }
+    return [pscustomobject]@{ Action = 'Created'; Path = 'renovate.json'; Created = @($result.Created); Warnings = @() }
+}
+
+function Assert-SetupScaffoldDisplayName {
+    <#
+    .SYNOPSIS
+        Validates a display name used in generated scaffold files and configuration.
+    .DESCRIPTION
+        Rejects empty names, surrounding whitespace, path or markup separators and
+        symbol-only values so generated configuration and environment-variable names
+        stay safe and meaningful. Returns the trimmed display name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][AllowNull()][string]$Name,
+        [Parameter(Mandatory)][string]$Label
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { throw "$Label is required." }
+    $trimmed = $Name.Trim()
+    if ($trimmed -ne $Name) { throw "$Label must not start or end with whitespace." }
+    if ($trimmed -in @('.', '..') -or $trimmed -match '[\\/:*?"<>|&]' -or $trimmed -match '[\x00-\x1F]') {
+        throw "$Label '$trimmed' is invalid."
+    }
+    if ($trimmed -notmatch '[A-Za-z0-9]') { throw "$Label '$trimmed' must contain at least one letter or digit." }
+    return $trimmed
+}
+
+function Get-SetupScaffoldCreateViteArguments {
+    <#
+    .SYNOPSIS
+        Builds the non-interactive create-vite invocation for a scaffolded project.
+    .DESCRIPTION
+        Pins the published create-vite release, selects the requested template and
+        disables interactive prompts. React templates use the ESLint variant so the
+        generated project has no competing linter before the Dataverse preset is added.
+    .OUTPUTS
+        System.String[]
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][string]$Leaf,
+        [Parameter(Mandatory)][ValidateSet('vanilla-ts', 'react-ts', 'vue-ts')][string]$Template
+    )
+
+    $arguments = [System.Collections.Generic.List[string]]::new()
+    foreach ($argument in @('exec', '--yes', '--', 'create-vite@9.4.2', $Leaf, '--template', $Template, '--no-immediate', '--no-interactive')) {
+        $arguments.Add($argument)
+    }
+    if ($Template -eq 'react-ts') {
+        $arguments.Add('--eslint')
+        $arguments.Add('--no-devtools')
+    }
+    return [string[]]@($arguments.ToArray())
 }
 
 function Get-SetupScaffoldNpmAnalyzerPackageJson {
@@ -214,20 +280,22 @@ function New-SetupScaffoldProjectResult {
         [Parameter()][AllowNull()][object]$SharePointSet = $null,
         [Parameter()][AllowNull()][object]$FabricWorkspace = $null,
         [Parameter()][AllowNull()][object]$Hook = $null,
-        [Parameter()][AllowNull()][string]$CodeSitePath = $null
+        [Parameter()][AllowNull()][string]$CodeSitePath = $null,
+        [Parameter()][AllowNull()][object]$DependencyUpdateConfig = $null
     )
 
     return [pscustomobject]@{
-        Kind              = $Kind
-        ProjectPath       = $ProjectPath
-        Created           = @($Created)
-        Skipped           = @($Skipped)
-        Warnings          = @($Warnings)
-        Mapping           = $Mapping
-        Module            = $Module
-        SharePointSet     = $SharePointSet
-        FabricWorkspace   = $FabricWorkspace
-        Hook              = $Hook
-        CodeSitePath      = $CodeSitePath
+        Kind                   = $Kind
+        ProjectPath            = $ProjectPath
+        Created                = @($Created)
+        Skipped                = @($Skipped)
+        Warnings               = @($Warnings)
+        Mapping                = $Mapping
+        Module                 = $Module
+        SharePointSet          = $SharePointSet
+        FabricWorkspace        = $FabricWorkspace
+        Hook                   = $Hook
+        CodeSitePath           = $CodeSitePath
+        DependencyUpdateConfig = $DependencyUpdateConfig
     }
 }

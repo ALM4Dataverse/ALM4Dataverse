@@ -188,6 +188,18 @@ Describe 'Setup E2E scenarios' {
         $committed.Contains('github-dataverse-requirement') | Should -BeTrue
     }
 
+    It 'keeps the scaffold scenario non-mutating and verifies the configured module' {
+        $committed = Get-SetupE2eScenarioSet
+        $scenario = Resolve-SetupE2eScenario -Name 'github-scaffold-projects' -ScenarioSet $committed
+        $steps = @($scenario.Steps)
+
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Scaffold Bicep module' }).Count | Should -Be 1
+        @($steps | Where-Object { $_.Action -eq 'Assert' -and $_.Text -eq 'infrastructure/e2e-scaffold' }).Count | Should -Be 1
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Apply changes' }).Count | Should -Be 0
+        @($steps | Where-Object { $_.Action -eq 'Select' -and $_.Text -eq 'Exit without applying changes' }).Count | Should -Be 1
+        @($steps | Where-Object { $_.Action -eq 'Wait' -and $_.Text -eq 'SETUP-E2E-EXIT:0' }).Count | Should -Be 1
+    }
+
     It 'keeps the Dataverse requirement scenario non-mutating and verifies ALM-044' {
         $committed = Get-SetupE2eScenarioSet
         $scenario = Resolve-SetupE2eScenario -Name 'github-dataverse-requirement' -ScenarioSet $committed

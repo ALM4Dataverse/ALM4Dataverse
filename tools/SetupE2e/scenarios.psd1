@@ -270,7 +270,7 @@
             @{ Action = 'Wait'; Text = 'Deployment scope'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'resourceGroup' }
             @{ Action = 'Wait'; Text = 'Configured modules'; TimeoutSeconds = 120 }
-            @{ Action = 'Assert'; Text = 'infrastructure/e2e-scaffold/m'; TimeoutSeconds = 30 }
+            @{ Action = 'Assert'; Text = 'infrastructure/e2e-scaffold'; TimeoutSeconds = 30 }
             @{ Action = 'Capture'; Label = 'scaffold-module' }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 60 }
@@ -280,7 +280,7 @@
             @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
             @{ Action = 'Type'; Text = 'y' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'GitHub setup exited before applying changes.'; TimeoutSeconds = 120 }
+            @{ Action = 'Wait'; Text = 'SETUP-E2E-EXIT:0'; TimeoutSeconds = 120 }
         )
     }
 

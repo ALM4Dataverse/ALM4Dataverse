@@ -113,6 +113,8 @@ configuration example.
 
 - [CLI Overview](cli/overview.md) explains the `alm4d` command-line interface for
   configuration, planning, day-2 operations, and the dashboard.
+- [Scaffold Commands](cli/scaffold.md) create starter projects for plug-ins, web
+  resources, Code Apps, code sites, modules, SharePoint, Fabric and hooks.
 - [Using The CLI From Agents](cli/agents.md) covers safe unattended operation, change
   sets, plans, results, and troubleshooting.
 
