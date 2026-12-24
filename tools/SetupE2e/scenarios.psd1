@@ -269,7 +269,8 @@
             @{ Action = 'Keys'; Keys = '{ENTER}' }
             @{ Action = 'Wait'; Text = 'Deployment scope'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'resourceGroup' }
-            @{ Action = 'Wait'; Text = 'bicep: infrastructure/e2e-scaffold/main.bicep'; TimeoutSeconds = 120 }
+            @{ Action = 'Wait'; Text = 'Configured modules'; TimeoutSeconds = 120 }
+            @{ Action = 'Assert'; Text = 'infrastructure/e2e-scaffold/m'; TimeoutSeconds = 30 }
             @{ Action = 'Capture'; Label = 'scaffold-module' }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 60 }
