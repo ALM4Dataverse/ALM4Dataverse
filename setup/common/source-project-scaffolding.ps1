@@ -204,6 +204,7 @@ function Get-SetupScaffoldCreateViteArguments {
     .OUTPUTS
         System.String[]
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the ordered argument list for the create-vite command.')]
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
