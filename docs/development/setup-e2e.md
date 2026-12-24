@@ -141,11 +141,10 @@ and a GitHub environment per deployment target, so use a disposable repository a
 tenant.
 
 `github-scaffold-projects` expects an existing configured repository and leaves shared
-resources unchanged. It opens **Configure plug-ins, Code Apps and web resources**, uses
-**Scaffold web resource project** to create a static starter in the setup working tree,
-and then exits without applying changes. Inspect the capture and transcript for the
-created file count and top-level edit description; the shared repository and Dataverse
-environments are not changed.
+resources unchanged. It opens **Advanced > Bicep and Terraform modules**, uses
+**Scaffold Bicep module** to create a starter in the setup working tree, and then exits
+without applying changes. Inspect the capture and transcript for the module list and
+scope prompts; the shared repository and Dataverse environments are not changed.
 
 `github-solutions-advanced-settings` expects an existing configured repository with a
 `scripts` folder that contains `e2e-post-deploy.ps1`, and a shared repository with

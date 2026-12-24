@@ -241,11 +241,11 @@
     }
 
     # Requires an existing configured repository and leaves shared resources
-    # unchanged. Exercises the guided component-mapping scaffold against the real setup
-    # working tree without applying the generated files.
+    # unchanged. Exercises the guided infrastructure-module scaffold against the real
+    # setup working tree without applying the generated files.
     'github-scaffold-projects' = @{
         Provider    = 'github'
-        Description = 'Scaffolds a static web resource starter from Configure plug-ins, Code Apps and web resources, then exits without applying changes.'
+        Description = 'Scaffolds a Bicep infrastructure module starter from Advanced > Bicep and Terraform modules, then exits without applying changes.'
         SetupArguments = @('-ALM4DataverseRef', 'main')
         Steps       = @(
             @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
@@ -259,21 +259,21 @@
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 600 }
-            @{ Action = 'Select'; Text = 'Configure plug-ins, Code Apps and web resources' }
-            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 180 }
-            @{ Action = 'Select'; Text = 'Scaffold web resource project' }
-            @{ Action = 'Wait'; Text = 'Solution for the web resource project'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = '{{solutionName}}' }
-            @{ Action = 'Wait'; Text = 'Web resource project folder (repository-relative)'; TimeoutSeconds = 60 }
-            @{ Action = 'Type'; Text = 'webresources/e2e-scaffold' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Bicep and Terraform modules' }
+            @{ Action = 'Wait'; Text = 'Add a module'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Scaffold Bicep module' }
+            @{ Action = 'Wait'; Text = 'Infrastructure module folder (repository-relative)'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = 'infrastructure/e2e-scaffold' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Web resource name'; TimeoutSeconds = 60 }
-            @{ Action = 'Type'; Text = 'e2e-scaffold' }
-            @{ Action = 'Keys'; Keys = '{ENTER}' }
-            @{ Action = 'Wait'; Text = 'Web resource project type'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Static HTML, JavaScript and CSS files' }
-            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 120 }
+            @{ Action = 'Wait'; Text = 'Deployment scope'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'resourceGroup' }
+            @{ Action = 'Wait'; Text = 'bicep: infrastructure/e2e-scaffold/main.bicep'; TimeoutSeconds = 120 }
+            @{ Action = 'Capture'; Label = 'scaffold-module' }
             @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Back to setup' }
             @{ Action = 'Wait'; Text = 'PREVIEW: Show project dashboard'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Exit without applying changes' }
             @{ Action = 'Wait'; Text = 'Exit setup without applying changes?'; TimeoutSeconds = 30 }
