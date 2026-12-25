@@ -2231,6 +2231,70 @@ Describe 'Azure DevOps organization selection' {
     }
 }
 
+Describe 'Azure DevOps project creation' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'setup/azdo/organization-and-project-setup.ps1')
+        function Get-VSTeamProcess { throw 'An unmocked process request must not run.' }
+        function Add-VSTeamProject {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($ProjectName, $ProcessTemplate, $Visibility)
+            throw 'An unmocked project creation must not run.'
+        }
+    }
+
+    BeforeEach {
+        Mock Invoke-WithSpectreStatus { & $ScriptBlock }
+        Mock Write-Section {}
+        Mock Get-VSTeamProcess {
+            [pscustomobject]@{ name = 'Scrum'; id = 'scrum-id' }
+            [pscustomobject]@{ name = 'Agile'; id = 'agile-id' }
+        }
+        Mock Add-VSTeamProject { [pscustomobject]@{ name = $ProjectName; id = 'project-id' } }
+        Mock Select-FromMenu { 1 }
+        Mock Read-YesNo { $true }
+    }
+
+    It 'creates a private project with the chosen process after confirmation' {
+        (New-AzDoProject -Organization 'contoso' -ProjectName ' Sample ').id | Should -Be 'project-id'
+
+        Should -Invoke Add-VSTeamProject -Times 1 -Exactly -ParameterFilter {
+            $ProjectName -eq 'Sample' -and $ProcessTemplate -eq 'Scrum' -and $Visibility -eq 'private'
+        }
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $DefaultNo -and ($PromptGuidanceLines -join ' ') -match 'happens immediately'
+        }
+    }
+
+    It 'keeps Agile when the process menu is cancelled' {
+        Mock Select-FromMenu { $null }
+        New-AzDoProject -Organization 'contoso' -ProjectName 'Sample' | Should -Not -BeNullOrEmpty
+        Should -Invoke Add-VSTeamProject -Times 1 -Exactly -ParameterFilter { $ProcessTemplate -eq 'Agile' }
+    }
+
+    It 'creates nothing when the project is not confirmed, named or allowed a process' {
+        { New-AzDoProject -Organization 'contoso' -ProjectName ' ' } | Should -Throw '*cannot be empty*'
+        New-AzDoProject -Organization 'contoso' -ProjectName 'Sample' -WhatIf | Should -BeNullOrEmpty
+        Mock Read-YesNo { $false }
+        { New-AzDoProject -Organization 'contoso' -ProjectName 'Sample' } | Should -Throw '*was not confirmed*'
+        Mock Get-VSTeamProcess {}
+        { New-AzDoProject -Organization 'contoso' -ProjectName 'Sample' } | Should -Throw '*Unable to list Azure DevOps processes*'
+        Should -Invoke Add-VSTeamProject -Times 0 -Exactly
+    }
+
+    It 'reports a creation that returns no project' {
+        Mock Add-VSTeamProject {}
+        { New-AzDoProject -Organization 'contoso' -ProjectName 'Sample' } | Should -Throw '*returned no result*'
+    }
+
+    It 'reads the organization name from <Text>' -ForEach @(
+        @{ Text = 'contoso' }
+        @{ Text = ' https://dev.azure.com/contoso/ ' }
+        @{ Text = 'https://contoso.visualstudio.com/' }
+    ) {
+        ConvertTo-AzDoOrganizationName -InputText $Text | Should -Be 'contoso'
+    }
+}
+
 Describe 'Provider cleanup failure handling' {
     BeforeAll {
         foreach ($provider in @(
