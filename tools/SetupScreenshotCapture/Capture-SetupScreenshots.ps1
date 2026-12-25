@@ -203,6 +203,7 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Agree how your team will work'
             Rows = 60
+            HasPromptHelp = $false
             Interactions = @()
             WebWaitText = 'Agree how your team will work'
         },
@@ -388,7 +389,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-apply-confirmation'
             Provider = 'common'
-            ExpectedText = 'Apply these 21 reviewed actions now?'
+            ExpectedText = 'Apply these 20 reviewed actions now?'
             Rows = 34
             Interactions = @()
             WebViewportHeight = 1120
@@ -1379,7 +1380,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; SelectText = 'Solution check override' }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -1622,7 +1623,7 @@ function Get-CaptureScene {
             ExpectedText = 'Edit component'
             Rows = 44
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Available and configured components'; Input = "$arrowDown$arrowDown$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Available and configured components'; SelectText = 'webresources/contoso' }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Mapping: webresources/contoso -> WebResources\Contoso | Solution: ContosoApp | Status: Mapped' }
@@ -1660,7 +1661,7 @@ function Get-CaptureScene {
             ExpectedText = 'Data scheduling settings'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; SelectText = 'max parallel data jobs' }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
@@ -1675,7 +1676,7 @@ function Get-CaptureScene {
             ExpectedText = 'Maximum concurrent data jobs (1 through 8)'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; SelectText = 'max parallel data jobs' },
                 [pscustomobject]@{ WaitForText = 'Data scheduling settings'; Input = "`r" }
             )
             WebActions = @(
@@ -2667,7 +2668,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Create variable AZURE_CLIENT_ID'
-                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                    SelectText = 'Create variable AZURE_CLIENT_ID'
                 }
             )
             WebActions = @([ordered]@{ clickText = 'Create variable AZURE_CLIENT_ID' })
@@ -2688,7 +2689,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Update variable DATAVERSEENVVAR_contoso_apiurl'
-                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                    SelectText = 'Update variable DATAVERSEENVVAR_contoso_apiurl'
                 }
             )
             WebActions = @([ordered]@{ clickText = 'Update variable DATAVERSEENVVAR_contoso_apiurl' })
@@ -2702,7 +2703,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Create variable group'
-                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                    SelectText = 'Create variable group'
                 }
             )
             WebActions = @([ordered]@{ clickText = 'Create variable group' })
@@ -8458,6 +8459,130 @@ function Wait-ForTerminalText {
     throw "Timed out waiting for '$ExpectedText'. $connectionState Current terminal screen:$([Environment]::NewLine)$screenText"
 }
 
+function Wait-ForCaptureTerminalSettled {
+    <#
+    .SYNOPSIS
+        Waits until the terminal has stopped redrawing.
+    .DESCRIPTION
+        A scene's expected text can appear before the rest of the screen. A fixed
+        pause can save a half-drawn screen when the computer is busy.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Terminal,
+        [Parameter()][int]$QuietPolls = 10,
+        [Parameter()][int]$MaximumPolls = 200
+    )
+
+    $previousVersion = $Terminal.ScreenVersion
+    $quiet = 0
+    for ($poll = 0; $poll -lt $MaximumPolls -and $quiet -lt $QuietPolls; $poll++) {
+        Start-Sleep -Milliseconds 100
+        Invoke-CaptureDispatcherQueue
+        $currentVersion = $Terminal.ScreenVersion
+        if ($currentVersion -eq $previousVersion) { $quiet++ } else { $quiet = 0 }
+        $previousVersion = $currentVersion
+    }
+}
+
+function Test-CaptureTerminalStatusBar {
+    <#
+    .SYNOPSIS
+        Checks whether the terminal shows the prompt's key help line.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @())
+
+    return @($Lines | Where-Object { $_ -match 'Ctrl\+C=exit' }).Count -gt 0
+}
+
+function Test-CaptureTerminalPromptReady {
+    <#
+    .SYNOPSIS
+        Checks whether the console shows the menu or input line, not only its guidance.
+    .DESCRIPTION
+        Setup draws the guidance and key help first. The highlighted menu row or the
+        input line can follow a moment later.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @())
+
+    $keyHelp = @($Lines | Where-Object { $_ -match 'Ctrl\+C=exit' }) | Select-Object -Last 1
+    if ([string]::IsNullOrWhiteSpace($keyHelp)) {
+        return $false
+    }
+    $pattern = if ($keyHelp -match 'Up/Down=move') { '^\W*>\s*\S' }
+    elseif ($keyHelp -match 'Y/N=choose') { '\[y/n\]' }
+    else { '^\s*\w.*>\s' }
+    return @($Lines | Where-Object { $_ -match $pattern }).Count -gt 0
+}
+
+function Test-CaptureTerminalMenuItemSelected {
+    <#
+    .SYNOPSIS
+        Checks whether the highlighted menu row contains the requested label.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @(),
+        [Parameter(Mandatory)][string]$Text
+    )
+
+    foreach ($line in $Lines) {
+        if ($line -match '^\W*>\s*(?<label>.*)$' -and
+            $Matches.label.Contains($Text, [StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Select-CaptureTerminalMenuItem {
+    <#
+    .SYNOPSIS
+        Moves down a console menu to a labelled item and selects it.
+    .DESCRIPTION
+        Selecting by label keeps a scene correct when setup adds or reorders menu
+        items. A fixed number of key presses would open a different item.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Terminal,
+        [Parameter(Mandatory)][string]$Text,
+        [Parameter()][int]$MaximumMoves = 60
+    )
+
+    for ($move = 0; $move -le $MaximumMoves; $move++) {
+        Invoke-CaptureDispatcherQueue
+        if (Test-CaptureTerminalMenuItemSelected -Lines @($Terminal.ReadScreenText()) -Text $Text) {
+            if (-not $Terminal.SendText("`r")) {
+                throw "Could not select the menu item '$Text'."
+            }
+            return
+        }
+        $startVersion = $Terminal.ScreenVersion
+        if (-not $Terminal.SendText("$([char]27)[B")) {
+            throw "Could not move to the menu item '$Text'."
+        }
+        # Wait until the redraw has started and settled. Reading a half-drawn menu
+        # would send one move too many and select the item below.
+        $previousVersion = $startVersion
+        for ($poll = 0; $poll -lt 20; $poll++) {
+            Start-Sleep -Milliseconds 150
+            Invoke-CaptureDispatcherQueue
+            $currentVersion = $Terminal.ScreenVersion
+            if ($currentVersion -ne $startVersion -and $currentVersion -eq $previousVersion) {
+                break
+            }
+            $previousVersion = $currentVersion
+        }
+    }
+    throw "The menu item '$Text' was not found."
+}
+
 function Save-CaptureFrame {
     [CmdletBinding()]
     param(
@@ -8543,8 +8668,7 @@ function Save-CaptureSceneFrame {
     if (-not ($Scene.PSObject.Properties['HasPromptHelp'] -and -not $Scene.HasPromptHelp)) {
         Wait-ForTerminalText -Terminal $Capture.Terminal -ExpectedText 'F1 for help' | Out-Null
     }
-    Start-Sleep -Milliseconds 750
-    Invoke-CaptureDispatcherQueue
+    Wait-ForCaptureTerminalSettled -Terminal $Capture.Terminal
     Invoke-CaptureRenderTick
     Invoke-CaptureDispatcherQueue
     Save-CaptureFrame -Window $Capture.Window -OutputPath $OutputPath
@@ -8651,7 +8775,8 @@ function Save-CaptureConsoleFullHeightFrame {
         [Parameter(Mandatory)][string]$SourcePath,
         [Parameter(Mandatory)][string]$OutputPath,
         [Parameter(Mandatory)][int]$ContentRows,
-        [Parameter(Mandatory)][int]$LineHeight
+        [Parameter(Mandatory)][int]$LineHeight,
+        [Parameter()][switch]$NoStatusBar
     )
 
     $bitmapType = Get-CaptureType -TypeName 'Avalonia.Media.Imaging.Bitmap'
@@ -8660,9 +8785,9 @@ function Save-CaptureConsoleFullHeightFrame {
     try {
         $width = [int]$bitmap.PixelSize.Width
         $sourceHeight = [int]$bitmap.PixelSize.Height
-        $statusHeight = [Math]::Min($LineHeight, $sourceHeight)
+        $statusHeight = if ($NoStatusBar) { 0 } else { [Math]::Min($LineHeight, $sourceHeight) }
         $contentBlockHeight = [Math]::Min($sourceHeight - $statusHeight, ($ContentRows + 2) * $LineHeight)
-        if ($contentBlockHeight -le 0 -or $statusHeight -le 0) {
+        if ($contentBlockHeight -le 0 -or (-not $NoStatusBar -and $statusHeight -le 0)) {
             throw "Console frame '$SourcePath' does not contain both scene content and a status bar."
         }
 
@@ -8683,15 +8808,17 @@ function Save-CaptureConsoleFullHeightFrame {
                 $locked.Address,
                 ($locked.RowBytes * $contentBlockHeight),
                 $locked.RowBytes)
-            $statusRect = [System.Activator]::CreateInstance(
-                $rectangleType,
-                [object[]]@(0, ($sourceHeight - $statusHeight), $width, $statusHeight))
-            $statusAddress = [IntPtr]::Add($locked.Address, $locked.RowBytes * $contentBlockHeight)
-            $bitmap.CopyPixels(
-                $statusRect,
-                $statusAddress,
-                ($locked.RowBytes * $statusHeight),
-                $locked.RowBytes)
+            if (-not $NoStatusBar) {
+                $statusRect = [System.Activator]::CreateInstance(
+                    $rectangleType,
+                    [object[]]@(0, ($sourceHeight - $statusHeight), $width, $statusHeight))
+                $statusAddress = [IntPtr]::Add($locked.Address, $locked.RowBytes * $contentBlockHeight)
+                $bitmap.CopyPixels(
+                    $statusRect,
+                    $statusAddress,
+                    ($locked.RowBytes * $statusHeight),
+                    $locked.RowBytes)
+            }
         }
         finally {
             $locked.Dispose()
@@ -8752,7 +8879,8 @@ function Invoke-CaptureFullHeightScene {
             -SourcePath $fullFramePath `
             -OutputPath $OutputPath `
             -ContentRows $contentRows `
-            -LineHeight $LineHeight
+            -LineHeight $LineHeight `
+            -NoStatusBar:($Scene.PSObject.Properties['HasStatusBar'] -and -not $Scene.HasStatusBar)
     }
     finally {
         if (Test-Path -LiteralPath $fullFramePath -PathType Leaf) {
@@ -8789,6 +8917,10 @@ function Invoke-CaptureScene {
             # Let the prompt finish its redraw before sending navigation keys; a
             # key sent during the redraw can be dropped and change the selection.
             Start-Sleep -Milliseconds 250
+            if ($interaction.PSObject.Properties['SelectText']) {
+                Select-CaptureTerminalMenuItem -Terminal $capture.Terminal -Text $interaction.SelectText
+                continue
+            }
             if (-not $capture.Terminal.SendText($interaction.Input)) {
                 throw "Could not send input to screenshot scene '$($Scene.Name)'."
             }
@@ -8796,11 +8928,21 @@ function Invoke-CaptureScene {
 
         Wait-ForTerminalText -Terminal $capture.Terminal -ExpectedText $Scene.ExpectedText | Out-Null
         if ($MeasureContentRows) {
-            Start-Sleep -Milliseconds 750
-            Invoke-CaptureDispatcherQueue
+            # Finish screens have no prompt, so they stop when the process exits.
+            for ($poll = 0; $poll -lt 150; $poll++) {
+                Invoke-CaptureDispatcherQueue
+                if ($capture.Terminal.HasExited -or
+                    (Test-CaptureTerminalPromptReady -Lines @($capture.Terminal.ReadScreenText()))) {
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            Wait-ForCaptureTerminalSettled -Terminal $capture.Terminal
             Invoke-CaptureRenderTick
             Invoke-CaptureDispatcherQueue
             Save-CaptureFrame -Window $capture.Window -OutputPath $OutputPath
+            $Scene | Add-Member -NotePropertyName HasStatusBar -Force -NotePropertyValue (
+                Test-CaptureTerminalStatusBar -Lines @($capture.Terminal.ReadScreenText()))
             return Get-CaptureConsoleContentRowCount -Lines @($capture.Terminal.ReadScreenText())
         }
         Save-CaptureSceneFrame -Capture $capture -Scene $Scene -OutputPath $OutputPath

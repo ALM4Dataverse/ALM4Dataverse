@@ -32,6 +32,18 @@ Describe 'Shared repository completion guidance' {
         ($lines -join ' ') | Should -Match 'move the ref forwards'
     }
 
+    It 'keeps the finish screen results in the order setup gives them' {
+        foreach ($command in @('Show-SetupCompletionScreen', 'Show-SetupWebCompletionScreen')) {
+            $type = (Get-Command $command).Parameters['SummaryValues'].ParameterType
+            $names = @('Application repository', 'Configured branches', 'Solution source branch', 'Configured environments', 'Update strategy')
+            $values = [ordered]@{}
+            foreach ($name in $names) { $values[$name] = 'value' }
+
+            $converted = [System.Management.Automation.LanguagePrimitives]::ConvertTo($values, $type)
+            @($converted.Keys) | Should -Be $names -Because "$command must not reorder the results"
+        }
+    }
+
     It 'renders completion guidance in console and browser completion screens' {
         Show-SetupCompletionScreen -Heading Done -AccessLabel Repository -AccessUrl 'https://example.invalid/repo' -SummaryValues @{ Repository = 'repo' } -NextStepGuidance @('Run APPLY-CONFIG for floating refs', 'Run setup and move the ref forwards for pinned refs')
         ([Spectre.Console.AnsiConsole]::Output | Out-String) | Should -Match 'Run APPLY-CONFIG for floating refs'

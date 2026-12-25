@@ -335,7 +335,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-apply-changes').ExpectedText |
             Should -Be 'Apply changes (preview changes first) - Not ready'
         ($scenes | Where-Object Name -eq 'github-apply-confirmation').ExpectedText |
-            Should -Be 'Apply these 21 reviewed actions now?'
+            Should -Be 'Apply these 20 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'azdo-apply-confirmation').ExpectedText |
             Should -Be 'Apply these 24 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'github-repository-creation-confirmation').ExpectedText |
@@ -807,11 +807,63 @@ Describe 'Setup screenshot capture infrastructure' {
         $setScene.WebWaitText | Should -Be "Repository path for 'core-site'"
     }
 
+    It 'waits for the console to stop redrawing before it saves a picture' {
+        $script:capturePolls = 0
+        $terminal = [pscustomobject]@{ ScreenVersion = 0 }
+        Mock Start-Sleep { }
+        Mock Invoke-CaptureDispatcherQueue {
+            $script:capturePolls++
+            if ($script:capturePolls -le 5) { $terminal.ScreenVersion++ }
+        }
+
+        Wait-ForCaptureTerminalSettled -Terminal $terminal -QuietPolls 3
+        $script:capturePolls | Should -Be 8
+
+        Test-CaptureTerminalStatusBar -Lines @('Title', 'Enter=select  -  Ctrl+C=exit') | Should -BeTrue
+        Test-CaptureTerminalStatusBar -Lines @('Setup completed', '') | Should -BeFalse
+
+        $menuHelp = 'Up/Down=move  -  Ctrl+C=exit'
+        Test-CaptureTerminalPromptReady -Lines @('Guidance', $menuHelp) | Should -BeFalse
+        Test-CaptureTerminalPromptReady -Lines @('Guidance', '  > First option', $menuHelp) | Should -BeTrue
+        Test-CaptureTerminalPromptReady -Lines @('Guidance', 'Y/N=choose  -  Ctrl+C=exit') | Should -BeFalse
+        Test-CaptureTerminalPromptReady -Lines @('Continue? > [y/n] (n):', 'Y/N=choose  -  Ctrl+C=exit') | Should -BeTrue
+        Test-CaptureTerminalPromptReady -Lines @('Folder > (src):', 'Enter=confirm  -  Ctrl+C=exit') | Should -BeTrue
+    }
+
+    It 'selects a console menu item by its label after the menu has grown' {
+        $terminal = [pscustomobject]@{
+            Items    = @('Add a data entry', 'New item', 'Advanced settings - max parallel data jobs: 4', 'Done')
+            Index    = 0
+            Selected = $null
+            ScreenVersion = 0
+        }
+        $terminal | Add-Member -MemberType ScriptMethod -Name ReadScreenText -Value {
+            for ($i = 0; $i -lt $this.Items.Count; $i++) {
+                "| $(if ($i -eq $this.Index) { '>' } else { ' ' }) $($this.Items[$i])"
+            }
+        }
+        $terminal | Add-Member -MemberType ScriptMethod -Name SendText -Value {
+            param($text)
+            $this.ScreenVersion++
+            if ($text -eq "`r") { $this.Selected = $this.Items[$this.Index] }
+            elseif ($this.Index -lt ($this.Items.Count - 1)) { $this.Index++ }
+            return $true
+        }
+        Mock Invoke-CaptureDispatcherQueue { }
+        Mock Start-Sleep { }
+
+        Select-CaptureTerminalMenuItem -Terminal $terminal -Text 'Max parallel data jobs'
+        $terminal.Selected | Should -Be 'Advanced settings - max parallel data jobs: 4'
+
+        { Select-CaptureTerminalMenuItem -Terminal $terminal -Text 'Missing item' -MaximumMoves 5 } |
+            Should -Throw "*'Missing item' was not found*"
+    }
+
     It 'opens the component mapping editor from the integrated component table' {
         $scene = Get-CaptureScene | Where-Object Name -eq 'component-mapping-edit'
 
         $scene.Interactions[0].WaitForText | Should -Be 'Available and configured components'
-        $scene.Interactions[0].Input | Should -Be "$([char]27)[B$([char]27)[B$([char]27)[B`r"
+        $scene.Interactions[0].SelectText | Should -Be 'webresources/contoso'
     }
 
     It 'captures the warning suppression editor with a seeded entry' {
@@ -840,12 +892,11 @@ Describe 'Setup screenshot capture infrastructure' {
     }
 
     It 'opens data scheduling from the integrated data-entry menu' {
-        $arrowDown = "$([char]27)[B"
         $scenes = @(Get-CaptureScene | Where-Object Name -in @('data-advanced-settings', 'data-advanced-max-parallel'))
 
         foreach ($scene in $scenes) {
             $scene.Interactions[0].WaitForText | Should -Be 'Add a data entry'
-            $scene.Interactions[0].Input | Should -Be "$arrowDown$arrowDown$arrowDown`r"
+            $scene.Interactions[0].SelectText | Should -Be 'max parallel data jobs'
         }
         $scenes[1].Interactions[1].WaitForText | Should -Be 'Data scheduling settings'
         $scenes[1].Interactions[1].Input | Should -Be "`r"
