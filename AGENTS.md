@@ -147,8 +147,14 @@ and application `AGENTS.md` files link to documentation paths, so when a page mo
 update every link in the same change and add a redirect in the documentation site
 repository. Contributor detail lives in `.github/contributing/`, outside the published site.
 
-Keep [Automated Setup](docs/setup/automated-setup.md) focused on the basic first-run
-journey for both Azure DevOps and GitHub. The quickstarts take readers through the first deployment.
+Write for two readers. The quickstarts and [preparation page](docs/getting-started/prepare.md) serve somebody
+who uses the wizard in XrmToolBox and doesn't know Git, Azure DevOps or GitHub: keep them short, illustrated and
+free of scripts, and keep the two quickstarts step-for-step alike. [How your team works](docs/concepts/how-your-team-works.md)
+explains the weekly routine and the reason for each rule. Script and Cloud Shell instructions live only in
+[Run the setup script](docs/setup/run-setup-script.md). Advanced readers start from the configuration and CLI references.
+Keep [Start Here](docs/start-here.md) short: it routes readers to one page each and isn't an index.
+
+Keep [Guided Setup](docs/setup/automated-setup.md) an explanation of each wizard stage for both Azure DevOps and GitHub.
 Link optional and advanced choices to the focused guides in `docs/setup/`, or configuration
 references instead of adding detailed prompt catalogs to the main guide. Keep important
 prerequisites, security warnings, side effects, and recovery information easy to find.
@@ -254,7 +260,7 @@ When creating or updating a pull request, keep end-user information separate fro
 - Use `## Validation` for commands and results, including any failures or known limitations. For changes covered by the mandatory live E2E gate, include the real scenario/run evidence and cleanup/lock-release status, or an explicit `LIVE E2E BLOCKED` reason and maintainer waiver.
 - Do not mix internal mechanics into the end-user section. Omit a section only when there is nothing relevant to report.
 
-The [upstream release tracking](docs/usage/updating.md#track-upstream-releases) automation
+The [upstream release tracking](docs/usage/shared-repository.md#track-upstream-releases) automation
 opens version-update PRs in this shape with placeholders, a mechanical file inventory
 and a GitHub Copilot prompt for each pending task (the audit and any conflicts).
 Complete them; on GitHub, keep the hidden `upstream-release-tracking` comment at the end

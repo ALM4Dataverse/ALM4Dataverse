@@ -9,8 +9,8 @@ deployment package, and promote that same package through your environments.
 | What do you need to do? | Start here |
 | --- | --- |
 | Decide whether it fits | [Why ALM4Dataverse](https://alm4dataverse.github.io/stable/concepts/why-alm4dataverse/) compares the alternatives, including when to choose one of them. |
-| Plan how your team will release | [Release principles](https://alm4dataverse.github.io/stable/concepts/principles/) help you choose controls, name their owners and find the weakest one. |
-| Deploy to test | Follow the [GitHub Actions quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/) or [Azure DevOps quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/). |
+| See what changes for your team | [How your team works](https://alm4dataverse.github.io/stable/concepts/how-your-team-works/) shows a normal week, who does what, and the rules that prevent lost work. |
+| Deploy to test | [Prepare](https://alm4dataverse.github.io/stable/getting-started/prepare/), then follow the [GitHub Actions quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/) or [Azure DevOps quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/). |
 | Operate an existing release | [Select a build](https://alm4dataverse.github.io/stable/usage/deploying/), [investigate a failure](https://alm4dataverse.github.io/stable/usage/troubleshooting/) or [update the shared version](https://alm4dataverse.github.io/stable/usage/updating/). |
 
 ## How It Works

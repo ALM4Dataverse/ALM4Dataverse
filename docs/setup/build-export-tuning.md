@@ -265,9 +265,9 @@ CLI `az login` prompt when no non-interactive credential is available; CI and
 `-NonInteractive` runs use only non-interactive credential types and fail clearly when
 none are available. It creates a temporary PAC profile for the target environment, runs
 `pac package deploy`, and restores the original PAC auth and token state afterwards. See
-[deploying a package as a customer or external recipient](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient)
+[deploying a package as a customer or external recipient](../usage/package-deployer.md#deploy-a-package-as-a-customer-or-external-recipient)
 and the advanced
-[standard PAC command reference](../usage/deploying.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command).
+[standard PAC command reference](../usage/package-deployer.md#advanced-deploy-a-downloaded-package-with-the-standard-pac-command).
 
 ## Legacy BUILD baseline fallback
 

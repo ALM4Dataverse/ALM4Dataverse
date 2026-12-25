@@ -678,7 +678,7 @@ to the reviewed action and remove it once GitHub resolves the licence metadata.
 
 ## Upstream Release Tracking
 
-Users enable this from [track upstream releases](../../docs/usage/updating.md#track-upstream-releases),
+Users enable this from [track upstream releases](../../docs/usage/shared-repository.md#track-upstream-releases),
 which also describes its settings and behavior. This section covers how it is built.
 
 | File | Role |

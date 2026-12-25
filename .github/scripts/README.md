@@ -14,7 +14,7 @@ preparation/publication, test boundaries, and dependency-update operation.
 
 The [Track Upstream Release workflow](../workflows/track-upstream-release.yml) runs scripts
 from [scripts/upstream-release](../../scripts/upstream-release), which the Azure DevOps
-pipeline shares; see [track upstream releases](../../docs/usage/updating.md#track-upstream-releases)
+pipeline shares; see [track upstream releases](../../docs/usage/shared-repository.md#track-upstream-releases)
 and its [implementation notes](../../.github/contributing/maintainers.md#upstream-release-tracking).
 
 ## Automated Dependency Update Workflow

@@ -115,8 +115,9 @@ it.
 ## Connection IDs And Record IDs
 
 Connection references need the **connection ID** of the connection in the target Power
-Platform environment. You can find it in the Power Platform admin center under
-**Data > Connections**: open the connection for the intended target and copy its ID. Do
+Platform environment. In [Power Apps](https://make.powerapps.com), select the target environment, open **Connections**
+and open the connection. [Copy the ID from the address
+bar](https://learn.microsoft.com/en-us/power-platform/alm/conn-ref-env-variables-build-tools): it's the part after the connector's name and before `/details`. Do
 not use the ID of the **connection reference record** stored in the solution (the
 `connectionreference` table row in Dataverse), which is a different identifier. Likewise,
 Dataverse environment-variable values are identified by their schema name and supplied as

@@ -31,12 +31,12 @@ for allowances, job durations and costs.
 Yes. Both setup scripts can run in [Azure Cloud Shell](https://shell.azure.com), which
 provides PowerShell in your browser without installing anything on your computer. Choose
 **PowerShell** in Cloud Shell, then follow the Cloud Shell instructions for
-[GitHub Actions](setup/automated-setup.md#github-actions) or
-[Azure DevOps](setup/automated-setup.md#azure-devops). Cloud Shell has no local browser,
+[GitHub Actions](setup/run-setup-script.md#run-in-azure-cloud-shell) or
+[Azure DevOps](setup/run-setup-script.md#run-in-azure-cloud-shell). Cloud Shell has no local browser,
 so setup prints the port to expose through the Cloud Shell **Web preview** menu; the
 guided wizard opens in the new browser tab. To use the console menu instead, stop setup
 and run it again with `-Console`. For other machines where the browser page cannot be
-reached, see [console setup](setup/console-setup.md).
+reached, see [console setup](setup/run-setup-script.md#use-the-terminal-instead-of-a-browser).
 
 ## Why should I use this instead of Power Platform Pipelines?
 
