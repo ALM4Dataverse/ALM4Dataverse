@@ -460,7 +460,7 @@ function Show-SetupCompletionScreen {
         [Parameter(Mandatory)][string]$Heading,
         [Parameter(Mandatory)][string]$AccessLabel,
         [Parameter(Mandatory)][string]$AccessUrl,
-        [Parameter()][hashtable]$SummaryValues,
+        [Parameter()][System.Collections.IDictionary]$SummaryValues,
         [Parameter()][array]$NextStepLinks,
         [Parameter()][AllowEmptyCollection()][string[]]$NextStepGuidance = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
