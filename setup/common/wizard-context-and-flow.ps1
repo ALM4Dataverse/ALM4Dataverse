@@ -1033,11 +1033,15 @@ function Invoke-SetupWizard {
                 $promptGuidanceLines = @($warningNotices | ForEach-Object { "Warning: $_" }) + $promptGuidanceLines
                 if ($nextStepIndex -ge 0) {
                     $nextProperties = @($Steps[$nextStepIndex].PSObject.Properties.Name)
-                    if ($nextProperties -contains 'Help' -and $Steps[$nextStepIndex].Help) {
-                        $nextHelp = $Steps[$nextStepIndex].Help
+                    $nextHelp = if ($nextProperties -contains 'Help' -and $Steps[$nextStepIndex].Help) { $Steps[$nextStepIndex].Help } else { Get-SetupStepHelpText -Name ([string]$Steps[$nextStepIndex].Name) }
+                    if ($nextHelp) {
                         if ($nextHelp -is [scriptblock]) { $nextHelp = & $nextHelp }
                         $promptGuidanceLines = @("Next - $($stepNames[$nextStepIndex]): $(([string]$nextHelp -replace '\s+', ' ').Trim())") + $promptGuidanceLines
                     }
+                }
+                $introduction = Get-SetupWizardIntroduction -HelpDocRelativePath $HelpDocRelativePath
+                if (-not [string]::IsNullOrWhiteSpace($introduction)) {
+                    $promptGuidanceLines = @("First time here? $introduction Press F1 for the quickstart.") + $promptGuidanceLines
                 }
                 if (-not [string]::IsNullOrWhiteSpace($promptNotice)) {
                     $promptGuidanceLines = @($promptNotice) + $promptGuidanceLines
@@ -1571,25 +1575,137 @@ function Get-SetupStepHelpText {
     )
 
     $help = @{
-        'Select cloud'                                    = 'Choose the Microsoft cloud that hosts your Power Platform and Dataverse environments. Only the public cloud has been tested end to end.'
-        'Configure Dataverse requirement'                  = 'Choose whether every configured Power Platform environment includes Dataverse. Choose No for repositories that deploy Dataverse-independent features such as CMR apps.'
-        'Choose branches and environments'                 = 'Choose which branches hold your solutions, the development environment each one works in, and the environments it deploys to.'
-        'Configure solutions'                              = 'Optional. Choose the Dataverse solutions to keep in source control and the order they are deployed in.'
-        'Configure Dynamics 365 apps'                      = 'Optional. Choose Dynamics 365 apps installed in a branch DEV environment and set any minimum versions. EXPORT records the DEV version when no minimum is pinned.'
-        'Configure Solution Checker'                       = 'Optional. Set up the solution checker, an automated Power Platform quality scan that runs on your solutions during builds.'
-        'Configure Copilot Managed Runtime apps'           = 'Optional. Configure CMR app entries, role assignment rules and the CMR CLI and Node.js versions. Set the Dataverse requirement in the step above.'
-        'Configure environment settings'                   = 'Optional. Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.'
-        'Configure environment value sources'              = 'Optional. Choose whether variables and secrets stay in provider storage or come from repository files and Azure Key Vault.'
-        'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App, Power Pages code site and web resource source code lives so it is built and added to your solution.'
-        'Configure data'                                   = 'Optional. Choose Dataverse table rows, such as lookup values, to keep in the repository and load into each environment, or convert a CMT schema into data entries.'
-        'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'
-        'Configure classic Power Pages sites'              = 'Optional. Choose classic Power Pages sites to export from development and upload to each environment, with a deployment profile per environment.'
-        'Configure UI tests'                               = 'Optional. Run Playwright tests against the deployed application with named account slots. Environments are opt-in by default, and passwords, TOTP seeds or certificates stay in provider secrets.'
-        'Advanced'                                         = 'Tool versions, speed and timeouts. The defaults suit most teams, so change these only if you need to.'
-        'Preview changes'                                  = 'Review the files and provider changes setup plans before anything is applied. Preview changes nothing.'
+        'Select cloud'                                     = 'The Microsoft cloud that hosts your environments. Keep Public cloud unless your organization uses a government or national cloud. Only the public cloud has been tested end to end.'
+        'Select shared workflow repository'                = 'Where the shared ALM4Dataverse automation comes from. The public repository is simplest. Choose your own copy only if your organization must control when it changes.'
+        'Select shared repository'                         = 'The repository in your project that holds the shared ALM4Dataverse automation. Your own app stays in a separate repository.'
+        'Define shared repository update strategy'         = 'How your copy of the shared automation gets updates. Keep the suggestion unless your organization has changed its copy.'
+        'Configure GitHub deployment strategy'             = 'How a build moves from test to production, and where GitHub stores sign-in details. Keep the suggestions for a first setup.'
+        'Configure Dataverse requirement'                  = 'Keep Yes if your apps use Dataverse. Choose No only for a repository whose environments do not include it, such as one that deploys only CMR apps.'
+        'Choose branches and environments'                 = 'Which development environment you export from, and where each build is deployed. For a first setup, use main with one development and one test environment.'
+        'Configure solutions'                              = 'Which solutions to save in Git and deploy. Add at least one, and put a solution after any others that it depends on.'
+        'Configure Dynamics 365 apps'                      = 'Optional. Dynamics 365 apps that every environment needs, and the lowest version of each. EXPORT records the DEV version when no minimum is pinned.'
+        'Configure Solution Checker'                       = 'Optional. Run Microsoft''s Solution Checker during BUILD to find common problems in your solutions.'
+        'Configure Copilot Managed Runtime apps'           = 'Optional, experimental. Deploy Copilot Managed Runtime (CMR) apps from the same build as your solutions.'
+        'Configure environment settings'                   = 'Optional. Dataverse and Power Platform settings to keep the same everywhere, so nobody has to change them by hand.'
+        'Configure environment value sources'              = 'Optional. Read variables from a file in the repository, or secrets from Azure Key Vault, instead of storing them in GitHub or Azure DevOps.'
+        'Configure plug-ins, Code Apps and web resources'  = 'Optional. If your team writes code, BUILD can compile it from Git and put the result in your solution. Covers plug-ins, web resources, Code Apps and Power Pages code sites.'
+        'Configure data'                                   = 'Optional. Records that must be the same in every environment, such as categories and other lookup values. This is not a backup, and the records can be read in Git.'
+        'Configure assets and hooks'                       = 'Optional. Your own scripts (hooks) and extra files, for work that no other step covers.'
+        'Configure SharePoint PnP templates'               = 'Optional. SharePoint lists, libraries and pages to deploy with your app. Applying a template can overwrite changes people made to the site.'
+        'Configure Power BI and Fabric workspaces'         = 'Optional. Reports, semantic models and other Fabric items to deploy with your app. Data refresh is set up separately.'
+        'Configure classic Power Pages sites'              = 'Optional. Power Pages sites to copy from development and upload to each environment, with settings for each one.'
+        'Configure UI tests'                               = 'Optional. Test your app automatically in a real browser with Playwright. Needs dedicated test accounts, and somebody to maintain the tests.'
+        'Configure deployment assurance'                   = 'Optional, preview. Check an environment before and after each deployment, or take a backup first.'
+        'Advanced'                                         = 'Tool versions, speed, timeouts and other rarely needed settings. The defaults suit most teams.'
+        'Choose publication method'                        = 'Whether setup saves its files straight to the branch or opens a pull request for somebody to review first.'
+        'Preview changes'                                  = 'See every file and resource that setup would change. Preview itself changes nothing.'
     }
     if ($help.ContainsKey($Name)) { return [string]$help[$Name] }
     return ''
+}
+
+function Get-SetupHelpLinkLabel {
+    <#
+    .SYNOPSIS
+        Names the documentation page that a setup help link opens.
+    .DESCRIPTION
+        Reads the page from a documentation-site or repository link. An unknown page
+        gets a general label, so a fork can add its own pages.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Url
+    )
+
+    $labels = @{
+        'concepts/approvals-and-releases'         = 'Approvals and releases'
+        'concepts/how-your-team-works'            = 'How your team works'
+        'concepts/settings-and-connections'       = 'Settings and connections'
+        'config/alm-config'                       = 'Settings reference'
+        'config/azdo-environment-service-connection' = 'Azure DevOps service connections'
+        'config/azdo-environment-variable-group'  = 'Azure DevOps variable groups'
+        'config/configuration-warnings'           = 'Configuration warnings'
+        'config/github-secrets'                   = 'GitHub variables and secrets'
+        'getting-started/prepare'                 = 'What you need before you start'
+        'getting-started/quickstart-azdo'         = 'Azure DevOps quickstart'
+        'getting-started/quickstart-github'       = 'GitHub quickstart'
+        'setup/advanced-settings'                 = 'Advanced settings'
+        'setup/authentication-options'            = 'Accounts and sign-in'
+        'setup/automated-setup'                   = 'Setup guide'
+        'setup/azdo-manual-setup'                 = 'Azure DevOps manual setup'
+        'setup/azdo-organisation-requirements'    = 'Azure DevOps requirements'
+        'setup/build-export-tuning'               = 'Build and export settings'
+        'setup/classic-power-pages'               = 'Power Pages sites'
+        'setup/component-mappings'                = 'Plug-ins, web resources and Code Apps'
+        'setup/configuration-settings'            = 'Environment settings'
+        'setup/d365-apps'                         = 'Dynamics 365 apps'
+        'setup/dataverse-requirement'             = 'Dataverse requirement'
+        'setup/dataverse-runtime-values'          = 'Connections and environment values'
+        'setup/deployment-ordering'               = 'Deployment order'
+        'setup/github-manual-setup'               = 'GitHub deployment settings'
+        'setup/github-variables'                  = 'GitHub variables checklist'
+        'setup/platform-limitations'              = 'Platform limits'
+        'setup/runtime-dependencies'              = 'Tool versions'
+        'setup/solutions-and-solution-checker'    = 'Solutions and Solution Checker'
+        'setup/static-analysis'                   = 'Static analysis'
+        'usage/adding-azure-resources'            = 'Azure resources'
+        'usage/adding-ui-tests'                   = 'UI tests'
+        'usage/branching-strategies'              = 'Branches'
+        'usage/building-releases'                 = 'BUILD'
+        'usage/copilot-managed-runtime-apps'      = 'Copilot Managed Runtime apps'
+        'usage/deploying'                         = 'DEPLOY'
+        'usage/deployment-assurance'              = 'Deployment assurance'
+        'usage/environment-analysis'              = 'Environment Analysis'
+        'usage/environment-value-sources'         = 'Where values are stored'
+        'usage/exporting-changes'                 = 'EXPORT'
+        'usage/importing-changes'                 = 'IMPORT'
+        'usage/powerbi-fabric'                    = 'Power BI and Fabric workspaces'
+        'usage/security-assignments'              = 'Security assignments'
+        'usage/shared-repository'                 = 'Your shared repository'
+        'usage/sharepoint-pnp-templates'          = 'SharePoint templates'
+        'usage/updating'                          = 'Updating ALM4Dataverse'
+        'usage/versioning-configuration-data'     = 'Configuration data'
+        'usage/writing-hooks'                     = 'Hooks and assets'
+    }
+    if ($Url -match '/(?<page>(?:concepts|config|getting-started|setup|usage)/[a-z0-9-]+)(?:\.md|/)?(?:#.*)?$' -and $labels.ContainsKey($Matches.page)) {
+        return "Learn more: $($labels[$Matches.page])"
+    }
+    return 'Learn more in the documentation'
+}
+
+function Get-SetupMainHelpDocPath {
+    <#
+    .SYNOPSIS
+        Chooses the guide for the setup map: the quickstart for a new repository, or
+        the explanation of each step when setup is run again.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('github', 'azdo')][string]$Platform
+    )
+
+    $isExisting = Get-Variable -Name 'existingSetupMode' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $isExisting -and -not [bool]$isExisting) {
+        return "docs/getting-started/quickstart-$Platform.md#2-answer-the-main-questions"
+    }
+    return 'docs/setup/automated-setup.md#guided-setup-steps'
+}
+
+function Get-SetupWizardIntroduction {
+    <#
+    .SYNOPSIS
+        Returns the first-time advice shown above the setup map, or an empty string.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$HelpDocRelativePath
+    )
+
+    if ($HelpDocRelativePath -notmatch '/getting-started/quickstart-(?:github|azdo)\.md') { return '' }
+    return 'Do each step shown as Next, then add your solutions. The optional steps can wait. Setup asks before it creates anything, and it changes your files only when you choose Apply changes.'
 }
 
 function Write-SetupWizardApplyFailure {
@@ -1625,7 +1741,7 @@ function Confirm-SetupReviewAction {
         -ActionItems @($ApplyLabel) `
         -ActionSectionTitle '---' `
         -PromptGuidanceLines @('Are you ready to apply the changes?') `
-        -PromptGuidanceDocRelativePath 'docs/config/alm-config.md'
+        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply'
 
     if ($null -eq $selection) {
         throw 'Setup cancelled by user.'

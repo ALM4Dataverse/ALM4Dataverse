@@ -4932,6 +4932,58 @@ Describe 'Shared setup prompt and rendering contracts' {
         ([Spectre.Console.AnsiConsole]::Output | Out-String) | Should -Match 'https://three.example.com'
     }
 
+    It 'names the page behind every setup help link' {
+        $unnamed = @(
+            Get-ChildItem (Join-Path $repoRoot 'setup'), (Join-Path $repoRoot 'setup-github.ps1'), (Join-Path $repoRoot 'setup-azdo.ps1') -Filter '*.ps1' -Recurse |
+                ForEach-Object { [regex]::Matches((Get-Content $_.FullName -Raw), "'docs/(?<page>[a-z0-9/-]+)\.md") } |
+                ForEach-Object { $_.Groups['page'].Value } |
+                Sort-Object -Unique |
+                Where-Object { (Get-SetupHelpLinkLabel -Url "https://alm4dataverse.github.io/v1.2.3/$_/#section") -notlike 'Learn more: *' }
+        )
+        $unnamed | Should -BeNullOrEmpty
+        Get-SetupHelpLinkLabel -Url 'https://github.com/example/fork/blob/main/docs/usage/deploying.md#start' | Should -Be 'Learn more: DEPLOY'
+        Get-SetupHelpLinkLabel -Url 'https://example.invalid/other' | Should -Be 'Learn more in the documentation'
+    }
+
+    It 'explains every step on both setup maps' {
+        foreach ($path in @('setup-github.ps1', 'setup-azdo.ps1', 'setup/github/branch-aware-setup.ps1', 'setup/azdo/branch-aware-setup.ps1')) {
+            $source = Get-Content (Join-Path $repoRoot $path) -Raw
+            foreach ($match in [regex]::Matches($source, "Name = '(?<name>(?:Configure|Define|Choose|Preview) [^']+|Select (?:cloud|shared [^']+))'")) {
+                $name = $match.Groups['name'].Value
+                if ($name -eq 'Configure job runners') { continue }
+                Get-SetupStepHelpText -Name $name | Should -Not -BeNullOrEmpty -Because "$name appears in $path"
+            }
+        }
+        Get-SetupStepHelpText -Name 'Configure solutions' | Should -Not -Match 'Optional'
+    }
+
+    It 'points a new setup to its quickstart and an existing setup to the step guide' {
+        $script:existingSetupMode = $false
+        try {
+            Get-SetupMainHelpDocPath -Platform github | Should -Match 'quickstart-github'
+            Get-SetupMainHelpDocPath -Platform azdo | Should -Match 'quickstart-azdo'
+            Get-SetupWizardIntroduction -HelpDocRelativePath (Get-SetupMainHelpDocPath -Platform azdo) | Should -Not -BeNullOrEmpty
+            $script:existingSetupMode = $true
+            Get-SetupMainHelpDocPath -Platform github | Should -Match 'automated-setup'
+            Get-SetupWizardIntroduction -HelpDocRelativePath (Get-SetupMainHelpDocPath -Platform github) | Should -Be ''
+        }
+        finally { Remove-Variable existingSetupMode -Scope Script }
+    }
+
+    It 'lists setup pull requests before the first release steps and explains each one' {
+        $steps = @(Get-SetupFirstReleaseNextStep -PublishResult @(
+                [pscustomobject]@{ Mode = 'Direct'; TargetBranch = 'dev'; PullRequestUrl = '' }
+                [pscustomobject]@{ Mode = 'PullRequest'; TargetBranch = 'main'; PullRequestUrl = 'https://example.invalid/pull/1' }
+            ))
+        $steps.Count | Should -Be 5
+        $steps[0].Url | Should -Be 'https://example.invalid/pull/1'
+        @($steps.Label)[2] | Should -Be 'Run EXPORT'
+        @($steps | Where-Object { [string]::IsNullOrWhiteSpace($_.Detail) -or [string]::IsNullOrWhiteSpace($_.Url) }).Count | Should -Be 0
+        Show-SetupCompletionScreen -Heading Done -AccessLabel Repository -AccessUrl https://example.com -NextStepLinks $steps
+        ([Spectre.Console.AnsiConsole]::Output | Out-String) | Should -Match 'Then sign in to test as an ordinary user'
+        @(Get-SetupFirstReleaseNextStep).Count | Should -Be 4
+    }
+
     It 'retries a failed operation once and preserves its successful result' {
         Mock Select-FromMenu { 0 }
         $state = @{ Attempts = 0 }

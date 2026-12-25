@@ -390,13 +390,67 @@ function Show-SetupActionOutcomeSummary {
     }
 }
 
+function Get-SetupNextStepDetail {
+    # Reads the optional sentence that explains a next-step link.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$NextStep)
+
+    if ($NextStep -is [System.Collections.IDictionary]) {
+        return [string]$(if ($NextStep.Contains('Detail')) { $NextStep['Detail'] } else { '' })
+    }
+    if ($null -eq $NextStep -or $NextStep -is [string]) { return '' }
+    return [string](Get-OptionalObjectPropertyValue -InputObject $NextStep -PropertyName 'Detail')
+}
+
+function Get-SetupFirstReleaseNextStep {
+    <#
+    .SYNOPSIS
+        Lists what to do after setup, in order, for both platforms.
+    .PARAMETER PublishResult
+        Publication results. Each setup pull request becomes the first thing to do.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$PublishResult = @())
+
+    foreach ($result in @($PublishResult | Where-Object { $null -ne $_ -and $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
+        @{
+            Label  = "Review and merge the setup pull request for branch '$($result.TargetBranch)'"
+            Detail = 'Your new files take effect after you merge it.'
+            Url    = $result.PullRequestUrl
+        }
+    }
+    @{
+        Label  = 'Get connections ready in each environment'
+        Detail = "Share each connection with that environment's app registration, so DEPLOY can turn your flows on. Skip this if your app has no connections."
+        Url    = (Get-Alm4DataverseDocUrl -RelativePath 'docs/concepts/settings-and-connections.md#prepare-the-target-connection')
+    }
+    @{
+        Label  = 'Run EXPORT'
+        Detail = 'Publish your changes in development first. EXPORT saves your solutions in Git, and BUILD then makes a numbered package.'
+        Url    = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md')
+    }
+    @{
+        Label  = 'Deploy that build to test'
+        Detail = 'Then sign in to test as an ordinary user and complete one real task.'
+        Url    = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md')
+    }
+    @{
+        Label  = 'Agree how your team will work'
+        Detail = 'Decide who exports, reviews and approves before you use this for production.'
+        Url    = (Get-Alm4DataverseDocUrl -RelativePath 'docs/concepts/how-your-team-works.md')
+    }
+}
+
 function Show-SetupCompletionScreen {
     <#
     .SYNOPSIS
         Clears the console and displays completion details and next-step links.
     .PARAMETER NextStepLinks
         URLs as strings, dictionaries or custom objects with Url and optional Label,
-        Description or Text (in that precedence). Entries without URLs are skipped.
+        Description or Text (in that precedence). An optional Detail explains the step.
+        Entries without URLs are skipped.
     .DESCRIPTION
         Summary and link labels are escaped; URLs are trusted markup targets supplied
         by callers, not validated here. This display does not verify setup success.
@@ -442,6 +496,7 @@ function Show-SetupCompletionScreen {
     }
 
     if ($NextStepLinks -and $NextStepLinks.Count -gt 0) {
+        $nextStepNumber = 0
         $linkMarkup = @(
             foreach ($nextStep in $NextStepLinks) {
                 $nextStepUrl = $null
@@ -490,7 +545,11 @@ function Show-SetupCompletionScreen {
                     $nextStepLabel = $nextStepUrl
                 }
 
-                "- [link=$nextStepUrl]$(ConvertTo-SpectreMarkupLiteral -Text $nextStepLabel)[/]"
+                $nextStepNumber++
+                $nextStepMarker = if ($NextStepLinks.Count -gt 1) { "$nextStepNumber." } else { '-' }
+                "$nextStepMarker [link=$nextStepUrl]$(ConvertTo-SpectreMarkupLiteral -Text $nextStepLabel)[/]"
+                $nextStepDetail = Get-SetupNextStepDetail -NextStep $nextStep
+                if (-not [string]::IsNullOrWhiteSpace($nextStepDetail)) { "   [grey]$(ConvertTo-SpectreMarkupLiteral -Text $nextStepDetail)[/]" }
             }
         ) -join [Environment]::NewLine
 

@@ -784,7 +784,7 @@ else {
         -PromptGuidanceLines @(
             'Choose whether this run should create a new application repository, configure one that already exists, create a shared repository copy, or only assess and update an existing shared repository copy without an application repository.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+        -PromptGuidanceDocRelativePath 'docs/getting-started/prepare.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $setupModeChoice) {
         return
@@ -827,7 +827,7 @@ $authenticationStepName = if ($ApplyConfig) { 'Authenticate with GitHub' } else 
 $startupSteps = @(
     [pscustomobject]@{
         Name = $authenticationStepName
-        HelpDocRelativePath = 'docs/setup/automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories'
         LockAfterCompletion = $true
         Action = {
             $script:githubAuthentication = Initialize-GitHubSetupAuthentication -TenantId $TenantId -ApplyConfig:$ApplyConfig
@@ -836,7 +836,7 @@ $startupSteps = @(
     }
     [pscustomobject]@{
         Name = 'Select and inspect application repository'
-        HelpDocRelativePath = 'docs/setup/automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories'
         LockAfterCompletion = $true
         Action = {
             $script:githubRepositoryContext = Initialize-GitHubApplicationRepositoryContext `
@@ -860,7 +860,7 @@ try {
         Invoke-SetupWizard `
             -Title 'GitHub setup prerequisites' `
             -Steps $startupSteps `
-            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+            -HelpDocRelativePath 'docs/getting-started/prepare.md' `
             -HelpRef $ALM4DataverseRef | Out-Null
     }
 }
@@ -1307,7 +1307,7 @@ $refreshSharedWorkflowRepositoryUpdateState = {
 & $refreshSharedWorkflowRepositoryUpdateState
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Select shared workflow repository'
-    HelpDocRelativePath = 'docs/setup/automated-setup.md'
+    HelpDocRelativePath = 'docs/usage/shared-repository.md#shared-repository-locations'
     Summary = {
         if ([string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError)) {
             "$($script:sharedWorkflowRepositoryState.Repository) ($($script:sharedWorkflowRepositoryState.Reference))"
@@ -1346,7 +1346,7 @@ $initialSetupSteps += [pscustomobject]@{
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
-    HelpDocRelativePath = 'docs/setup/automated-setup.md'
+    HelpDocRelativePath = 'docs/usage/shared-repository.md#choose-an-update-strategy'
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
@@ -1430,7 +1430,7 @@ $initialSetupSteps += [pscustomobject]@{
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
             -PromptGuidanceRef $strategyDocumentationReference
         if ($null -eq $selection) {
             Request-SetupWizardBack
@@ -1632,7 +1632,7 @@ $branchCredentialsConfigured = @(
 ).Count -gt 0
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Configure GitHub deployment strategy'
-    HelpDocRelativePath = 'docs/config/github-secrets.md'
+    HelpDocRelativePath = 'docs/setup/github-manual-setup.md#deployment-configuration'
     Summary = { Get-SetupGitHubDeploymentStrategySummary -ProviderOptions $providerOptions }
     Action = {
         [void](Invoke-SetupGitHubDeploymentStrategyEditor `
@@ -1829,14 +1829,7 @@ Show-SetupCompletionScreen `
     }) `
     -ActionOutcomes @($actionOutcomeReport.Items) `
     -OutcomeMessage $actionOutcomeReport.Message `
-    -NextStepLinks @(
-        $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
-            @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }
-        }),
-        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md') },
-        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/github-variables.md') },
-        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md') }
-    )
+    -NextStepLinks @(Get-SetupFirstReleaseNextStep -PublishResult @($repoPublishResults))
 }
 catch {
     if ($webMode) {

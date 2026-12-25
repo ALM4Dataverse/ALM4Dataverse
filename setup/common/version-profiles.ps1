@@ -997,7 +997,7 @@ function Invoke-SetupVersionPreflight {
         -Items $choiceLabels `
         -ItemStyles $itemStyles `
         -PromptGuidanceLines $guidanceLines `
-        -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+        -PromptGuidanceDocRelativePath 'docs/usage/updating.md#update-an-application' `
         -PromptGuidanceRef $Ref
     if ($null -eq $selection) {
         throw 'Setup cancelled before choosing the ALM4Dataverse version.'

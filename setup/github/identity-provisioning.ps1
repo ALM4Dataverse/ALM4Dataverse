@@ -141,7 +141,7 @@ function Get-GitHubCredentialsForEnvironment {
                 -Items $menuItems `
                 -DimItems $dimMenuItems `
                 -PromptGuidanceLines $currentGuidanceLines `
-                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $selection) { throw "No credential selected." }
             if ($dimMenuItems -contains $menuItems[$selection]) {
@@ -195,7 +195,7 @@ function Get-GitHubCredentialsForEnvironment {
                         -Items $secretHandlingItems `
                         -DimItems $secretDimItems `
                         -PromptGuidanceLines $secretGuidanceLines `
-                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                        -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                         -PromptGuidanceRef $ALM4DataverseRef
                     if ($null -eq $secretHandlingSelection) {
                         throw 'No client secret handling option selected.'
@@ -253,7 +253,7 @@ function Get-GitHubCredentialsForEnvironment {
             ) -ItemHelp @{
                 $authTypeItems[0] = 'Recommended. No password to store, rotate or leak.'
                 $authTypeItems[1] = 'Uses a password (client secret) that expires and must be stored safely. Choose this only if WIF is not possible.'
-            } -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' -PromptGuidanceRef $ALM4DataverseRef
+            } -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $authTypeSelection) { throw "No authentication type selected." }
 
             $authType = if ($authTypeSelection -eq 0) { 'WIF' } else { 'Secret' }
@@ -273,7 +273,7 @@ function Get-GitHubCredentialsForEnvironment {
                 -Name $name `
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationSubject $wifSubject `
-                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -295,7 +295,7 @@ function Get-GitHubCredentialsForEnvironment {
                 -ShowCreationInstructions `
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationSubject $wifSubject `
-                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -312,7 +312,7 @@ function Get-GitHubCredentialsForEnvironment {
         elseif ($action.Type -eq 'Search') {
             $searchedApplication = Select-EntraIdApplicationBySearch `
                 -TenantId $TenantId `
-                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $searchedApplication) {
                 $promptNotice = 'No application was selected from search. Choose another credential option or search again.'
@@ -325,7 +325,7 @@ function Get-GitHubCredentialsForEnvironment {
                 -ApplicationId ([string]$searchedApplication.appId) `
                 -ApplicationManagementState $entraState `
                 -WorkloadIdentityFederationSubject $wifSubject `
-                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -650,7 +650,7 @@ function Initialize-GitHubSetupAuthentication {
                 'Choose whether to continue with the currently authenticated GitHub account or switch to another one.',
                 'Use the account that should own or manage workflow and repository settings for this setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#before-you-start' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $ghChoice) {
             throw 'No GitHub authentication option selected.'
@@ -739,7 +739,7 @@ function Initialize-GitHubSetupAuthentication {
                     'Choose whether to reuse an existing Azure login context or sign in with a different identity.',
                     'Select an identity that can manage app registrations and Dataverse users in the target tenant.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#before-you-start' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $azureAuthChoice) {
                 throw 'No Azure authentication option selected.'

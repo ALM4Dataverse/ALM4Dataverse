@@ -454,7 +454,7 @@ function Get-DataverseServiceAccountUPN {
                 "Choose the service account UPN that should own flow activation and runtime ownership in '$EnvironmentName'.",
                 'Reusing an existing service account keeps ownership consistent; entering a new one changes who owns activated processes. Best practice is a different service account for each environment.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#service-account' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $selection) { throw "No service account selected." }
 
@@ -554,7 +554,7 @@ function Get-DataverseSolutionsSelection {
                 'Choose the DEV Dataverse environment used to discover unmanaged solutions for alm-config.psd1.',
                 'Pick the environment that currently reflects the source-controlled customization baseline.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#3-choose-solutions' `
             -PromptGuidanceRef $ALM4DataverseRef
         if (-not $selectedEnv) { throw "No environment selected." }
 

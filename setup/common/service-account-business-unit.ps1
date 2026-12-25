@@ -113,7 +113,7 @@ function Read-ServiceAccountBusinessUnit {
     param(
         [Parameter()][string]$EnvironmentName = '',
         [Parameter()][AllowEmptyString()][string]$ExistingValue = '',
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/automated-setup.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/authentication-options.md#service-account',
         [Parameter()][string]$HelpRef = ''
     )
 

@@ -97,7 +97,7 @@ function Initialize-EntraIdServicePrincipal {
                     'This creates an enterprise application (service principal) immediately, before preview.',
                     'The service principal remains if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef `
                 -DefaultNo)) {
         throw "Creation of the Entra service principal for '$ApplicationId' was not confirmed."
@@ -376,7 +376,7 @@ function New-EntraIdApplication {
         if (-not (Read-YesNo `
                     -Prompt "$operationDescription now?" `
                     -PromptGuidanceLines $guidance `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                     -PromptGuidanceRef $ALM4DataverseRef `
                     -DefaultNo)) {
             throw "Creation of Entra application '$DisplayName' was not confirmed."
@@ -414,7 +414,7 @@ function New-EntraIdApplication {
                         'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
                         'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                     -PromptGuidanceRef $ALM4DataverseRef `
                     -DefaultNo)) {
             throw "Client-secret creation for Entra application '$DisplayName' was not confirmed."

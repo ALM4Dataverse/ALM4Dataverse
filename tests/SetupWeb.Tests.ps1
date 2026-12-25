@@ -1507,6 +1507,34 @@ Describe 'Browser setup wizard' {
         $view.notice | Should -Be 'Pay attention'
     }
 
+    It 'gives the map first-time advice and links each step to its own page' {
+        $viewParameters = @{
+            Title = 'View'
+            Steps = @(
+                [pscustomobject]@{ Name = 'Configure solutions'; HelpDocRelativePath = 'docs/setup/solutions-and-solution-checker.md'; Action = {} }
+                [pscustomobject]@{ Name = 'Custom step'; Action = {} }
+            )
+            CompletedSteps = [bool[]]@($false, $false)
+            LockedSteps = [bool[]]@($false, $false)
+            FurthestStepIndex = 0
+            CurrentStepIndex = 0
+            RequireSequentialSteps = $true
+            Actions = @()
+        }
+        $view = Get-SetupWebWizardView @viewParameters -HelpDocRelativePath 'docs/getting-started/quickstart-github.md' -HelpRef 'v1.2.3'
+        $view.introduction | Should -Match 'shown as Next'
+        $view.helpLabel | Should -Be 'Learn more: GitHub quickstart'
+        $view.helpUrl | Should -Match 'quickstart-github'
+        $view.steps[0].help | Should -Be (Get-SetupStepHelpText -Name 'Configure solutions')
+        $view.steps[0].helpUrl | Should -Match 'solutions-and-solution-checker'
+        $view.steps[0].helpLabel | Should -Be 'Learn more: Solutions and Solution Checker'
+        $view.steps[1].helpUrl | Should -Be ''
+
+        $view = Get-SetupWebWizardView @viewParameters -HelpDocRelativePath 'docs/setup/automated-setup.md'
+        $view.introduction | Should -Be ''
+        $view.helpUrl | Should -Not -BeNullOrEmpty
+    }
+
     It 'distinguishes recommendations from other warnings and lists only required blockers' {
         $steps = @(
             [pscustomobject]@{ Name = 'Choose branches and environments'; Warning = 'A configured environment needs review.'; Action = {} }
@@ -2003,7 +2031,7 @@ Describe 'Browser change review and display helpers' {
             -OutcomeMessage 'The setup action sequence completed.' `
             -NextStepLinks @(
                 'https://example.com/plain',
-                @{ Url = 'https://example.com/label'; Label = 'Labeled' },
+                @{ Url = 'https://example.com/label'; Label = 'Labeled'; Detail = 'Why it matters' },
                 @{ Url = 'https://example.com/description'; Description = 'Described' },
                 @{ Url = 'https://example.com/text'; Text = 'Textual' },
                 @{ Label = 'Missing URL' }
@@ -2022,6 +2050,8 @@ Describe 'Browser change review and display helpers' {
         $prompt.nextSteps.Count | Should -Be 4
         $prompt.nextSteps[0].label | Should -Be 'https://example.com/plain'
         $prompt.nextSteps[1].label | Should -Be 'Labeled'
+        $prompt.nextSteps[1].detail | Should -Be 'Why it matters'
+        $prompt.nextSteps[0].detail | Should -Be ''
         $prompt.nextSteps[2].label | Should -Be 'Described'
         $prompt.nextSteps[3].label | Should -Be 'Textual'
         (Get-SetupWebStatePayload).finished | Should -BeTrue

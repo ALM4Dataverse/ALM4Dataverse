@@ -241,9 +241,9 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'github-dev-menu'
         $scenes.Name | Should -Contain 'azdo-dev-menu'
         ($scenes | Where-Object Name -eq 'github-menu-new-repository').ExpectedText |
-            Should -Be 'main'
+            Should -Be 'Add a branch mapping'
         ($scenes | Where-Object Name -eq 'azdo-menu-new-repository').ExpectedText |
-            Should -Be 'main'
+            Should -Be 'Add a branch mapping'
         ($scenes | Where-Object Name -eq 'github-menu-existing-repository').ExpectedText |
             Should -Be 'msdyn_SalesApp'
         ($scenes | Where-Object Name -eq 'azdo-menu-existing-repository').ExpectedText |

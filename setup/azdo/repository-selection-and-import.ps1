@@ -588,7 +588,7 @@ function Invoke-AzDoSharedRepositorySync {
                             'This immediately pushes the shared workflow history before setup preview.',
                             'The seeded history remains if setup is later stopped.'
                         ) `
-                        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                        -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository' `
                         -PromptGuidanceRef $ALM4DataverseRef `
                         -DefaultNo)
             ) {
@@ -640,7 +640,7 @@ function Invoke-AzDoSharedRepositorySync {
                                     "This immediately pushes the shared repository to ref '$Reference' before setup preview.",
                                     'The update remains if setup is later stopped.'
                                 ) `
-                                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                                 -PromptGuidanceRef $ALM4DataverseRef `
                                 -DefaultNo) {
                             'FastForward'
@@ -662,7 +662,7 @@ function Invoke-AzDoSharedRepositorySync {
                                 "Choose how to reconcile '$RepositoryName' with upstream ALM4Dataverse template history.",
                                 'Rebase preserves local commits, reset force-aligns to upstream, and leave unchanged keeps current state.'
                             ) `
-                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                             -PromptGuidanceRef $ALM4DataverseRef
 
                         $effectiveStrategy = switch ($divergedSelection) {
@@ -707,7 +707,7 @@ function Invoke-AzDoSharedRepositorySync {
                                 $warning,
                                 'The operation is not rolled back if setup later fails or is stopped.'
                             ) `
-                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                             -PromptGuidanceRef $ALM4DataverseRef `
                             -DefaultNo)) {
                     throw "Updating shared repository '$RepositoryName' with strategy '$effectiveStrategy' was not confirmed."
@@ -730,7 +730,7 @@ function Invoke-AzDoSharedRepositorySync {
                         "It preserves only the shared repository's current history before the '$effectiveStrategy' operation.",
                         'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                     -PromptGuidanceRef $ALM4DataverseRef `
                     -DefaultNo
                 if ($createBackup) {
@@ -884,7 +884,7 @@ function Confirm-AzDoSharedRepositoryBackup {
         [Parameter(Mandatory)][string]$RepositoryName,
         [Parameter(Mandatory)][string]$DefaultBranch,
         [Parameter(Mandatory)][ValidateSet('Rebase', 'Reset')][string]$UpdateStrategy,
-        [Parameter()][string]$DocumentationRelativePath = 'docs/setup/automated-setup.md',
+        [Parameter()][string]$DocumentationRelativePath = 'docs/usage/shared-repository.md#choose-an-update-strategy',
         [Parameter()][string]$DocumentationRef = $ALM4DataverseRef
     )
 
@@ -1489,7 +1489,7 @@ function Initialize-AzDoProjectAndRepository {
                 'Avoid phase-specific project names so the setup can grow with the team.',
                 'Use Create a new project only when no existing project should own this ALM setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
             -PromptGuidanceRef $ALM4DataverseRef
     }
 
@@ -1634,7 +1634,7 @@ function Initialize-AzDoProjectAndRepository {
                     'The extension enables Workload Identity Federation and the ALM4Dataverse Set Connection Variables task.',
                     'Disable it only to use the Power Platform Build Tools secret-based fallback path.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/azdo-organisation-requirements.md#alm4dataverse-azure-devops-extension' `
                 -PromptGuidanceRef $ALM4DataverseRef
         }
     }
@@ -1671,7 +1671,7 @@ function Initialize-AzDoProjectAndRepository {
                                     "This installs Azure DevOps extension '$requiredExtension' in organization '$orgName' immediately, before preview.",
                                     'The extension remains installed if setup is later stopped.'
                                 ) `
-                                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                                -PromptGuidanceDocRelativePath 'docs/setup/azdo-organisation-requirements.md#alm4dataverse-azure-devops-extension' `
                                 -PromptGuidanceRef $ALM4DataverseRef `
                                 -DefaultNo)) {
                         throw "Extension '$requiredExtension' is required. Setup cannot continue without it."
@@ -2101,7 +2101,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
     $setupSteps = @(
         [pscustomobject]@{
             Name = 'Authenticate with Azure DevOps'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md#before-you-start'
             LockAfterCompletion = $true
             Summary = {
                 if ($script:AzDoSharedRepositoryOnlySetup.Authenticated) { 'Signed in to Azure DevOps' } else { 'Not signed in' }
@@ -2135,7 +2135,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Select project and shared repository'
-            HelpDocRelativePath = 'docs/usage/updating.md'
+            HelpDocRelativePath = 'docs/usage/shared-repository.md#update-a-shared-repository-only'
             Summary = {
                 $state = $script:AzDoSharedRepositoryOnlySetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Name)) { 'Not selected' }
@@ -2163,7 +2163,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                         -Title 'Select the Azure DevOps project that contains the shared repository' `
                         -Items $projectNames `
                         -PromptGuidanceLines @('Choose the existing project that hosts the shared ALM4Dataverse repository.') `
-                        -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                        -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#update-a-shared-repository-only' `
                         -PromptGuidanceRef $setup.Reference
                     if ($null -eq $index) { Request-SetupWizardBack }
                     $selectedProject = $projects[$index]
@@ -2243,7 +2243,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                     } `
                     -AllowLoginToken `
                     -SelectionTitle "Select the upstream release to update '$name' to" `
-                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#update-a-shared-repository-only' `
                     -PromptGuidanceRef $setup.Reference
                 $setup.UpstreamRepository = [string]$selectedUpstream.UpstreamRepository
                 $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
@@ -2264,7 +2264,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Assess shared repository update'
-            HelpDocRelativePath = 'docs/usage/updating.md'
+            HelpDocRelativePath = 'docs/usage/shared-repository.md#update-a-shared-repository-only'
             Summary = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
                 Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
@@ -2298,7 +2298,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Define shared repository update strategy'
-            HelpDocRelativePath = 'docs/usage/updating.md'
+            HelpDocRelativePath = 'docs/usage/shared-repository.md#choose-an-update-strategy'
             Summary = {
                 $setup = $script:AzDoSharedRepositoryOnlySetup
                 Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $setup.State -Reference $setup.TargetReference
@@ -2356,7 +2356,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                         'Rebase preserves local commits, reset force-aligns to the source ref, and leave keeps the current history.',
                         'The selected update runs when you choose Apply.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                     -PromptGuidanceRef $targetReference
                 if ($null -eq $selection) { Request-SetupWizardBack }
                 $selectedStrategy = [string]$strategies[$selection]
@@ -2377,7 +2377,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
                         -RepositoryName $repositoryName `
                         -DefaultBranch $backupSourceBranch `
                         -UpdateStrategy $selectedStrategy `
-                        -DocumentationRelativePath 'docs/usage/updating.md' `
+                        -DocumentationRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                         -DocumentationRef $targetReference
                     $backupChoiceConfirmed = $true
                 }
@@ -2491,7 +2491,7 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
             -RequirePreview `
             -ApplyAction $applyAction `
             -ApplyActionName 'Apply shared repository update' `
-            -HelpDocRelativePath 'docs/usage/updating.md' `
+            -HelpDocRelativePath 'docs/usage/shared-repository.md#update-a-shared-repository-only' `
             -HelpRef $Reference `
             -RequireSequentialSteps
     }
@@ -2534,8 +2534,8 @@ function Invoke-AzDoSharedRepositoryOnlySetup {
         }) `
         -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
         -NextStepLinks @(
-            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
+            @{ Label = 'Update the applications that use this copy'; Detail = 'An application on a fixed version does not change until you update it.'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md#update-an-application') },
+            @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy') }
         )
     return $result
 }
@@ -2618,7 +2618,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
     $setupSteps = @(
         [pscustomobject]@{
             Name = 'Authenticate with Azure DevOps'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md#before-you-start'
             LockAfterCompletion = $true
             Summary = {
                 if ($script:AzDoSharedRepositoryCreateSetup.Authenticated) { 'Signed in to Azure DevOps' } else { 'Not signed in' }
@@ -2652,7 +2652,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
         },
         [pscustomobject]@{
             Name = 'Configure new shared repository'
-            HelpDocRelativePath = 'docs/usage/updating.md'
+            HelpDocRelativePath = 'docs/usage/shared-repository.md#create-a-shared-repository-only'
             Summary = {
                 $state = $script:AzDoSharedRepositoryCreateSetup.State
                 if ([string]::IsNullOrWhiteSpace([string]$state.Repository)) { 'Not configured' } else { "$($state.Repository) (new)" }
@@ -2683,7 +2683,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
                             'Choose the existing project that should host the shared ALM4Dataverse repository.',
                             'Use Create a new project only when no existing project should own the shared repository.'
                         ) `
-                        -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                        -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository-only' `
                         -PromptGuidanceRef $setup.Reference
                     if ($null -eq $index) { Request-SetupWizardBack }
                     if ($index -eq ($menuItems.Count - 1)) { $createNewProject = $true }
@@ -2740,7 +2740,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
                     -AllowLoginToken `
                     -IncludeAllReleases `
                     -SelectionTitle "Select the upstream release to seed '$repositoryName' from" `
-                    -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository-only' `
                     -PromptGuidanceRef $setup.Reference
                 $setup.UpstreamRepository = [string]$selectedUpstream.UpstreamRepository
                 $setup.UpstreamGitSource = [string]$selectedUpstream.UpstreamGitSource
@@ -2833,7 +2833,7 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
             -RequirePreview `
             -ApplyAction $applyAction `
             -ApplyActionName 'Create shared repository' `
-            -HelpDocRelativePath 'docs/usage/updating.md' `
+            -HelpDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository-only' `
             -HelpRef $Reference `
             -RequireSequentialSteps
     }
@@ -2870,8 +2870,8 @@ function Invoke-AzDoSharedRepositoryCreateOnlySetup {
         }) `
         -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
         -NextStepLinks @(
-            @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-            @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
+            @{ Label = 'Update the applications that use this copy'; Detail = 'An application on a fixed version does not change until you update it.'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md#update-an-application') },
+            @{ Label = 'Keep this copy up to date'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/shared-repository.md#keep-a-shared-copy-up-to-date') }
         )
     return $result
 }

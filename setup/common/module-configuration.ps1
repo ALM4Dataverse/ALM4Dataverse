@@ -658,7 +658,7 @@ function New-SetupModuleWizardStep {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][pscustomobject]$WizardState,
-        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/usage/adding-azure-resources.md',
         [Parameter()][string]$HelpRef
     )
 

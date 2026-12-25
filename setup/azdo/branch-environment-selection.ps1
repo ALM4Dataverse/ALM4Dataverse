@@ -485,7 +485,7 @@ function Get-DataverseEnvironmentsSelection {
                         'Use a concise name such as TEST, UAT, or PROD.',
                         'This label appears in setup summaries and must be unique within the branch.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
                     -PromptGuidanceRef $ALM4DataverseRef
                 if ([string]::IsNullOrWhiteSpace($shortName)) {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
@@ -531,9 +531,9 @@ function Get-DataverseEnvironmentsSelection {
                     $(if ($requiresDataverse) { 'Select the Dataverse environment that this deployment stage should target.' } else { 'Select the Power Platform environment that this deployment stage should target.' }),
                     'The branch DEV environment cannot be selected as a deployment target.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -HelpRef $ALM4DataverseRef
         } `
         -EditEnvironmentScriptBlock {
@@ -565,7 +565,7 @@ function Get-DataverseEnvironmentsSelection {
                         'Use a concise name such as TEST, UAT, or PROD.',
                         'This label appears in setup summaries and must be unique within the branch.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
                     -PromptGuidanceRef $ALM4DataverseRef
                 if ([string]::IsNullOrWhiteSpace($shortName)) {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
@@ -611,9 +611,9 @@ function Get-DataverseEnvironmentsSelection {
                     $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
                     'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -HelpRef $ALM4DataverseRef
         })
 
@@ -652,7 +652,7 @@ function Get-DataverseEnvironmentsSelection {
                         'Use a concise name such as TEST, UAT, or PROD.',
                         'This label appears in setup summaries and must be unique within the branch.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                    -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
                     -PromptGuidanceRef $ALM4DataverseRef
                 if ([string]::IsNullOrWhiteSpace($shortName)) {
                     Write-Host 'An environment short name is required.' -ForegroundColor Red
@@ -697,9 +697,9 @@ function Get-DataverseEnvironmentsSelection {
                     $(if ($RequiresDataverse) { 'Resolve the Dataverse target for this existing deployment stage.' } else { 'Resolve the Power Platform target for this existing deployment stage.' }),
                     $(if ($RequiresDataverse) { 'Complete credentials and service-account ownership before continuing.' } else { 'Complete credentials before continuing.' })
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                 -HelpRef $ALM4DataverseRef
             if ($null -eq $completedEnvironment) {
                 throw "Configuration for deployment environment '$($selectedEnvironment.ShortName)' is incomplete."

@@ -110,7 +110,7 @@ function Get-DataverseSolutionsSelection {
                     'This environment supplies the solution list used by the selected branch.',
                     'Solutions are stored in dependency order in alm-config.psd1.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#3-choose-solutions' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if (-not $selectedEnv) {
                 throw "No environment selected."

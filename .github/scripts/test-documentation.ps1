@@ -137,6 +137,25 @@ foreach ($path in $Paths) {
 }
 
 if (-not $SkipCoverage) {
+    # Setup and the CLI open these pages from help links, so each page and heading must exist.
+    $helpLinkCount = 0
+    $helpSources = @(Get-ChildItem (Join-Path $repoRoot 'setup') -Filter '*.ps1' -Recurse) +
+        @(Get-ChildItem (Join-Path $repoRoot 'cli') -Filter '*.ps1' -Recurse) +
+        @(Get-ChildItem $repoRoot -Filter 'setup-*.ps1')
+    foreach ($helpSource in $helpSources) {
+        foreach ($match in [regex]::Matches((Get-Content $helpSource.FullName -Raw), '(?<page>docs/[a-z0-9/-]+\.md)(?:#(?<heading>[a-z0-9-]+))?')) {
+            $helpLinkCount++
+            $helpPage = Join-Path $repoRoot $match.Groups['page'].Value
+            if (-not (Test-Path -LiteralPath $helpPage)) {
+                $failures.Add("$($helpSource.Name): missing help page '$($match.Value)'.")
+            }
+            elseif ($match.Groups['heading'].Success -and $match.Groups['heading'].Value -notin @(Get-HeadingId -Path $helpPage)) {
+                $failures.Add("$($helpSource.Name): missing help heading '$($match.Value)'.")
+            }
+        }
+    }
+    Write-Host "Checked $helpLinkCount help links from setup and the CLI."
+
     # These are reference-presence checks, not proof that the prose is semantically
     # complete. Contract accuracy still requires review against the consumers.
     $configReference = Get-Content (Join-Path $repoRoot 'docs/config/alm-config.md') -Raw

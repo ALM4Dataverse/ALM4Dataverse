@@ -279,7 +279,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
         Select-BranchEnvironmentMapping `
             -InitialBranchMappings $currentBranchMappings `
             -Title 'Manage deployment branches' `
-            -DocRelativePath 'docs/setup/automated-setup.md' `
+            -DocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
             -Ref $documentationRef `
             -InitialEditTarget $initialEditTarget `
             -DataverseRuntimeValueRequirements $runtimeValueRequirements `
@@ -335,9 +335,9 @@ function Invoke-GitHubBranchEnvironmentSelection {
                         $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
                         $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -PromptGuidanceRef $documentationRef `
-                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -HelpRef $documentationRef
                 if ($updatedDevConfiguration -and $initialConfiguration) {
                     $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
@@ -385,7 +385,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                         $(if ($requiresDataverse) { "Select the Dataverse targets branch '$branchName' should promote through." } else { "Select the Power Platform targets branch '$branchName' should promote through." }),
                         'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
                     ) `
-                    -DocRelativePath 'docs/setup/automated-setup.md' `
+                    -DocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -Ref $documentationRef `
                     -AddEnvironmentScriptBlock {
                         param($currentSelections)
@@ -419,7 +419,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                                     'Use a concise name such as TEST, UAT, or PROD.',
                                     'This label appears in setup summaries and must be unique within the branch.'
                                 ) `
-                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                                -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
                                 -PromptGuidanceRef $documentationRef
                             if ([string]::IsNullOrWhiteSpace($shortName)) {
                                 Write-Host 'An environment short name is required.' -ForegroundColor Red
@@ -456,9 +456,9 @@ function Invoke-GitHubBranchEnvironmentSelection {
                                 $(if ($requiresDataverse) { "Select the Dataverse target that branch '$branchName' should promote through." } else { "Select the Power Platform target that branch '$branchName' should promote through." }),
                                 'The branch DEV environment cannot be selected as a deployment target.'
                             ) `
-                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                             -PromptGuidanceRef $documentationRef `
-                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                            -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                             -HelpRef $documentationRef
                         if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
                             $cachedCredentials += $environmentConfiguration.Credentials
@@ -508,7 +508,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                                     'Use a concise name such as TEST, UAT, or PROD.',
                                     'This label appears in setup summaries and must be unique within the branch.'
                                 ) `
-                                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                                -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
                                 -PromptGuidanceRef $documentationRef
                             if ([string]::IsNullOrWhiteSpace($shortName)) {
                                 Write-Host 'An environment short name is required.' -ForegroundColor Red
@@ -544,9 +544,9 @@ function Invoke-GitHubBranchEnvironmentSelection {
                                 $(if ($requiresDataverse) { 'Choose the Dataverse target for this deployment stage.' } else { 'Choose the Power Platform target for this deployment stage.' }),
                                 'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                             ) `
-                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                             -PromptGuidanceRef $documentationRef `
-                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                            -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                             -HelpRef $documentationRef
                         if ($environmentConfiguration) {
                             $environmentConfiguration = Copy-SetupDataverseRuntimeValueState `
@@ -628,7 +628,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                             'This GitHub environment stores the credentials used for BUILD-time deployment validation.',
                             'Use a stable name; the suggested default is branch-specific.'
                         ) `
-                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                        -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md#build-validation' `
                         -PromptGuidanceRef $documentationRef
                     if ([string]::IsNullOrWhiteSpace($environmentName)) {
                         Write-Host 'A GitHub environment name is required for BUILD validation.' -ForegroundColor Red
@@ -678,7 +678,7 @@ function Invoke-GitHubBranchEnvironmentSelection {
                     ) `
                     -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
                     -PromptGuidanceRef $documentationRef `
-                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -HelpRef $documentationRef
                 if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
                     $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
@@ -1190,7 +1190,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
                         'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
                         "Changelog: $immutableSubjectChangelogUrl"
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md#entra-id-federated-credential-setup' `
                     -PromptGuidanceRef $documentationRef
                 if ($null -eq $selection) { return }
                 $wizardState.UseImmutableWifSubject = ($selection -eq 0)
@@ -1239,7 +1239,7 @@ function Invoke-GitHubBranchAwareSetupAdvancedStep {
         -ApplyAction { return $true } `
         -ApplyActionName 'Back to setup' `
         -ReturnToCaller `
-        -HelpDocRelativePath 'docs/config/github-secrets.md' `
+        -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
         -HelpRef $documentationRef
     if ($null -ne $ProviderOptions) {
         $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
@@ -1925,7 +1925,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Choose branches and environments'
                 Help = Get-SetupStepHelpText -Name 'Choose branches and environments'
-                HelpDocRelativePath = 'docs/setup/automated-setup.md'
+                HelpDocRelativePath = 'docs/setup/automated-setup.md#2-configure-branches-and-environments'
                 IsComplete = $branchStepIsComplete
                 SubItems = {
                     $null = & $updateDataverseRuntimeValueRequirementStateCommand `
@@ -2428,7 +2428,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure SharePoint PnP templates'
-                Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
+                Help = Get-SetupStepHelpText -Name 'Configure SharePoint PnP templates'
                 HelpDocRelativePath = 'docs/usage/sharepoint-pnp-templates.md'
                 IsOptional = $true
                 UnavailableReason = $sharePointPnpGate.Reason
@@ -2454,7 +2454,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure Power BI and Fabric workspaces'
-                Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
+                Help = Get-SetupStepHelpText -Name 'Configure Power BI and Fabric workspaces'
                 HelpDocRelativePath = 'docs/usage/powerbi-fabric.md'
                 IsOptional = $true
                 UnavailableReason = $fabricGate.Reason
@@ -2482,7 +2482,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure deployment assurance'
-                Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
+                Help = Get-SetupStepHelpText -Name 'Configure deployment assurance'
                 HelpDocRelativePath = 'docs/usage/deployment-assurance.md'
                 IsOptional = $true
                 UnavailableReason = $deploymentAssuranceGate.Reason
@@ -2551,7 +2551,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Advanced'
                 Help = Get-SetupStepHelpText -Name 'Advanced'
-                HelpDocRelativePath = 'docs/config/github-secrets.md'
+                HelpDocRelativePath = 'docs/setup/advanced-settings.md'
                 IsOptional = $true
                 InputSignature = {
                     $credentialParts = @(
@@ -2623,7 +2623,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Preview changes'
                 Help = Get-SetupStepHelpText -Name 'Preview changes'
-                HelpDocRelativePath = 'docs/setup/automated-setup.md'
+                HelpDocRelativePath = 'docs/setup/automated-setup.md#5-preview-and-apply'
                 Action = {
                     Invoke-GitHubBranchAwareSetupPreview `
                         -ApplyConfig:$ApplyConfig `
@@ -2651,7 +2651,7 @@ function Invoke-GitHubBranchAwareSetup {
         }
         $publicationPlanStep = [pscustomobject]@{
             Name = 'Choose publication method'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md#5-preview-and-apply'
             InputSignature = {
                 @($wizardState.BranchStates | ForEach-Object { [string]$_.BranchName }) -join ';'
             }
@@ -2679,7 +2679,7 @@ function Invoke-GitHubBranchAwareSetup {
                     -DefaultCommitMessage $defaultCommitMessage `
                     -DefaultPullRequestDescription $defaultPullRequestDescription `
                     -ExistingPlan $wizardState.PublishPlan `
-                    -DocRelativePath 'docs/setup/automated-setup.md' `
+                    -DocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply' `
                     -Ref $documentationRef
 
                 if ($wizardState.PublishPlan.Mode -eq 'PullRequest') {
@@ -2800,7 +2800,7 @@ function Invoke-GitHubBranchAwareSetup {
                     -PublicationTarget $wizardState.PreviewPublicationTarget
                 return [bool]$confirmation.Confirmed
             } `
-            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+            -HelpDocRelativePath (Get-SetupMainHelpDocPath -Platform 'github') `
             -HelpRef $documentationRef `
             -PreApplyAction $PreApplyAction `
             -ApplyAction {

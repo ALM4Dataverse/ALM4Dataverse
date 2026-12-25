@@ -125,7 +125,7 @@ function Select-BuildValidationBaselineEnvironment {
             'Use a fixed BUILD run ID, build number, or release tag when a specific release must be the baseline.'
             'The baseline environment is separate from the BUILD validation target.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+        -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md#optional-baseline-release' `
         -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
     if ($null -eq $selectedIndex) {
         Request-SetupWizardBack
@@ -144,7 +144,7 @@ function Select-BuildValidationBaselineEnvironment {
                 'GitHub accepts a BUILD run ID or the corresponding GitHub Release tag.'
                 'Leave empty for no baseline release.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md#optional-baseline-release' `
             -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
         if ($null -eq $fixedValue) {
             Request-SetupWizardBack
@@ -191,7 +191,7 @@ function Set-DeploymentEnvironmentScheduledAnalysis {
     [OutputType([object[]])]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentConfigurations = @(),
-        [Parameter()][string]$DocRelativePath = 'docs/config/pipelines.md',
+        [Parameter()][string]$DocRelativePath = 'docs/usage/environment-analysis.md',
         [Parameter()][string]$Ref
     )
 
@@ -1952,7 +1952,7 @@ function Invoke-SetupDataverseRuntimeValueEditor {
     param(
         [Parameter(Mandatory)][object]$EnvironmentConfiguration,
         [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @(),
-        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/automated-setup.md',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/dataverse-runtime-values.md',
         [Parameter()][string]$HelpRef
     )
 
