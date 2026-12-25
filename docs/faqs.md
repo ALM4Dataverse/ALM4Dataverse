@@ -1,6 +1,7 @@
 # Frequently Asked Questions
 
-> **Concepts first:** If you're weighing an existing pipeline against a shared implementation, [compare the controls and ownership costs](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approach-comparison/). For setup and operating questions, use the answers below.
+Short answers to common questions, with links to the page that covers each one. If you're still deciding
+whether to adopt ALM4Dataverse, start with [Why ALM4Dataverse](concepts/why-alm4dataverse.md).
 
 ## Where Should I Start?
 
@@ -17,16 +18,13 @@ checks prove, see [Quality And Validation](usage/quality-and-validation.md).
 ## Should I Use Azure DevOps Or GitHub?
 
 Start with the platform your organization already uses and licenses. Both run the same
-core ALM4Dataverse automation.
+core ALM4Dataverse automation. The usual reason to choose differently is production
+approval on a private repository: Azure DevOps includes approval checks, while GitHub
+needs Enterprise Cloud for required reviewers.
 
-| If this fits your team | Choose | Why |
-| --- | --- | --- |
-| You already use Azure DevOps, or need deployment approvals on private repositories at low cost | Azure DevOps | Environment approval checks are included without a separate premium approval plan, and paid hosted capacity is a flat monthly purchase. |
-| You already use GitHub, or want free hosted CI for a public repository | GitHub | Public repositories can use standard GitHub-hosted runners for free. Private repositories need a plan that includes environments. |
-| You need private repositories with independent required-reviewer approvals | Azure DevOps, or GitHub Enterprise Cloud | Private GitHub repositories can have environments on Pro or Team, but required-reviewer approvals need Enterprise Cloud. |
-
-For current plan allowances, maximum job durations, monthly costs and official pricing
-links, see [Platform pricing and runner limits](setup/platform-pricing-and-limits.md).
+See [Choosing Between GitHub And Azure DevOps](setup/platform-limitations.md#choosing-between-github-and-azure-devops)
+for the decision, and [Platform pricing and runner limits](setup/platform-pricing-and-limits.md)
+for allowances, job durations and costs.
 
 ## Can I Run Setup Without Installing PowerShell On My Computer?
 
@@ -42,37 +40,15 @@ reached, see [console setup](setup/console-setup.md).
 
 ## Why should I use this instead of Power Platform Pipelines?
 
-Both approaches can move Dataverse solutions between environments. The right choice
-depends on who owns the release process, how much control you need, and what your
-organization already licenses.
-
+Use ALM4Dataverse when a release has to carry several solutions, code built from
+reviewed source, configuration data or scripts. Use
 [Power Platform Pipelines](https://learn.microsoft.com/power-platform/alm/pipelines)
-is the in-product, maker-facing option. It may fit better when:
+when each release is one solution, makers should deploy it from inside Power Apps, and
+your targets can be Managed Environments.
 
-- Makers should start deployments inside Power Apps without using Git, YAML, or a
-  separate pipeline platform.
-- Deploying one solution at a time from one development environment per solution covers
-  your workflow.
-- You need solutions and their connection references or environment variables, but not
-  configuration data, custom packaging, or PowerShell deployment hooks in the same
-  release. Power Platform Pipelines deploys solutions, not table records.
-- Every target environment can be a Managed Environment and you already have the
-  required premium use rights.
-
-ALM4Dataverse is intended for teams that want Git-based source control,
-branch and pull-request policies, reusable Azure DevOps or GitHub automation, and
-repeatable packages that can include configuration data, assets, and PowerShell hooks.
-It also lets different applications and branches use their own source repository,
-release path, and environment mappings. It is not a better choice just because it has
-more features: it also means operating repositories, identities, pipeline permissions,
-retention, and custom hooks.
-
-You can use both approaches in one organization. For example, keep Power Platform
-Pipelines for simple maker-led apps and use ALM4Dataverse for applications that need a
-repository-based release process. Promote each solution through one path so there is a
-single deployment history and approval trail. Start with the
-[release workflow](start-here.md#run-and-improve-releases) and
-[setup choices](start-here.md#set-up-your-first-application).
+You can use both in one organization, as long as each solution has one release path to a
+target. [Why ALM4Dataverse](concepts/why-alm4dataverse.md) compares them, including what
+you take on with a Git-based route.
 
 ## Do I Need Managed Environments Or Premium Power Platform Licenses?
 
@@ -91,51 +67,39 @@ comparing cost.
 
 ## Do We Have To Move From Azure DevOps To GitHub?
 
-No. Setup supports both Azure DevOps and GitHub and generates pipelines or workflows for
-the platform you choose. Do not move source control just to adopt ALM4Dataverse. Choose
-the platform where your team already works and whose approval, billing, and runner
-model fits your organization; see
-[Should I use Azure DevOps or GitHub?](#should-i-use-azure-devops-or-github) and
-[platform pricing and runner limits](setup/platform-pricing-and-limits.md).
+No. Setup supports both and generates pipelines or workflows for the platform you
+choose. Don't move source control just to adopt ALM4Dataverse. If a plan limit is
+blocking you, compare the cost of [a plan or runner change](setup/platform-limitations.md#choosing-between-github-and-azure-devops)
+with the cost of moving.
 
 ## Why Not Use The Power Platform CLI Or Our Own Pipeline YAML?
 
-The Power Platform CLI (`pac`) performs solution export, packing, import, and many
-environment operations. Writing your own YAML around it is a valid approach, especially
-when you already have a maintained pipeline framework. ALM4Dataverse uses PAC CLI and
-GitHub or Azure DevOps automation to supply the surrounding workflow: a
-configuration-driven setup, numbered immutable builds, dependency ordering, target
-connection and environment settings, process ownership, release selection, and
-PowerShell hooks. You configure
-those behaviors instead of maintaining a copy of each step.
+You can. The Power Platform CLI (`pac`) handles export, packing and import, and
+ALM4Dataverse uses it too. The larger job is everything around those commands: numbered
+builds, dependency ordering, target settings, process ownership, release selection and
+recovery from partial failures. ALM4Dataverse supplies those from configuration instead of code you
+maintain. See [what building your own costs](concepts/why-alm4dataverse.md#what-building-your-own-costs).
 
-It is not an all-or-nothing replacement for your existing pipelines. Other Azure DevOps pipelines
-or GitHub workflows in the same organization are unaffected, and you can adopt
-ALM4Dataverse for one application at a time. If a scenario needs behavior outside the
-[configuration](config/alm-config.md) or [pipeline contract](config/pipelines.md), use
-hooks or a fork of the shared repository instead of forcing the flow into the supplied
-templates.
+If you need behavior outside the [configuration](config/alm-config.md) or
+[pipeline contract](config/pipelines.md), use hooks first and a fork of the shared
+repository only when hooks aren't enough.
 
 ## What If We Already Have Working Pipelines Or Build Tools Tasks?
 
-Keeping a pipeline that already works is a valid choice. Compare it with the
-[configuration choices](start-here.md#configure-your-application) and
-[when Power Platform Pipelines fits better](#why-should-i-use-this-instead-of-power-platform-pipelines),
-and move an application only when the shared release model, configuration data, hooks,
-or setup saves more effort than maintaining your own implementation.
+Keep them if they work. Move an application only when the shared release model saves
+more effort than maintaining your own. You can move
+[one application at a time](concepts/why-alm4dataverse.md#run-it-beside-another-route).
 
-ALM4Dataverse does not remove the underlying platform tools. On Azure DevOps it still
-uses the Power Platform Build Tools extension and PAC CLI; on GitHub it uses GitHub
-Actions and PAC CLI. Existing extension installations, service connections, and other
-pipelines can remain for work outside the migrated applications.
+Other pipelines and workflows in the same organization are unaffected. Existing
+extension installations and service connections can remain for them. On Azure DevOps,
+ALM4Dataverse uses the Power Platform Build Tools extension and PAC CLI; on GitHub it
+uses GitHub Actions and PAC CLI.
 
 ## Why would I use this instead of my own Pipelines/Workflows?
 
-It supplies shared implementations for packing, dependency-aware solution deployment,
-connection references, Dataverse values, process ownership/activation, release selection,
-and extension hooks. You configure those behaviors instead of maintaining copies of
-each step. Review the [configuration](config/alm-config.md) and [pipeline reference](config/pipelines.md)
-to decide whether the existing behavior fits; hooks and forks remain options where it does not.
+To configure the release instead of maintaining the code that performs it, especially
+when several applications would otherwise each hold a copy. See
+[Run It Across Many Repositories](concepts/why-alm4dataverse.md#run-it-across-many-repositories).
 
 ## What About ALM Accelerator For Power Platform?
 
@@ -185,9 +149,10 @@ deployment for individual solutions.
 ## Why Are An Application User And A Service-Account User Both Needed?
 
 The Entra application authenticates automation through a Dataverse application user.
-A separate Dataverse user, the service account (also called the process owner), owns and
-activates flows and other processes after deployment. They are different identities.
-The service account needs the relevant permissions, licensing and access to connections;
+It imports solutions and turns flows on. A separate Dataverse user, the service account
+(also called the process owner), owns flows and other processes after deployment. They are
+different identities, and [both need access to the flows' connections](components/flows.md#prepare-connections-and-ownership).
+The service account also needs the relevant permissions and licensing;
 setting its user name does not create a user or a connection. In Azure DevOps, identify
 it with `DataverseServiceAccountUpn` in the variable group; on GitHub, use the
 `DATAVERSESERVICEACCOUNTUPN` environment variable. See

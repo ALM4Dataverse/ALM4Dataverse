@@ -15,9 +15,13 @@ flowchart LR
     F --> G[Verify the new version and monitor]
 ```
 
-This is a suggested production policy. Configure the actual gates in your Git platform. A scheduled COMPARE run is separate from this sequence. [Choose tests by the failures they catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
+This is a suggested production policy. Configure the actual gates in your Git platform. A
+scheduled COMPARE run is separate from this sequence.
 
-> **Concepts first:** Decide [what test data and gates you need](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) and [what people should review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
+This page covers the checks ALM4Dataverse supplies or can run for you. To decide which ones a
+change needs, and which tests you have to write yourself, start with [Testing](../concepts/testing.md).
+If coding agents write your changes, see also
+[what people should review](../concepts/ai-agents.md).
 
 ## Checks At A Glance
 
@@ -70,6 +74,54 @@ the packed result:
   optionally a baseline, into a non-production Dataverse environment. A failure fails the
   BUILD run.
 
+### Run Unit Tests And Linters In BUILD
+
+BUILD doesn't run unit tests or ESLint by itself, even for projects that setup scaffolded with a
+starter test. What it does run depends on the project:
+
+| Project | What BUILD runs | How to add your checks |
+| --- | --- | --- |
+| Code App or Power Pages code site | `npm ci`, then `npm run build` | Add a `prebuild` script to `package.json`, such as `npm run lint && npm test`. npm runs it before `build`. |
+| Mapped plug-in, web resource or code component | The mapping's [`buildCommand`](../setup/component-mappings.md#mapping-reference), if you set one | Compiling a .NET project runs its analyzers, and error-level findings fail BUILD. Run tests and ESLint from a `preBuild` hook. |
+
+This `preBuild` hook runs .NET tests and a web-resource project's checks. Replace the two example
+paths with your own:
+
+```powershell
+param([hashtable]$Context)
+
+$ErrorActionPreference = 'Stop'
+
+dotnet test "$($Context.SourceDirectory)/plugins/Contoso.Plugins/tests/Contoso.Plugins.Tests" --configuration Release
+if ($LASTEXITCODE -ne 0) { throw "Plug-in tests failed with exit code $LASTEXITCODE." }
+
+Push-Location "$($Context.SourceDirectory)/webresources/supplier-form"
+try {
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE." }
+    npm run lint
+    if ($LASTEXITCODE -ne 0) { throw "ESLint failed with exit code $LASTEXITCODE." }
+    npm test
+    if ($LASTEXITCODE -ne 0) { throw "Web resource tests failed with exit code $LASTEXITCODE." }
+}
+finally {
+    Pop-Location
+}
+```
+
+Save it as, for example, `hooks/run-tests.ps1`, and add that path to `hooks.preBuild` in
+[guided setup or `alm-config.psd1`](writing-hooks.md#register-and-package-it). Then push a
+deliberately failing test and confirm that BUILD fails.
+
+- **.NET Framework tests need a Windows job.** Test projects that setup scaffolds target `net48`, and
+  GitHub jobs run on Ubuntu by default. Set the `build` and `import` jobs to a Windows
+  [runner](../setup/advanced-settings.md#job-runners).
+- **IMPORT runs `preBuild` hooks too**, so a failing test also stops an IMPORT.
+- **Node.js comes from the runner** unless BUILD already installs it for Code Apps, code sites or
+  Playwright tests.
+- **To report failures on a pull request**, run the same script in a job your branch policy requires.
+  See [Use BUILD As A Merge Gate](building-releases.md#use-build-as-a-merge-gate).
+
 ## Before And After Deployment
 
 - [Environment Analysis](environment-analysis.md) compares the proposed build with the
@@ -84,6 +136,7 @@ the packed result:
 
 ## Related Pages
 
+- [Testing](../concepts/testing.md)
 - [Building Releases](building-releases.md)
 - [Deploying](deploying.md)
 - [Environment Analysis](environment-analysis.md)

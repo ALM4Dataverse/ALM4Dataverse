@@ -1,13 +1,14 @@
 # Adding Dataverse Components
 
-Use this guide to get common Dataverse components into an ALM4Dataverse release.
+Use this page to get common Dataverse components into an ALM4Dataverse release.
 For the full solution configuration reference, see [Solutions](../setup/solutions-and-solution-checker.md#solution-settings). For export, build, and
 deployment behavior, see [Exporting changes](exporting-changes.md),
 [Building releases](building-releases.md), and [Deploying](deploying.md).
 For Azure resources used by your application, see
 [Adding Azure resources](adding-azure-resources.md).
 
-> **Concepts first:** Use the [component playbooks](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/overview/) to identify what won't travel in the package and who verifies each component.
+Some components need work in each target that a solution can't do for you. Check
+[what the solution doesn't supply](#check-what-the-solution-doesnt-supply) before planning a release.
 
 Guided setup and the `alm4d scaffold` commands can create starter source projects for
 plug-ins, web resources, Power Apps Code Apps, Power Pages code sites, infrastructure
@@ -42,6 +43,10 @@ powerPlatformSettings = @{
     PowerApps_AllowCodeApps = $true
 }
 ```
+
+The post-deployment values are applied near the end, so a deployment that fails partway can leave the
+block off. Check it after any failure. See
+[block direct changes](../concepts/solution-layers.md#block-direct-changes).
 
 See the detailed [organization and Power Platform settings configuration](../setup/configuration-settings.md)
 before applying environment-wide changes. Power Platform API setting names have no
@@ -114,13 +119,17 @@ needed to add components to it.
 
 ### Check what the solution doesn't supply
 
-| Component | Configure in ALM4Dataverse | Verify separately |
+Open the page for each component you use. It covers what to prepare, the order to deploy and how to
+check the result.
+
+| Component | Configure in ALM4Dataverse | Prepare or check yourself |
 | --- | --- | --- |
-| [Custom connector](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/custom-connectors/) and [cloud flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/cloud-flows/) | Put the connector solution before its consumers. [Map target connection IDs](../setup/dataverse-runtime-values.md) and set the process owner. | Consent, sharing, activation and one completed business event. |
-| [Desktop flow](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/desktop-flows/) | Include the desktop and calling cloud flows, then check their target bindings. | Machine registration, capacity, unattended credentials and a real run. |
-| [Canvas app](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/canvas-apps/) | Confirm the app survives the [solution export](exporting-changes.md) and pack round trip before adopting that source layout. | Test the published app with the intended role and data source. |
-| [Copilot Studio agent](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) | Add its solution after dependencies. See [attachment-name repair](../setup/build-export-tuning.md#agent-file-attachment-workaround). | Publish and test channels, knowledge permissions and model behavior separately. A [harness migration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) is not an import option. [Choose one source of truth](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-studio/) first. |
-| Power Platform dataflow | Keep prerequisite solutions on the automated route. [Application users can't deploy dataflows](https://learn.microsoft.com/en-us/power-query/dataflows/dataflow-solution-awareness). Changing the package to unmanaged doesn't change the identity. | Use a separately controlled user import. [Restore target settings and reconcile a new refresh](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/dataflows/) before continuing. |
+| [Canvas app](../components/canvas-apps.md) | Add its solution and set its environment values. | App sharing, access to data, and a test as an ordinary user. |
+| [Cloud flow](../components/flows.md) | [Set target connection IDs](../setup/dataverse-runtime-values.md) and the [process owner](../setup/solutions-and-solution-checker.md#process-owners). | Connection consent and sharing, then one real run. |
+| [Desktop flow](../components/flows.md#desktop-flows-need-a-machine) | Include the desktop flow and the cloud flow that calls it. | Machines, unattended capacity, Windows credentials and one real run. |
+| [Custom connector](../components/custom-connectors.md) | Put it in its own solution, listed before the solutions that use it. | The connection, its sharing and the API host in use. |
+| [Copilot Studio agent](../components/copilot-studio.md) | Add its solution after its dependencies. See [attachment-name repair](../setup/build-export-tuning.md#agent-file-attachment-workaround). | Publishing, channels, knowledge permissions and answers. |
+| [Power Platform dataflow](../components/dataflows.md) | Deploy its tables, but leave the dataflow's solution out of `solutions`. | A person imports it, reconnects it and checks a new refresh. |
 
 An approval can hold a release while a person performs a task. It doesn't perform the task or supply evidence that it worked.
 
@@ -282,7 +291,22 @@ DEV solution, then run EXPORT.
 `webresources/contoso/`. Add a `mappings` property to the existing `ContosoApp` solution
 entry inside your `solutions` array; keep other solutions and properties. This builds
 the project during BUILD and packs `dist`, so each release includes the latest source
-and generated files without manually uploading them to DEV and exporting again:
+and generated files without manually uploading them to DEV and exporting again.
+
+BUILD runs only the command you give a mapping, and a hosted runner starts without
+`node_modules`. Add a script to the project's `package.json` that restores the locked packages
+first:
+
+```json
+{
+  "scripts": {
+    "build": "vite build",
+    "build:package": "npm ci && npm run build"
+  }
+}
+```
+
+Then map its output:
 
 ```powershell
 @{
@@ -295,13 +319,17 @@ and generated files without manually uploading them to DEV and exporting again:
             buildCommand = @{
                 name = 'Build Contoso web resources'
                 executable = 'npm'
-                arguments = @('run', 'build')
+                arguments = @('run', 'build:package')
                 workingDirectory = 'webresources/contoso'
             }
         }
     )
 }
 ```
+
+A change to the source alone doesn't raise the solution version. See
+[raise the solution version](../setup/component-mappings.md#raise-the-solution-version) before
+releasing one.
 
 Configure Vite's output and asset paths so the HTML resource and every emitted file
 resolve correctly after upload to Dataverse, then test them from the deployed app.
@@ -348,7 +376,8 @@ selection and conditional installation.
 
 ## Power Pages sites
 
-Two kinds of Power Pages content are supported besides what travels in solutions. See [how each site model changes a release](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/power-pages/).
+Two kinds of Power Pages content are supported besides what travels in solutions.
+[Power Pages sites](../setup/classic-power-pages.md) explains how each one is released.
 
 - **Classic sites** (content stored as a folder of files, with the standard or enhanced
   data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with

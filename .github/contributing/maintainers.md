@@ -39,25 +39,19 @@ open proposal as a preview or an optional capability as a default.
 | A preview, compatibility boundary or upgrade | Preview list, version profiles, upgrade notes when breaking, shared-copy and application instructions | Identify which changes affect the next run, require regeneration or need a newly built artifact. |
 | A new page or renamed heading | Inbound links, setup help, CLI help, task map, docs-site navigation, compatibility map and redirects | Build the site. Follow links from the actual entry points and check the previous published version still works. |
 
-### Keep the two publications connected
+### Keep concept and feature pages connected
 
-The [Enterprise ALM for Power Platform guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
-owns decisions, failure modes and trade-offs. This repository owns the supported procedure,
-options, permissions and proof. Don't duplicate long comparisons in the README or give
-the guide a second setup tutorial. At a decision point, add a short **Concepts first**
-link to the relevant stable chapter. In the guide's configuration section, link back
-to the most specific published operation. A link to a general reference isn't enough
-if a reader needs a particular editor. Don't add boilerplate to every diagnostic.
+Concept pages in `docs/concepts` own decisions, failure modes and trade-offs. Feature pages own the
+supported procedure, options, permissions and proof. Don't put a long comparison in the README or
+a second setup tutorial in a concept page. Link in both directions at the point where the reader
+needs it, to the most specific operation. A link to a general reference isn't enough if a reader
+needs a particular editor.
 
-Review the affected guide configuration notes, captions and generated diagrams against
-the released product. Separate native platform behavior, framework policy and controls
-teams must implement themselves. Check external links against the published version;
-coordinate companion PRs when a new URL isn't published yet. Record the versions and
-any pending hand-offs in the release PR.
-
-From the companion guide checkout, run `python scripts/check-docs.py --product-root ../ALM4Dataverse`
-with the path to this checkout. It checks both sets of cross-project links and selected
-return journeys offline. Check the published destinations separately after release.
+When behavior changes, review the concept page as well as the feature page. Separate what the
+platform enforces, what ALM4Dataverse enforces and what the team must do. The former Enterprise
+ALM for Power Platform guide was folded into these pages; the documentation site redirects its old
+URLs using `projects/_retired/enterprise-alm-for-power-platform.json`. Update that file when a page
+or heading it targets moves.
 
 ### Exercise the reader journeys
 
@@ -534,9 +528,8 @@ banners derived from `setup/common/version-profiles.ps1`.
 
 **Versions and links.** For each project, `main` is published as `/latest/`, the latest
 stable release tag is published as `/stable/`, and recent release tags are kept as
-immutable `/vX.Y.Z/` paths. The site root is a project directory. It links to the
-ALM4Dataverse `/stable/` release and the separate
-[enterprise guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/).
+immutable `/vX.Y.Z/` paths. The site root introduces ALM4Dataverse,
+links to its concept pages and lists the other projects.
 Unversioned documentation URLs redirect to their project's `/stable/`
 equivalent. Links inside a versioned docs tree stay in that version, and source links
 point at the matching release tag. The site workflow polls this repository on a schedule

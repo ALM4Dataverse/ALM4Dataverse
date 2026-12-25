@@ -2,10 +2,28 @@
 
 Dataverse plug-ins can call Azure resources without stored credentials by using a
 [Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
-> **Concepts first:** a plug-in managed identity is runtime identity supplied per
-> environment, distinct from the deployment identity. See
-> [plug-ins, custom controls and managed identities](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/)
-> in the Enterprise ALM guide.
+
+## Decide Whether You Need One
+
+Use a managed identity when a plug-in calls an Azure resource that accepts Microsoft Entra ID, such
+as Key Vault or Storage. It replaces a key or client secret in the plug-in's configuration, so there
+is no secret to leak or rotate.
+
+You take on other work instead: a signing certificate that expires, a federated credential in each
+environment and an Azure role for each identity. Check these cases first:
+
+- **The service doesn't accept Entra ID.** A managed identity can't sign in to it directly. The
+  plug-in can use one to read that service's key from Key Vault.
+- **A flow or custom connector makes the call.** This feature covers plug-ins only. Use a
+  [connection](../concepts/settings-and-connections.md) there.
+- **The plug-in only uses Dataverse.** It already has Dataverse access and needs no other identity.
+
+The managed identity is used while the plug-in runs. Keep it separate from the
+[application identity](../concepts/identities-and-access.md) that deploys the solution, so plug-in
+code never holds deployment rights.
+
+## What Each Environment Needs
+
 
 The platform combines five pieces:
 
@@ -41,10 +59,10 @@ as unsupported. Upgrade the shared version before using this feature.
 ## Step 1: Choose the identity model
 
 **Shared identity.** Use one application ID in every environment and add one FIC per
-environment. This is the simplest setup and works well when the same Azure permissions are
-acceptable everywhere.
+environment. This is the simplest setup, but development plug-ins get the same Azure access as
+production. Use it only when that is acceptable.
 
-**Per-environment identity.** Use a different application ID in each environment. Add one
+**Per-environment identity (recommended).** Use a different application ID in each environment. Add one
 `managedIdentities` entry per solution and set the application ID from a deployment
 variable. ALM4Dataverse patches the exported value before import. This follows least
 privilege and keeps production access out of non-production environments.
@@ -65,7 +83,11 @@ certificate, so it is created after the first deployment report.
 
 The plug-in package or assembly must have an Authenticode signature. Sign it after the
 build and before it is packed into the solution. Add the signing command to the mapping's
-`buildCommand`, or sign it in the project's MSBuild target.
+`buildCommand`, or sign it in the project's MSBuild target. Sign the exact file that the mapping
+copies. Signing another copy leaves the one in the solution unsigned.
+
+Strong naming is a different kind of signing. It identifies a .NET assembly and doesn't satisfy this
+requirement.
 
 ```powershell
 # Windows plug-in assembly
@@ -78,6 +100,12 @@ dotnet nuget sign plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupk
   --certificate-password $env:PLUGIN_SIGNING_PASSWORD `
   --timestamper http://timestamp.digicert.com
 ```
+
+> [!NOTE]
+> A timestamped signature differs each time you sign, even when the code hasn't changed. Rebuilding
+> the same solution version then produces different package content, and the
+> [version collision guard](building-releases.md#solution-version-collision-guard) fails BUILD.
+> Increment the solution version before you rebuild.
 
 Keep the private key in the pipeline secret store. Commit only the public certificate
 (`.cer`, `.crt` or `.der`) that ALM4Dataverse uses to compute FIC values. The feature

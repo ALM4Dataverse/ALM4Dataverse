@@ -4,10 +4,29 @@ Version SharePoint site structure — lists, pages, web parts and terms — as P
 provisioning templates that travel through the same numbered build and ordered
 deployment as your Dataverse solutions.
 
-> **Concepts first:** a template is deployment content with its own target values
-> (the site URL) that must stay out of source, like any other environment binding.
-> See [SharePoint templates](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/outside-dataverse/)
-> in the Enterprise ALM guide.
+## Decide What The Template Owns
+
+Applying a template can overwrite changes that people made to the site after the last release. Decide
+which parts belong to the release and which belong to the site's owners before the first deployment to a
+site in use.
+
+EXPORT captures every type of content PnP supports, and DEPLOY applies everything in the XML files. There
+is no setting to leave out pages or navigation. If you capture a whole site to release one document
+library, you also release its home page.
+
+- **The release owns the whole site.** Let EXPORT capture it, and tell site owners that direct edits can be
+  lost.
+- **The release owns part of a site.** Write or trim the XML so it contains only that part, then set
+  `export = $false` so the next EXPORT doesn't capture the rest again. This is the safer default for a site
+  people already use. Every XML file at the top of the folder is applied, so remove full captures from it.
+
+Test the second deployment, not just the first. In a test site, apply the template, add a paragraph to
+the home page and change a column that the release owns. Then deploy the same build again. The column
+should return to its released state and the paragraph should still be there.
+
+After each deployment, check the pages, lists, permissions and web parts people use. A template that
+applied without errors doesn't prove the site works. See
+[data and migration](../concepts/data-and-migration.md) for content that isn't structure.
 
 ## Configure In Guided Setup
 
@@ -91,5 +110,5 @@ the assertion during long-running provisioning.
   with a live SharePoint site; see
   [Environment Analysis](environment-analysis.md) for what reviewed-but-not-compared
   means.
-- A template applies structure, not content governance: review templates like code,
-  because applying one can overwrite later site changes.
+- Review templates like code. Applying one can overwrite later site changes; see
+  [what the template owns](#decide-what-the-template-owns).

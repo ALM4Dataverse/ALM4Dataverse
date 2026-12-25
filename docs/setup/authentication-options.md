@@ -10,7 +10,7 @@ For each DEV or deployment environment, setup configures two different identitie
   application identity.
 
 Using a different application identity and a different service account for each Dataverse
-environment is best practice, so a compromise or licence change in one cannot affect
+environment is best practice, so a compromise or license change in one cannot affect
 another. Setup does not block reuse, but it warns as soon as you choose an application or
 service account that another environment already uses, offering to choose again or keep
 it. The same warning stays on the branch and environment step of the setup menu and under
@@ -21,7 +21,11 @@ warning remains, setup lists them and lets you go back or continue. These checks
 live-only warnings `ALM-034` to `ALM-038` in
 [configuration warnings](../config/configuration-warnings.md).
 
-> **Concepts first:** Decide [which identity needs which access](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/deployment-identities/). If your team is new to this, start with [identity and trust](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
+See [Identities and access](../concepts/identities-and-access.md) for what each identity does, how
+much access it needs and who prepares it.
+
+Both identities need access to the connections your flows use. DEPLOY turns flows on as the
+application user, so [share each connection with it](../components/flows.md#prepare-connections-and-ownership).
 
 ## Service Account
 
@@ -33,12 +37,12 @@ Administrator role from it.
 A newly entered or reused service-account UPN is checked against the
 [Microsoft criteria for enabling a user in a Dataverse environment](https://learn.microsoft.com/power-platform/admin/create-users#enable-or-disable-user-accounts).
 Setup expects an enabled Entra ID user with a suitable Dynamics 365 or Power Platform
-licence and, when the environment has a security group, a direct member of that group.
-Global and Power Platform administrators are exempt from the licence and group checks.
+license and, when the environment has a security group, a direct member of that group.
+Global and Power Platform administrators are exempt from the license and group checks.
 Setup reads this information from Microsoft Graph and the Power Platform API using your
 signed-in account. The check is best effort: if it fails or cannot run, setup shows the
 findings and lets you edit the account or continue with what you entered. Because the
-licence check matches service plan names, it may not recognise a per-app plan assigned to
+license check matches service plan names, it may not recognize a per-app plan assigned to
 the environment, so treat its findings as a warning.
 
 ## Application Identity

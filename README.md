@@ -8,7 +8,8 @@ deployment package, and promote that same package through your environments.
 
 | What do you need to do? | Start here |
 | --- | --- |
-| Decide whether it fits | [Enterprise ALM for Power Platform: Using ALM4Dataverse](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/) explains the design choices, alternatives and team responsibilities. |
+| Decide whether it fits | [Why ALM4Dataverse](https://alm4dataverse.github.io/stable/concepts/why-alm4dataverse/) compares the alternatives, including when to choose one of them. |
+| Plan how your team will release | [Release principles](https://alm4dataverse.github.io/stable/concepts/principles/) help you choose controls, name their owners and find the weakest one. |
 | Deploy to test | Follow the [GitHub Actions quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/) or [Azure DevOps quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/). |
 | Operate an existing release | [Select a build](https://alm4dataverse.github.io/stable/usage/deploying/), [investigate a failure](https://alm4dataverse.github.io/stable/usage/troubleshooting/) or [update the shared version](https://alm4dataverse.github.io/stable/usage/updating/). |
 
@@ -83,20 +84,22 @@ these services don't share a transaction.
 | Build several solutions from reviewed source with compiled code, data and scripts | ALM4Dataverse packages them together and orders deployment. You maintain the application, settings, tests and custom scripts. |
 | Require a specific approval or integration | Verify the controls on your actual platform and plan. GitHub manual gate tags enforce order, not independent approval. A shared custom pipeline may fit better if you need different controls. |
 
-See the [comparison and trade-offs](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approach-comparison/)
-and [product FAQ](https://alm4dataverse.github.io/stable/faqs/). ALM4Dataverse can run
+See [Why ALM4Dataverse](https://alm4dataverse.github.io/stable/concepts/why-alm4dataverse/) for the trade-offs
+and how to leave, or the [FAQ](https://alm4dataverse.github.io/stable/faqs/) for short answers. ALM4Dataverse can run
 tests you provide. Your team owns coverage, acceptance, backups and recovery.
 
 ## Documentation
 
-[Start Here](https://alm4dataverse.github.io/stable/start-here/) maps tasks to the setup,
-usage and reference pages. Check your application's shared `ref` and choose the
+[Start Here](https://alm4dataverse.github.io/stable/start-here/) maps each task to its page. Concept pages help
+you decide how to work, and setup and usage pages show you how to do it. Check your application's shared `ref` and choose the
 matching documentation version before adopting a setting.
 
+- **Before you build:** choose your [environments](https://alm4dataverse.github.io/stable/concepts/environments/), [solution boundaries](https://alm4dataverse.github.io/stable/concepts/solutions/) and [branches](https://alm4dataverse.github.io/stable/usage/branching-strategies/).
+- **Before production:** plan [testing](https://alm4dataverse.github.io/stable/concepts/testing/), [approvals](https://alm4dataverse.github.io/stable/concepts/approvals-and-releases/), [identities](https://alm4dataverse.github.io/stable/concepts/identities-and-access/) and [recovery](https://alm4dataverse.github.io/stable/concepts/recovery-and-operations/).
 - [Configuration reference](https://alm4dataverse.github.io/stable/config/alm-config/): solutions, hooks, test accounts, runtime settings and dependencies.
 - [Quality and validation](https://alm4dataverse.github.io/stable/usage/quality-and-validation/): warnings, static analysis, Solution Checker, Playwright and deployment checks.
 - [Preview and experimental features](https://alm4dataverse.github.io/stable/usage/preview-features/): Environment Analysis, deployment assurance, dashboard and Copilot Managed Runtime support. **PREVIEW** Environment Analysis is read-only and can be incomplete or incorrect.
-- [Command-line interface](https://alm4dataverse.github.io/stable/cli/overview/): use `alm4d` from scripts or [external coding agents](https://alm4dataverse.github.io/stable/cli/agents/). Have agents read the application's [`AGENTS.md`](copy-to-your-repo/AGENTS.md) first.
+- [Command-line interface](https://alm4dataverse.github.io/stable/cli/overview/): use `alm4d` from scripts or [external coding agents](https://alm4dataverse.github.io/stable/cli/agents/). Decide [what an agent may reach](https://alm4dataverse.github.io/stable/concepts/ai-agents/) and have it read the application's [`AGENTS.md`](copy-to-your-repo/AGENTS.md) first.
 
 ## Contributing And Support
 

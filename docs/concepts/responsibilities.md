@@ -5,7 +5,9 @@ environments. It doesn't run your environments, decide whether your tests are su
 release it. This page lists what you remain responsible for, so you can plan for it
 before production depends on the automation.
 
-Start with [the principles behind the controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/) and [how to choose a route](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approach-comparison/). Before deciding which controls to automate, [trace a recent change from request to production](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/principles/). Can someone other than the author retrieve the package and prove who accepted it?
+If you're still choosing a release route, read [Why ALM4Dataverse](why-alm4dataverse.md). To find the
+controls you're missing, [assess one real change](principles.md#assess-one-real-change) and
+[name an owner for each control](principles.md#give-each-control-one-owner).
 
 ## What ALM4Dataverse Does
 
@@ -25,8 +27,9 @@ Start with [the principles behind the controls](https://alm4dataverse.github.io/
   already exist; it doesn't create, copy or reset them.
 - **Backups and recovery.** Deploying an older build is not a guaranteed rollback:
   solution downgrades, removed components and data migrations may not reverse. Plan
-  forward fixes and environment restores. See
-  [retry, redeploy and recovery](../usage/deploying.md#retry-redeploy-and-recovery).
+  forward fixes and environment restores with
+  [Recovery And Operations](recovery-and-operations.md), then use the
+  [retry and redeploy procedure](../usage/deploying.md#retry-redeploy-and-recovery).
 - **The BUILD validation environment.** Choose a disposable non-production target per branch, or share one and serialize access. BUILD changes the target without resetting it. A branch without a validation mapping can still produce a package. See [BUILD validation](../usage/building-releases.md#build-validation).
 
 ### Quality
@@ -61,6 +64,9 @@ For browser journeys you supply, [Playwright](../usage/adding-ui-tests.md) can e
 - **Protecting the automation.** Anyone who can change workflows, pipelines, hooks or
   `alm-config.psd1` on a deployment branch can change what runs with deployment
   credentials. Treat those changes as privileged.
+- **What AI agents can reach.** An external coding agent uses the credentials available in
+  its session, including yours. ALM4Dataverse doesn't restrict it. See
+  [Working With AI Agents](ai-agents.md).
 - **Application identity permissions.** Standard setup gives each application user the
   System Administrator and System Customizer roles required by Copilot Managed Runtime
   (CMR) app deployment.

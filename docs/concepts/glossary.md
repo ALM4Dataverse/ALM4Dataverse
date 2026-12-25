@@ -1,8 +1,32 @@
 # Glossary
 
 Terms used throughout the ALM4Dataverse documentation. Several common words, such as
-"environment", have more than one meaning here; this page says which is which. For general ALM
-terms, see the [guide glossary](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/glossary/).
+"environment", have more than one meaning here; this page says which is which.
+
+## Pairs People Mix Up
+
+- **Update and upgrade**: a managed update keeps components you removed from the solution. An
+  upgrade deletes them, including the data in a deleted column. See [solutions](solutions.md).
+- **Connection and connection reference**: a connection is signed in and belongs to one
+  environment. A connection reference is the solution component that points to it. See
+  [settings and connections](settings-and-connections.md).
+- **Application user and process owner**: the application user deploys. The process owner is the
+  licensed account that owns the flows afterward. See
+  [identities and access](identities-and-access.md).
+- **Validation and testing**: validation asks whether a package installs. Testing asks whether it
+  does the right thing. See [testing](testing.md).
+- **Approval and success**: approval is a person accepting a risk before deployment. Success is
+  a machine reporting that it finished. See [approvals and releases](approvals-and-releases.md).
+- **Redeploy and rollback**: redeploying installs an old package again. It may not remove newer
+  components, and it never brings data back. Dataverse has no general rollback. See
+  [recovery and operations](recovery-and-operations.md).
+- **Configuration data and data migration**: configuration rows ship with every release. Migrated
+  records move once and belong to the business. See [data and migration](data-and-migration.md).
+- **Pipeline**: an Azure Pipelines pipeline, or Microsoft's Power Platform Pipelines product. These
+  docs mean the first unless they name the second. GitHub calls its equivalent a workflow. See
+  [why ALM4Dataverse](why-alm4dataverse.md).
+- **Build validation**: here, installing a candidate package in a real Dataverse environment.
+  Azure DevOps uses the same words for a branch policy that runs a pipeline before merge.
 
 ## Environments
 
@@ -107,6 +131,22 @@ terms, see the [guide glossary](https://alm4dataverse.github.io/enterprise-alm-f
   it when templates change incompatibly, and regenerate the workflows and pipelines with
   `-ApplyConfig`.
 
+## Solutions And Data
+
+- **Solution layer**: one level in a component's stack in an environment. Users normally see the
+  top one. See [solution layers](solution-layers.md).
+- **Unmanaged layer**: the single layer at the top that holds every direct edit, whoever made it.
+- **Drift**: a difference between what the last release installed and what is there now.
+- **Root component behavior**: the setting that decides whether a table travels with everything
+  in it or only the parts you chose.
+- **Natural key**: a business value that identifies the same row in every environment, where the
+  record ID doesn't.
+- **Idempotent**: safe to run twice. The second run changes nothing.
+- **Reconciliation**: proving that what arrived matches what left by comparing records, not by
+  trusting the job status.
+- **Expand, migrate, contract**: add the new structure, move the data, and remove the old
+  structure in a later release. See [data and migration](data-and-migration.md).
+
 ## Tools And Acronyms
 
 - **PREVIEW / EXPERIMENTAL**: status labels for features still being evaluated. A
@@ -114,6 +154,10 @@ terms, see the [guide glossary](https://alm4dataverse.github.io/enterprise-alm-f
   feature is optional and may require separate setup or change significantly. See
   [Preview And Experimental Features](../usage/preview-features.md).
 
+- **ALM (application lifecycle management)**: how you plan, build, release and operate an
+  application through every change.
+- **Harness**: the part of Copilot Studio between the model and your agent's configuration.
+  Changing it changes behavior. See [Copilot Studio agents](../components/copilot-studio.md).
 - **SolutionPackager**: the Microsoft tool that unpacks a Dataverse solution into source
   files and packs those files back into a solution package.
 - **PAC / Power Platform CLI**: the Microsoft command-line tool (`pac`) used to export

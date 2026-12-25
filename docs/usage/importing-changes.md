@@ -21,12 +21,10 @@ The `IMPORT` pipeline for each repo is used:
 > It packs the selected source and imports unmanaged solutions. Use [DEPLOY](deploying.md)
 > to promote a previously built package without rebuilding it.
 
-> **Concepts first:** [Resolve concurrent changes in source](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/source-control/) before synchronizing a development environment.
-
 ## Before You Import
 
 1. EXPORT any uncommitted maker work first. IMPORT is not a merge of target-only changes with source control.
-2. Merge/rebase the desired upstream changes into the development branch and resolve conflicts in source control.
+2. Merge/rebase the desired upstream changes into the development branch and [resolve conflicts in source control](branching-strategies.md#when-solution-source-conflicts). Give merged solution content a new version: IMPORT skips a solution when the environment already has that version.
 3. Confirm the branch's development target and its connection references, Dataverse values, and process-owner UPN.
 4. Ensure external dependencies, connections, users, and required licenses exist in the target. IMPORT does not create a Dataverse environment or those dependencies.
 5. Inspect configured build/deployment hooks; they may modify data or organization settings.

@@ -18,7 +18,11 @@ is not an environment value item. Guided setup selects or accepts manual entry f
 the branch environment editor and stores it directly as
 `POWER_PLATFORM_ENVIRONMENT_ID` in the platform environment configuration.
 
-> **Concepts first:** [Distinguish a connection from its reference](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/settings-and-secrets/) before supplying an ID. Create and authorize the target connection separately. If a value turns a feature on or off, [decide who owns the flag and when it goes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/feature-flags/).
+Setup doesn't create or share connections. [Prepare each target
+connection](../concepts/settings-and-connections.md#prepare-the-target-connection) before you supply
+its ID, and share it with the deployment application user, because
+[DEPLOY turns flows on](../components/flows.md#what-deploy-turns-on) as that identity. If a value turns
+a feature on or off, decide [who owns the flag and when it goes](../concepts/approvals-and-releases.md).
 
 ## Find And Edit Values
 
@@ -62,6 +66,16 @@ environment at DEPLOY.
 ![Environment menu with a missing required value](screenshots/dataverse-runtime-values-menu.png)
 
 ![Selected solution and CMR environment values](screenshots/dataverse-runtime-values-editor.png)
+
+### When A Changed Value Reaches The Target
+
+Saving a value in setup changes GitHub, Azure DevOps or your configured source, not Dataverse. The
+target changes when DEPLOY next runs.
+
+If the target already has the same solution version, DEPLOY skips the import. It still writes changed
+environment-variable values, but a flow that's already on can keep using the old value until you save it
+or turn it off and on again. Check changed connection references in the target after a skipped import,
+and [follow the setting to the running flow](../concepts/settings-and-connections.md#follow-a-setting-to-the-running-flow).
 
 ## Where Values Are Stored
 

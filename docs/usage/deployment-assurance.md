@@ -8,9 +8,8 @@ Deployment assurance adds three checks around a deployment: read-only preflight 
 anything changes, verification afterwards, and an optional backup checkpoint. All three are
 off by default. DEPLOY writes a receipt whether or not you use them.
 
-> **Concepts first:** checks that only observe belong before mutation, and verification
-> is independent observation after it — not the deployment log repeating itself. See
-> [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) in the Enterprise ALM guide.
+These checks read the target's state. They don't test whether your application works; see
+[Testing](../concepts/testing.md) for what else to run around a deployment.
 
 ## Turn It On
 
@@ -106,4 +105,9 @@ URL and stage outcomes without secret values, connection IDs or principal identi
 DEPLOY publishes the summary and receipt artifact even when the deployment or
 verification fails.
 
-For example, suppose production still points to build 171 after a failed attempt to deploy 184. Open 184's receipt and check whether changes were applied. A preflight rejection and a verification failure need different responses. For a verification failure, inspect the imported solution and external effects before any retry. If the runner stopped before writing evidence, check the target directly. See [recovery decisions](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/recovery/).
+For example, suppose production still points to build 171 after a failed attempt to deploy build
+184. Open 184's receipt and check whether changes were applied. After a preflight rejection, nothing
+changed: fix the cause and deploy again. After a verification failure, inspect the imported solution
+and any effects on other systems before you retry. If the runner stopped before writing a receipt,
+check the target directly. See
+[Recovery And Operations](../concepts/recovery-and-operations.md#choose-a-recovery-route) to choose what to do next.

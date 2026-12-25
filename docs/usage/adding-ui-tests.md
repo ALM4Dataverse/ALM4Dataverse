@@ -14,10 +14,8 @@ default and run only in the environments you choose.
 The default `runOn` selection is `preExport` and `preDeploy`. Add `postDeploy` if you want to
 test the change itself.
 
-> **Concepts first:** browser tests are the end-to-end layer of a test portfolio —
-> few, high-value journeys run as representative personas, with flakiness treated as a
-> defect. See [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) in the Enterprise
-> ALM guide for where this layer sits beside unit and integration tests.
+Browser tests cost more to maintain than other tests, so cover a few journeys whose failure would
+hurt. [Testing](../concepts/testing.md) explains what they prove and which checks to run instead.
 
 ## Before you start
 

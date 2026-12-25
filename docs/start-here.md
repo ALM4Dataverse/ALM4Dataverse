@@ -1,17 +1,41 @@
 # Start Here
 
-Use this page to find the guide for the task in front of you. The
-[Enterprise ALM for Power Platform](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
-guide explains the wider principles and compares delivery approaches. These pages explain
-how to configure and operate ALM4Dataverse.
+Use this page to find the documentation for the task in front of you.
 
 | Your task | Where to go |
 | --- | --- |
 | A deployment failed or didn't start | [Troubleshooting](usage/troubleshooting.md) and [retry or recovery](usage/deploying.md#retry-redeploy-and-recovery) |
 | Identify the build running in an environment | [Deployment tags](usage/deploying.md#deployment-tags) and [project dashboard (PREVIEW)](setup/project-dashboard.md) |
 | Change a setting | [Find the editor, key and command](config/alm-config.md#find-a-setting), then [regenerate from committed configuration](setup/apply-committed-config.md) if editing by hand |
+| Decide whether ALM4Dataverse fits | [Why ALM4Dataverse](concepts/why-alm4dataverse.md), including when to choose something else |
+| Plan environments, solutions and releases | [Plan how you'll work](#plan-how-youll-work) |
 | Decide which checks to enable | [Quality and validation](usage/quality-and-validation.md) and [preview limits](usage/preview-features.md) |
 | Upgrade or automate | [Check your pin](concepts/versioning-and-pinning.md), [update an application](usage/updating.md) or [use the CLI](cli/overview.md) |
+
+## Plan How You'll Work
+
+You don't need to read these before trying a quickstart. Read them before production depends on
+the answers.
+
+| Decision | Read |
+| --- | --- |
+| Which controls matter, and who owns each one | [Principles and ownership](concepts/principles.md) |
+| How many environments, and what each is for | [Environments](concepts/environments.md) |
+| How to divide solutions, and move from unmanaged to managed | [Solutions](concepts/solutions.md) |
+| Why users see something other than what you deployed | [Solution layers](concepts/solution-layers.md) |
+| What belongs in Git and who protects it | [Source control](concepts/source-control.md), then [branching strategies](usage/branching-strategies.md) |
+| Which values and connections change per environment | [Settings and connections](concepts/settings-and-connections.md) |
+| Who deploys, who owns the flows and who gets access | [Identities and access](concepts/identities-and-access.md) |
+| How to move reference data and existing records | [Data and migration](concepts/data-and-migration.md) |
+| What a build must prove, and what runs with your credentials | [Builds and supply chain](concepts/builds-and-supply-chain.md) |
+| What to test, where and when | [Testing](concepts/testing.md) |
+| Who approves, how often you release, and how to release later | [Approvals and releases](concepts/approvals-and-releases.md) |
+| What to do when a release goes wrong | [Recovery and operations](concepts/recovery-and-operations.md) |
+| How to let AI agents change your application | [AI agents](concepts/ai-agents.md) |
+
+Some components need extra care in a release: [canvas apps](components/canvas-apps.md),
+[cloud and desktop flows](components/flows.md), [custom connectors](components/custom-connectors.md),
+[Copilot Studio agents](components/copilot-studio.md) and [dataflows](components/dataflows.md).
 
 ## Set Up Your First Application
 

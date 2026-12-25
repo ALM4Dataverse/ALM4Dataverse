@@ -13,7 +13,8 @@ flowchart LR
 The `EXPORT` workflow or pipeline copies your configured solutions and any selected data
 from the development environment into your repository.
 
-> **Concepts first:** [Agree which copy is authoritative](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/source-control/) before exporting over files another contributor is editing.
+EXPORT replaces the solution files on the branch. If someone else is editing those files in Git,
+agree [which copy is authoritative](../concepts/source-control.md) first.
 
 ## Before You Export
 
@@ -103,7 +104,8 @@ that decides how it deploys:
 
 You don't choose between update and upgrade at deployment time. Check the version change in
 the EXPORT commit: an unexpected Minor increase means something has gone from the solution.
-See [update versus upgrade](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions/).
+Taking a component out of the solution counts, even if you keep it in development. See
+[install, update or upgrade](../concepts/solutions.md#install-update-or-upgrade).
 
 > [!NOTE]
 > **Advanced: version calculation and reservations.** The branch's configured
@@ -120,6 +122,10 @@ See [update versus upgrade](https://alm4dataverse.github.io/enterprise-alm-for-p
 > | Additive change with mismatched `Major.Build` | Reset minor/revision, then increment revision | With base `2.3`, `1.9.8.9` becomes `2.0.3.1` |
 > | Non-additive change with mismatched `Major.Build` | Reset minor/revision, then increment minor | With base `2.3`, `1.9.8.9` becomes `2.1.3.0` |
 > | No source changes | No increment | Version remains unchanged |
+>
+> Changing only the MINOR part of `buildVersion` can make the solution version go *down*. With
+> a new base of `2.4`, `2.4.3.7` becomes `2.0.4.1`. Microsoft requires an update to have a higher
+> version than the one installed, so raise MAJOR instead if the solution's own Minor is above 0.
 >
 > Changed solutions reserve their four-part version using a lightweight Git
 > tag named `alm4dv/solution-version/<solution-unique-name>/<version>` (for

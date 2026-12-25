@@ -22,7 +22,12 @@ fixes, and suppression rules, see
 | COMPARE failed | Check whether the report identifies confirmed drift or whether the run itself failed. Environment Analysis is **PREVIEW**: results may be incomplete or incorrect. Don't infer that DEPLOY ran. |
 | The run succeeded but a user reports missing work | Compare the target version, owner and activation with the intended build. Check the destination for a delivery receipt before replaying anything. |
 
-A failed deployment of build 184 and a pointer to build 171 can coexist with a successful import of 184. If a flow or hook sends data to another system, check what that system already received. Don't send it again. [Decide when to restore service](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/governance-and-operations/) with the service owner.
+A failed deployment of build 184 and a pointer to build 171 can coexist with a successful import of 184.
+If a flow or hook sends data to another system, check what that system already received before you send
+anything again. To choose between a retry, a corrected build and a restore, see
+[choose a recovery route](../concepts/recovery-and-operations.md#choose-a-recovery-route). For a run that
+succeeded while work stopped, see
+[green but broken](../concepts/recovery-and-operations.md#when-the-deployment-is-green-but-work-has-stopped).
 
 ## Setup Or Resource Authorization
 
@@ -110,7 +115,7 @@ patching them by hand.
 | Missing solution dependency | Order configured solutions with dependencies first and install required external or first-party dependencies. |
 | Pending/holding solution or conflicting import | Check Dataverse solution history and active operations. Determine whether staging or upgrade completed before taking recovery action. |
 | Timeout or cancellation | The server-side import may still be running. Raising a timeout does not make concurrent retries safe. |
-| Process owner not found or activation fails | Verify `DataverseServiceAccountUpn` or the solution's custom owner key, enabled user, roles/licenses, and access to target connections. |
+| Process owner not found or activation fails | Verify `DataverseServiceAccountUpn` or the solution's custom owner key, enabled user, roles/licenses, and access to target connections. The deployment application user needs [access to those connections](../components/flows.md#prepare-connections-and-ownership) too. |
 | Connection reference or environment value is wrong | Check logical/schema names, actual target connection IDs, secret delivery, and whether import was skipped. Configuration does not create connections. |
 | Managed identity plug-in fails, or deployment cannot verify the FIC | Check the signed component type (package versus assembly), the managed layer, the record's application ID, and the printed issuer/audience/subject. See [managed identity troubleshooting](managed-identities.md#troubleshooting). |
 | Migration cannot find an old component | Single-solution `Auto` import can upgrade before `dataMigrations`. Plan a separate migration release when both old and new schema are needed. |

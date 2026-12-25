@@ -27,7 +27,7 @@ the checks that happen in setup, BUILD, before deployment, and after deployment.
 > Build versions and Git tags retain their branch suffix; there is no separate
 > stable build promotion step.
 
-The diagram shows a release policy, not a promise that your platform enforces it. [Decide what approval must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approvals-and-promotion/) and check the actual rules on each target.
+The diagram shows a release policy, not a promise that your platform enforces it. Check [what your Git platform enforces](../concepts/approvals-and-releases.md#what-each-platform-enforces) and the actual rules on each target.
 
 ## Before You Deploy
 
@@ -77,7 +77,7 @@ full report anatomy, a sample report and per-surface coverage are in
 
 ## Choose A Build And Target
 
-Decide [how often to release and who admits a change](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/approvals-and-promotion/) first. Then promote the same build every time.
+Promote the same build through every target. If you haven't agreed when to release and who approves it, start with [approvals and releases](../concepts/approvals-and-releases.md).
 
 **Azure DevOps:** open the branch's DEPLOY pipeline and choose **Run pipeline**. In
 **Resources**, select the `build` resource's exact successful BUILD run. Select applicable
@@ -389,7 +389,7 @@ Opt-in deployment assurance adds read-only preflight checks before any target ch
 post-deployment verification afterwards, receipts published even on failure, and
 optional backup checkpoints for DEPLOY. Preflight findings also appear in the
 [Environment Analysis](environment-analysis.md) report when enabled, without creating a
-deployment attempt. Behaviour, receipts and verification hooks are in
+deployment attempt. Behavior, receipts and verification hooks are in
 [Deployment assurance](deployment-assurance.md).
 
 ## Deployment Sequence
@@ -467,7 +467,8 @@ the default sequence and advanced overrides, and
    Solutions with a pending upgrade are then applied in reverse dependency order.
 9. **Assign and activate processes.** Processes are assigned to the configured
    service-account user and activated. Custom per-solution owner keys can select
-   different users.
+   different users. DEPLOY also turns on flows that support staff had turned off in the
+   target; see [what DEPLOY turns on](../components/flows.md#what-deploy-turns-on).
 10. **Publish customizations and Power Pages sites.** Deployment publishes all
     customizations after process activation. Classic Power Pages sites use the deployment
     profile mapped to the environment and apply the deletions recorded in
@@ -525,8 +526,8 @@ changes instead:
 3. Block new changes with
    [`IsLockdownOfUnmanagedCustomizationEnabled`](adding-dataverse-components.md#organization-wide-settings).
 
-See [why direct changes hide or lose fixes](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solution-layers/)
-for how to handle one you find.
+See [solution layers](../concepts/solution-layers.md#handle-one-you-find) for why a direct change can
+hide a later fix and how to handle one you find.
 
 ### Unmanaged imports
 
@@ -575,7 +576,7 @@ Keep the exact run ID, check [solution history and active operations](troublesho
 
 ## Retry, Redeploy, And Recovery
 
-Use the [recovery decision guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/recovery/) to choose between retry, forward fix and restore.
+[Choose a recovery route](../concepts/recovery-and-operations.md#choose-a-recovery-route) to decide between retry, forward fix and restore.
 
 To retry, confirm the previous Dataverse operation has finished, resolve any pending
 upgrade/conflict, and rerun the failed Azure DevOps stage or GitHub job/workflow with

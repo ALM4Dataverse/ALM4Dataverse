@@ -4,6 +4,11 @@ Review and act on pending deployment approvals for the selected target.
 
 Approving and rejecting are planned actions and follow the normal confirmation rules. Use `--pending` with `approval list` to filter the queue.
 
+`approve` and `reject` work only for Azure DevOps, where they act as the signed-in user. On GitHub they
+return `unsupported_provider_feature`; approve or reject the deployment on the workflow run's page instead. Don't run an
+AI agent in a session that belongs to a deployment approver. See
+[what an agent can reach](../concepts/ai-agents.md#decide-what-the-agent-can-reach).
+
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |

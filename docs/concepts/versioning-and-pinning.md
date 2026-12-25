@@ -12,11 +12,9 @@ flowchart LR
     C --> D["BUILD artifact<br/>shared scripts, defaults, and dependency lock"]
 ```
 
-> **Concepts first:** pinning is a reproducibility and supply-chain decision — what code
-> was reviewed, and when it changes. See
-> [dependencies and pinning](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-supply-chain/)
-> and [scaling across repositories](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/scaling-across-repositories/)
-> in the Enterprise ALM guide.
+The shared version is one of several things to pin.
+[Builds And Supply Chain](builds-and-supply-chain.md#pin-what-runs) covers tools, packages and
+actions, and what no pin can freeze.
 
 ## Floating Versus Pinned Refs
 
@@ -30,7 +28,7 @@ Your `alm-config.psd1` names the shared implementation by `repository` and `ref`
   strongest reproducibility) stays fixed until you change it deliberately. Pinned
   production repositories update on your schedule, after testing; floating refs suit
   a trial repository or a platform team that wants the shared implementation's latest
-  behaviour everywhere at once.
+  behavior everywhere at once.
 
 Record the tested ref rather than assuming all applications update together. The
 [update procedure](../usage/updating.md#understand-what-is-pinned) starts from that
@@ -53,7 +51,7 @@ unsupported configured keys and whether you follow a moving branch or a fixed ve
 Features a version cannot understand are blocked in the wizard and CLI and checked
 again when planning; direct commands return `feature_unsupported` or
 `version_profile_unsupported` instead of guessing. The CLI does not run setup code
-from an older shared version to make this judgement.
+from an older shared version to make this judgment.
 
 ## Template Versions And Regeneration
 
@@ -96,7 +94,7 @@ for the command reference.
   hooks and authentication, then move the pin and regenerate the workflows and pipelines (see
   [Update An Application](../usage/updating.md#update-an-application)).
 - **Trial or platform-owned repositories:** following `stable` is reasonable while you
-  evaluate new behaviour immediately — but say so in the repository, because
+  evaluate new behavior immediately — but say so in the repository, because
   "automatic updates" is a policy, not an accident.
 - **Everyone:** never hand-edit generated workflows and pipelines to chase a template
   change. Regenerate them from configuration so the pin, the templates and the generated

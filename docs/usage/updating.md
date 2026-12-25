@@ -10,7 +10,9 @@ Start with [what's pinned now](#find-the-shared-repository-and-version). Then de
 3. **Regenerate files?** Review the generated workflow or pipeline diff. A stale template version can stop a run even when the application source hasn't changed.
 4. **Rebuild?** A new pin doesn't rewrite an old package. If a required runtime helper is absent, build and qualify a new release rather than replacing files in the approved package.
 
-Pilot on one application, verify the selected version in a run, then [roll the change out across repositories](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/scaling-across-repositories/).
+Pilot on one application, verify the selected version in a run, then repeat the update in the others.
+[Why ALM4Dataverse](../concepts/why-alm4dataverse.md) explains how one shared implementation scales
+across repositories.
 
 Two choices control how your applications receive shared updates:
 
@@ -24,7 +26,7 @@ Two choices control how your applications receive shared updates:
 
 Git calls a branch, tag, or commit a *reference*, often shortened to *ref*. The
 `alm-config.psd1` setting that selects the shared version is named `ref`, and generated
-workflow and pipeline files also use the word. This guide usually says “branch, tag, or
+workflow and pipeline files also use the word. This page usually says “branch, tag, or
 commit” instead. See [Versioning And Pinning](../concepts/versioning-and-pinning.md) for
 the full model of shared versions, compatibility profiles, and template versions.
 
@@ -34,13 +36,16 @@ Most readers need one of these paths:
 | --- | --- |
 | Update a pinned application safely | [Pinned to a tag or commit](#pinned-to-a-tag-or-commit) |
 | Keep an unmodified fork or Azure copy current | [Keep a shared copy up to date](#keep-a-shared-copy-up-to-date) |
-| Maintain a customised fork or require pull-request review | [Track upstream releases](#track-upstream-releases) |
+| Maintain a customized fork or require pull-request review | [Track upstream releases](#track-upstream-releases) |
 | Know whether my application updates automatically | [What happens when shared code changes](#what-happens-when-shared-code-changes) |
 | Regenerate workflows or pipelines after a config change | [Regenerate workflows and pipelines](#regenerate-workflows-and-pipelines-with-apply-config) |
 
 ## Understand What Is Pinned
 
-Changing the shared version changes code that runs with deployment access. See [release supply-chain security](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/release-supply-chain/) and [who should own shared automation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/moving-to-pro-code/).
+Changing the shared version changes code that runs with deployment access, so review it like any
+other privileged change. See
+[Builds And Supply Chain](../concepts/builds-and-supply-chain.md#pin-what-runs) for what else to pin
+and who should be able to change it.
 
 ### Find the shared repository and version
 

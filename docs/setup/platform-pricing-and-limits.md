@@ -2,7 +2,7 @@
 
 This page collects the advertised plan allowances, job time limits and paid usage costs
 for Azure DevOps Services and GitHub Actions. For help choosing a platform, see
-[Should I use Azure DevOps or GitHub?](../faqs.md#should-i-use-azure-devops-or-github).
+[Choosing Between GitHub And Azure DevOps](platform-limitations.md#choosing-between-github-and-azure-devops).
 
 > [!NOTE]
 > **Pricing checked: 12 October 2026.** Figures below are advertised USD prices for
