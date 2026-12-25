@@ -6,6 +6,16 @@ Git-format item folders such as semantic models, reports, notebooks, lakehouses 
 data pipelines. It does not manage solution-bound Power BI components stored inside
 Dataverse solutions.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Reports, semantic models or other Fabric workspace items must release with your app. |
+| Where is it in setup? | **Configure Power BI and Fabric workspaces** |
+| Which setting is it? | `fabric.workspaces` |
+| Which command? | [`fabric`](../cli/fabric.md) |
+| What should you know first? | It deploys definitions, not data. Refresh and row-level security members are set up separately. |
+
 ## Check The Report, Not Only The Deployment
 
 DEPLOY publishes definitions. A successful run doesn't show that a report reads the right workspace,

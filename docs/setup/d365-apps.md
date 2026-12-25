@@ -3,6 +3,16 @@
 Declare the Dynamics 365 app packages your application needs, and the lowest version of
 each. DEPLOY installs or updates them before it changes anything else.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Your solutions need Dynamics 365 apps, such as Sales, at a minimum version in every environment. |
+| Where is it in setup? | **Configure Dynamics 365 apps** |
+| Which setting is it? | `d365Apps` |
+| Which command? | [`d365-app`](../cli/d365-app.md) |
+| What should you know first? | It installs and updates. It doesn't remove an app or go back to an older version. |
+
 ## Configure in guided setup
 
 Use the optional **Configure Dynamics 365 apps** step.

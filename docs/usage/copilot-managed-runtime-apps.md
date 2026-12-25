@@ -9,6 +9,16 @@ Deploy Copilot Managed Runtime (CMR) apps from the same numbered build as your D
 solutions, including from repositories whose environments do not include Dataverse. Whether
 environments include Dataverse is a [separate setting](../setup/dataverse-requirement.md).
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You release Copilot Managed Runtime apps, with or without Dataverse. |
+| Where is it in setup? | **Configure Copilot Managed Runtime apps** |
+| Which setting is it? | `cmrApps` |
+| Which command? | [`cmr`](../cli/cmr.md) |
+| What should you know first? | **Preview and experimental.** The platform's API can change. Test it before you rely on it. |
+
 ## Decide Whether This Fits
 
 A CMR app isn't a solution component. It runs on Microsoft-managed hosting, and each target gets its own

@@ -15,6 +15,16 @@ files that BUILD copies into the artifact, including your deployment hooks.
 See [when a hook is the right choice](../concepts/data-and-migration.md#use-a-hook-only-when-settings-cant-do-the-job)
 for the trade-offs, including why large data moves belong elsewhere.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You need a step that no setting covers. |
+| Where is it in setup? | **Configure assets and hooks** |
+| Which setting is it? | `hooks` and `assets` |
+| Which command? | [`hook`](../cli/hook.md), [`asset`](../cli/asset.md) |
+| What should you know first? | Your scripts run with the deployment's administrator access. You maintain and test them. |
+
 ## Choose The Hook Point
 
 | You want to... | Use |
@@ -396,7 +406,7 @@ entry; listing a parent folder such as `data` still works and is not copied twic
    validation enabled, before deploying to a shared target.
 
 For local BUILD and DEPLOY runs of the full scripts, see
-[direct PowerShell usage](../config/pipelines.md#direct-powershell-usage).
+[direct PowerShell usage](../config/direct-powershell.md).
 
 ### Test hooks automatically with Pester
 

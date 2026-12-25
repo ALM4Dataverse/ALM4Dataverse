@@ -38,6 +38,16 @@ target feature's documentation.
 
 Do not put secrets in `alm-config.psd1`; use the platform's variables or secrets.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A Dataverse or Power Platform setting must be the same after every deployment. |
+| Where is it in setup? | **Configure environment settings** |
+| Which setting is it? | Six maps, listed below |
+| Which command? | [`setting`](../cli/setting.md) |
+| What should you know first? | The values apply on every deployment, so a manual change in the environment is overwritten. |
+
 ## Configure in guided setup
 
 The optional **Configure environment settings** step edits all six maps.

@@ -3,6 +3,16 @@
 Dataverse plug-ins can call Azure resources without stored credentials by using a
 [Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A plug-in calls an Azure resource that accepts Microsoft Entra ID, and you don't want to store a secret. |
+| Where is it in setup? | **Configure solutions**, then the solution's **Advanced settings** and **Managed identities** |
+| Which setting is it? | `managedIdentities` on a [solution](../setup/solutions-and-solution-checker.md#solution-settings) |
+| Which command? | [`solution`](../cli/solution.md) |
+| What should you know first? | Plug-ins only, not flows or connectors. Each environment needs its own trust and Azure access. |
+
 ## Decide Whether You Need One
 
 Use a managed identity when a plug-in calls an Azure resource that accepts Microsoft Entra ID, such

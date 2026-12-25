@@ -22,6 +22,16 @@ For custom data moves that the setting cannot express, see
 [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md). For organization
 and environment settings, use the [setting maps](../setup/configuration-settings.md) instead.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A small set of reference or configuration records must be the same in every environment. |
+| Where is it in setup? | **Configure data** |
+| Which setting is it? | `data` and `dataJobs` |
+| Which command? | [`data`](../cli/data.md) |
+| What should you know first? | It isn't a backup or a migration tool, and the records become readable in Git. |
+
 ## How It Fits The Pipeline
 
 1. **EXPORT** queries each entry and writes one JSON file per record. It also writes

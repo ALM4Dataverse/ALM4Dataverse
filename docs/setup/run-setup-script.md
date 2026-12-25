@@ -50,7 +50,7 @@ if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne 
 ```
 
 Use the released script, not the file in the source repository. The released one includes everything it needs. For tenant
-and version options, see [setup script parameters](../config/pipelines.md#setup-script-parameters).
+and version options, see [setup script parameters](../config/setup-script-parameters.md).
 
 Then follow the [GitHub](../getting-started/quickstart-github.md#2-answer-the-main-questions) or
 [Azure DevOps](../getting-started/quickstart-azdo.md#2-answer-the-main-questions) quickstart from step 2.
@@ -82,7 +82,7 @@ Setup also uses the terminal by itself in a remote shell without a local browser
 ## Run Without Prompts
 
 `-PreviewOnly` shows the changes without publishing them, and `-Commit` publishes them without asking. Both need the
-[setup script parameters](../config/pipelines.md#setup-script-parameters). To make individual changes from a script, use
+[setup script parameters](../config/setup-script-parameters.md). To make individual changes from a script, use
 the [command line](../cli/overview.md) instead.
 
 ## Run A Trusted Release In One Command

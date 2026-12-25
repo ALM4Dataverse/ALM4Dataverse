@@ -14,6 +14,16 @@ solution can end up with direct changes that hide the solution's later updates.
 
 With every route, someone must [check the site itself](#check-the-site-not-the-upload) after deployment.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A Power Pages site must release with your solutions. |
+| Where is it in setup? | **Configure classic Power Pages sites**, or **Configure plug-ins, Code Apps and web resources** for a site built with npm |
+| Which setting is it? | `classicPowerPagesSites`, or `codeSites` on a solution |
+| Which command? | [`classic-pages`](../cli/classic-pages.md), [`solution`](../cli/solution.md) |
+| What should you know first? | Use one route for each site. Somebody must check the site after deployment. |
+
 ## Classic Power Pages sites
 
 `classicPowerPagesSites` lists Power Pages sites that are exchanged with the

@@ -41,6 +41,16 @@ Solution Checker and unit tests, and
 [Run Unit Tests And Linters In BUILD](../usage/quality-and-validation.md#run-unit-tests-and-linters-in-build)
 to make their findings block a build.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You keep JavaScript, TypeScript or .NET source in the repository and want agreed code checks. |
+| Where is it in setup? | **Advanced > Static analysis** |
+| Which setting is it? | `staticAnalysis` |
+| Which command? | [`static-analysis`](../cli/static-analysis.md) |
+| What should you know first? | BUILD checks that your projects are set up for analysis. Your projects run the analyzers. |
+
 ## npm: JavaScript, TypeScript and React
 
 The npm baseline is the published `@alm4dataverse/dataverse-analyzers` ESLint

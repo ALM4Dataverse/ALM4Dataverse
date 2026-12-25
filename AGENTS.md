@@ -154,6 +154,10 @@ explains the weekly routine and the reason for each rule. Script and Cloud Shell
 [Run the setup script](docs/setup/run-setup-script.md). Advanced readers start from the configuration and CLI references.
 Keep [Start Here](docs/start-here.md) short: it routes readers to one page each and isn't an index.
 
+Start every page about a release feature with **At A Glance**, using the same five rows: when to use it, the setup step,
+the setting, the command and what to know first. Copy step names from the setup source. Pages in `docs/components/` use
+their own opening table of what travels in the solution and what each target needs.
+
 Keep [Guided Setup](docs/setup/automated-setup.md) an explanation of each wizard stage for both Azure DevOps and GitHub.
 Link optional and advanced choices to the focused guides in `docs/setup/`, or configuration
 references instead of adding detailed prompt catalogs to the main guide. Keep important

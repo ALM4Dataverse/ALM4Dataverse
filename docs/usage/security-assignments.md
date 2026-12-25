@@ -18,6 +18,16 @@ Use it for:
 It does **not** create users, teams, roles, column security profiles, or connections. It
 also does not remove a team, role, or profile. Those remain environment administration.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Users or teams that already exist need roles, column security or team membership after each deployment. |
+| Where is it in setup? | **Advanced > Security assignments** |
+| Which setting is it? | `securityAssignments` |
+| Which command? | No dedicated command. [Inspect the configuration](../cli/config.md) |
+| What should you know first? | It doesn't create users, teams or roles. |
+
 ## Before You Start
 
 - The target user or team must exist, or be created by a solution, `data`, or a hook

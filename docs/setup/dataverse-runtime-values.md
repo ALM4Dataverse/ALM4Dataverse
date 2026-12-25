@@ -24,6 +24,16 @@ its ID, and share it with the deployment application user, because
 [DEPLOY turns flows on](../components/flows.md#what-deploy-turns-on) as that identity. If a value turns
 a feature on or off, decide [who owns the flag and when it goes](../concepts/approvals-and-releases.md).
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A solution has connection references or environment variables, so each environment needs its own values. |
+| Where is it in setup? | **Choose branches and environments**, then **Environment values** under each environment |
+| Which setting is it? | Values are stored in GitHub or Azure DevOps, not in `alm-config.psd1` |
+| Which command? | [`value`](../cli/value.md) |
+| What should you know first? | It doesn't create or share connections. Do that first, in each environment. |
+
 ## Find And Edit Values
 
 Open **Choose branches and environments**. Each configured environment has an indented

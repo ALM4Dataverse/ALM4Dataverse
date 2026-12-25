@@ -47,6 +47,16 @@ directory for upload.
 See [Package Deployer preview](../setup/build-export-tuning.md#package-deployer-preview) for
 configuration, artifact and compatibility details.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You must hand a release to somebody who won't run your workflow or pipeline. |
+| Where is it in setup? | **Advanced > Build concurrency, workarounds and version collision guard** |
+| Which setting is it? | `usePackageDeployer` |
+| Which command? | [`tuning`](../cli/tuning.md) |
+| What should you know first? | **Preview**, and off by default. BUILD and DEPLOY need Windows runners. |
+
 ## Deploy A Package As A Customer Or External Recipient
 
 Use this section when a BUILD artifact is handed to another team or customer who does
