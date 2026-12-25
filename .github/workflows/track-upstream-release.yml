@@ -3,7 +3,7 @@ name: Track Upstream Release
 run-name: ${{ github.event_name == 'schedule' && 'Track upstream release (scheduled)' || format('Track upstream release by @{0}', github.actor) }}
 
 # Opens a pull request that merges each new upstream release into this fork.
-# Configuration and token setup: docs/usage/updating.md#track-upstream-releases.
+# Configuration and token setup: docs/usage/shared-repository.md#track-upstream-releases.
 
 'on':
   schedule:

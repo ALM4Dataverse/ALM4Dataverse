@@ -1,15 +1,12 @@
-# Automated Setup
+# Guided Setup
 
-Use the guided wizard to set up an application repository for GitHub Actions or Azure
-DevOps. It creates or selects resources, writes `alm-config.psd1` and generates the
-workflows or pipelines that run the shared automation. It does not create Dataverse
-environments.
+This page explains every stage of the setup wizard. **For a first deployment, follow the
+[GitHub](../getting-started/quickstart-github.md) or [Azure DevOps](../getting-started/quickstart-azdo.md)
+quickstart instead.** It tells you which answers to give. Come back here when you add environments, change
+settings or want to know what a step does.
 
-This guide follows a basic first setup. For the complete journey to a first deployment,
-use the [GitHub quickstart](../getting-started/quickstart-github.md) or
-[Azure DevOps quickstart](../getting-started/quickstart-azdo.md). To create resources
-yourself, see [GitHub manual setup](github-manual-setup.md) or
-[Azure DevOps manual setup](azdo-manual-setup.md).
+The wizard creates or selects the resources your release needs, writes `alm-config.psd1` and generates the
+workflows or pipelines. It doesn't create Dataverse environments.
 
 ## Before You Start
 
@@ -22,43 +19,21 @@ later won't undo confirmed work. Preview identifies it as **Already applied**.
 
 Updating an existing shared repository, including seeding an empty one, waits for
 Apply. The separate shared-only create and update routes also defer their writes to
-Apply. See [when shared repository changes happen](../usage/updating.md#choose-an-update-strategy).
+Apply. See [when shared repository changes happen](../usage/shared-repository.md#choose-an-update-strategy).
 
-Have the following ready:
+Use the [preparation checklist](../getting-started/prepare.md) to collect the environments, permissions,
+accounts and connections you need. Two points matter only for particular setups:
 
-- A development Dataverse environment and at least one non-production deployment
-  environment, with permission to manage application users. Setup lists environments
-  from Dataverse discovery, but you can also enter an environment URL for a deployment
-  or BUILD validation target that is not listed or that your account cannot access;
-  Preview warns when it cannot inspect that environment. A DEV environment still needs
-  access when you use **Configure solutions** to discover solutions. For a repository
-  with `requiresDataverse = $false`, you instead need Power Platform environments
-  (including environments without Dataverse); setup lists them from the Power Platform
-  admin API and also accepts a manually entered environment ID.
-- An Entra application for each target, or permission to create one and configure its
-  authentication. Prefer workload identity federation (WIF) over a client secret.
-- A licensed user in each environment to own and activate flows and other processes.
-  This service account is separate from the application identity.
-- The unique names of the unmanaged solutions in development, in dependency order.
+- **An environment you can't sign in to.** You can enter the address of a deployment or BUILD validation
+  target that setup doesn't list. Preview warns when it can't inspect one. Setup does need access to
+  development, because it reads your solutions from there.
+- **Environments without Dataverse.** For a repository with `requiresDataverse = $false`, setup lists Power
+  Platform environments instead and also accepts an environment ID. See
+  [Dataverse requirement](dataverse-requirement.md).
 
-### Tools
-
-Setup needs network access to your Git platform and Microsoft services.
-
-| Where you run setup | What you need |
-| --- | --- |
-| Windows in XrmToolBox | [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library, XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime. |
-| Windows in PowerShell | Windows PowerShell 5.1 or PowerShell 7. |
-| Linux | PowerShell 7 and Git. |
-| [Azure Cloud Shell](https://shell.azure.com) | Nothing to install; choose PowerShell. |
-| Dev Container | Open the provided container and read the device code shown in the terminal. |
-
-### Platform Permissions
-
-| Platform | What you need |
-| --- | --- |
-| GitHub Actions | Permission to create or configure a repository with Actions enabled, including its workflows, variables, secrets and environments. Check [GitHub plan limitations](github-manual-setup.md#github-licence-limitations). Setup uses the GitHub CLI and requests its `workflow` scope; on Windows it can download a temporary CLI if needed. |
-| Azure DevOps | An organization with [suitable agent capacity](platform-limitations.md), and project administrator rights (or collection administrator rights to create a project). The organization and Dataverse environments must use the same Entra tenant. See [organization requirements](azdo-organisation-requirements.md). |
+For the rights you need on each platform, see [GitHub plan limitations](github-manual-setup.md#github-licence-limitations)
+or [Azure DevOps organization requirements](azdo-organisation-requirements.md). GitHub setup uses the GitHub CLI and asks
+for its `workflow` permission.
 
 > [!CAUTION]
 > Use separate application identities for production and non-production. Standard setup
@@ -75,141 +50,19 @@ Setup needs network access to your Git platform and Microsoft services.
 > see [Cloud selection](platform-limitations.md#cloud-selection) for the current support
 > note and feedback link.
 
-**First run:** start with the released wizard, choose your application and shared repositories, map development and one test target, select solutions, then preview and apply. [Skip to the wizard](#guided-setup) if it's already open. Optional features can wait until the first test deployment works.
-
 ## Run Setup
 
-### In XrmToolBox (Recommended on Windows)
+- **On Windows (recommended):** open [ALM4Dataverse Setup and
+  Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) in XrmToolBox. You don't need to
+  connect to Dataverse first. Choose an existing folder, an existing repository or a new one. Each version of the
+  tool uses the matching ALM4Dataverse release.
+- **In your browser, on any computer:** [run the setup script](run-setup-script.md). That page also covers Azure
+  Cloud Shell and the terminal menu.
+- **For a repository you've already set up:** [rerun setup](#re-running-setup) from your copy of it.
+- **Power Platform ToolBox Desktop (coming soon):** the same tool is waiting for marketplace approval. Until then you
+  can [sideload it](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
 
-Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
-from the XrmToolBox Tool Library, then open it from the XrmToolBox **Tools** tab. You do
-not need to connect to Dataverse first. Choose an existing folder, an existing GitHub or
-Azure DevOps repository, or a new repository, then follow the same [guided setup
-steps](#guided-setup) inside XrmToolBox.
-
-Each tool version uses the matching ALM4Dataverse release and its setup script. From the
-same tool you can choose **Dashboard** beside a saved target or **Open dashboard** for a
-selected folder or repository to open the [project dashboard](project-dashboard.md).
-
-**Power Platform ToolBox Desktop is coming soon.** The same **ALM4Dataverse Setup and
-Dashboard** tool has been submitted to the Power Platform ToolBox marketplace and is
-waiting for approval. Until it is approved, you can
-[sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
-
-### With the Released PowerShell Script
-
-On Linux, in Azure Cloud Shell or a Dev Container, or when you prefer the command line,
-download and review the released script for your platform, then run it in PowerShell.
-Choose a reviewed release tag and replace `vX.Y.Z`; the download URL is pinned to that
-tag instead of a moving latest release. The examples also verify the download against
-the release's `SHA256SUMS` file before running it.
-
-**GitHub Actions**
-
-```powershell
-$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
-$assetName = 'setup-github.ps1'
-$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
-Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
-Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
-$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
-if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
-    throw "SHA256SUMS verification failed for $assetName."
-}
-.\setup-github.ps1
-```
-
-**Azure DevOps**
-
-```powershell
-$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
-$assetName = 'setup-azdo.ps1'
-$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
-Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
-Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
-$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
-if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
-    throw "SHA256SUMS verification failed for $assetName."
-}
-.\setup-azdo.ps1
-```
-
-Use the released script: it embeds its helpers, unlike a raw source-repository download.
-For tenant and shared-version options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
-
-### Choose the shared version
-
-When setup reads an existing `alm-config.psd1`, it checks which ALM4Dataverse version
-the repository is configured to use and shows the available choices. A branch such as
-`main` follows automatic updates; a release tag or commit SHA uses a fixed version.
-
-- **Older fixed version:** keep the current version (no upgrade) or optionally upgrade
-  and pin to an intermediate or the latest supported version. The latest upgrade is
-  highlighted first but is never selected automatically.
-- **Moving branch:** keep following the branch for automatic updates, or pin a fixed
-  version for this repository. Setup only offers a fixed version whose shared template
-  version matches the setup you are running, because it must generate files that version
-  accepts. If the version you want is not offered, run setup from that release and pin to
-  it there.
-- **Unrecognized version:** choose a supported version to upgrade and pin before setup
-  can configure the repository.
-
-Choosing an upgrade or pin changes the ALM4Dataverse version recorded in the setup
-result and generated workflows or pipelines. Keeping the current version preserves the
-configured version and does not force an upgrade.
-
-The setup map also reflects the selected version. Steps that require features not
-available in that version are shown as **Unavailable** with a short explanation in plain
-text and the version that adds support; selecting one explains why it cannot open. They
-are shown as warnings only when `alm-config.psd1` already has custom configuration for
-that feature. Preview also stops if `alm-config.psd1` contains settings the selected
-version does not support.
-
-### Project dashboard (PREVIEW)
-
-**PREVIEW:** Open the dashboard in
-[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
-from XrmToolBox: choose **Dashboard** beside a saved target, or **Open dashboard** when
-an existing folder or repository is selected. You can also open it from the setup menu
-after signing in and selecting an application repository, or run
-`.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard` directly for a read-only
-view. It shows each configured branch's commits, environments, running jobs, deployment
-results, pending approvals and release coverage. From guided setup you can start EXPORT and IMPORT, approve
-pending deployments and start read-only Environment Analysis (**PREVIEW**); results may be
-incomplete or incorrect. See [Project Dashboard (PREVIEW)](project-dashboard.md) for the
-full walkthrough, actions and screenshots.
-
-### Run in Azure Cloud Shell
-
-#### GitHub Actions
-
-Choose **PowerShell** in [Azure Cloud Shell](https://shell.azure.com), then download
-and run `setup-github.ps1` as shown above and keep the shell open. Setup prints the port
-to expose: select **Web preview**, enter that port, and choose **Open and browse**. To use
-the console menu instead, stop setup and rerun the script with `-Console`.
-
-#### Azure DevOps
-
-Choose **PowerShell** in [Azure Cloud Shell](https://shell.azure.com), then download
-and run `setup-azdo.ps1` as shown above and keep the shell open. Setup prints the port
-to expose: select **Web preview**, enter that port, and choose **Open and browse**. To use
-the console menu instead, stop setup and rerun the script with `-Console`.
-
-### Run in a Dev Container
-
-The [Dev Container](../../.devcontainer/devcontainer.json) also supports setup. Open the
-forwarded address from the VS Code Ports panel, or pass `-Console` to use the console
-menu. Sign in with the device code shown in the terminal. The container is not a
-security boundary.
-
-### Use Console Mode
-
-Pass `-Console` to the setup script to use the terminal menu instead of the browser
-wizard. See [console setup](console-setup.md) for navigation, and
-[alternative launch options](alternative-launch-options.md) to run a trusted release
-with one command.
-
-## Guided Setup
+## Guided Setup Steps
 
 The browser wizard shows a setup map and returns to it after each step. New repositories
 unlock required steps in order; an existing repository starts from its saved configuration.
@@ -224,8 +77,8 @@ and revisit them later. The terminal and browser show the activity log.
    repository**, **Create a shared repository only**, or **Update a shared repository
    only**, then sign in. Setup can initialize an empty existing repository. To create or
    update a shared repository copy without an application repository, see
-   [Create a shared repository only](#create-a-shared-repository-only) and
-   [Update a shared repository only](#update-a-shared-repository-only).
+   [Create a shared repository only](../usage/shared-repository.md#create-a-shared-repository-only) and
+   [Update a shared repository only](../usage/shared-repository.md#update-a-shared-repository-only).
 2. Select or create the application repository. For Azure DevOps, also select the
    organization and project. Keep the ALM4Dataverse extension enabled unless you must
    use Microsoft tooling only; WIF requires it.
@@ -482,99 +335,39 @@ For GitHub, supply target-specific values using the
 [variable groups](../config/azdo-environment-variable-group.md) and add approvers to
 each `<environment> deployment approvers` team; setup initially adds only you.
 
-Then follow the [GitHub quickstart](../getting-started/quickstart-github.md#2-export-your-solutions)
-or [Azure DevOps quickstart](../getting-started/quickstart-azdo.md#2-export-your-solutions)
+Then follow the [GitHub quickstart](../getting-started/quickstart-github.md#5-export-your-app)
+or [Azure DevOps quickstart](../getting-started/quickstart-azdo.md#5-export-your-app)
 to export solutions, check the build and deploy it to test. A build before the first
 export can fail because solution source is not present yet. Configure branch policies or
 PR validation separately; setup does not create them.
 
-## Create a shared repository only
+## Choose The Shared Version
 
-To create a shared repository copy without an application repository, run either setup
-script and choose **Create a shared repository only** at the first prompt, or pass
-`-CreateSharedRepositoryOnly` to skip the prompt:
+When setup reads an existing `alm-config.psd1`, it checks which ALM4Dataverse version
+the repository is configured to use and shows the available choices. A branch such as
+`main` follows automatic updates; a release tag or commit SHA uses a fixed version.
 
-```powershell
-.\setup-github.ps1 -CreateSharedRepositoryOnly
-.\setup-azdo.ps1 -CreateSharedRepositoryOnly
-```
+- **Older fixed version:** keep the current version (no upgrade) or optionally upgrade
+  and pin to an intermediate or the latest supported version. The latest upgrade is
+  highlighted first but is never selected automatically.
+- **Moving branch:** keep following the branch for automatic updates, or pin a fixed
+  version for this repository. Setup only offers a fixed version whose shared template
+  version matches the setup you are running, because it must generate files that version
+  accepts. If the version you want is not offered, run setup from that release and pin to
+  it there.
+- **Unrecognized version:** choose a supported version to upgrade and pin before setup
+  can configure the repository.
 
-Setup shows a Preview and creates and seeds the repository only after you confirm
-**Apply**. On GitHub, choose the repository owner and name and whether to create a
-public fork or a private repository. Setup creates the repository during Apply, seeds
-or aligns the shared branch from the selected upstream repository release, and configures
-its Actions access policy. On Azure DevOps, sign in, choose an existing project or create
-a new one, and name the shared repository; Apply creates the repository and seeds its
-`main` branch from the selected upstream release. Creating a new Azure DevOps project is
-a separate, confirmed write during that selection step; the shared repository is created
-only after you confirm **Apply**.
+Choosing an upgrade or pin changes the ALM4Dataverse version recorded in the setup
+result and generated workflows or pipelines. Keeping the current version preserves the
+configured version and does not force an upgrade.
 
-In the shared repository step, confirm or change the detected upstream GitHub repository
-and choose a published release to seed from; every release, including prereleases, is
-listed with the latest stable release first and selected by default. Pass
-`-UpstreamRepository` and `-UpstreamRef` to skip those prompts. For a private upstream,
-use the offered GitHub sign-in: choose an existing stored GitHub login or sign in with
-a different account. That login is used only for upstream access and does not change the
-GitHub login used for the rest of setup. This flow does not open, clone or change an
-application repository, does not edit
-`alm-config.psd1`, and does not regenerate generated workflow or pipeline files.
-
-When creation finishes, the completion screen explains how consuming repositories adopt
-the new shared repository:
-
-- Each consuming repository runs setup, chooses **Configure an existing repository**
-  (or **Set up a new application repository** for a new repository), selects the new
-  shared repository and the branch or version to follow when setup asks for the shared
-  workflow repository, and then previews and applies the changes. Setup saves the choice
-  in `alm-config.psd1` and regenerates the workflow and pipeline files.
-- A repository that follows a floating branch, such as `main` or `stable`, receives
-  later shared updates automatically and runs `APPLY-CONFIG`, or re-runs setup and
-  applies the changes, to regenerate its workflows and pipelines when the template
-  version changes.
-- A repository pinned to a fixed version ref runs setup, moves the ref forwards to the
-  new version, and applies the changes.
-
-The `alm4d shared create` command performs the same creation and seeding from the
-command line. See [Create a shared repository](../usage/updating.md#create-a-shared-repository)
-and [shared source commands](../cli/shared.md#create-a-shared-repository).
-
-## Update a shared repository only
-
-To roll a shared repository copy forward to a newer ALM4Dataverse version without
-changing any application repository, run either setup script and choose **Update a shared
-repository only** at the first prompt, or pass `-SharedRepositoryOnly` to skip the prompt:
-
-```powershell
-.\setup-github.ps1 -SharedRepositoryOnly
-.\setup-azdo.ps1 -SharedRepositoryOnly
-```
-
-Setup signs in to GitHub or Azure DevOps, selects an existing shared repository copy
-(or the public ALM4Dataverse repository directly on GitHub), assesses it against the
-selected upstream GitHub release, and offers the same update strategies as full setup.
-The shared repository step confirms the detected upstream repository and lets you choose
-a release newer than the copy's current upstream release; prereleases are included and
-the latest stable release is first and selected by default. Pass `-UpstreamRepository`
-and `-UpstreamRef` to skip those prompts. For a private upstream, reuse an existing stored
-GitHub login or sign in with a different GitHub account; that login is used only for the
-upstream and does not change the main setup login. This flow does not create a shared repository; use
-**Create a shared repository only** when none exists yet. It shows a Preview and applies
-the update only after you confirm **Apply**. This flow does not open, clone or change an
-application repository, does not edit `alm-config.psd1`, and does not regenerate
-generated workflow or pipeline files.
-
-When the update finishes, the completion screen explains what consuming repositories must
-do:
-
-- A repository that follows a floating branch, such as `main` or `stable`, runs
-  `APPLY-CONFIG` or re-runs setup and applies the changes to regenerate its workflows and
-  pipelines.
-- A repository pinned to a fixed version ref runs setup, moves the ref forwards to the new
-  version, and applies the changes.
-
-See [Shared Repository Updates](../usage/updating.md) and
-[Keep a shared copy up to date](../usage/updating.md#keep-a-shared-copy-up-to-date) for
-details.
+The setup map also reflects the selected version. Steps that require features not
+available in that version are shown as **Unavailable** with a short explanation in plain
+text and the version that adds support; selecting one explains why it cannot open. They
+are shown as warnings only when `alm-config.psd1` already has custom configuration for
+that feature. Preview also stops if `alm-config.psd1` contains settings the selected
+version does not support.
 
 ## Re-Running Setup
 
@@ -597,7 +390,7 @@ From the launcher, add `--console` for the terminal menu or `--apply-config` to 
 workflow or pipeline files instead of editing settings. The downloaded setup scripts use
 PowerShell switches instead: pass `-Console` to `setup-github.ps1` or `setup-azdo.ps1`
 (for example `.\setup-azdo.ps1 -Console`) to use the terminal menu. See
-[console setup](console-setup.md) and
+[the terminal menu](run-setup-script.md#use-the-terminal-instead-of-a-browser) and
 [Apply a Committed Configuration](apply-committed-config.md).
 
 Run the launcher only from an application repository whose configured shared source

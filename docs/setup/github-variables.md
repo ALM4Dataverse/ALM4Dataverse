@@ -49,7 +49,7 @@ secrets:
 | `DATAVERSE_URL` | Variable | URL of the target Dataverse environment, such as `https://contoso-test.crm.dynamics.com`. Find it in the Power Platform admin center on the environment's details page. |
 | `DATAVERSESERVICEACCOUNTUPN` | Variable | User Principal Name of the licensed service-account user who owns and activates processes in this target. |
 | `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Variable (optional) | Name of the Dataverse business unit for the service account when it should not be in the root business unit. Leave it unset for root; guided setup removes it when the business unit is empty because GitHub rejects empty variable values. |
-| `DataverseConnRef_<schema-name>` | Variable | Connection ID of the connection in the target environment for each connection reference. Find connection IDs in the Power Platform admin center under **Data > Connections**. Do not use the Dataverse connection-reference record ID. |
+| `DataverseConnRef_<schema-name>` | Variable | Connection ID of the connection in the target environment for each connection reference. [Copy it from the connection's address in Power Apps](dataverse-runtime-values.md#connection-ids-and-record-ids). Do not use the Dataverse connection-reference record ID. |
 | `DataverseEnvVar_<schema-name>` | Variable | Non-sensitive value for each Dataverse environment-variable definition. |
 | `AZURE_CLIENT_SECRET` | Secret (client-secret authentication only) | Secret value for the app registration. Do not add it when using WIF. |
 | Sensitive Dataverse environment values | Secret | Each sensitive environment-variable value, saved as an individual secret and mapped to its runtime name in `secrets-json`. |

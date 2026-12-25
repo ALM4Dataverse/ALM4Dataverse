@@ -40,7 +40,7 @@ Do not put secrets in `alm-config.psd1`; use the platform's variables or secrets
 
 ## Configure in guided setup
 
-The optional **Configure organization and Power Platform settings** step edits all six maps.
+The optional **Configure environment settings** step edits all six maps.
 
 The picker combines a built-in catalog of common organization and OrgDbOrgSettings
 entries with the settings reported by the connected DEV environment. Every writable

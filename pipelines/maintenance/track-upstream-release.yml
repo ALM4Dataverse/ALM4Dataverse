@@ -1,7 +1,7 @@
 # Opens a pull request that merges each new GitHub upstream release into this Azure Repos
 # fork. It is the Azure DevOps counterpart of
 # .github/workflows/track-upstream-release.yml and runs the same script.
-# Configuration and permissions: docs/usage/updating.md#track-upstream-releases.
+# Configuration and permissions: docs/usage/shared-repository.md#track-upstream-releases.
 #
 # Optional pipeline variables:
 #   UPSTREAM_REPOSITORY            Upstream 'owner/name' (default ALM4Dataverse/ALM4Dataverse).

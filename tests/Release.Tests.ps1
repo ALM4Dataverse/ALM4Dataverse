@@ -123,10 +123,7 @@ Describe 'Release packaging' {
             $content | Should -Not -Match 'releases/latest' -Because "$relativePath must pin code execution to a reviewed tag"
         }
         $tagPinnedDocs = @(
-            'docs/setup/alternative-launch-options.md'
-            'docs/setup/automated-setup.md'
-            'docs/getting-started/quickstart-github.md'
-            'docs/getting-started/quickstart-azdo.md'
+            'docs/setup/run-setup-script.md'
         )
         foreach ($relativePath in $tagPinnedDocs) {
             $content = Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw
@@ -134,7 +131,7 @@ Describe 'Release packaging' {
             $content | Should -Match 'setup-(?:github|azdo)\.ps1'
             $content | Should -Match 'SHA256SUMS'
         }
-        foreach ($relativePath in @('docs/setup/automated-setup.md', 'docs/getting-started/quickstart-github.md', 'docs/getting-started/quickstart-azdo.md')) {
+        foreach ($relativePath in $tagPinnedDocs) {
             $content = Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw
             $content | Should -Match 'Get-FileHash'
             $content | Should -Match 'SHA256SUMS verification failed'

@@ -1,166 +1,159 @@
 # Quickstart: GitHub Actions
 
-This is the shortest path from nothing to a first deployment with GitHub Actions. It
-uses automated setup and defaults throughout; each step links to the detail if you need
-it. For Azure DevOps, use the
-[Azure DevOps quickstart](quickstart-azdo.md).
+Take one app from development to test with GitHub Actions. You'll use a guided wizard in XrmToolBox, so you don't
+write any workflows yourself. Allow about an hour once [everything you need is ready](prepare.md).
 
-Expect about an hour, most of it answering setup prompts and waiting for the first
-EXPORT, BUILD and DEPLOY.
-
-## Before You Start
-
-- A GitHub account or organization where you can create or configure a repository,
-  including its workflows, variables, secrets and environments. For a private
-  repository, check the [GitHub plan limitations](../setup/github-manual-setup.md#github-licence-limitations)
-  because the supplied jobs require GitHub environments.
-- A development Dataverse environment and at least one non-production deployment
-  environment, with permission to create application users and assign security roles.
-- Permission to create an Entra app registration, or an existing app registration you
-  can use for each environment. A separate identity for production is recommended.
-- A licensed Dataverse user in each environment to own and activate processes (the
-  service account). This is separate from the application identity.
-- The unique names of the unmanaged solutions in development, in dependency order.
-- On Windows, [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
-  from the XrmToolBox Tool Library. Alternatively use Windows PowerShell 5.1 or
-  PowerShell 7 on Windows, or PowerShell 7 and Git on Linux, with internet access.
-  Setup can download a temporary GitHub CLI on Windows if needed. You can also run
-  setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell).
-
-## Choose A Setup Route
-
-Both routes end the same way: the workflows in `.github/workflows/` are generated
-automatically from `alm-config.psd1` — you never edit them by hand. The difference is who
-creates everything else.
-
-| | Automated setup | Manual setup |
-| --- | --- | --- |
-| Who does the work | One guided wizard, opened in ALM4Dataverse Setup and Dashboard in XrmToolBox or run with the script in PowerShell locally or in Azure Cloud Shell with internet access | You create the repository settings, environments and credentials yourself, step by step |
-| `alm-config.psd1` | Setup writes it from your answers | You write and commit it yourself |
-| Workflows | Generated from `alm-config.psd1` by setup at the end | Generated from `alm-config.psd1` by the APPLY-CONFIG workflow (or `-ApplyConfig` locally) |
-| Choose when | Recommended: use ALM4Dataverse Setup and Dashboard in XrmToolBox on Windows, or run the script on any computer or Azure Cloud Shell | Running PowerShell locally is restricted, or you want to create each resource yourself |
-
-The automated route is the default. Its prerequisites and guided steps are in
-[GitHub automated setup](../setup/automated-setup.md); the manual route's prerequisites and
-steps are in [GitHub manual setup](../setup/github-manual-setup.md).
-
-New to the vocabulary? The [glossary](../concepts/glossary.md) explains the terms used
-below.
+Using Azure DevOps instead? Follow the [Azure DevOps quickstart](quickstart-azdo.md).
 
 > [!IMPORTANT]
-> For this exercise, use development and test only. Some creation prompts take
-> effect before Preview and survive cancellation. Check [what changes immediately](../setup/automated-setup.md#before-you-start)
-> before confirming. Verify which roles the deployment identity will receive.
+> Use development and test only. Setup can create accounts and give them administrator roles in the environments
+> you choose, so check each environment name before you confirm it.
 
-## 1. Run Setup
+## 1. Open Setup
 
-On Windows, install
-[ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/)
-from the XrmToolBox Tool Library and open it from the **Tools** tab. You do not need to
-connect to Dataverse first. The tool runs the same guided wizard inside XrmToolBox and can
-open the project dashboard for a saved target.
+1. Finish the checklist in [Prepare for your first deployment](prepare.md).
+2. In XrmToolBox, open the **Tool Library** and install
+   [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/).
+3. Open it from the **Tools** tab. You don't need to connect to Dataverse first.
+4. Under **Start a new setup**, choose **GitHub Actions** and **New repository**. Use **Existing repository** if you
+   already have an empty one.
+5. Sign in when asked.
 
-Power Platform ToolBox Desktop support is coming soon while the marketplace listing waits
-for approval; see [Run Setup](../setup/automated-setup.md#run-setup) for the side-loading
-link and the requirements.
+![The tool in XrmToolBox, with choices for the platform, repository and version](images/xrmtoolbox-setup-launcher.png)
 
-Alternatively, open PowerShell in an empty working folder, download the released setup
-script from a reviewed release tag, and read it before running it. Replace `vX.Y.Z` with
-the tag you reviewed rather than relying on a moving latest release. This example also
-verifies the download against the release's `SHA256SUMS` before running it:
+Not on Windows, or can't use XrmToolBox? [Run the setup script](../setup/run-setup-script.md). It opens the same
+wizard in your browser. If your organization doesn't allow either, use [GitHub manual setup](../setup/github-manual-setup.md).
 
-```powershell
-$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
-$assetName = 'setup-github.ps1'
-$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
-Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
-Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
-$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
-if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
-    throw "SHA256SUMS verification failed for $assetName."
-}
-.\setup-github.ps1
-```
+## 2. Answer The Main Questions
 
-The script opens a guided wizard in your browser. Pass `-Console` to use the console menu
-instead. In Azure Cloud Shell, setup prints the port to expose through the **Web preview**
-menu and the wizard opens in the new tab.
+Setup shows a map of steps and tells you which is next. For a first deployment, use these answers and leave
+everything marked optional alone, except **Configure solutions**.
 
-You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
-choose PowerShell and download and run the script as described there.
-
-Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
-deployment, choose your solutions in dependency order, your test environment first, and
-a workload identity federation (WIF) application identity. WIF lets GitHub sign in to
-Azure without storing a client secret; it is the recommended authentication choice. Skip
-BUILD validation for now; you can enable it later (see
-[BUILD validation](../usage/building-releases.md#build-validation)). At the end, setup
-lists what it changed. If it opened pull requests, review and merge them before
-continuing.
-
-Check that the generated files have reached the intended branch. Save and publish your maker changes. Coordinate with anyone else using development: EXPORT captures all configured solutions.
-
-## 2. Export Your Solutions
-
-This exercise uses a writable `main`. EXPORT pushes directly, without a pull request.
-If `main` already requires review, use [the integration branch pattern](../usage/branching-strategies.md#main-and-develop) instead. Export to `develop`, review the diff and merge into `main` before following the deployment steps. Don't disable branch protection.
-
-In your application repository on GitHub, open **Actions**, select **EXPORT**, choose
-**Run workflow** on `main` and enter a commit message such as `Initial export`.
-
-EXPORT copies the solutions from development into `solutions/` and commits them. Inspect the commit and check the solution changes. If nothing changed, there may be no new build. See
-[exporting changes](../usage/exporting-changes.md).
-
-## 3. Check The Build
-
-EXPORT starts **BUILD** automatically for its new commit. When BUILD succeeds, it
-publishes a GitHub prerelease tagged with the build version, for example `v1.0.42-main`.
-That package is what every environment will receive, unchanged.
-
-If BUILD fails, open the failing step and look it up in
-[troubleshooting](../usage/troubleshooting.md).
-
-## 4. Deploy To Test
-
-Check **Configure GitHub deployment strategy** or `GitHubDeploymentPromotionMode` in `alm-config.psd1`. Your plan limits the available protections. The configured mode decides what happens next.
-
-| Mode | What to do after BUILD |
+| Step | What to choose |
 | --- | --- |
-| `environment-approval` | BUILD dispatches **DEPLOY-main** with the exact build. Check the run targets test. Required reviewers must approve if configured; without protection, later stages can run automatically. |
-| `manual-gate-tag` | No automatic first deployment. In Actions, run **DEPLOY-main**. Enter the test target in `target-environment` and the release tag from step 3 in `build-run-name`. Run each subsequent stage separately for the same build. |
+| **Select cloud** | Keep **Public cloud**, unless your organization uses a government or national cloud. |
+| **Select shared workflow repository** | Keep the public ALM4Dataverse repository, which is offered first. You don't need your own copy. |
+| **Configure GitHub deployment strategy** | Keep the suggested choices. You'll start each deployment yourself. |
+| **Configure Dataverse requirement** | Keep **Yes**. |
+| **Choose branches and environments** | Choose **main only**, then add your environments as described next. |
+| **Configure solutions** | Add your solutions. Put a solution above any others that depend on it. |
 
-Never leave the build selector blank for a promotion or retry: it can select a newer successful build. See [choosing a build and target](../usage/deploying.md#choose-a-build-and-target).
+### Add Development And Test
 
-Record the deployed build and solution version. As a test user, complete one real task in your app. If it sends anything to another system, confirm that it arrived in the **test** system. If the run failed, [check what completed before retrying](../usage/troubleshooting.md#solution-import-upgrade-or-process-activation).
+Under `main`, open **DEV**, turn it on and choose your development environment. Then choose **Add a deployment
+environment**, select your test environment and give it a short name such as `TEST`.
 
-## 5. Add Production
+![The steps for the development environment: environment, credentials and service account](../setup/screenshots/github-dev-menu.png)
 
-First decide who must review changes, and [protect the path to production](../concepts/source-control.md#protect-the-path-to-production).
-If approval must precede entry to `main`, move routine exports to an integration branch,
-protect `main` and rehearse a reviewed merge. Require checks on the intended commit.
-Keep control of the release rules separate from production approval. Prove a rejected
-approval stops a test deployment before relying on that control in production.
+For each one, setup asks for:
 
-When test deployments are working:
+- **Credentials.** Let setup create an app registration, or enter the one you were given. Keep **Workload Identity Federation**, so there's no password to store.
+- **Service account.** Enter the licensed account that will own your flows.
 
-1. [Re-run setup for your existing repository](../setup/automated-setup.md#re-running-setup)
-   and add your production environment. Use a separate application
-   identity for production.
-2. Verify the protection rules on the production environment itself. Where required reviewers aren't supported, [manual gate tags](../setup/github-manual-setup.md#manual-gate-tag-promotion) prove order only. If you require an independent decision, provide an enforced external gate or use a plan that supports it before proceeding.
-3. Promote the exact release tested. For a manual run, select production and supply the tested release tag. If a new build was needed, test that build first.
+If you're asked about BUILD validation, leave it off for now.
 
-## Next Steps
+![Choosing how the deployment signs in, with workload identity federation recommended](../setup/screenshots/github-authentication-type.png)
 
-- Understand what ALM4Dataverse does and doesn't do for you:
-  [responsibilities and limits](../concepts/responsibilities.md).
-- Learn what each file in your repository is for:
-  [application repository layout](../concepts/application-repository.md).
-- Keep project analyzers aligned with the recommended baseline:
-  [recommended static analysis](../setup/static-analysis.md).
-- Supply connection references, environment-variable values and secrets per target:
-  [GitHub variables checklist](../setup/github-variables.md).
-- Choose how branches map to environments:
-  [branching strategies](../usage/branching-strategies.md).
-- Add configuration data, plug-ins, web resources or Code Apps:
-  [writing hooks](../usage/writing-hooks.md) and
-  [adding Dataverse components](../usage/adding-dataverse-components.md).
+> [!WARNING]
+> Setup asks before it creates an app registration, repository or secret, and creates it as soon as you agree.
+> Canceling setup later doesn't remove it.
+
+### Add Your Solutions
+
+Open **Configure solutions**, choose **Add a solution** and pick yours from development. Use the arrows to put them
+in order.
+
+![Two solutions in dependency order, with the shared one first](../setup/screenshots/solutions-configuration.png)
+
+## 3. Enter Test's Connections And Values
+
+Skip this if your app has no connection references or environment variables.
+
+After you choose your solutions, setup finds the connections and values they need. In **Choose branches and
+environments**, open **Environment values** under `TEST`. An amber warning means something is missing.
+
+Enter the connection IDs and values you [collected earlier](prepare.md#prepare-connections-for-test).
+
+![Environment values for test, showing which connections and variables are configured or missing](../setup/screenshots/dataverse-runtime-values-editor.png)
+
+You'll see the same item under **DEV**. You need those values before you first run IMPORT, not for this
+exercise.
+
+## 4. Preview And Apply
+
+1. Choose **Preview changes**. Nothing changes yet. Check that every environment address is the one you meant.
+2. Choose **Apply changes** and confirm.
+3. Read the results. If setup opened a pull request, merge it before you continue.
+
+If Apply stops partway, fix the problem it reports and apply again. It doesn't undo what it already finished.
+
+### Share The Connections
+
+If your app has connections, do this before you deploy. DEPLOY turns your flows on as the app registration, so
+it needs permission to use them.
+
+Sign in to [Power Apps](https://make.powerapps.com) as the service account and select the test environment. Open
+each connection, choose **Share**, and add the app registration for test with **Can use** permission.
+
+## 5. Export Your App
+
+EXPORT copies your solutions from development into the repository.
+
+1. In development, save and publish your changes. EXPORT takes **everything** in your configured solutions,
+   including a colleague's unfinished work.
+2. In your repository on GitHub, open **Actions**, select **EXPORT**, then choose **Run workflow** on `main`.
+   Enter a message such as `Initial export`.
+3. Open the repository's **Code** page. You should see a `solutions` folder containing your app.
+
+If EXPORT can't write to `main` because the branch requires pull requests, don't remove the protection. Rerun setup
+and use [main and develop](../usage/branching-strategies.md#main-and-develop).
+
+## 6. Check The Build
+
+Stay in **Actions**. **BUILD** starts by itself after EXPORT. When it finishes, open **Releases** on the repository's
+main page. You'll see a prerelease named after the build, for example `v1.0.42-main`. Copy that name.
+
+A build is one numbered package. Test and production both get this exact package.
+
+## 7. Deploy To Test
+
+1. In **Actions**, select **DEPLOY-main** and choose **Run workflow**.
+2. In `target-environment`, enter the short name you gave test, such as `TEST`.
+3. In `build-run-name`, enter the build name you copied. If you leave it blank, GitHub uses the newest build,
+   which might not be the one you checked.
+4. Run it and wait for it to finish.
+
+> [!NOTE]
+> If you chose `environment-approval` in setup, BUILD starts DEPLOY for you. Check that the run is for the build you
+> expect, and approve it if you added reviewers.
+
+If it fails, read the first step with an error and look it up in [troubleshooting](../usage/troubleshooting.md)
+before you try again.
+
+**Then check that the app works.** Sign in to test as an ordinary user and complete one real task. If the app
+sends something to another system, confirm that it arrived there. A green run proves the steps finished, not that
+your app works.
+
+You now have a repeatable release. Try it once more: change a label in development, then repeat steps 5 to 7.
+
+## 8. Before You Use It For Real
+
+You chose `main` only because it's the quickest way to learn. It has no review step, and most teams need one.
+
+1. **Agree how your team will work.** Read [How your team works](../concepts/how-your-team-works.md) together. It
+   covers who does what each week, and the few rules that prevent lost work.
+2. **Add a review step.** Rerun setup and move your development environment to a `develop` branch, as described in
+   [main and develop](../usage/branching-strategies.md#main-and-develop). Then
+   [protect `main`](../concepts/source-control.md#protect-the-path-to-production).
+3. **Add production.** [Rerun setup](../setup/automated-setup.md#re-running-setup) and add it after test, with its
+   own app registration and service account. [Prepare its connections](prepare.md#prepare-connections-for-test) too.
+4. **Check that somebody must approve.** On a private repository, GitHub enforces required reviewers only on
+   Enterprise Cloud. Without them, ALM4Dataverse checks that test succeeded first, but anyone who can run the
+   workflow can deploy. See [what each platform enforces](../concepts/approvals-and-releases.md#what-each-platform-enforces).
+   Then reject one test deployment, to prove that the approval really stops it.
+5. **Plan for a bad release.** An older build isn't a dependable way back. Decide
+   [how you'd recover](../concepts/recovery-and-operations.md) before you need to.
+6. **Release the build you tested.** Run **DEPLOY-main** again with production as the target and **the same build name** you tested.
+
+To add data, plug-ins, web resources or other parts to your release, see
+[what a release can carry](../usage/adding-dataverse-components.md).

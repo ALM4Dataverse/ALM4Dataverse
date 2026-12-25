@@ -8,6 +8,20 @@ solution with none of those, you may not need it.
 The project's maintainers wrote this comparison. Check the claims that matter to you against [what
 it does and what stays with you](responsibilities.md) and a trial on one of your own applications.
 
+## The Short Answer
+
+- **Choose Power Platform Pipelines** if each release is one solution, makers should deploy it from Power Apps,
+  and your targets can be Managed Environments.
+- **Choose ALM4Dataverse** if a release needs several solutions, code, data or scripts together, or if somebody
+  must review the source first. You get this without writing or maintaining pipelines.
+- **Build your own** if you need something ALM4Dataverse can't do, and you have people to maintain it for years.
+
+> [!IMPORTANT]
+> **Check approvals before you choose GitHub.** For a private repository, GitHub enforces required reviewers only on
+> Enterprise Cloud. On Pro or Team, ALM4Dataverse can check that a build passed the previous stage, but nothing stops
+> one person from releasing alone. Azure DevOps includes approval checks. See [choosing between
+> them](../setup/platform-limitations.md#choosing-between-github-and-azure-devops).
+
 ## Choose A Route
 
 | What you need | Power Platform Pipelines | ALM4Dataverse | Your own shared pipelines |
@@ -15,7 +29,8 @@ it does and what stays with you](responsibilities.md) and a trial on one of your
 | **Who starts a release** | Makers, from inside Power Apps | Anyone you allow to run a workflow or pipeline | Whatever you design |
 | **What one release carries** | One solution, with its connection references and environment variables | Several solutions in dependency order, plus data, compiled code, scripts and other configured items | Whatever you build |
 | **Source review before release** | Separate; the solution comes from the development environment | The package is built from a commit; you configure the pull-request rules | You build the packaging step |
-| **Production approval** | Extensions and delegated deployments | Azure DevOps checks or GitHub environment rules, which depend on your plan | The same platform controls |
+| **Production approval** | Extensions and delegated deployments | Azure DevOps checks, or GitHub required reviewers if your plan includes them | The same platform controls |
+| **What makers do differently** | Choose a stage and deploy | Export to Git, then follow [the team's release route](how-your-team-works.md) | Whatever you design |
 | **Target requirements** | Managed Environments with premium use rights | No Managed Environments requirement | No Managed Environments requirement |
 | **What you maintain** | Pipeline host and permissions | Git platform, identities, hooks and shared-version updates | All of that, and the release code itself |
 | **Who supports it** | Microsoft | An open-source project and your team | Your team |
@@ -121,7 +136,7 @@ place, but it **doesn't reach a pinned application until that application moves 
 - **Keep a list of every application's pin.** `alm4d version status` reports one repository at a
   time. For a repository that can't move, record why, who owns the exception and when it ends.
 - **Use configuration or hooks before a fork.** A fork can hold [organization-wide
-  defaults](../config/alm-config.md#advanced---fork-configuration), but you then have to merge every
+  defaults](../config/alm-config.md#advanced-fork-configuration), but you then have to merge every
   upstream release.
 - **Count your shared copies on Azure DevOps.** Setup imports one into each project, and each needs
   updating.
@@ -154,7 +169,7 @@ upgrade from every version you support, make migrations run unattended, and set 
 before the first release because they're easier to loosen later than to tighten.
 
 BUILD can produce a [package that a customer
-deploys](../usage/deploying.md#deploy-a-package-as-a-customer-or-external-recipient) (**PREVIEW**).
+deploys](../usage/package-deployer.md#deploy-a-package-as-a-customer-or-external-recipient) (**PREVIEW**).
 It isn't a Microsoft Marketplace submission. For that, follow Microsoft's [Marketplace
 package](https://learn.microsoft.com/en-us/power-platform/developer/marketplace/create-package-app)
 and certification steps.
@@ -165,7 +180,7 @@ ALM4Dataverse is MIT-licensed community software without a Microsoft support con
 [releases and contributors](https://github.com/ALM4Dataverse/ALM4Dataverse) and decide whether
 that's enough. Then reduce what you'd have to solve in a hurry:
 
-- [Create a shared copy you control](../usage/updating.md#create-a-shared-repository) and pin a
+- [Create a shared copy you control](../usage/shared-repository.md#create-a-shared-repository) and pin a
   tested version. On GitHub, applications can use the public repository directly, so you might not
   have a copy yet.
 - Remember that a copy doesn't include everything. Jobs also install PowerShell modules, the Power

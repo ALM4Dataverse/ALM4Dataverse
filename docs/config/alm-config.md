@@ -269,7 +269,7 @@ setup edit cannot silently drop them.
 
 <a id="organization-settings"></a>
 
-## Advanced - Fork Configuration
+## Advanced Fork Configuration
 
 To customize this configuration in a custom fork, you can edit the `alm-config-defaults.psd1` file in the ALM4Dataverse repository root.
 

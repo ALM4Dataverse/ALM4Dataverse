@@ -102,7 +102,7 @@ for the command reference.
 - **Shared repository copy:** an unmodified fork or Azure Repos copy should usually be
   fast-forwarded from upstream. Use pull-request tracking only when the copy has local
   changes or policy requires review. See
-  [Keep A Shared Copy Up To Date](../usage/updating.md#keep-a-shared-copy-up-to-date).
+  [Keep A Shared Copy Up To Date](../usage/shared-repository.md#keep-a-shared-copy-up-to-date).
 
 ## What An Update Does Not Change
 
