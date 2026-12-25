@@ -658,7 +658,7 @@ Describe 'Setup screenshot capture infrastructure' {
     }
 
     It 'sends scene interactions and saves one rendered frame' {
-        $terminal = [pscustomobject]@{ SentText = [System.Collections.Generic.List[string]]::new() }
+        $terminal = [pscustomobject]@{ SentText = [System.Collections.Generic.List[string]]::new(); ScreenVersion = 0 }
         $terminal | Add-Member -MemberType ScriptMethod -Name SendText -Value {
             param($Value)
             $this.SentText.Add($Value)
