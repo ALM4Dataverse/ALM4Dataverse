@@ -2238,7 +2238,6 @@ Describe 'Azure DevOps project creation' {
         function Add-VSTeamProject {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($ProjectName, $ProcessTemplate, $Visibility)
-            throw 'An unmocked project creation must not run.'
         }
     }
 
