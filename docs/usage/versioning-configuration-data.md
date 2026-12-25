@@ -15,7 +15,8 @@ resources and Code Apps, see [Adding Dataverse components](adding-dataverse-comp
 > explicitly, review privacy requirements, and never export passwords, tokens, or
 > customer data unintentionally.
 
-> **Concepts first:** Separate [configuration from business data](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-assets-hooks/). Plan [migration and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-migration-and-reconciliation/) separately.
+Not sure whether your records belong here? See
+[configuration, business data and integrations](../concepts/data-and-migration.md#separate-configuration-business-data-and-integrations).
 
 For custom data moves that the setting cannot express, see
 [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md). For organization
@@ -316,6 +317,9 @@ processes deletion markers in reverse entry order:
 | `'none'` | No deletion markers are written or processed. |
 | Scriptblock | Receives `($Records, $Entry, $Context)` and performs custom work. `$Records` is the deletion record array and `$Context` is the deployment hook context. |
 
+Narrowing a filter or FetchXML query has the same effect as removing the records: anything that
+stops matching becomes a deletion marker for every target. Review `deletions` in the pull request.
+
 Deletes may need the reverse of the upsert dependency order, which is why they run from
 the last entry to the first. Test deletion markers, repeated runs, and deactivation
 state/status combinations in a non-production environment before enabling them in
@@ -390,8 +394,8 @@ add `onDelete = 'deactivate'` with `deleteState` for deactivation.
 
 ## Seed A New Environment Or Migrate Existing Data
 
-Treat seeding and migration as a rehearsed release step, not as side effects of
-deployment:
+`data` entries can seed a new environment with configuration and reference rows. Rehearse it like any
+other release step:
 
 1. **Start from a known baseline.** Apply the release's solutions and configuration to a
    disposable target, then seed on top of it. Record the starting state so failures
@@ -399,23 +403,17 @@ deployment:
 2. **Order by dependency.** Use `dependsOn` so referenced records exist before the
    records pointing at them, and keep independent entries parallel only where order
    doesn't matter (see [Run Independent Jobs In Parallel](#run-independent-jobs-in-parallel)).
-3. **Match by natural key and re-run safely.** Entries upsert by their configured keys,
-   so a re-run converges instead of duplicating. Exercise the re-run in rehearsal —
-   including your [removed-record behaviour](#handle-removed-records) — before cutover.
-4. **Rehearse the real load.** Run the same extract and load against a target with
-   realistic volume and representative users, timed, at least once. Tune batching and
-   parallelism against service limits, not the development machine.
-5. **Reconcile before sign-off.** Compare counts and control totals, verify keys and
-   relationships, sample the business assertions users depend on, and record every
-   rejected or manually fixed row in an exception register with an owner. The load is
-   finished when the business can use the data, not when it stops logging errors.
-6. **Escalate deliberately.** Configuration and reference rows belong in `data`
-   entries. Bounded schema-transition movement belongs in a `dataMigrations` hook.
-   Large, historical or cross-system movement belongs in a separate, evidenced
-   migration process with its own rehearsal and reconciliation — see
-   [Migrate From Hooks](#migrate-from-hooks) for the boundary, and
-   [Migration rehearsal, cutover and reconciliation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-migration-and-reconciliation/)
-   for the cutover discipline.
+3. **Match by natural key and run it twice.** With matching keys configured, a second run updates the same
+   records instead of duplicating them. Check that, and your
+   [removed-record behavior](#handle-removed-records), before you use it in production.
+4. **Use realistic volume.** Tune `dataJobs.maxParallel` against the target's service limits, not a
+   small development set.
+
+Don't stretch `data` to carry business records. Put a small move that belongs to a schema change in a
+`dataMigrations` or `afterData` [hook](writing-hooks.md#choose-the-hook-point). Run a large, historical
+or cross-system move as a separate process. [Data and migration](../concepts/data-and-migration.md)
+explains how to choose, [rehearse and cut over](../concepts/data-and-migration.md#rehearse-then-cut-over),
+and [reconcile the result](../concepts/data-and-migration.md#reconcile-in-layers).
 
 ## Convert From A CMT Schema
 

@@ -5,10 +5,9 @@ values. You can instead read variables from a repository JSON file and secrets f
 Azure Key Vault, separately, for every environment and with optional per-environment
 overrides. The CLI equivalent is [`alm4d value-source`](../cli/value-source.md).
 
-> **Concepts first:** where a value lives decides who can change it, how that change is
-> reviewed, and how it rotates. See
-> [Environment-specific settings, values and secrets](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/settings-and-secrets/)
-> in the Enterprise ALM guide before choosing a source.
+Where a value lives decides who can change it, how that change is reviewed and how it rotates. See
+[Decide where each value lives](../concepts/settings-and-connections.md#decide-where-each-value-lives)
+before you choose a source.
 
 ## Configure In Guided Setup
 

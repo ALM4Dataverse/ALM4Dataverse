@@ -4,10 +4,9 @@
 `postDeploy` hook, and before post-deployment settings. It connects solution components that ship in a solution to the users
 and teams that exist in each target environment.
 
-> **Concepts first:** role definitions ship in solutions, but assignments are
-> per-environment facts about principals that must exist. See
-> [security roles, teams and assignments](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/deployment-identities/)
-> in the Enterprise ALM guide.
+Role definitions ship in solutions, but who has them differs in each environment. To choose between
+group teams, these rules and manual administration, see
+[Decide who gains or loses access](../concepts/identities-and-access.md#decide-who-gains-or-loses-access).
 
 Use it for:
 

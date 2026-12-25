@@ -12,7 +12,8 @@ files that BUILD copies into the artifact, including your deployment hooks.
 > configuration-record versioning needs the `data` setting, not a hook; see
 > [Version configuration data](versioning-configuration-data.md).
 
-> **Concepts first:** Decide [whether the logic belongs in a hook, a pipeline or configuration](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/your-own-pipelines/).
+See [when a hook is the right choice](../concepts/data-and-migration.md#use-a-hook-only-when-settings-cant-do-the-job)
+for the trade-offs, including why large data moves belong elsewhere.
 
 ## Choose The Hook Point
 
@@ -66,7 +67,8 @@ Rules that keep hooks predictable:
   Deployment hooks run from the build artifact, not from your repository checkout.
 - **Make it safe to repeat.** Retries, redeployments, BUILD validation and IMPORT all
   rerun deployment hooks, even when every solution import is skipped. Prefer creating or updating records,
-  `-IfExists` deletes and checks for work that's already done.
+  `-IfExists` deletes and checks for work that's already done. For calls to other systems, see
+  [making hooks safe to run twice](../concepts/data-and-migration.md#make-hooks-safe-to-run-twice).
 - **Never log secrets.** Don't print whole environment-variable or configuration
   collections, and don't put secret values on a native command line.
 - **Guard optional settings.** Under strict mode, test `ContainsKey` before reading an
@@ -400,7 +402,7 @@ For local BUILD and DEPLOY runs of the full scripts, see
 
 The local run above proves one execution against one environment. For hooks whose
 logic matters — transformations, migrations, external calls — add automated tests so a
-refactor or module upgrade can't change behaviour silently:
+refactor or module upgrade can't change behavior silently:
 
 1. **Structure the hook for testability.** Define functions for the logic and keep the
    top-level call thin: run the entry point only when `$Context` is supplied, so tests
@@ -421,7 +423,7 @@ refactor or module upgrade can't change behaviour silently:
 
 2. **Dot-source and mock the boundary.** In a `*.Tests.ps1` file beside the hook, load
    the script without a context, mock the Dataverse cmdlets or wrapper functions the
-   hook calls, and assert on behaviour and outcomes — not on internal call order:
+   hook calls, and assert on behavior and outcomes — not on internal call order:
 
    ```powershell
    BeforeAll {
@@ -441,9 +443,8 @@ refactor or module upgrade can't change behaviour silently:
    check against a real non-production environment — mocked tests prove your logic,
    not Dataverse.
 
-This is the same code-level discipline the guide describes for compiled Dataverse
-code in [deployment hooks and scripts](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/data-assets-hooks/)
-and [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/).
+See [testing](../concepts/testing.md) for where these tests fit beside plug-in unit tests, BUILD
+validation and acceptance testing.
 
 ## Debug A Failing Hook
 
@@ -462,7 +463,6 @@ them with the `[alm]` placeholder, for example `'[alm]/custom-hooks/audit.ps1'`,
 them to the fork's `alm-config-defaults.psd1`. Keep shared hooks outside maintainer-only
 entries that are omitted from build artifacts, such as `cli`, `docs`, `setup`, `tests`,
 `tools` and `scripts`. See
-[hook script paths](#share-hooks-across-applications) and
 [updating and customizing](updating.md#choose-the-smallest-extension-point).
 
 ## Examples

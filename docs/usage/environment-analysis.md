@@ -7,10 +7,10 @@ important findings in the target environment before making deployment decisions.
 [Preview And Experimental Features](preview-features.md) for all preview capabilities
 and their limits.
 
-> **Concepts first:** a comparison is evidence, not a simulation and not a gate. See
-> [testing and validation](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/testing-validation/) and
-> [governance and operations](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/governance-and-operations/) in the Enterprise ALM
-> guide for where read-only checks sit beside deployment.
+The report is evidence for a decision. It doesn't simulate a deployment or stop one. See
+[testing](../concepts/testing.md) for the checks to use beside it, and
+[watching for breakage](../concepts/recovery-and-operations.md#watch-for-breakage-without-a-deployment)
+for using it between deployments.
 
 ## Review the Environment Analysis Report
 

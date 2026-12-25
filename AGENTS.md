@@ -124,16 +124,18 @@ Before changing a user-visible capability, follow [the documentation release rev
 Keep the README focused on fit, first deployment and operating an existing installation.
 Use [Start Here](docs/start-here.md) for the task map and [Find a setting](docs/config/alm-config.md#find-a-setting)
 for the editor, key, CLI command, default and warning links. Update both when a task changes.
-Keep [the guide](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/)
-responsible for decisions and trade-offs. Link from the product task to the relevant
-chapter and verify the chapter sends readers back to the exact operation. Check the
-released implementation, not a proposal or an unmerged branch. An external coding
-agent runs the CLI with its own access; don't attribute its controls to the product.
+Concept pages in `docs/concepts` own decisions, trade-offs and failure modes; feature pages own
+the procedure, options and limits; `docs/components` covers what one Dataverse component changes
+about a release. A concept page recommends a default, says when to choose differently, and links
+to the exact operation. Explain an idea in one place and link to it. Check the released
+implementation, not a proposal or an unmerged branch. Say which controls the product supplies and
+which the platform or the team must supply. An external coding agent runs the CLI with its own
+access; don't attribute its controls to the product.
 
 For changes to a default or generated behavior, check the quickstarts, manual setup,
 CLI example, troubleshooting advice, diagrams and version support together. Test the
 outcome when the control fails or is disabled. Include the release, evidence and
-companion guide or docs-site changes in the PR. Keep a verification step on each
+companion docs-site changes in the PR. Keep a verification step on each
 warning page. A passing Markdown check does not establish that a command is supported.
 
 Write all documentation in clear, friendly language for its intended reader. Explain

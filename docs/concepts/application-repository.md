@@ -56,7 +56,7 @@ ALM4Dataverse checks that detected npm and .NET projects use the recommended bas
 and reports gaps as advisory configuration warnings without editing project files.
 Guided setup and the CLI edit only the `staticAnalysis` settings in `alm-config.psd1`.
 See [recommended static analysis](../setup/static-analysis.md) for the packages, shared
-defaults, ownership boundary and warning behaviour.
+defaults, ownership boundary and warning behavior.
 
 ## What Never Goes In The Repository
 

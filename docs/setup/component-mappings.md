@@ -12,7 +12,69 @@ mapping, Code App or Code Site appears as a selectable subitem with its own icon
 **Add a mapping**, **Add a Code App** and **Add a Code Site** start those add flows
 directly from the setup map.
 
-> **Concepts first:** Decide [who will support source projects](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/moving-to-pro-code/), then see what changes for [bundled web resources](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/) and [Code Apps](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/code-components/).
+## Release The Code You Reviewed
+
+A solution carries compiled output: a DLL, a control bundle or minified JavaScript. Reviewers read
+source. Without a mapping, the package contains whatever was last registered or uploaded in development,
+which may be a build from somebody's laptop that matches no commit.
+
+A mapping closes that gap. BUILD compiles the commit it is packaging and puts the result into the
+solution, replacing the exported copy. Use one for any code your team maintains in the repository.
+Without one, uploading to development and running EXPORT still works for a small static file that you
+edit directly.
+
+Before adding a language or framework, decide who will support it after its author moves on.
+[Testing](../concepts/testing.md) and [static analysis](static-analysis.md) cover the checks that belong
+in the project itself.
+
+| Component | What to configure | Watch for |
+| --- | --- | --- |
+| Plug-in package | Map the built `.nupkg` | Dataverse [doesn't let you change the package's name or version](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/build-and-package#dependent-assemblies) once it is registered. Keep both fixed and raise the solution version instead. |
+| Plug-in assembly | Map the built DLL | An assembly registered on its own [must be signed](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/build-and-package#sign-assemblies-before-registering-them) with a strong name. Set that up in the project. Signing for a [managed identity](../usage/managed-identities.md) is separate. |
+| Power Apps component framework (PCF) control | Map the production build to the control's folder under `Controls` in the unpacked solution | Raise the version in `ControlManifest.Input.xml`, or [the change isn't detected](https://learn.microsoft.com/en-us/power-apps/developer/component-framework/code-components-alm#versioning-and-deploying-updates). A canvas app keeps its own copy until a maker updates and republishes the app. Setup doesn't discover these controls, so add the mapping yourself. |
+| Bundled web resources | Map the output folder | Generated filenames must match the web resources that the app references. |
+| Power Apps Code App | Add the project to `codeApps`, not `mappings` | Keep the default publish method unless you need PAC, which [needs a broader role](solutions-and-solution-checker.md#code-app-publishing). |
+
+Commit the source and lockfile, not the compiled output. For Code Apps and code sites, BUILD restores the
+locked npm packages first. For a mapping, it runs only the `buildCommand` you give it. If that command is
+`npm`, point it at a package script that runs `npm ci` before the build, because a hosted runner starts
+without `node_modules`.
+
+Never compile an endpoint, key or environment ID into the output. The same build goes to every
+environment, so a value baked in for test is still there in production. Read it at run time from
+[an environment variable](dataverse-runtime-values.md) or another setting in the target.
+
+### Raise The Solution Version
+
+Merging a source change doesn't change the solution version. EXPORT raises it only for changes made in
+that export. This matters because DEPLOY skips a solution whose version is already installed, so new code
+under an old version would never arrive. BUILD's
+[version collision guard](build-export-tuning.md#version-collision-guard) stops that by failing when the
+content changed but the version didn't.
+
+When a change is source only, raise `<Version>` in `solutions/<name>/Other/Solution.xml` in the same pull
+request. Raise the last number for an ordinary change. Raise the second number and reset the last to
+zero if the change removes a component, so that
+[DEPLOY applies an upgrade](../usage/exporting-changes.md#version-increments). After merging,
+[run IMPORT](../usage/importing-changes.md) so development has the same code and version. Otherwise the
+next EXPORT counts from the older version there. Export unfinished maker work first.
+
+### Check What Was Packed And What Runs
+
+A successful BUILD proves that the project compiled, not that the right file was packed. For a new or
+changed mapping:
+
+1. Download the build artifact, open `solutions/<name>_managed.zip` and find the component. Confirm it is
+   the new output, not the previous export.
+2. After deploying to test, run something that only the new code does. A build number shown in the app or
+   written to the plug-in trace makes this quick.
+3. For an app, read a record that exists only in the target. This catches a new bundle that still talks to
+   development.
+
+If a form still behaves as it did before, look at the script in the browser's network tools and compare
+it with the packed file. If a new private window loads the new file, the old session was cached. If both
+load the old file, check the form's library reference, the
+[solution layers](../concepts/solution-layers.md) and the mapping destination. Clearing caches won't help.
 
 ## Menu and prompt sequence
 
@@ -82,6 +144,9 @@ repository-relative path, refuses to overwrite a non-empty folder, and adds the 
 mapping, Code App or Code Site to the selected solution configuration.
 
 ![Prompt for a new plug-in project folder](screenshots/component-mapping-scaffold-plugin.png)
+
+BUILD doesn't run the starter tests or linters by itself. Add them with
+[Run Unit Tests And Linters In BUILD](../usage/quality-and-validation.md#run-unit-tests-and-linters-in-build).
 
 Setup uses published tools where available:
 

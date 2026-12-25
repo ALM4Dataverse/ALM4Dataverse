@@ -1,12 +1,18 @@
 # Power Pages Sites
 
-Choose the route by how the site is stored:
+Choose the route by how the site is stored. Run `pac pages list -v` if you don't know which
+[data model](https://learn.microsoft.com/en-us/power-platform/alm/power-pages/portals-alm) a site uses.
 
-| Site | Use |
-| --- | --- |
-| Classic site, kept as files that the Power Platform CLI (PAC) downloads and uploads | `classicPowerPagesSites`, below |
-| Single-page application that you build with npm | A solution's [`codeSites`](#power-pages-code-sites) |
-| Enhanced data model site that already ships as solution components | Nothing. The solution carries it. |
+| Site | Use | What tends to go wrong |
+| --- | --- | --- |
+| Classic site, kept as files that the Power Platform CLI (PAC) downloads and uploads. A standard data model site has to use this route because its content can't go in a solution. | `classicPowerPagesSites`, below | Recorded deletions reach every environment. Site settings keep development values unless a deployment profile changes them. |
+| Single-page application that you build with npm | A solution's [`codeSites`](#power-pages-code-sites) | The site isn't active after its first upload. Development values are compiled into the bundle. |
+| Enhanced data model or code site that already ships as solution components | Nothing. The solution carries it. | Pages and tables added after the site joined the solution [aren't included automatically](https://learn.microsoft.com/en-us/power-platform/alm/power-pages/portals-alm#enhanced-data-model-sites). Add them before each EXPORT. |
+
+Use one route for each site. An upload writes directly to the target, so a site that is also in a managed
+solution can end up with direct changes that hide the solution's later updates.
+
+With every route, someone must [check the site itself](#check-the-site-not-the-upload) after deployment.
 
 ## Classic Power Pages sites
 
@@ -164,6 +170,10 @@ To delete content: run EXPORT first so the repository is current, delete the con
 the development environment, then run EXPORT again so `.portalconfig/manifest.yml` records the
 deletion. The next BUILD and DEPLOY remove it from the other environments.
 
+> [!WARNING]
+> DEPLOY has no separate switch for deletions. Whatever `.portalconfig/manifest.yml` lists is removed from
+> every target, so review changes to that file in the pull request as carefully as the pages themselves.
+
 ## Power Pages code sites
 
 A solution's `codeSites` entry lists one or more repository-relative single-page-application
@@ -186,3 +196,21 @@ BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
 [activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
 
 Guided setup discovers and edits code sites in [component mappings](component-mappings.md#code-sites).
+
+## Check The Site, Not The Upload
+
+A successful upload or import means the content was written. It doesn't mean visitors can use the site.
+After deploying to a target:
+
+1. **Activate** the site if this is its first deployment there.
+2. **Open a changed page.** If the old version appears,
+   [clear the server-side cache](https://learn.microsoft.com/en-us/power-pages/admin/clear-server-side-cache)
+   before looking for a deployment fault.
+3. **Try it without signing in.** Public pages should load and restricted pages shouldn't.
+4. **Sign in as a user with only the intended web role.** Open a restricted page and submit a form. An
+   administrator's session doesn't test table permissions.
+5. **Check a value that differs by environment**, such as an API address or sign-in setting.
+
+[Playwright tests](../usage/adding-ui-tests.md) can repeat the page checks after each deployment.
+Don't fix what you find in the live site. The next deployment can overwrite the fix, or the fix can hide
+the next deployment. Change it in development and release it.

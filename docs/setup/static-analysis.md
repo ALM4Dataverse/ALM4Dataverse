@@ -35,7 +35,11 @@ setup-managed in the **Configuration ownership** view. Project ESLint and MSBuil
 files remain project-owned and are never modified by setup. Check [what BUILD does and
 doesn't prove](#scope-and-limits) before relying on it.
 
-> **Concepts first:** Decide [which faults tests catch and which rules catch](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/unit-testing-and-static-analysis/).
+Analyzers catch predictable mistakes, not wrong logic. See
+[Testing](../concepts/testing.md#use-analyzers-for-mistakes-you-can-predict) for how they fit with
+Solution Checker and unit tests, and
+[Run Unit Tests And Linters In BUILD](../usage/quality-and-validation.md#run-unit-tests-and-linters-in-build)
+to make their findings block a build.
 
 ## npm: JavaScript, TypeScript and React
 

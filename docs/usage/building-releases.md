@@ -134,14 +134,13 @@ folders remain packaged.
 
 Put shared `[alm]` hook scripts and their supporting files outside the excluded
 paths, in a packaged folder such as `custom-hooks/`, or DEPLOY fails with "hook script
-not found". The same packaging-boundary thinking applies to your application
-repository: deployment should only be able to execute or read files that were
-deliberately placed in the artifact from reviewed source. See
-[building releases reproducibly](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/build-process/)
-in the Enterprise ALM guide.
+not found". The same applies to your application repository: a deployment hook can only
+use files that [assets](writing-hooks.md#register-and-package-it) put in the artifact.
 
 Treat artifacts as executable deployment content: they include hooks and scripts.
-Limit write access and never package secret values or sensitive data inadvertently.
+Limit write access and never package secret values or sensitive data inadvertently. See
+[Builds And Supply Chain](../concepts/builds-and-supply-chain.md) for what must stay out and how
+to protect the code that ends up here.
 
 ## Repository configuration warnings
 
@@ -177,9 +176,14 @@ BUILD as errors; see
 
 ### What to retain for a release
 
-The evidence matters as much as the package. See [what a release artefact must prove](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/build-process/).
+Keep the package, its source commit, the release tag or pipeline run ID, and the validation
+reports. If you used an earlier build as the baseline, retain it too. GitHub and Azure DevOps
+delete these at different times, so check
+[which evidence outlives the run](../concepts/builds-and-supply-chain.md#evidence-that-outlives-the-run)
+before you need it.
 
-Record the source commit, release tag or pipeline run ID, solution versions and the dependency lock. Keep the package and the validation reports. If you used an earlier build as the baseline, retain it too. A clean install and an upgrade from the baseline test different paths. Don't promote a diagnostic artifact from a failed run. [Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
+Don't promote a diagnostic artifact from a failed run.
+[Select this exact build in DEPLOY](deploying.md#choose-a-build-and-target).
 
 ## BUILD validation
 
@@ -385,7 +389,7 @@ the operation summary instead of changing the published artifact.
 The BUILD result is useful as a merge gate: a failed build or enabled solution check marks that branch's build as failed. ALM4Dataverse does not automatically add branch protection or PR policies. Configure those in your source-control platform if a PR must not merge until validation succeeds:
 
 - **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline. The policy's pull-request runs use the target branch's version line and validation mapping, and BUILD deploys validation for the mapped target branch when the mapping includes it.
-- **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The generated BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately.
+- **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The generated BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately. A BUILD that EXPORT starts can leave the required check pending; if it does, run BUILD manually on the source branch. See [validating a pull request](branching-strategies.md#build-validation-and-pull-requests).
 
 ### Solution Check Report Outputs
 

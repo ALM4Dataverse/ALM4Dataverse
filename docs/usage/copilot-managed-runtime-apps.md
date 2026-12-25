@@ -9,9 +9,37 @@ Deploy Copilot Managed Runtime (CMR) apps from the same numbered build as your D
 solutions, including from repositories whose environments do not include Dataverse. Whether
 environments include Dataverse is a [separate setting](../setup/dataverse-requirement.md).
 
-> **Concepts first:** managed hosting changes the release contract — build identity,
-> promotion and approvals still apply, but targets are CMR apps, not environments. See
-> [Copilot Managed Runtime apps in ALM](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/copilot-managed-runtime/) in the Enterprise ALM guide.
+## Decide Whether This Fits
+
+A CMR app isn't a solution component. It runs on Microsoft-managed hosting, and each target gets its own
+app with its own ID, connections and role assignments. ALM4Dataverse finds or creates that app by display
+name, applies the target's settings and deploys the build. Agents made in Copilot Studio are different:
+they [ship in solutions](../components/copilot-studio.md).
+
+**Choose who builds the app.** This also decides what your evidence proves.
+
+| Mode | Who builds what users run | Choose it when |
+| --- | --- | --- |
+| `artifact` (default) | ALM4Dataverse, once, during BUILD | You want test and production to run the same built files. You need external artifact deployment enabled, and probably a target app created in advance. |
+| `source` | CMR, again for each target, from the packaged source | Your organization doesn't allow external artifact deployment. The source is the same, but each target gets a new build, so check that target. |
+
+**Check which approvals apply.** Microsoft's preview
+[CMR projects](https://learn.microsoft.com/en-us/copilot/managed-runtime/projects/overview) have their own
+deployment targets and approvals. ALM4Dataverse doesn't manage them, and CMR doesn't support them for
+external artifacts. The approval that counts here is the one on your Azure DevOps or GitHub
+[deployment environment](../concepts/approvals-and-releases.md). A CMR project target is also not a
+separate environment: test and production share one Power Platform environment, and a test target gets no
+data of its own. ALM4Dataverse deploys to a different environment for each target.
+
+**Choose shared connections carefully.** A shared connection lets every user work through one account.
+`allowedActions` limits what the app can do with it, but
+[doesn't filter rows](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/shared-connections).
+If users should see different records, use per-user connections, or an account that can read only what
+everyone may see.
+
+After deployment, open the app as an ordinary user, confirm that it reads the target's data and try
+something that user shouldn't be able to do. [Environment Analysis](environment-analysis.md) doesn't
+inspect CMR apps, so it won't report a difference.
 
 ## Configure in guided setup
 

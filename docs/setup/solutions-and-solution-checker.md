@@ -13,7 +13,9 @@ form with its own Edit action; Done remains below the fields. Existing mappings 
 unrelated checker settings are retained. Code App and Code Site paths are validated;
 [component mappings](component-mappings.md) can also discover and edit them.
 
-> **Concepts first:** [Choose how to handle omitted components](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solutions/). Managed update and upgrade have different effects. The cleanup option below is for unmanaged imports. Check [which components each solution should include](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/solution-layers/) before exporting it.
+Not sure where to split your solutions, or whether to split them at all? See
+[Solutions](../concepts/solutions.md). Before you export one, check that it
+[includes only what you own](../concepts/solution-layers.md#include-only-what-you-own).
 
 ## Solution settings
 
@@ -46,7 +48,8 @@ that are missing from the imported package. **Remove** is the default and only u
 their solution membership; **Delete** also deletes unshared components when a safe live
 delete operation resolves. Components in another solution are always only unlinked.
 The option requires an ALM4Dataverse version that supports stale unmanaged component
-cleanup; setup hides it for older versions. Components in another solution, system or
+cleanup; setup hides it for older versions. It has no effect on managed deployments, where an
+[upgrade](../concepts/solutions.md#install-update-or-upgrade) removes components instead. Components in another solution, system or
 managed metadata, and anything whose shared membership, layers, dependencies or delete
 target cannot be verified are never deleted; only this solution's membership is removed.
 
@@ -57,7 +60,7 @@ that the removal worked. Environment Analysis previews it.
 
 ### Managed and unmanaged packages
 
-`BUILD` packs both managed and unmanaged packages. `DEPLOY` selects the package using `deployUnmanaged`; `IMPORT` always selects unmanaged packages for every solution. Environment Analysis selects the same package as DEPLOY and reports the package kind and path in its JSON and Markdown reports; a direct analysis run can also pass `-UseUnmanagedSolutions` to force unmanaged selection like IMPORT. Use managed deployment for controlled downstream environments unless you have a specific reason to retain unmanaged customizations.
+`BUILD` packs both managed and unmanaged packages. `DEPLOY` selects the package using `deployUnmanaged`; `IMPORT` always selects unmanaged packages for every solution. Environment Analysis selects the same package as DEPLOY and reports the package kind and path in its JSON and Markdown reports; a direct analysis run can also pass `-UseUnmanagedSolutions` to force unmanaged selection like IMPORT. Use [managed deployment outside development](../concepts/solutions.md#use-managed-solutions-outside-development) unless you have a specific reason not to.
 
 ### Code App publishing
 

@@ -1,14 +1,12 @@
 # Using the ALM4Dataverse CLI from agents
 
-Give the external coding agent the application's `AGENTS.md` and only the credentials it needs for this task. An agent running shell commands can use the permissions of that shell. The instructions file does not restrict access. Keep production approval separate.
+Give the external coding agent the application's `AGENTS.md` and only the credentials it needs for this task. An agent running shell commands can use the permissions of that shell. The instructions file does not restrict access. Keep production approval separate. Before you give an agent access, decide [what it may reach and who reviews its changes](../concepts/ai-agents.md).
 
 `alm4d` is designed for tools that cannot answer prompts or interpret colored tables.
-This guide describes the stable automation contract. See the [CLI overview](overview.md)
+This page describes the stable automation contract. See the [CLI overview](overview.md)
 for the task-oriented guide, or open the matching page from the
 [command group reference](overview.md#command-group-reference) for a group's commands,
 arguments and options.
-
-> **Concepts first:** Read [security with AI agents](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/) and [why agent-authored changes need a different review](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/moving-to-pro-code/).
 
 ## Discover Commands
 
@@ -97,7 +95,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Inspect the result before any retry' }
 $apply.data | Select-Object planId, applyId, status
 ```
 
-Retain both IDs and the result. If either staging command fails, inspect the partial change set before restarting. If an action is unconfirmed, check the target before doing anything else. See [apply outcomes](#handle-apply-outcomes) and [separating agent access from deployment authority](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/ai-agents-in-delivery/).
+Retain both IDs and the result. If either staging command fails, inspect the partial change set before restarting. If an action is unconfirmed, check the target before doing anything else. See [apply outcomes](#handle-apply-outcomes) and [what plan approval does and doesn't prove](../concepts/ai-agents.md#approve-a-plan-not-a-prompt).
 
 In `pwsh`, `--json` is a shorthand for `--output json`. JSON and NDJSON modes imply
 `--no-input`, so a command never waits for a prompt.
@@ -192,6 +190,9 @@ from another unless exported with `plan export` and imported with `plan import`.
   exist; `shared update --strategy fast-forward` updates a configured shared repository
   copy from upstream after planning and confirmation. Rebase, reset and backup plans
   remain blocked with guidance.
+- `approval approve` submits an Azure DevOps approval as the signed-in user. Don't run an
+  agent in a session that belongs to a deployment approver. On GitHub the command isn't
+  implemented; people approve in the environment's review page.
 - `run watch` reports one state snapshot; use `run show` or `run logs` when polling
   from an automation loop.
 - `dashboard` (and `dashboard open`) launches an interactive process for a person.

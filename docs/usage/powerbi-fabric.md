@@ -6,7 +6,29 @@ Git-format item folders such as semantic models, reports, notebooks, lakehouses 
 data pipelines. It does not manage solution-bound Power BI components stored inside
 Dataverse solutions.
 
-> **Concepts first:** [Verify the report as a restricted user](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/outside-dataverse/). Publishing a definition alone cannot prove the right data is visible.
+## Check The Report, Not Only The Deployment
+
+DEPLOY publishes definitions. A successful run doesn't show that a report reads the right workspace,
+that its data is current or that people see only their own rows. Three mistakes get past a green
+deployment:
+
+- **The report still reads development.** Workspace, lakehouse and connection IDs in the item files belong
+  to development until `parameter.yml` replaces them.
+- **The data is old or missing.** Refresh, schedules and connections are set up separately.
+- **Everyone sees everything.** The model carries its row-level security roles, but you add their members in
+  each workspace.
+
+Test security with a real, restricted account. Row-level security
+[applies only to workspace viewers](https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security),
+not to admins, members or contributors, so a developer who sees the right total has proved nothing about
+it. For a regional sales report:
+
+1. In test, add one order for the North region and refresh the model.
+2. Sign in as a North manager with viewer access. The total includes the order.
+3. Sign in as a South manager with viewer access. The order isn't there.
+
+Repeat the check when the model's roles, its data source or the workspace's access changes. In production,
+use an existing record whose region you know instead of adding a test order.
 
 ## How it fits the lifecycle
 

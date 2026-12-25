@@ -10,7 +10,32 @@ Check these boundaries before creating repositories or promising a deployment ro
 | Execution capacity | [Job runner settings](advanced-settings.md#job-runners) select hosted, self-hosted or container jobs where supported | You supply and authorize private pools, runners and images. Verify tools, network access, isolation and job duration. Setup doesn't provision the machines. |
 | Target environment | Setup maps a branch to existing environments and configures release resources | A platform environment is not a Dataverse environment. Provision Dataverse, licenses, connections and capacity first. Check exceptions for [Dataverse-independent repositories](dataverse-requirement.md). |
 
-Compare [prices and job limits](platform-pricing-and-limits.md) and [which platform fits your controls](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/choosing-azure-devops-or-github/).
+## Choosing Between GitHub And Azure DevOps
+
+Stay on the platform your organization already uses unless one of these limits blocks you. Both run
+the same ALM4Dataverse automation, and both support workload identity federation, so neither needs a
+stored client secret. Moving between them costs history, policies, identities, approvals and
+retraining.
+
+| If this matters most | Choose | Why |
+| --- | --- | --- |
+| Independent approval on a private repository at low cost | Azure DevOps | Approval checks don't need a separate premium plan. On GitHub, required reviewers for private repositories need Enterprise Cloud. |
+| Your organization already works in GitHub | GitHub | Private repositories need a plan that includes environments. Without required reviewers, manual gate tags record the order of deployments, not somebody else's approval. |
+| Imports or BUILD validation that run longer than an hour | GitHub, or Azure DevOps with paid or self-hosted capacity | A free Azure DevOps hosted job stops at 60 minutes, even with monthly minutes left. GitHub-hosted jobs can run for 6 hours. |
+| Free hosted jobs for a repository that is already public | GitHub | Standard hosted runners are free for public repositories. Don't make an application repository public to get them. |
+| Dataverse environments outside the Azure DevOps organization's tenant | GitHub | Azure DevOps setup expects the account, organization and environments in one Microsoft Entra tenant. GitHub stores a tenant ID for each environment, but guided setup signs in to one tenant, so test this and expect some manual setup. |
+
+Neither choice changes your Power Platform licensing. Compare [prices, allowances and job
+limits](platform-pricing-and-limits.md) for the whole organization, because users, runner time and
+storage are shared across repositories.
+
+Before you commit, test two things on the plan you intend to use:
+
+1. **Time a representative upgrade.** Compare it with the limit for one job as well as the monthly
+   allowance.
+2. **Try to approve your own production deployment.** If you can, and policy requires a second
+   person, change the approval rules or the plan. See [Approvals And
+   Releases](../concepts/approvals-and-releases.md).
 
 ## Cloud selection
 

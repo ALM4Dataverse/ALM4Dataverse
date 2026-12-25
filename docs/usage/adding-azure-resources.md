@@ -5,7 +5,29 @@ components that depend on them. ALM4Dataverse validates local modules during
 BUILD and deploys configured modules automatically during DEPLOY, before
 solution imports. For Dataverse components, see [Adding Dataverse components](adding-dataverse-components.md).
 
-> **Concepts first:** [Plan for partial deployment](https://alm4dataverse.github.io/enterprise-alm-for-power-platform/stable/components/outside-dataverse/). An Azure write can survive a failed solution import.
+## Plan For Partial Deployment
+
+Azure and Dataverse don't share a transaction. Suppose DEPLOY updates a function app and the solution
+import then fails. The new function stays, and the old solution is now calling it. Nothing undoes the
+Azure change for you.
+
+Design each release so that this state still works:
+
+- **Add before you remove.** Release the new resource, setting or API version first and keep the old one
+  working. Remove the old one in a later release, after every target runs the solution that no longer
+  needs it.
+- **Make a second run safe.** After a failure, fix the cause and
+  [deploy again](deploying.md#retry-redeploy-and-recovery). The modules run again, so they must accept
+  resources that already exist.
+- **Move a module only for a reason.** Modules run before solution import by default, which suits resources
+  the solution needs. Use [`dependsOn`](../setup/deployment-ordering.md) for one that needs something from
+  the solution first.
+- **Look at the effect before approving.** [Environment Analysis](environment-analysis.md) (**PREVIEW**) can
+  show what Bicep or Terraform would change. It's information for the approver, not a saved plan that
+  DEPLOY then applies.
+
+If a resource has a different owner or is shared by several applications, release it from its own
+repository instead. A Dataverse deployment shouldn't be able to change it.
 
 ## Plan and develop
 
