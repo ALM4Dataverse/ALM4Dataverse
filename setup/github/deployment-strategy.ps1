@@ -107,7 +107,7 @@ function Invoke-SetupGitHubDeploymentStrategyEditor {
                 'Repository variables store non-sensitive values; client secrets still use environment secrets.'
                 'Changing storage after configuring branches does not move existing credentials; review the branch environments before applying.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/github-manual-setup.md#deployment-configuration' `
             -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
         if ($null -eq $selection) { return $changed }
 
@@ -124,7 +124,7 @@ function Invoke-SetupGitHubDeploymentStrategyEditor {
                     -Title "Credential storage for '$RepositoryDisplayName'" `
                     -Items $storageItems `
                     -PromptGuidanceLines @('Environment storage requires a plan that supports environments for this repository.') `
-                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md#approach-comparison' `
                     -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                 if ($null -eq $storageSelection) { continue }
                 $newUseEnvironments = ($storageSelection -eq 0)
@@ -153,7 +153,7 @@ function Invoke-SetupGitHubDeploymentStrategyEditor {
                         'manual-gate-tag requires no protection rules and works when reviewers are unavailable.'
                         'environment-approval requires GitHub environments with required reviewers; without protection rules it can deploy through every stage automatically.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/github-manual-setup.md#deployment-configuration' `
                     -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                 if ($null -eq $modeSelection) { continue }
                 $newMode = if ($modeSelection -eq 1) { 'environment-approval' } else { 'manual-gate-tag' }
@@ -173,7 +173,7 @@ function Invoke-SetupGitHubDeploymentStrategyEditor {
                         'Prefixes matter only without GitHub environments.'
                         'Unprefixed variables share one value across every target environment.'
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md#approach-comparison' `
                     -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                 if ($null -eq $prefixSelection) { continue }
                 $newPrefix = ($prefixSelection -eq 0)

@@ -24,7 +24,7 @@ jobs:
           archive="gitleaks_${version}_linux_x64.tar.gz"
           expected_sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
           download_path="$RUNNER_TEMP/$archive"
-          curl --fail --location --silent --show-error \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}" \
             --output "$download_path"
           echo "${expected_sha256}  ${download_path}" | sha256sum --check --status
@@ -85,7 +85,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           schema="$RUNNER_TEMP/azure-pipelines-schema.json"
-          curl --fail --location --silent --show-error \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             https://raw.githubusercontent.com/microsoft/azure-pipelines-vscode/9e40e814abd20917f273dd587497086f0476a563/service-schema.json \
             --output "$schema"
           echo "AZURE_PIPELINES_SCHEMA=$schema" >> "$GITHUB_ENV"

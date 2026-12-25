@@ -259,7 +259,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
         -EnvironmentConfigurations $existingEnvironmentConfigurations `
         -InitialBranchMappings $currentBranchMappings `
         -Title 'Manage deployment branches' `
-        -DocRelativePath 'docs/setup/automated-setup.md' `
+        -DocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
         -Ref $ALM4DataverseRef `
         -InitialEditTarget $initialEditTarget `
         -DataverseRuntimeValueRequirements $runtimeValueRequirements `
@@ -310,9 +310,9 @@ function Invoke-AzDoBranchEnvironmentSelection {
                         $(if ($requiresDataverse) { 'Choose the branch-specific Dataverse environment used for development and solution discovery.' } else { 'Choose the branch-specific Power Platform environment used for development and CMR app export.' }),
                         $(if ($requiresDataverse) { 'Credentials and service-account ownership are configured in separate steps.' } else { 'The environment ID is stored as POWER_PLATFORM_ENVIRONMENT_ID. Credentials are configured in the next step.' })
                     ) `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -PromptGuidanceRef $ALM4DataverseRef `
-                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -HelpRef $ALM4DataverseRef
             }
 
@@ -500,7 +500,7 @@ function Invoke-AzDoBranchEnvironmentSelection {
                     ) `
                     -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
                     -PromptGuidanceRef $ALM4DataverseRef `
-                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
                     -HelpRef $ALM4DataverseRef
             }
             if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
@@ -936,7 +936,7 @@ function Invoke-AzDoBranchAwareSetupAdvancedStep {
         -ApplyAction { return $true } `
         -ApplyActionName 'Back to setup' `
         -ReturnToCaller `
-        -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+        -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
         -HelpRef $ALM4DataverseRef
     if ($null -ne $ProviderOptions) {
         $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
@@ -1612,7 +1612,7 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Choose branches and environments'
             Help = Get-SetupStepHelpText -Name 'Choose branches and environments'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md#2-configure-branches-and-environments'
             IsComplete = $branchStepIsComplete
             SubItems = {
                 $null = & $updateDataverseRuntimeValueRequirementStateCommand `
@@ -2099,7 +2099,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure SharePoint PnP templates'
-            Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
+            Help = Get-SetupStepHelpText -Name 'Configure SharePoint PnP templates'
             HelpDocRelativePath = 'docs/usage/sharepoint-pnp-templates.md'
             IsOptional = $true
             UnavailableReason = $sharePointPnpGate.Reason
@@ -2125,7 +2125,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure Power BI and Fabric workspaces'
-            Help = 'Configure workspace-scoped Power BI and Fabric items. Workspace GUIDs and parameter values remain in provider environment variables.'
+            Help = Get-SetupStepHelpText -Name 'Configure Power BI and Fabric workspaces'
             HelpDocRelativePath = 'docs/usage/powerbi-fabric.md'
             IsOptional = $true
             UnavailableReason = $fabricGate.Reason
@@ -2153,7 +2153,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure deployment assurance'
-            Help = 'Configure preflight checks, post-deployment verification and opt-in backup environments.'
+            Help = Get-SetupStepHelpText -Name 'Configure deployment assurance'
             HelpDocRelativePath = 'docs/usage/deployment-assurance.md'
             IsOptional = $true
             UnavailableReason = $deploymentAssuranceGate.Reason
@@ -2221,7 +2221,7 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Advanced'
             Help = Get-SetupStepHelpText -Name 'Advanced'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/advanced-settings.md'
             IsOptional = $true
             Summary = {
                 'Security assignments; configuration ownership; environment value sources; runtime dependencies; deployment order and hooks; build, export and deployment tuning; Bicep/Terraform modules; static analysis; warning suppressions'
@@ -2272,7 +2272,7 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Preview changes'
             Help = Get-SetupStepHelpText -Name 'Preview changes'
-            HelpDocRelativePath = 'docs/setup/automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md#5-preview-and-apply'
             Action = {
                 Invoke-AzDoBranchAwareSetupPreview `
                     -ApplyConfig:$ApplyConfig `
@@ -2298,7 +2298,7 @@ function Invoke-AzDoBranchAwareSetup {
     }
     $publicationPlanStep = [pscustomobject]@{
         Name = 'Choose publication method'
-        HelpDocRelativePath = 'docs/setup/automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md#5-preview-and-apply'
         InputSignature = {
             @($wizardState.BranchStates | ForEach-Object { [string]$_.BranchName }) -join ';'
         }
@@ -2326,7 +2326,7 @@ function Invoke-AzDoBranchAwareSetup {
                 -DefaultCommitMessage $defaultCommitMessage `
                 -DefaultPullRequestDescription $defaultPullRequestDescription `
                 -ExistingPlan $wizardState.PublishPlan `
-                -DocRelativePath 'docs/setup/automated-setup.md' `
+                -DocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply' `
                 -Ref $ALM4DataverseRef
         }
     }
@@ -2441,7 +2441,7 @@ function Invoke-AzDoBranchAwareSetup {
                 -PublicationTarget $wizardState.PreviewPublicationTarget
             return [bool]$confirmation.Confirmed
         } `
-        -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+        -HelpDocRelativePath (Get-SetupMainHelpDocPath -Platform 'azdo') `
         -HelpRef $ALM4DataverseRef `
         -PreApplyAction $PreApplyAction `
         -ApplyAction {

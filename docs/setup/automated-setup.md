@@ -69,6 +69,9 @@ unlock required steps in order; an existing repository starts from its saved con
 **Back** returns to the previous prompt. You can leave optional settings at their defaults
 and revisit them later. The terminal and browser show the activity log.
 
+Each step says what it's for and whether you can skip it. **Learn more** opens the page about that step. Inside
+a step, the link names the page it opens. In the terminal, press **F1** instead.
+
 ![Guided setup map for a new GitHub repository](screenshots/github-menu-new-repository.png)
 
 ### 1. Select the application and shared repositories
@@ -327,6 +330,10 @@ committed configuration; it does not provision platform or Dataverse resources. 
 [Apply a Committed Configuration](apply-committed-config.md).
 
 ## After Setup
+
+The last screen lists what to do next, in order, and why.
+
+![Final setup screen with numbered next steps](screenshots/setup-completion.png)
 
 Check the summary against the application repository. Find `alm-config.psd1`, the generated workflow or pipeline files and any pull request that still needs to merge. Check the branch, development URL and first deployment target. For an unconfirmed operation, inspect the resource before repeating it. If a platform permission or connection is still missing, finish that work before starting EXPORT.
 

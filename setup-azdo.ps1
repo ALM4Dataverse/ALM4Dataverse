@@ -705,7 +705,7 @@ else {
         -PromptGuidanceLines @(
             'Choose whether this run should create a new application repository, configure one that already exists, create a shared repository copy, or only assess and update an existing shared repository copy without an application repository.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+        -PromptGuidanceDocRelativePath 'docs/getting-started/prepare.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $setupModeChoice) {
         return
@@ -848,7 +848,7 @@ if ($script:sharedRepositoryOnlyMode) {
 $startupSteps = @(
     [pscustomobject]@{
         Name = 'Authenticate with Azure DevOps'
-        HelpDocRelativePath = 'docs/setup/automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md#before-you-start'
         LockAfterCompletion = $true
         Action = {
             $authentication = Initialize-AzDoAuthentication -TenantId $TenantId -PreferredUsername $PreferredUsername
@@ -872,7 +872,7 @@ $startupSteps = @(
     }
     [pscustomobject]@{
         Name = 'Select project and application repository'
-        HelpDocRelativePath = 'docs/setup/automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories'
         LockAfterCompletion = $true
         Action = {
             $script:initialization = Initialize-AzDoProjectAndRepository `
@@ -929,7 +929,7 @@ try {
         Invoke-SetupWizard `
             -Title 'Azure DevOps setup prerequisites' `
             -Steps $startupSteps `
-            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+            -HelpDocRelativePath 'docs/getting-started/prepare.md' `
             -HelpRef $ALM4DataverseRef | Out-Null
     }
 }
@@ -1357,7 +1357,7 @@ $refreshSharedRepositoryUpdateState = {
 
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Select shared repository'
-    HelpDocRelativePath = 'docs/setup/automated-setup.md'
+    HelpDocRelativePath = 'docs/usage/shared-repository.md#shared-repository-locations'
     Summary = {
         if ([string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)) {
             "$($script:sharedRepositoryState.Name) ($($script:sharedRepositoryState.Ref))"
@@ -1407,7 +1407,7 @@ $initialSetupSteps += [pscustomobject]@{
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
-    HelpDocRelativePath = 'docs/setup/automated-setup.md'
+    HelpDocRelativePath = 'docs/usage/shared-repository.md#choose-an-update-strategy'
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
@@ -1488,7 +1488,7 @@ $initialSetupSteps += [pscustomobject]@{
                     'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
                     'The selected update runs when you choose Apply changes.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $selection) {
                 Request-SetupWizardBack
@@ -1517,7 +1517,7 @@ $initialSetupSteps += [pscustomobject]@{
                 -RepositoryName $repositoryName `
                 -DefaultBranch $backupSourceBranch `
                 -UpdateStrategy $updateStrategy `
-                -DocumentationRelativePath 'docs/setup/automated-setup.md' `
+                -DocumentationRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -DocumentationRef $ALM4DataverseRef
             $backupChoiceConfirmed = $true
         }
@@ -1813,14 +1813,7 @@ Show-SetupCompletionScreen `
     }) `
     -ActionOutcomes @($actionOutcomeReport.Items) `
     -OutcomeMessage $actionOutcomeReport.Message `
-    -NextStepLinks @(
-        $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
-            @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }
-        }),
-        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md') },
-        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/config/azdo-environment-variable-group.md') },
-        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md') }
-    )
+    -NextStepLinks @(Get-SetupFirstReleaseNextStep -PublishResult @($repoPublishResults))
 }
 catch {
     if ($webMode) {

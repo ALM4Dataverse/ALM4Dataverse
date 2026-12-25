@@ -471,7 +471,7 @@ function Get-SetupDataversePrincipalChangePlan {
                     -Title "Warning: could not check Dataverse access for '$EnvironmentName'" `
                     -Items @('Retry', 'Continue without checking') `
                     -PromptGuidanceLines $guidanceLines `
-                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md' `
                     -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue) `
                     -PreserveExistingContent
                 if ($null -eq $choice) {

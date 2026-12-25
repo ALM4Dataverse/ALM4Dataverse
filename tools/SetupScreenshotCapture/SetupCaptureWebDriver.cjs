@@ -52,6 +52,9 @@ async function waitForText(page, text, timeoutMs) {
 }
 
 async function clickText(page, text) {
+  // The previous click may still be loading the next screen.
+  await page.getByText(text).first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+
   const roleCandidates = [
     page.getByRole('option', { name: text, exact: true }),
     page.getByRole('button', { name: text, exact: true }),

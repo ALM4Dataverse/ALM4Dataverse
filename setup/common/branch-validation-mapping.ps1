@@ -325,7 +325,7 @@ function Select-BranchEnvironmentMapping {
                     'Use a branch edit menu for additional settings such as pull-request workflows and environment assignments.',
                     'Each deployment target should belong to only one branch to avoid ambiguous promotion paths.'
                 ) `
-                -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -GuidanceDocRelativePath 'docs/usage/branching-strategies.md#choose-a-branch-model' `
                 -GuidanceRef $Ref
 
             $branchSubItems = @(Get-SetupBranchMenuItem `

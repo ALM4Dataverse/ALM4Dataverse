@@ -199,6 +199,14 @@ function Get-CaptureScene {
             WebWaitText = 'After this update'
         },
         [pscustomobject]@{
+            Name = 'setup-completion'
+            Provider = 'common'
+            ExpectedText = 'Agree how your team will work'
+            Rows = 60
+            Interactions = @()
+            WebWaitText = 'Agree how your team will work'
+        },
+        [pscustomobject]@{
             Name = 'shared-upstream-repository-prompt'
             Provider = 'common'
             ExpectedText = 'Upstream GitHub repository (owner/repository)'
@@ -521,7 +529,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-menu-new-repository'
             Provider = 'common'
-            ExpectedText = 'main'
+            ExpectedText = 'Add a branch mapping'
             Rows = 44
             Interactions = @()
             WebWaitText = 'PREVIEW: Show project dashboard'
@@ -545,7 +553,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-menu-new-repository'
             Provider = 'common'
-            ExpectedText = 'main'
+            ExpectedText = 'Add a branch mapping'
             Rows = 44
             Interactions = @()
             WebWaitText = 'PREVIEW: Show project dashboard'
@@ -3354,7 +3362,7 @@ $devEnvironmentEditor = {
         -SelectCredentialsAction { $credential } `
         -SelectServiceAccountAction { $serviceAccount } `
         -SelectServiceAccountBusinessUnitAction { '' } `
-        -HelpDocRelativePath $(if ($provider -eq 'github') { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
+        -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
         -HelpRef $script:ALM4DataverseRef
     if ($null -eq $environmentConfiguration) {
         return $null
@@ -3409,6 +3417,47 @@ if ($captureMode -eq 'Web') {
     [Console]::Out.Flush()
 }
 
+function Get-CaptureStepHelpPage {
+    # Reads each step's help page from the setup source, so captured links match real setup.
+    $pages = @{}
+    foreach ($path in @('setup/github/branch-aware-setup.ps1', 'setup/azdo/branch-aware-setup.ps1', 'setup-github.ps1', 'setup-azdo.ps1')) {
+        $source = Get-Content -LiteralPath (Join-Path $repoRoot $path) -Raw
+        foreach ($match in [regex]::Matches($source, "Name = '(?<name>[^']+)'\r?\n(?:\s+Help = [^\r\n]+\r?\n)?\s+HelpDocRelativePath = '(?<page>[^']+)'")) {
+            $pages[$match.Groups['name'].Value] = $match.Groups['page'].Value
+        }
+    }
+    return $pages
+}
+
+function Invoke-CaptureWizard {
+    # Runs the real wizard with the help pages that the setup entry points pass to it.
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][array]$Steps,
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter(ValueFromRemainingArguments)][object[]]$RemainingArguments
+    )
+
+    $pages = Get-CaptureStepHelpPage
+    foreach ($step in $Steps) {
+        if ($step.PSObject.Properties.Name -notcontains 'HelpDocRelativePath' -and $pages.ContainsKey([string]$step.Name)) {
+            $step | Add-Member -NotePropertyName HelpDocRelativePath -NotePropertyValue $pages[[string]$step.Name]
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($HelpDocRelativePath)) {
+        $script:existingSetupMode = $scene -notlike '*-menu-new-repository'
+        $platform = if ($Title -like 'Azure DevOps*') { 'azdo' } else { 'github' }
+        $HelpDocRelativePath = Get-SetupMainHelpDocPath -Platform $platform
+    }
+    $wizardArguments = @{}
+    for ($index = 0; $index -lt $RemainingArguments.Count; $index++) {
+        $name = ([string]$RemainingArguments[$index]).TrimStart('-').TrimEnd(':')
+        $hasValue = $index + 1 -lt $RemainingArguments.Count -and -not ($RemainingArguments[$index + 1] -is [string] -and $RemainingArguments[$index + 1] -like '-*')
+        $wizardArguments[$name] = if ($hasValue) { $index++; $RemainingArguments[$index] } else { $true }
+    }
+    Invoke-SetupWizard -Title $Title -Steps $Steps -HelpDocRelativePath $HelpDocRelativePath @wizardArguments
+}
+
 function Invoke-CaptureEditorPrompt {
     param(
         [Parameter(Mandatory)][scriptblock]$Action,
@@ -3424,7 +3473,7 @@ function Invoke-CaptureEditorPrompt {
             Action = $Action
         }
     )
-    Invoke-SetupWizard `
+    Invoke-CaptureWizard `
         -Title 'GitHub Actions ALM4Dataverse setup' `
         -Steps $editorPromptSteps `
         -PreviewAction {} `
@@ -3621,7 +3670,7 @@ switch ($scene) {
                 IsOptional = $true
             }
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title $(if ($isGitHubGated) { 'GitHub Actions ALM4Dataverse setup' } else { 'Azure DevOps ALM4Dataverse setup' }) `
             -Steps $gatedSetupSteps `
             -PreviewAction {} `
@@ -3635,7 +3684,7 @@ switch ($scene) {
             -PromptGuidanceLines @(
                 'Choose whether this run should create a new application repository, configure one that already exists, create a shared repository copy, or only assess and update an existing shared repository copy without an application repository.'
                 ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/getting-started/prepare.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'shared-repository-only-create-menu' {
@@ -3653,7 +3702,7 @@ switch ($scene) {
                 [pscustomobject]@{ Name = 'Configure new shared repository'; Summary = 'example-org/ALM4Dataverse (public fork)'; Action = {}; IsComplete = $true }
             )
         }
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title $(if ($isAzDoCreation) { 'Azure DevOps shared repository creation' } else { 'GitHub shared repository creation' }) `
             -Steps $creationSteps `
             -PreviewAction { return $true } `
@@ -3661,7 +3710,7 @@ switch ($scene) {
             -RequirePreview `
             -ApplyAction { return $null } `
             -ApplyActionName 'Create shared repository' `
-            -HelpDocRelativePath 'docs/usage/updating.md' | Out-Null
+            -HelpDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository-only' | Out-Null
     }
     'shared-repository-only-create-completion' {
         $isAzDoCreation = $provider -eq 'azdo'
@@ -3681,8 +3730,8 @@ switch ($scene) {
                 }) `
                 -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
                 -NextStepLinks @(
-                    @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
+                    @{ Label = 'Update the applications that use this copy'; Detail = 'An application on a fixed version does not change until you update it.'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md#update-an-application') },
+                    @{ Label = 'Keep this copy up to date'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/shared-repository.md#keep-a-shared-copy-up-to-date') }
                 )
         }
         else {
@@ -3702,13 +3751,13 @@ switch ($scene) {
                 }) `
                 -NextStepGuidance @(Get-SetupSharedRepositoryCreatedGuidance) `
                 -NextStepLinks @(
-                    @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                    @{ Label = 'Read about shared repository updates'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
+                    @{ Label = 'Update the applications that use this copy'; Detail = 'An application on a fixed version does not change until you update it.'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md#update-an-application') },
+                    @{ Label = 'Keep this copy up to date'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/shared-repository.md#keep-a-shared-copy-up-to-date') }
                 )
         }
     }
     'shared-repository-only-menu' {
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'GitHub shared repository setup' `
             -Steps @(
                 [pscustomobject]@{ Name = 'Authenticate with GitHub'; Summary = 'Signed in to GitHub'; Action = {}; IsComplete = $true }
@@ -3721,13 +3770,13 @@ switch ($scene) {
             -RequirePreview `
             -ApplyAction { return $null } `
             -ApplyActionName 'Apply shared repository update' `
-            -HelpDocRelativePath 'docs/usage/updating.md' | Out-Null
+            -HelpDocRelativePath 'docs/usage/shared-repository.md#update-a-shared-repository-only' | Out-Null
     }
     'shared-upstream-repository-prompt' {
         Read-SharedRepositoryUpstreamRepositoryName `
             -DetectedRepository 'contoso/shared-upstream' `
             -PreferredRepository '' `
-            -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#update-from-an-older-fork-or-a-private-upstream' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'shared-upstream-release-picker' {
@@ -3744,7 +3793,7 @@ switch ($scene) {
                 "Current upstream release 'v1.35.0' was taken from the .github/upstream-release.json tracking metadata.",
                 'Upstream releases after the current release are listed, including prereleases; the latest stable release is first.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#update-from-an-older-fork-or-a-private-upstream' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'shared-upstream-authentication' {
@@ -3756,7 +3805,7 @@ switch ($scene) {
             Read-SharedRepositoryUpstreamGitHubAuthentication `
                 -UpstreamRepository 'contoso/private-upstream' `
                 -ErrorMessage "Could not list the releases of upstream repository 'contoso/private-upstream'. Response status code does not indicate success: 404 (Not Found)." `
-                -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#update-from-an-older-fork-or-a-private-upstream' `
                 -PromptGuidanceRef $script:ALM4DataverseRef
         }
         finally {
@@ -3781,14 +3830,29 @@ switch ($scene) {
             }) `
             -NextStepGuidance @(Get-SetupSharedRepositoryConsumerGuidance) `
             -NextStepLinks @(
-                @{ Label = 'Review shared repository updates and consuming-repository guidance'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') },
-                @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md') }
+                @{ Label = 'Update the applications that use this copy'; Detail = 'An application on a fixed version does not change until you update it.'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/updating.md#update-an-application') },
+                @{ Label = 'Read about shared repository update strategies'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy') }
             )
+    }
+    'setup-completion' {
+        Show-SetupCompletionScreen `
+            -Heading 'GitHub setup completed successfully!' `
+            -AccessLabel 'Open your GitHub repository' `
+            -AccessUrl 'https://github.com/example-org/sample-app' `
+            -SummaryValues ([ordered]@{
+                'Application repository'  = 'example-org/sample-app'
+                'Configured branches'     = '1'
+                'Solution source branch'  = 'main'
+                'Configured environments' = '2'
+            }) `
+            -NextStepLinks @(Get-SetupFirstReleaseNextStep -PublishResult @(
+                    [pscustomobject]@{ Mode = 'PullRequest'; TargetBranch = 'main'; PullRequestUrl = 'https://github.com/example-org/sample-app/pull/12' }
+                ))
     }
     'cloud-selection' {
         $null = Invoke-SetupCloudConfigurationEditor `
             -CurrentCloud 'public' `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/platform-limitations.md#cloud-selection' `
             -HelpRef $script:ALM4DataverseRef
     }
     'azdo-authentication' {
@@ -3820,7 +3884,7 @@ switch ($scene) {
                 'The extension enables Workload Identity Federation and the ALM4Dataverse Set Connection Variables task.'
                 'Disable it only to use the Power Platform Build Tools secret-based fallback path.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/azdo-organisation-requirements.md#alm4dataverse-azure-devops-extension' `
             -PromptGuidanceRef $script:ALM4DataverseRef)
     }
     'azdo-shared-repository-update' {
@@ -3835,7 +3899,7 @@ switch ($scene) {
                 'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-shared-repository-update' {
@@ -3850,7 +3914,7 @@ switch ($scene) {
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-authentication' {
@@ -3864,7 +3928,7 @@ switch ($scene) {
                 'Choose whether to continue with the currently authenticated GitHub account or switch to another one.'
                 'Use the account that should own or manage workflow and repository settings for this setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#before-you-start' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-dashboard' {
@@ -3929,7 +3993,7 @@ switch ($scene) {
                 'Choose the application repository that will store your solutions, ALM configuration, and caller workflows.'
                 'You do not need a separate repository for the shared workflow templates unless you maintain a fork.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-shared-workflow-repository' {
@@ -3945,7 +4009,7 @@ switch ($scene) {
                 'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.'
                 'Enterprise teams should use a fork they control for change control and release management.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#shared-repository-locations' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-shared-workflow-repository-existing' {
@@ -3961,7 +4025,7 @@ switch ($scene) {
                 'Your configured repository remains the first choice.'
                 'Enterprise teams should use a fork they control for change control and release management.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#shared-repository-locations' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'azdo-apply-changes' {
@@ -3973,7 +4037,7 @@ switch ($scene) {
                 Action = {}
             }
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'Azure DevOps ALM4Dataverse setup' `
             -Steps $completedSteps `
             -PreviewAction {} `
@@ -4016,7 +4080,7 @@ switch ($scene) {
                 Action = {}
             }
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'GitHub Actions ALM4Dataverse setup' `
             -Steps $completedSteps `
             -PreviewAction {} `
@@ -4295,7 +4359,7 @@ switch ($scene) {
                     "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4307,7 +4371,7 @@ switch ($scene) {
                     'These Entra resources are created immediately, before preview, and remain if setup is later stopped.',
                     'A client secret will be generated; its value cannot be read back or backed up.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4318,7 +4382,7 @@ switch ($scene) {
                     'This creates an enterprise application (service principal) immediately, before preview.',
                     'The service principal remains if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4329,7 +4393,7 @@ switch ($scene) {
                     'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
                     'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4341,7 +4405,7 @@ switch ($scene) {
                     'The existing default workflow-token permissions are preserved; the new setting also allows Actions to approve pull-request reviews.',
                     'The permission remains enabled if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4352,7 +4416,7 @@ switch ($scene) {
                     "This installs Azure DevOps extension 'ALM4Dataverse.alm4dataverse-azdo-extensions' in organization 'example-org' immediately, before preview.",
                     'The extension remains installed if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/azdo-organisation-requirements.md#alm4dataverse-azure-devops-extension' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4363,7 +4427,7 @@ switch ($scene) {
                     'Visibility: private.',
                     'Repository creation happens immediately, before preview. If setup is later stopped, the repository remains.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4374,7 +4438,7 @@ switch ($scene) {
                     'Creating the shared workflow repository is an immediate write; it is not deferred until Apply.',
                     'Choose No to return to the repository selection menu without creating anything.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4385,7 +4449,7 @@ switch ($scene) {
                     'This immediately discards divergent shared workflow history and force-pushes the selected ref.',
                     'The operation is not rolled back if setup later fails or is stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4397,7 +4461,7 @@ switch ($scene) {
                     'It preserves only the shared workflow repository history before a Rebase or Reset.',
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4408,7 +4472,7 @@ switch ($scene) {
                     'Process template: Agile.',
                     'Project creation happens immediately, before preview. If setup is later stopped, the project remains.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4419,7 +4483,7 @@ switch ($scene) {
                     'Repository creation happens immediately, before preview.',
                     'The reviewed setup files will be published only after preview and final confirmation.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4430,7 +4494,7 @@ switch ($scene) {
                     'Creating the shared repository is an immediate write; it is not deferred until Apply.',
                     'Choose No to enter a different repository name.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4441,7 +4505,7 @@ switch ($scene) {
                     'This immediately discards divergent history from the shared repository and force-pushes the selected ref.',
                     'The operation is not rolled back if setup later fails or is stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4453,7 +4517,7 @@ switch ($scene) {
                     "It preserves only the shared repository's current history before the 'Reset' operation.",
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#choose-an-update-strategy' `
                 -PromptGuidanceRef $script:ALM4DataverseRef `
                 -DefaultNo)
     }
@@ -4466,7 +4530,7 @@ switch ($scene) {
                 'Use the environment that reflects the customization baseline your team wants to manage.'
                 'Solutions are later stored in dependency order in alm-config.psd1.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'solutions-add-solution' {
@@ -4480,7 +4544,7 @@ switch ($scene) {
             -PromptGuidanceLines @(
                 'Choose the next unmanaged solution to add to the list.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-solutions-discovery-branch' {
@@ -4494,7 +4558,7 @@ switch ($scene) {
                 'Choose the branch whose DEV environment should be used for solution discovery.'
                 'Use the branch that currently reflects your source-controlled customization baseline.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'azdo-solutions-discovery-branch' {
@@ -4508,7 +4572,7 @@ switch ($scene) {
                 'Choose which branch should provide the DEV environment for solution discovery.'
                 'Use the branch that best represents the solution baseline you want in source control.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'solutions-configuration' {
@@ -4518,7 +4582,7 @@ switch ($scene) {
             -InitiallySelectedSolutions @($configurationSceneData.Solutions[0], $configurationSceneData.Solutions[1]) `
             -SolutionSettings $configurationSceneData.Settings `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('d365-apps-source-branch', 'd365-apps-configuration', 'd365-apps-add-app', 'd365-apps-app-actions') } {
@@ -4553,7 +4617,7 @@ switch ($scene) {
             [pscustomobject]@{ Name = 'Configure Solution Checker'; Summary = (Get-SolutionCheckerSettingsSummary -Settings (Get-CaptureSolutionCheckerSettings)); IsOptional = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure plug-ins, Code Apps and web resources'; Summary = 'None detected (optional)'; IsOptional = $true; Action = {} }
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'GitHub Actions ALM4Dataverse setup' `
             -Steps $solutionSteps `
             -PreviewAction {} `
@@ -4597,7 +4661,7 @@ switch ($scene) {
             -InitiallySelectedSolutions @($solutionSceneData.Solutions) `
             -SolutionSettings $solutionSceneData.Settings `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/solutions-and-solution-checker.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-menu' {
@@ -4607,7 +4671,7 @@ switch ($scene) {
             -SolutionEntries @($solution) `
             -Candidates @($candidate) `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/component-mappings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-scaffold-plugin' {
@@ -4615,7 +4679,7 @@ switch ($scene) {
             -Prompt 'Plug-in project folder (repository-relative)' `
             -DefaultValue 'plugins/Contoso.Plugins' `
             -PromptGuidanceLines @('Use a new folder such as plugins/Contoso.Plugins. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-scaffold-web-resource' {
@@ -4623,7 +4687,7 @@ switch ($scene) {
             -Prompt 'Web resource project folder (repository-relative)' `
             -DefaultValue 'webresources/contoso' `
             -PromptGuidanceLines @('Use a new folder such as webresources/contoso. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-scaffold-web-resource-type' {
@@ -4631,7 +4695,7 @@ switch ($scene) {
             -Title 'Web resource project type' `
             -Items @('Bundled Vite project (recommended)', 'Static HTML, JavaScript and CSS files') `
             -PromptGuidanceLines @('Bundled projects build during BUILD and map the dist output.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-scaffold-code-app' {
@@ -4639,7 +4703,7 @@ switch ($scene) {
             -Prompt 'Code App project folder (repository-relative)' `
             -DefaultValue 'code-apps/contoso-code-app' `
             -PromptGuidanceLines @('Use a new folder such as code-apps/contoso-code-app. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-scaffold-code-site' {
@@ -4647,7 +4711,7 @@ switch ($scene) {
             -Prompt 'Code Site project folder (repository-relative)' `
             -DefaultValue 'code-sites/contoso-portal' `
             -PromptGuidanceLines @('Use a new folder such as code-sites/contoso-portal. Existing files are never overwritten.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-code-site' {
@@ -4657,7 +4721,7 @@ switch ($scene) {
             -SolutionEntries @($solution) `
             -Candidates @($candidate) `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/component-mappings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'classic-power-pages-sites' {
@@ -4672,13 +4736,13 @@ switch ($scene) {
             -RepositoryRoot $captureRepositoryRoot `
             -Site @($site) `
             -EnvironmentName @('Dev', 'Test', 'Prod') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/classic-power-pages.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'classic-power-pages-data-model' {
         Select-FromMenu -Title 'Data model of this site' -Items @('Standard data model (1) - the classic model', 'Enhanced data model (2)') `
             -PromptGuidanceLines @('This is passed to pac pages download as --modelVersion. Most classic sites use the standard data model.') `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+            -PromptGuidanceDocRelativePath 'docs/setup/classic-power-pages.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -like 'classic-power-pages-*' -and $_ -notin @('classic-power-pages-sites', 'classic-power-pages-data-model') } {
         $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
@@ -4686,7 +4750,7 @@ switch ($scene) {
         $fieldArguments = @{
             RepositoryRoot = $captureRepositoryRoot
             EnvironmentName = @('Test', 'Prod')
-            HelpDocRelativePath = 'docs/config/alm-config.md'
+            HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
             HelpRef = $script:ALM4DataverseRef
         }
         $entry = [ordered]@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal' }
@@ -4702,7 +4766,7 @@ switch ($scene) {
                     'Contoso Partners (00000000-0000-0000-0000-000000000002) - enhanced data model'
                     'Type a website id'
                 ) -PromptGuidanceLines @('Sites are read from the DEV environment. Code sites are excluded because they are configured per solution.') `
-                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+                    -PromptGuidanceDocRelativePath 'docs/setup/classic-power-pages.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
             }
             'classic-power-pages-website-id' { [void](Read-SetupClassicPowerPagesSiteField -Entry ([ordered]@{ name = 'ContosoPortal' }) -Field WebsiteId @fieldArguments) }
             'classic-power-pages-profiles-question' {
@@ -4747,7 +4811,7 @@ switch ($scene) {
                 $site = [ordered]@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal'; modelVersion = 1 }
                 Select-FromMenu -Title "Manage site: $(Get-SetupClassicPowerPagesSiteMenuLabel -Site $site)" -Items @('Edit site', 'Remove site') `
                     -PromptGuidanceLines @('Removing a site stops exporting and deploying it. Its folder is left in the repository.') `
-                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+                    -PromptGuidanceDocRelativePath 'docs/setup/classic-power-pages.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
             }
         }
     }
@@ -4762,7 +4826,7 @@ switch ($scene) {
             -InitialRelativePath 'code-sites' `
             -Title "Code Site 'Contoso Portal'" `
             -RepositoryBranch '' `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/component-mappings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-main-menu' {
@@ -4778,7 +4842,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Configure data'; Summary = 'Not configured'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'component-mapping-source-location' {
         Select-FromMenu -Title "Locate source files for Code App 'Customer Portal'" -Items @(
@@ -4791,32 +4855,32 @@ switch ($scene) {
             'Setup works in a temporary clone of the selected repository.'
             'You can add files there or push them to the configured branch, then refresh the browser.'
             'Absolute and %VARIABLE% sources are passed to already-built output and are not checked until BUILD.'
-        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        ) -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-type' {
         Select-FromMenu -Title 'Mapping type for Web resource bundle' -Items @(
             'FileToFile - one source file to one solution file'
             'Folder - map a source folder'
             'FileToPath - map matching files into a solution folder'
-        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        ) -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-destination' {
         Read-TextWithDefault -Prompt 'Solution package destination' -DefaultValue 'WebResources\contoso_/portal' -PromptGuidanceLines @(
             'Use the path from the unpacked solution, relative to solutions/<name>.'
             'Folder mappings target a folder; FileToFile mappings target a file.'
-        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        ) -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-build-command' {
         Read-YesNo -Prompt 'Configure a BUILD command for this mapping?' -PromptGuidanceLines @(
             'The command runs before BUILD packs the solution.'
             'EXPORT never runs mapping build commands.'
-        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        ) -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-code-app-publish-method' {
         Select-FromMenu -Title "Publish method for Code App 'Customer Portal'" -Items @(
             'Patch the solution package before import (recommended)'
             'Use PAC code push after import'
-        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        ) -PromptGuidanceDocRelativePath 'docs/setup/component-mappings.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-edit' {
         $solution = @{ name = 'ContosoApp'; mappings = @(@{ type = 'Folder'; source = 'webresources/contoso'; destination = 'WebResources\Contoso' }); codeApps = @() }
@@ -4824,7 +4888,7 @@ switch ($scene) {
             -SolutionEntries @($solution) `
             -Candidates @() `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/component-mappings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-browser' {
@@ -4838,7 +4902,7 @@ switch ($scene) {
             -InitialRelativePath 'code-apps' `
             -Title 'Select Code App project folder' `
             -RepositoryBranch '' `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/component-mappings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'solution-checker-configuration' {
@@ -4853,7 +4917,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Configure environment settings'; Summary = 'No organization or Power Platform settings configured'; IsOptional = $true; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     { $_ -in @(
             'solution-checker-global-menu'
@@ -4871,7 +4935,7 @@ switch ($scene) {
         Invoke-SetupSolutionCheckerSettingsEditor `
             -InitialSettings (Get-CaptureSolutionCheckerSettings) `
             -Scope Global `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/solutions-and-solution-checker.md#solution-checker' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'data-configuration' {
@@ -5124,7 +5188,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'assets-and-hooks-step' {
         $steps = @(
@@ -5140,7 +5204,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'sharepoint-pnp-scaffold-folder' {
         Read-TextWithDefault `
@@ -5172,7 +5236,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'fabric-step' {
         $steps = @(
@@ -5188,7 +5252,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     { $_ -in @('fabric-editor', 'fabric-workspace', 'fabric-add-workspace', 'fabric-workspace-name') } {
         $initialEditTarget = switch ($scene) {
@@ -5219,7 +5283,7 @@ switch ($scene) {
             Invoke-SetupSharePointPnpEditor `
                 -Configuration $captureSharePointPnpConfiguration `
                 -InitialEditTarget $initialEditTarget `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/usage/sharepoint-pnp-templates.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         if ($captureMode -eq 'Web') {
@@ -5277,7 +5341,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'deployment-assurance-editor' {
         Invoke-SetupDeploymentAssuranceEditor `
@@ -5299,7 +5363,7 @@ switch ($scene) {
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'dataverse-requirement-editor' {
         Invoke-SetupDataverseRequirementEditor `
@@ -5327,7 +5391,7 @@ switch ($scene) {
             }
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
-        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+        Invoke-CaptureWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
     'cmr-editor' {
         Invoke-SetupCmrEditor `
@@ -5548,7 +5612,7 @@ switch ($scene) {
                     }
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'GitHub Actions ALM4Dataverse setup' `
                 -Steps $dataSteps `
                 -PreviewAction {} `
@@ -5672,13 +5736,13 @@ IsOptional = $true
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'Advanced GitHub settings' `
             -Steps $advancedSteps `
             -ApplyAction { return $true } `
             -ApplyActionName 'Back to setup' `
             -ReturnToCaller `
-            -HelpDocRelativePath 'docs/config/github-secrets.md' `
+            -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('github-runner-menu', 'github-runner-configuration') } {
@@ -5698,7 +5762,7 @@ IsOptional = $true
                         }
                     }
                 }) `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         if ($captureMode -eq 'Web') {
@@ -5711,13 +5775,13 @@ IsOptional = $true
                     Action = $runnerPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $runnerSteps `
                 -ApplyAction { return $true } `
                 -ApplyActionName 'Back to setup' `
                 -ReturnToCaller `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         else {
@@ -5824,13 +5888,13 @@ IsOptional = $true
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency, workarounds and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'Advanced Azure DevOps settings' `
             -Steps $advancedSteps `
             -ApplyAction { return $true } `
             -ApplyActionName 'Back to setup' `
             -ReturnToCaller `
-            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+            -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('azdo-runner-menu', 'azdo-runner-configuration') } {
@@ -5853,7 +5917,7 @@ IsOptional = $true
                         }
                     }
                 }) `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         if ($captureMode -eq 'Web') {
@@ -5866,13 +5930,13 @@ IsOptional = $true
                     Action = $runnerPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced Azure DevOps settings' `
                 -Steps $runnerSteps `
                 -ApplyAction { return $true } `
                 -ApplyActionName 'Back to setup' `
                 -ReturnToCaller `
-                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
         else {
@@ -6000,7 +6064,7 @@ IsOptional = $true
             RepositoryRoot = ''
             RepositoryBranch = 'main'
         }
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'Advanced setup' `
             -Steps @(New-SetupModuleWizardStep -WizardState $captureModuleState -HelpRef $script:ALM4DataverseRef) `
             -ApplyAction { return $true } `
@@ -6056,7 +6120,7 @@ IsOptional = $true
                     Action = $tuningPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $tuningSteps `
                 -ApplyAction { return $true } `
@@ -6089,7 +6153,7 @@ IsOptional = $true
                     Action = $tuningPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $tuningSteps `
                 -ApplyAction { return $true } `
@@ -6140,7 +6204,7 @@ IsOptional = $true
                     Action     = $staticAnalysisPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $staticAnalysisSteps `
                 -ApplyAction { return $true } `
@@ -6177,7 +6241,7 @@ IsOptional = $true
                     Action     = $suppressionPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $suppressionSteps `
                 -ApplyAction { return $true } `
@@ -6217,7 +6281,7 @@ IsOptional = $true
                     Action = $oidcPrompt
                 }
             )
-            Invoke-SetupWizard `
+            Invoke-CaptureWizard `
                 -Title 'Advanced GitHub settings' `
                 -Steps $advancedSteps `
                 -ApplyAction { return $true } `
@@ -6242,7 +6306,7 @@ IsOptional = $true
             -BranchStates $publicationBranchStates `
             -DefaultCommitMessage 'Add ALM4Dataverse GitHub Actions workflows for all configured branches' `
             -DefaultPullRequestDescription 'This pull request adds the ALM4Dataverse GitHub Actions workflows and repository configuration for all configured branches.' `
-            -DocRelativePath 'docs/setup/automated-setup.md' `
+            -DocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply' `
             -Ref $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('github-menu-new-repository', 'github-menu-existing-repository', 'github-menu-unavailable-shared-repository', 'azdo-menu-new-repository', 'azdo-menu-existing-repository', 'azdo-menu-unavailable-shared-repository') } {
@@ -6569,7 +6633,7 @@ IsOptional = $true
             Summary = 'PREVIEW feature: view branch, environment and deployment status'
             Action = {}
         }
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title $setupTitle `
             -Steps $setupSteps `
             -PreviewAction {} `
@@ -7185,7 +7249,7 @@ IsOptional = $true
                 Action = {}
             }
         )
-        Invoke-SetupWizard `
+        Invoke-CaptureWizard `
             -Title 'ALM4Dataverse setup' `
             -Steps $steps `
             -PreviewAction {} `
@@ -7445,7 +7509,7 @@ IsOptional = $true
             -SelectCredentialsAction { $credential } `
             -SelectServiceAccountAction { $serviceAccount } `
             -SelectServiceAccountBusinessUnitAction { '' } `
-            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md#2-configure-branches-and-environments' `
             -HelpRef $script:ALM4DataverseRef
     }
     'deployment-environment-plan' {
@@ -7519,7 +7583,7 @@ IsOptional = $true
                 'Use a concise name such as TEST, UAT, or PROD.',
                 'This label appears in setup summaries and must be unique within the branch.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceDocRelativePath 'docs/usage/branching-strategies.md#branch-and-environment-names' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'azdo-deployment-environment-plan' {

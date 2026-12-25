@@ -473,7 +473,7 @@ function Initialize-GitHubPullRequestCreationPolicy {
                     'The existing default workflow-token permissions are preserved; the new setting also allows Actions to approve pull-request reviews.',
                     'The permission remains enabled if setup is later stopped.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/github-manual-setup.md#permissions-and-timeouts' `
                 -PromptGuidanceRef $ALM4DataverseRef `
                 -DefaultNo)) {
         Write-Warning "GitHub Actions pull-request creation permission was not changed for '$Owner/$Repo'."
@@ -1469,7 +1469,7 @@ function Initialize-GitHubApplicationRepositoryContext {
         $repoSelection = Select-FromMenu -Title 'Select the repository to set up ALM4Dataverse in' -Items $repoMenuItems -PromptGuidanceLines @(
             'Choose the application repository that will store your solutions, ALM configuration, and caller workflows.'
             'You do not need a separate repository for the shared workflow templates unless you maintain a fork.'
-        ) -ActionItems @($repoMenuItems | Where-Object { $_ -eq 'Create a new repository' }) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+        ) -ActionItems @($repoMenuItems | Where-Object { $_ -eq 'Create a new repository' }) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#1-select-the-application-and-shared-repositories' -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $repoSelection) {
             Request-SetupWizardBack
         }

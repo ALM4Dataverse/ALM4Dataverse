@@ -2006,6 +2006,7 @@ function Get-SetupWebPromptBase {
         eyebrow     = $effectiveEyebrow
         guidance    = @($(if ($null -ne $guidance) { $guidance.Lines } else { @() }) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         helpUrl     = [string]$(if ($null -ne $guidance) { $guidance.HelpUrl } else { '' })
+        helpLabel   = $(if ($null -ne $guidance -and $guidance.HelpUrl) { Get-SetupHelpLinkLabel -Url ([string]$guidance.HelpUrl) } else { '' })
         allowBack   = [bool]$AllowBack
         cancelLabel = $CancelLabel
         error       = $null
@@ -3686,11 +3687,21 @@ function Get-SetupWebWizardStepView {
         if ($helpValue -is [scriptblock]) { $helpValue = & $helpValue }
         $helpText = ([string]$helpValue -replace '\s+', ' ').Trim()
     }
+    else {
+        $helpText = Get-SetupStepHelpText -Name ([string]$Step.Name)
+    }
+    $stepHelpUrl = ''
+    if ($properties -contains 'HelpDocRelativePath' -and -not [string]::IsNullOrWhiteSpace([string]$Step.HelpDocRelativePath)) {
+        $stepHelpRef = if ($properties -contains 'HelpRef') { [string]$Step.HelpRef } else { '' }
+        $stepHelpUrl = [string](Get-SetupPromptHelpUrl -DocRelativePath ([string]$Step.HelpDocRelativePath) -Ref $stepHelpRef)
+    }
 
     return [ordered]@{
         index       = $Index
         name        = [string]$Step.Name
         help        = $helpText
+        helpUrl     = $stepHelpUrl
+        helpLabel   = $(if ($stepHelpUrl) { Get-SetupHelpLinkLabel -Url $stepHelpUrl } else { '' })
         summary     = $summaryText
         complete    = $showComplete
         active      = $isCurrent
@@ -3715,6 +3726,8 @@ function Get-SetupWebWizardView {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef,
         [Parameter(Mandatory)][string]$Title,
         [Parameter(Mandatory)][array]$Steps,
         [Parameter(Mandatory)][bool[]]$CompletedSteps,
@@ -3788,8 +3801,13 @@ function Get-SetupWebWizardView {
         }
     )
 
+    $wizardHelpUrl = if ([string]::IsNullOrWhiteSpace($HelpDocRelativePath)) { '' } else { [string](Get-SetupPromptHelpUrl -DocRelativePath $HelpDocRelativePath -Ref $HelpRef) }
+
     return [ordered]@{
         title       = $Title
+        introduction = Get-SetupWizardIntroduction -HelpDocRelativePath $HelpDocRelativePath
+        helpUrl     = $wizardHelpUrl
+        helpLabel   = $(if ($wizardHelpUrl) { Get-SetupHelpLinkLabel -Url $wizardHelpUrl } else { '' })
         steps       = $stepViews.ToArray()
         menuActions = $menuActions.ToArray()
         blockingSteps = @($blockingStepNames)
@@ -3916,6 +3934,8 @@ function Invoke-SetupWebWizard {
                     [ordered]@{ id = 'continue'; label = 'Continue'; kind = 'primary'; enabled = $true; reason = '' }
                 )
                 $script:SetupWebWizard = Get-SetupWebWizardView `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef `
                     -Title $Title `
                     -Steps $Steps `
                     -CompletedSteps $completedSteps `
@@ -4104,6 +4124,8 @@ function Invoke-SetupWebWizard {
             }
 
             $script:SetupWebWizard = Get-SetupWebWizardView `
+                -HelpDocRelativePath $HelpDocRelativePath `
+                -HelpRef $HelpRef `
                 -Title $Title `
                 -Steps $Steps `
                 -CompletedSteps $completedSteps `
@@ -5067,8 +5089,9 @@ function Show-SetupWebCompletionScreen {
             }
 
             [ordered]@{
-                label = $nextStepLabel
-                url   = $nextStepUrl
+                label  = $nextStepLabel
+                url    = $nextStepUrl
+                detail = Get-SetupNextStepDetail -NextStep $nextStep
             }
         }
     )

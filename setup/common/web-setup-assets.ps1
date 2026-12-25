@@ -713,6 +713,37 @@ h3 {
   border-radius: var(--radius-medium);
 }
 
+.step-help-link {
+  margin: -8px 0 10px 58px;
+  font-size: 12px;
+}
+
+.wizard-introduction {
+  margin: 16px 0;
+  padding: 12px 14px;
+  background: var(--info-background);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-medium);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.wizard-introduction p {
+  margin: 0;
+}
+
+.wizard-introduction .help-link {
+  margin-top: 6px;
+}
+
+.next-link-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .help-link:hover {
   color: var(--brand-foreground-2);
   text-decoration: underline;
@@ -6619,7 +6650,7 @@ $script:SetupWebUiJavaScript = @'
       }).join('') + '</ul>';
     }
     if (prompt.helpUrl) {
-      html += '<a class="help-link" href="' + escapeAttribute(safeUrl(prompt.helpUrl)) + '" target="_blank" rel="noreferrer noopener">Open the setup guide <span aria-hidden="true">&rarr;</span></a>';
+      html += '<a class="help-link" href="' + escapeAttribute(safeUrl(prompt.helpUrl)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(prompt.helpLabel || 'Learn more in the documentation') + ' <span aria-hidden="true">&rarr;</span></a>';
     }
     return html;
   }
@@ -7515,8 +7546,10 @@ $script:SetupWebUiJavaScript = @'
       html += '<div class="prompt-actions" style="justify-content:center"><a class="btn btn-primary" href="' + escapeAttribute(safeUrl(access.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(access.label || 'Open') + '</a></div>';
     }
     if (nextSteps.length) {
-      html += '<section style="margin-top:28px"><p class="block-title">Next steps</p><div class="next-links">' + nextSteps.map(function (step) {
-        return '<a class="next-link" href="' + escapeAttribute(safeUrl(step.url)) + '" target="_blank" rel="noreferrer noopener"><span>' + escapeHtml(step.label) + '</span><span class="next-link-arrow" aria-hidden="true">&rarr;</span></a>';
+      html += '<section style="margin-top:28px"><p class="block-title">Next steps</p><div class="next-links">' + nextSteps.map(function (step, position) {
+        return '<a class="next-link" href="' + escapeAttribute(safeUrl(step.url)) + '" target="_blank" rel="noreferrer noopener"><span>' + (nextSteps.length > 1 ? String(position + 1) + '. ' : '') + escapeHtml(step.label) +
+          (step.detail ? '<span class="next-link-detail">' + escapeHtml(step.detail) + '</span>' : '') +
+          '</span><span class="next-link-arrow" aria-hidden="true">&rarr;</span></a>';
       }).join('') + '</div></section>';
     }
     html += '<p class="finished-note">You can close this tab when you are ready. The setup window can also be closed.</p></section>';
@@ -8467,7 +8500,9 @@ $script:SetupWebUiJavaScript = @'
         (step.note ? '<span class="step-note">' + escapeHtml(step.note) + '</span>' : '') +
         (step.warning ? '<span class="step-warning">' + escapeHtml(step.warning) + '</span>' : '') +
         (step.summary ? '<span class="step-summary">' + escapeHtml(step.summary) + '</span>' : '') +
-        '</span></button>' + subitemTree + '</article>';
+        '</span></button>' +
+        (step.helpUrl ? '<a class="help-link step-help-link" href="' + escapeAttribute(safeUrl(step.helpUrl)) + '" target="_blank" rel="noreferrer noopener" aria-label="' + escapeAttribute(step.name + '. ' + step.helpLabel) + '">Learn more <span aria-hidden="true">&rarr;</span></a>' : '') +
+        subitemTree + '</article>';
     }).join('');
 
     var menuActionButtons = menuActions.map(function (action) {
@@ -8513,10 +8548,16 @@ $script:SetupWebUiJavaScript = @'
       : '';
 
     var dashboardLink = state && state.app ? '' : '';
+    var wizardHelpLink = wizard.helpUrl
+      ? '<a class="help-link" href="' + escapeAttribute(safeUrl(wizard.helpUrl)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(wizard.helpLabel || 'Learn more in the documentation') + ' <span aria-hidden="true">&rarr;</span></a>'
+      : '';
+    var introduction = wizard.introduction
+      ? '<aside class="wizard-introduction" aria-label="First time here?"><p class="block-title">First time here?</p><p>' + escapeHtml(wizard.introduction) + '</p>' + wizardHelpLink + '</aside>'
+      : wizardHelpLink;
     stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><p class="eyebrow">Guided setup</p><div class="wizard-title-row"><h1>' + escapeHtml(wizard.title) + '</h1>' +
       menuActionBar + '</div>' + menuActionReasonRow + '</div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +
-      '<div class="step-grid">' + cards + '</div>' + dashboardLink + readiness + warningSummary +
+      introduction + '<div class="step-grid">' + cards + '</div>' + dashboardLink + readiness + warningSummary +
       '<div class="action-bar">' + actionButtons + '</div></section></div>';
     currentRenderSignature = 'wizard:' + JSON.stringify(wizard);
     var firstCard = stage.querySelector('.step-card-main');

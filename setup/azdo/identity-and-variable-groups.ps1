@@ -238,7 +238,7 @@ function Get-PowerPlatformSCCredential {
                 -Items $menuItems `
                 -DimItems $dimMenuItems `
                 -PromptGuidanceLines $currentGuidanceLines `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $selection) { throw "No credential selected." }
             if ($dimMenuItems -contains $menuItems[$selection]) {
@@ -292,7 +292,7 @@ function Get-PowerPlatformSCCredential {
                         -Items $secretHandlingItems `
                         -DimItems $secretDimItems `
                         -PromptGuidanceLines $secretGuidanceLines `
-                        -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                        -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                         -PromptGuidanceRef $ALM4DataverseRef
                     if ($null -eq $secretHandlingSelection) {
                         throw 'No client secret handling option selected.'
@@ -353,7 +353,7 @@ function Get-PowerPlatformSCCredential {
                 ) -ItemHelp @{
                     $authTypeItems[0] = 'Recommended. No password to store, rotate or leak.'
                     $authTypeItems[1] = 'Uses a password (client secret) that expires and must be stored safely. Choose this only if WIF is not possible.'
-                } -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' -PromptGuidanceRef $ALM4DataverseRef
+                } -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' -PromptGuidanceRef $ALM4DataverseRef
                 if ($null -eq $authTypeSelection) { throw "No authentication type selected." }
 
                 $authType = if ($authTypeSelection -eq 1) { 'Secret' } else { 'WIF' }
@@ -413,7 +413,7 @@ function Get-PowerPlatformSCCredential {
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
                 -DisableWorkloadIdentityFederation:(-not $allowWif) `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -437,7 +437,7 @@ function Get-PowerPlatformSCCredential {
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
                 -DisableWorkloadIdentityFederation:(-not $allowWif) `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -454,7 +454,7 @@ function Get-PowerPlatformSCCredential {
         elseif ($action.Type -eq 'Search') {
             $searchedApplication = Select-EntraIdApplicationBySearch `
                 -TenantId $TenantId `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $searchedApplication) {
                 $promptNotice = 'No application was selected from search. Choose another credential option or search again.'
@@ -469,7 +469,7 @@ function Get-PowerPlatformSCCredential {
                 -WorkloadIdentityFederationIssuer $existingWifIssuer `
                 -WorkloadIdentityFederationSubject $existingWifSubject `
                 -DisableWorkloadIdentityFederation:(-not $allowWif) `
-                -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#application-identity' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
             if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
@@ -532,7 +532,7 @@ function Get-DataverseServiceAccountUPN {
                 "Choose the service account UPN that will own flow activation and runtime ownership for '$EnvironmentName'.",
                 'Reusing an existing service account keeps ownership consistent across runs; entering a new one changes who owns activated processes. Best practice is a different service account for each environment.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/authentication-options.md#service-account' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $selection) { throw "No service account selected." }
 
@@ -1304,7 +1304,7 @@ function Initialize-AzDoAuthentication {
                 'Choose whether to reuse an existing Azure login context or authenticate with a different identity.',
                 'Use an identity with permissions to administer Azure DevOps resources and Dataverse setup prerequisites.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md#before-you-start' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $azureAuthChoice) {
             throw "No Azure authentication option selected."

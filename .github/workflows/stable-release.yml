@@ -83,9 +83,11 @@ jobs:
           \`\`\`
 
           📚 **Documentation:**
+          - [What You Need Before You Start](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/prepare/) - Accounts, permissions and environments
           - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
           - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
-          - [Automated Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - XrmToolBox, PowerShell script and Power Platform ToolBox setup routes
+          - [Guided Setup](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - What each setup step does
+          - [How Your Team Works](https://alm4dataverse.github.io/${TAG_NAME}/concepts/how-your-team-works/) - Day-to-day habits, and what ALM4Dataverse leaves to you
           - [Project Dashboard Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/project-dashboard/) - Open and use the project dashboard
           - [Azure DevOps Manual Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/azdo-manual-setup/) - Step-by-step manual configuration
           - [Documentation Home](https://alm4dataverse.github.io/${TAG_NAME}/) - Overview and documentation for this version
