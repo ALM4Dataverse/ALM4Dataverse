@@ -5,6 +5,16 @@ components that depend on them. ALM4Dataverse validates local modules during
 BUILD and deploys configured modules automatically during DEPLOY, before
 solution imports. For Dataverse components, see [Adding Dataverse components](adding-dataverse-components.md).
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Your solution depends on Azure resources, such as a function app, that you describe in Bicep or Terraform. |
+| Where is it in setup? | **Advanced > Bicep and Terraform modules** |
+| Which setting is it? | `modules` |
+| Which command? | [`infrastructure-module`](../cli/infrastructure-module.md) |
+| What should you know first? | If a later step fails, the Azure change stays. Nothing undoes it. |
+
 ## Plan For Partial Deployment
 
 Azure and Dataverse don't share a transaction. Suppose DEPLOY updates a function app and the solution

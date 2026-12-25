@@ -11,6 +11,16 @@ off by default. DEPLOY writes a receipt whether or not you use them.
 These checks read the target's state. They don't test whether your application works; see
 [Testing](../concepts/testing.md) for what else to run around a deployment.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You want DEPLOY to check the environment before and after a release, or to take a backup first. |
+| Where is it in setup? | **Configure deployment assurance** |
+| Which setting is it? | `deploymentAssurance` |
+| Which command? | [`assurance`](../cli/assurance.md) |
+| What should you know first? | **Preview**, and off by default. It checks the environment, not whether your app works. |
+
 ## Turn It On
 
 Use the optional **Configure deployment assurance** step in guided setup, the

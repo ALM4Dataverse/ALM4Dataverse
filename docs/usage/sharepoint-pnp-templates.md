@@ -4,6 +4,16 @@ Version SharePoint site structure — lists, pages, web parts and terms — as P
 provisioning templates that travel through the same numbered build and ordered
 deployment as your Dataverse solutions.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Your app needs SharePoint lists, libraries or pages set up the same way in every site. |
+| Where is it in setup? | **Configure SharePoint PnP templates** |
+| Which setting is it? | `sharepointpnp` |
+| Which command? | [`sharepoint`](../cli/sharepoint.md) |
+| What should you know first? | Applying a template can overwrite edits that people made to the site. |
+
 ## Decide What The Template Owns
 
 Applying a template can overwrite changes that people made to the site after the last release. Decide

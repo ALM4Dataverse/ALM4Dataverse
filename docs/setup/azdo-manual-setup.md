@@ -88,7 +88,7 @@ in [pipeline creation](#8-pipeline-creation). Follow the steps to
 APPLY-CONFIG writes all generated pipeline files, including the DEPLOY pipeline for each
 configured deployment branch. See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
-and [setup script parameters](../config/pipelines.md#setup-script-parameters).
+and [setup script parameters](../config/setup-script-parameters.md).
 
 Do not copy the GitHub workflows unless you also configure GitHub Actions. Keep
 `AGENTS.md` and ask an AI agent to read it before changing components or configuration.

@@ -197,7 +197,7 @@ the `export-logs` artifact, and GitHub Actions uploads it even if export fails.
 Local runs retain the same files.
 
 For local script options and return values, see
-[Direct PowerShell Usage](../config/pipelines.md#direct-powershell-usage).
+[Direct PowerShell Usage](../config/direct-powershell.md).
 
 ## Viewing Exported Changes
 

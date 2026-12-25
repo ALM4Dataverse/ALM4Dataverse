@@ -4,6 +4,16 @@ The standard order works for most applications, so you rarely need this page. Re
 step has to run earlier or later than its default. Guided setup edits the order under
 **Advanced > Configure deployment order**.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | One step has to run earlier or later than normal. |
+| Where is it in setup? | **Advanced > Configure deployment order** |
+| Which setting is it? | `dependsOn` on the item |
+| Which command? | Inspect it with [`deployment-order`](../cli/deployment-order.md) |
+| What should you know first? | Most applications never need it. Phases that protect the deployment can't be reordered. |
+
 ## Concepts
 
 Deployment ordering has two parts: a fixed sequence of phases that protects the

@@ -94,7 +94,7 @@ configured deployment branch.
 
 See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
-and [setup script parameters](../config/pipelines.md#setup-script-parameters).
+and [setup script parameters](../config/setup-script-parameters.md).
 
 Do not copy the Azure DevOps `pipelines` files unless you also configure that platform.
 Keep `AGENTS.md` and ask an AI agent to read it before changing Dataverse components or

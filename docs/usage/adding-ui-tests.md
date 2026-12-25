@@ -17,6 +17,16 @@ test the change itself.
 Browser tests cost more to maintain than other tests, so cover a few journeys whose failure would
 hurt. [Testing](../concepts/testing.md) explains what they prove and which checks to run instead.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | A few journeys through your app are worth checking automatically in a real browser. |
+| Where is it in setup? | **Configure UI tests** |
+| Which setting is it? | `playwright` |
+| Which command? | [`playwright`](../cli/playwright.md) |
+| What should you know first? | Needs dedicated test accounts and somebody to maintain the tests. The default stages don't test the new version. |
+
 ## Before you start
 
 - A Playwright project that signs in and tests your application. Setup can scaffold a

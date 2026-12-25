@@ -9,6 +9,16 @@ Where a value lives decides who can change it, how that change is reviewed and h
 [Decide where each value lives](../concepts/settings-and-connections.md#decide-where-each-value-lives)
 before you choose a source.
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You want values in a reviewed file, or secrets in Azure Key Vault, instead of GitHub or Azure DevOps. |
+| Where is it in setup? | **Advanced > Configure environment value sources** |
+| Which setting is it? | `environmentValueSources` |
+| Which command? | [`value-source`](../cli/value-source.md) |
+| What should you know first? | Most teams don't need it. The default is simpler. |
+
 ## Configure In Guided Setup
 
 Open **Advanced** and select **Configure environment value sources**. The main screen shows

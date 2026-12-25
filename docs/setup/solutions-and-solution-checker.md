@@ -17,6 +17,16 @@ Not sure where to split your solutions, or whether to split them at all? See
 [Solutions](../concepts/solutions.md). Before you export one, check that it
 [includes only what you own](../concepts/solution-layers.md#include-only-what-you-own).
 
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Always. A release needs at least the list of solutions to export and deploy. |
+| Where is it in setup? | **Configure solutions**, and **Configure Solution Checker** for its options |
+| Which setting is it? | `solutions` and `solutionCheck` |
+| Which command? | [`solution`](../cli/solution.md), [`solution-check`](../cli/solution-check.md) |
+| What should you know first? | Order matters. A solution must come after the ones it depends on. |
+
 ## Solution settings
 
 ```powershell

@@ -1,16 +1,17 @@
-# Guided component mappings
+# Plug-ins, Web Resources And Code Apps
 
-GitHub and Azure DevOps setup share the same optional component-mapping step. It
-appears after **Configure solutions** and helps map source-controlled plug-ins, Code
-Apps, Power Pages code sites, and grouped or bundled web resources into the selected
-solutions.
+Keep the source for your code in the repository, and have BUILD compile it and put the result into your solution. This
+covers plug-ins, code components (PCF controls), web resources, Code Apps and Power Pages code sites.
 
-The step is optional: it never blocks **Preview changes** or **Apply changes**. The
-main setup menu shows an amber warning when discovery finds a suitable component that
-is not represented by a `mappings`, `codeApps` or `codeSites` entry. Each configured
-mapping, Code App or Code Site appears as a selectable subitem with its own icon, and
-**Add a mapping**, **Add a Code App** and **Add a Code Site** start those add flows
-directly from the setup map.
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | Your team maintains plug-ins, controls, web resources or apps as source code, and BUILD should compile them. |
+| Where is it in setup? | **Configure plug-ins, Code Apps and web resources** |
+| Which setting is it? | `mappings`, `codeApps` and `codeSites` on a [solution](solutions-and-solution-checker.md#solution-settings) |
+| Which command? | [`solution mapping`](../cli/solution.md), [`scaffold`](../cli/scaffold.md) |
+| What should you know first? | It replaces the compiled file in a solution. You still register a new plug-in or control in development first. |
 
 ## Release The Code You Reviewed
 
@@ -76,7 +77,19 @@ it with the packed file. If a new private window loads the new file, the old ses
 load the old file, check the form's library reference, the
 [solution layers](../concepts/solution-layers.md) and the mapping destination. Clearing caches won't help.
 
-## Menu and prompt sequence
+## Menu And Prompt Sequence
+
+GitHub and Azure DevOps setup share the same optional component-mapping step. It
+appears after **Configure solutions** and helps map source-controlled plug-ins, Code
+Apps, Power Pages code sites, and grouped or bundled web resources into the selected
+solutions.
+
+The step is optional: it never blocks **Preview changes** or **Apply changes**. The
+main setup menu shows an amber warning when discovery finds a suitable component that
+is not represented by a `mappings`, `codeApps` or `codeSites` entry. Each configured
+mapping, Code App or Code Site appears as a selectable subitem with its own icon, and
+**Add a mapping**, **Add a Code App** and **Add a Code Site** start those add flows
+directly from the setup map.
 
 The browser and console use the same labels and actions. The examples below show the
 key screens.
