@@ -208,7 +208,7 @@ exported solution. From the CLI:
 <details>
 <summary>Config file equivalent</summary>
 
-Merge this property into the solution's existing entry in `solutions`:
+Merge this property into the solution's existing entry:
 
 ```powershell
 @{
@@ -262,7 +262,7 @@ don't require registering the assembly in DEV and exporting it again. From the C
 <details>
 <summary>Config file equivalent</summary>
 
-Merge this property into the solution's existing entry in `solutions`:
+Merge this property into the solution's existing entry:
 
 ```powershell
 @{
@@ -349,7 +349,7 @@ From the CLI:
 <details>
 <summary>Config file equivalent</summary>
 
-Merge this property into the solution's existing entry in `solutions`:
+Merge this property into the solution's existing entry:
 
 ```powershell
 @{
@@ -411,7 +411,7 @@ command. From the CLI:
 <details>
 <summary>Config file equivalent</summary>
 
-Merge this property into the solution's existing entry in `solutions`:
+Merge this property into the solution's existing entry:
 
 ```powershell
 @{
