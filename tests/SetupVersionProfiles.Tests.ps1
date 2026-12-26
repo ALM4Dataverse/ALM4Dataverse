@@ -1,4 +1,6 @@
 BeforeDiscovery {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'The test definitions below read these values during discovery.')]
+    param()
     $repoRoot = Split-Path $PSScriptRoot -Parent
     # The release tags are the evidence for the catalog. The profile catalog arrived in
     # v1.38.0; earlier releases have no catalog of their own to compare with.
