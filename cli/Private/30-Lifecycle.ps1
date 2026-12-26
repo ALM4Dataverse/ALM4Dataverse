@@ -491,17 +491,22 @@ function New-Alm4dBlockedApplyResult {
         Keeps the plan details in the result so the caller can read the blockers, but
         returns the same exit code and error as applying a blocked plan. Planning alone
         still succeeds; only a command that was asked to make the change fails.
+    .PARAMETER Hint
+        Next action to suggest. A stored plan can't be applied later, so applying one by
+        its ID needs a new plan rather than the same command again.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory command result from an existing plan.')]
-    param([Parameter(Mandatory)][System.Collections.IDictionary]$Plan)
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Plan,
+        [Parameter()][string]$Hint = 'Fix the blockers, then run the command again.'
+    )
 
     $result = New-Alm4dPlanSummaryResult -Plan $Plan
     $message = "Nothing was changed because the plan has blockers: $(@($Plan['blockers']) -join '; ')"
-    $hint = 'Fix the blockers, then run the command again.'
     $result.ExitCode = 4
-    $result.Errors = @([ordered]@{ code = 'plan_blocked'; message = $message; hint = $hint; retryable = $false; details = @{ planId = [string]$Plan['id']; blockers = @($Plan['blockers']) } })
-    $result.Human = @($result.Human) + @('', "Error: $message", "Hint: $hint")
+    $result.Errors = @([ordered]@{ code = 'plan_blocked'; message = $message; hint = $Hint; retryable = $false; details = @{ planId = [string]$Plan['id']; blockers = @($Plan['blockers']) } })
+    $result.Human = @($result.Human) + @('', "Error: $message", "Hint: $Hint")
     return $result
 }
 
@@ -530,7 +535,8 @@ function Get-Alm4dChangeSetPlan {
     .DESCRIPTION
         Reuses the stored plan only when the change set content and target snapshot still
         match, the plan has not expired, and the CLI version is unchanged. Otherwise a
-        fresh immutable plan is created and recorded on the change set.
+        fresh immutable plan is created and recorded on the change set. A blocked plan is
+        never reused, because its blocker can be outside the repository and already fixed.
     #>
     [CmdletBinding()]
     param(
@@ -546,7 +552,7 @@ function Get-Alm4dChangeSetPlan {
     if ($latestPlanId) {
         $latestPlan = $null
         try { $latestPlan = Get-Alm4dStateItem -StateDir $Context.StateDir -Kind plan -Id $latestPlanId } catch { Write-Verbose "Latest plan '$latestPlanId' is not available: $($_.Exception.Message)" }
-        if ($null -ne $latestPlan -and [string]$latestPlan['status'] -in @('ready', 'blocked', 'partial') -and
+        if ($null -ne $latestPlan -and [string]$latestPlan['status'] -in @('ready', 'partial') -and
             [string]$latestPlan['cliVersion'] -eq $script:Alm4dVersion -and [string]$latestPlan['changeSetId'] -eq $ChangeSetId -and
             $latestPlan.Contains('changeSetHash') -and $latestPlan.Contains('targetFingerprint')) {
             $notExpired = $true
@@ -909,7 +915,7 @@ function Invoke-Alm4dApplyPlan {
         Stop-Alm4d -ExitCode 4 -Code 'plan_version_mismatch' -Message "Plan $PlanId was created by CLI version $($plan['cliVersion']), but this is $($script:Alm4dVersion)." -Hint 'Create a new plan with the installed CLI version.'
     }
     if ([string]$plan['status'] -eq 'blocked') {
-        Stop-Alm4d -ExitCode 4 -Code 'plan_blocked' -Message "Plan $PlanId has blockers and cannot be applied." -Hint 'Fix the blockers, then create a new plan.'
+        return New-Alm4dBlockedApplyResult -Plan $plan -Hint 'Fix the blockers, then create a new plan.'
     }
     if ($plan.Contains('expiresAt') -and $plan['expiresAt']) {
         $expires = [DateTime]::MinValue

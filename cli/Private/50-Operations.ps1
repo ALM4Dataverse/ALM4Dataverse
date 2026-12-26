@@ -1231,10 +1231,48 @@ function Set-Alm4dPinnedRefForSetup {
         $pinFailure = (@("Setup did not start because '$RefTo' could not be pinned.") + @($pinResult.Errors | ForEach-Object { $_.message })) -join ' '
         Stop-Alm4d -ExitCode $pinResult.ExitCode -Code 'version_pin_failed' -Message $pinFailure -Hint 'Fix the problem, then run setup again.' -Details $pinResult.Data
     }
-    # The pin just wrote the updated configuration locally. Read that new version for
-    # the rest of setup instead of the committed snapshot that selected the old one.
+    # Read the new version for the rest of setup instead of the committed snapshot that
+    # selected the old one.
     $Context.Global.ConfigSource = $null
     $Context.Remove('ResolvedTarget')
+    # A remote target is usually published as a pull request, so the default branch that
+    # setup reads can still have the old version. Never start setup against that version.
+    $configuredRef = [string](Get-Alm4dMapValue -Map (Get-Alm4dTargetForContext -Context $Context).Config -Key 'ref')
+    if ($configuredRef -cne $RefTo) {
+        Stop-Alm4d -ExitCode 5 -Code 'version_pin_not_merged' -Message "The change to pin '$RefTo' was published, but the default branch still uses '$configuredRef', so setup did not start." -Hint "Merge the published change, then run setup again without --pin-to or --upgrade-to." -Details $pinResult.Data
+    }
+}
+
+function Assert-Alm4dSetupUpgradeTarget {
+    <#
+    .SYNOPSIS
+        Stops unless the requested release is a supported upgrade from the configured version.
+    .DESCRIPTION
+        Compares release versions, so every supported release is accepted and not only the
+        newest release of each profile. A deliberate move to an older release uses --pin-to.
+        A moving branch or an unrecognized ref has no release version to compare.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$VersionState, [Parameter(Mandatory)][string]$UpgradeRef)
+
+    if (Test-AlmNewerReleaseRef -Ref $UpgradeRef) {
+        Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message (Get-AlmUnsupportedVersionMessage -Ref $UpgradeRef) -Hint "Extract alm4d-cli.zip from the '$UpgradeRef' release and run its cli/bin/alm4d.ps1 with the same options."
+    }
+    $upgradeProfile = Resolve-AlmVersionProfile -Ref $UpgradeRef
+    $upgradeVersion = ConvertTo-AlmReleaseVersion -Ref $UpgradeRef
+    if (-not $upgradeProfile.Supported -or $null -eq $upgradeVersion) {
+        Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$UpgradeRef' is not supported." -Hint "Use a supported version tag ($(Get-AlmSupportedVersionSummary))."
+    }
+    $configuredRef = [string]$VersionState.Ref -replace '^refs/(heads|tags)/', ''
+    $configuredVersion = ConvertTo-AlmReleaseVersion -Ref $configuredRef
+    $isOlder = $null -ne $configuredVersion -and $upgradeVersion -le $configuredVersion
+    # A commit has no exact release version, so accept only the upgrades offered for it.
+    $isUnknownStep = $VersionState.Supported -and $configuredRef -match '^[a-fA-F0-9]{40}$' -and @($VersionState.UpgradeOptions | ForEach-Object { [string]$_.Label }) -notcontains [string]$upgradeProfile.Label
+    if ($isOlder -or $isUnknownStep) {
+        $offered = @($VersionState.UpgradeOptions | ForEach-Object { $_.Label }) -join ', '
+        $hint = if ($offered) { "Available upgrades: $offered." } else { 'No newer release is available in this version of the CLI.' }
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Version '$UpgradeRef' is not an upgrade from ALM4Dataverse '$($VersionState.Ref)'." -Hint "$hint Use --pin-to to choose an older version deliberately."
+    }
 }
 
 function Invoke-Alm4dSetupCommand {
@@ -1256,14 +1294,7 @@ function Invoke-Alm4dSetupCommand {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message "--keep-floating only applies when the repository follows a moving branch. The configured version is '$($versionState.Ref)'."
     }
     if ($upgradeRef) {
-        $upgradeProfile = Resolve-AlmVersionProfile -Ref $upgradeRef
-        if (-not $upgradeProfile.Supported) {
-            Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$upgradeRef' is not supported." -Hint "Use a supported version tag ($(Get-AlmSupportedVersionSummary))."
-        }
-        $availableUpgrade = @($versionState.UpgradeOptions | Where-Object { [string]$_.Label -eq [string]$upgradeProfile.Label })
-        if ($availableUpgrade.Count -eq 0 -and $versionState.Supported) {
-            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Version '$upgradeRef' is not an available upgrade from ALM4Dataverse $($versionState.Label)." -Hint "Available upgrades: $(@($versionState.UpgradeOptions | ForEach-Object { $_.Label }) -join ', ')."
-        }
+        Assert-Alm4dSetupUpgradeTarget -VersionState $versionState -UpgradeRef $upgradeRef
         $pinRef = $upgradeRef
     }
     if (-not $versionState.Supported) {
@@ -1305,6 +1336,12 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     if ($pinRef) {
+        # Setup can't generate files for a release with an older template version, so stop
+        # before the pin is written. Newer template versions run that release's own setup.
+        $pinProfile = Resolve-AlmVersionProfile -Ref $pinRef
+        if ($pinProfile.Supported -and -not $pinProfile.Floating -and [int]$pinProfile.TemplateVersion -lt [int](Get-AlmSharedTemplateVersion)) {
+            Stop-Alm4d -ExitCode 4 -Code 'version_template_mismatch' -Message "$(Get-AlmSetupTemplateVersionMismatchMessage -VersionState $pinProfile) Nothing was changed." -Hint 'Choose a version that this setup can generate. alm4d version status lists the available upgrades.'
+        }
         Set-Alm4dPinnedRefForSetup -Context $Context -RefTo $pinRef
         $target = Get-Alm4dTargetForContext -Context $Context
         $versionState = Get-Alm4dVersionState -Target $target

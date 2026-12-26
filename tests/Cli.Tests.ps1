@@ -375,11 +375,14 @@ Describe 'alm4d configuration workflow' {
 
         $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
         $status.ExitCode | Should -Be 0
-        $latestTag = "v$(. (Join-Path $PSScriptRoot '../setup/common/version-profiles.ps1'); Get-AlmLatestReleaseVersion)"
-        $upgradeLabels = @($status.Data.upgradeOptions | ForEach-Object { $_.Label })
-        $upgradeLabels[0..2] | Should -Be @('v1.27.0', 'v1.28.0', 'v1.37.1')
-        $upgradeLabels[-1] | Should -Be $latestTag
-        ($status.Envelope.warnings -join "`n") | Should -Match "optional upgrade to $([regex]::Escape($latestTag))"
+        # Only releases this checkout can generate are offered. There are none while an
+        # unreleased change has moved the shared template version.
+        $compatible = @(& {
+                . (Join-Path $PSScriptRoot '../setup/common/shared-template-version.ps1'); . (Join-Path $PSScriptRoot '../setup/common/version-profiles.ps1')
+                Get-AlmSupportedVersionProfiles | Where-Object { $_.TemplateVersion -eq (Get-AlmSharedTemplateVersion) } | ForEach-Object { $_.Label }
+            })
+        @($status.Data.upgradeOptions | ForEach-Object { $_.Label }) | Should -Be $compatible
+        if ($compatible.Count -gt 0) { ($status.Envelope.warnings -join "`n") | Should -Match "optional upgrade to $([regex]::Escape($compatible[-1]))" }
 
         $noInput = Invoke-CliTest -Arguments @('setup', '--no-input', '--keep-floating', '--local', $repo) -NoTarget
         $noInput.ExitCode | Should -Be 2
@@ -392,6 +395,22 @@ Describe 'alm4d configuration workflow' {
         $badVersion = Invoke-CliTest -Arguments @('setup', '--upgrade-to', 'v9.9.9', '--local', $repo) -NoTarget
         $badVersion.ExitCode | Should -Be 2
         $badVersion.Envelope.errors[0].code | Should -Be 'version_profile_unsupported'
+        $badVersion.Envelope.errors[0].hint | Should -Match "alm4d-cli.zip from the 'v9.9.9' release"
+    }
+
+    It 'pins only the set that was given its own SharePoint site variable' {
+        $repo = New-CliTestRepository
+        foreach ($change in @(
+                @('sharepoint', 'add', 'core', '--path', 'sharepoint/core'),
+                @('sharepoint', 'add', 'intranet', '--path', 'sharepoint/intranet', '--site-url-env', 'INTRANET_URL')
+            )) {
+            $added = Invoke-CliTest -Arguments ($change + '--yes') -TargetPath $repo
+            $added.ExitCode | Should -Be 0 -Because $(if ($added.Envelope.errors) { $added.Envelope.errors[0].message } else { 'no error' })
+        }
+        $pnp = (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).sharepointpnp
+        $pnp.ContainsKey('siteUrlEnvironmentVariable') | Should -BeFalse
+        $pnp.sets[0].ContainsKey('siteUrlEnvironmentVariable') | Should -BeFalse
+        $pnp.sets[1].siteUrlEnvironmentVariable | Should -Be 'INTRANET_URL'
     }
 
     It 'recomputes a change-set plan after new intents and reports unknown change sets' {
@@ -641,6 +660,9 @@ Describe 'alm4d configuration workflow' {
         $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
         $apply.ExitCode | Should -Be 4
         $apply.Envelope.errors[0].code | Should -Be 'plan_blocked'
+        $apply.Envelope.errors[0].retryable | Should -BeFalse
+        $apply.Envelope.errors[0].hint | Should -Match 'create a new plan'
+        ($apply.Data.blockers -join '; ') | Should -Match 'already assigned'
     }
 
     It 'fails a direct change that its blockers prevented, but not a plan of the same change' {
@@ -665,6 +687,7 @@ Describe 'alm4d configuration workflow' {
         $apply = Invoke-CliTest -Arguments @('change-set', 'apply', 'blocked-check', '--yes') -TargetPath $repo
         $apply.ExitCode | Should -Be 4
         $apply.Envelope.errors[0].code | Should -Be 'plan_blocked'
+        $apply.Data.planId | Should -Not -Be $plan.Data.planId -Because 'a blocker outside the repository can be fixed without changing the change set'
         Get-Content -LiteralPath $path -Raw | Should -Be $before
     }
 

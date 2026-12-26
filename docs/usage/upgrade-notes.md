@@ -7,6 +7,18 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.58.1
+
+### Check SharePoint Sets Added From The CLI
+
+**You'll see:** nothing at first. In earlier versions, `alm4d sharepoint add` and `sharepoint set` with
+`--site-url-env` also changed the default site variable for every set without its own. Those templates
+could be applied to the wrong site.
+
+**Do this:** if you used that option, open `alm-config.psd1` and check
+`sharepointpnp.siteUrlEnvironmentVariable`. Remove it to go back to `SHAREPOINT_SITE_URL`, or set it to the
+site the other sets should use. Upgrading doesn't change the value.
+
 ## v1.58.0
 
 ### Blocked `alm4d` Changes Return Exit Code 4

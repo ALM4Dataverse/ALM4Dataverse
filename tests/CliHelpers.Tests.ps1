@@ -627,16 +627,17 @@ Describe 'alm4d provider adapters in isolation' {
             Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'main'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
             & git -C $repo init --quiet | Out-Null
             & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:pinSetupCapture = $Parameters }
-            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'v1.37.1', '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', "v$(Get-AlmLatestReleaseVersion)", '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
-            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
-            $script:pinSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+            $script:pinSetupCapture.ALM4DataverseRef | Should -Be "v$(Get-AlmLatestReleaseVersion)"
 
             $movingPin = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'main', '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $movingPin.ExitCode | Should -Be 2
             $movingPin.Envelope.errors[0].code | Should -Be 'invalid_value'
-            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
         }
 
         It 'fetches destination setup sources when an upgrade moves past the running checkout' {
@@ -677,6 +678,7 @@ Describe 'alm4d provider adapters in isolation' {
             Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'mystery-release'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
             & git -C $repo init --quiet | Out-Null
             & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:unknownSetupCapture = $Parameters }
 
             $blocked = Invoke-Alm4dCli -Arguments @('setup', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
@@ -684,10 +686,10 @@ Describe 'alm4d provider adapters in isolation' {
             $blocked.Envelope.errors[0].code | Should -Be 'version_profile_unsupported'
             $blocked.Envelope.errors[0].hint | Should -Match '--pin-to'
 
-            $upgrade = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'v1.37.1', '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $upgrade = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', "v$(Get-AlmLatestReleaseVersion)", '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $upgrade.ExitCode | Should -Be 0 -Because $(if ($upgrade.Envelope.errors) { $upgrade.Envelope.errors[0].message } else { 'no error' })
-            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
-            $script:unknownSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+            $script:unknownSetupCapture.ALM4DataverseRef | Should -Be "v$(Get-AlmLatestReleaseVersion)"
         }
 
         It 'prompts for an unknown profile upgrade choice in interactive mode' {
@@ -696,6 +698,7 @@ Describe 'alm4d provider adapters in isolation' {
             Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'mystery-release'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
             & git -C $repo init --quiet | Out-Null
             & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:interactiveSetupCapture = $Parameters }
             Mock Read-Host { '1' }
             $result = Invoke-Alm4dCli -Arguments @('setup', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
@@ -710,11 +713,12 @@ Describe 'alm4d provider adapters in isolation' {
             Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; ref = 'main'; branches = @{} }" -NoNewline
             & git -C $repo init --quiet | Out-Null
             & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             Mock Invoke-Alm4dSetupScript { throw 'Setup must not start.' }
-            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'v1.57.1', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', "v$(Get-AlmLatestReleaseVersion)", '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $result.ExitCode | Should -Be 4
             $result.Envelope.errors[0].code | Should -Be 'version_pin_failed'
-            $result.Envelope.errors[0].message | Should -Match "'v1.57.1' could not be pinned.*shared repository is required"
+            $result.Envelope.errors[0].message | Should -Match 'could not be pinned.*shared repository is required'
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'main'
             Should -Invoke Invoke-Alm4dSetupScript -Times 0 -Exactly
         }
@@ -725,6 +729,7 @@ Describe 'alm4d provider adapters in isolation' {
             Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'v1.26.1'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } }; d365Apps = @(@{ uniqueName = 'CustomerService'; minimumVersion = '9.2.0' }) }" -NoNewline
             & git -C $repo init --quiet | Out-Null
             & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:upgradeSetupCapture = $Parameters }
             Mock Read-Host { '1' }
             $interactive = Invoke-Alm4dCli -Arguments @('setup', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
@@ -739,10 +744,60 @@ Describe 'alm4d provider adapters in isolation' {
             $kept.ExitCode | Should -Be 0 -Because $(if ($kept.Envelope.errors) { $kept.Envelope.errors[0].message } else { 'no error' })
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.26.1'
 
-            $explicit = Invoke-Alm4dCli -Arguments @('setup', '--upgrade-to', 'v1.37.1', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $explicit = Invoke-Alm4dCli -Arguments @('setup', '--upgrade-to', "v$(Get-AlmLatestReleaseVersion)", '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $explicit.ExitCode | Should -Be 0 -Because $(if ($explicit.Envelope.errors) { $explicit.Envelope.errors[0].message } else { 'no error' })
-            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
-            $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+            $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+        }
+
+        It 'does not start setup when the pin is waiting in a pull request' {
+            $remote = Join-Path $TestDrive ("setup-remote-pin-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $remote -Force
+            Set-Content -LiteralPath (Join-Path $remote 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'main'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
+            Mock New-Alm4dRemoteSnapshot { $remote }
+            Mock Complete-Alm4dChangeSetPlan { New-Alm4dResult -Status 'succeeded' -Data @{ status = 'succeeded'; planId = 'pln_test' } }
+            Mock Invoke-Alm4dSetupScript { throw 'Setup must not start.' }
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', "v$(Get-AlmLatestReleaseVersion)", '--yes', '--github', 'acme/app') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.ExitCode | Should -Be 5 -Because $result.Envelope.errors[0].message
+            $result.Envelope.errors[0].code | Should -Be 'version_pin_not_merged'
+            $result.Envelope.errors[0].message | Should -Match "default branch still uses 'main'"
+            Should -Invoke Complete-Alm4dChangeSetPlan -Times 1 -Exactly
+            Should -Invoke Invoke-Alm4dSetupScript -Times 0 -Exactly
+        }
+
+        It 'leaves the configuration alone when <Option> <To> from <From> cannot work' -ForEach @(
+            @{ From = 'v1.30.0'; Option = '--upgrade-to'; To = 'v1.27.0'; ExitCode = 2; Code = 'invalid_value' }
+            @{ From = 'v99.0.0'; Option = '--upgrade-to'; To = 'v1.57.1'; ExitCode = 2; Code = 'invalid_value' }
+            @{ From = 'v1.57.1'; Option = '--upgrade-to'; To = 'v1.57.0'; ExitCode = 2; Code = 'invalid_value' }
+            @{ From = 'v1.26.1'; Option = '--upgrade-to'; To = 'main'; ExitCode = 2; Code = 'version_profile_unsupported' }
+            @{ From = 'v1.26.1'; Option = '--upgrade-to'; To = 'v1.53.1'; ExitCode = 4; Code = 'version_template_mismatch' }
+            @{ From = 'v1.57.1'; Option = '--pin-to'; To = 'v1.53.1'; ExitCode = 4; Code = 'version_template_mismatch' }
+        ) {
+            $repo = Join-Path $TestDrive ("setup-refused-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $repo -Force
+            Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = '$From'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
+            & git -C $repo init --quiet | Out-Null
+            & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Invoke-Alm4dSetupScript { throw 'Setup must not start.' }
+            $result = Invoke-Alm4dCli -Arguments @('setup', $Option, $To, '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.ExitCode | Should -Be $ExitCode -Because $result.Envelope.errors[0].message
+            $result.Envelope.errors[0].code | Should -Be $Code
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be $From
+        }
+
+        It 'upgrades <From> to any newer release this setup can generate' -ForEach @(@{ From = 'main' }, @{ From = 'v1.26.1' }, @{ From = 'v1.30.0' }) {
+            $repo = Join-Path $TestDrive ("setup-between-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $repo -Force
+            Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = '$From'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
+            & git -C $repo init --quiet | Out-Null
+            & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            # v1.57.1 is not the newest release of its profile, so no list of upgrades names it.
+            Mock Get-AlmSharedTemplateVersion { '15' }
+            Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:betweenCapture = $Parameters }
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--upgrade-to', 'v1.57.1', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
+            $script:betweenCapture.ALM4DataverseRef | Should -Be 'v1.57.1'
         }
 
         It 'authenticates remote snapshot fetches with the provider token' {

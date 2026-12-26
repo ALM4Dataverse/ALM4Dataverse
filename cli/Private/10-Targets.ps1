@@ -349,7 +349,10 @@ function Get-Alm4dVersionState {
     if ([string]::IsNullOrWhiteSpace($ref)) { $ref = [string]$Target.Ref }
     $callerTemplateVersion = Get-Alm4dCallerTemplateVersion -Target $Target
     $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion
+    # Offer only releases whose workflows and pipelines this checkout can generate.
     $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $resolvedProfile)
+    $compatibleUpgrades = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($upgradeOptions | ForEach-Object { [string]$_.Label }))
+    $upgradeOptions = @($upgradeOptions | Where-Object { $compatibleUpgrades -contains [string]$_.Label })
     $unsupportedFeatures = @(Get-AlmVersionProfileUnsupportedFeatures -VersionProfile $resolvedProfile)
     $warnings = @()
     if ($resolvedProfile.Supported -and $resolvedProfile.Floating) {

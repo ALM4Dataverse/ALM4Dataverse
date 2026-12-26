@@ -71,11 +71,10 @@ From the CLI:
   --site-url-env SHAREPOINT_INTRANET_SITE_URL --export off
 ```
 
-Both routes write the same entries to `alm-config.psd1`:
+`--site-url-env` applies only to the set you name. Both routes write the same entries to `alm-config.psd1`:
 
 ```powershell
 sharepointpnp = @{
-    siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
     sets = @(
         @{ name = 'core-site'; path = 'sharepoint/core-site' }
         @{
@@ -90,7 +89,8 @@ sharepointpnp = @{
 
 The repository configuration contains paths and environment-variable names only —
 never a site URL. Each set resolves its site URL from its own
-`siteUrlEnvironmentVariable`, or the top-level default `SHAREPOINT_SITE_URL`. A set can also
+`siteUrlEnvironmentVariable`, or `SHAREPOINT_SITE_URL` by default. To change the default for
+every set, add a top-level `siteUrlEnvironmentVariable` in the config file. A set can also
 declare [`dependsOn`](../setup/deployment-ordering.md).
 
 ## Per-Environment Values

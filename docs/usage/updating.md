@@ -65,10 +65,10 @@ A bare name in the Azure DevOps setting is treated as a branch. For example, `v1
 becomes `refs/heads/v1.2.3`. To use a tag on Azure DevOps, write
 `refs/tags/v1.2.3`.
 
-Do not edit generated workflow or pipeline files to change the shared version. Choose the version in
-guided setup, or run `./alm4d.ps1 setup --upgrade-to <version>`. Either one updates `alm-config.psd1` and
-regenerates the files together. If you edit `ref` in the file yourself, commit it and regenerate as described in
-[Update An Application](#update-an-application). An application configured by hand
+Do not edit generated workflow or pipeline files to change the shared version. Use setup or the CLI
+**from the release you're moving to**, as described in [Update An Application](#update-an-application).
+It updates `alm-config.psd1` and regenerates the files together. Your repository's `./alm4d.ps1` runs the
+version you already use, so it can't move you to a newer release. If you edit `ref` in the file yourself, commit it and regenerate as described in the same section. An application configured by hand
 before setup generated these files may need every shared `uses:` line or repository
 resource updated consistently.
 
@@ -177,9 +177,15 @@ This is the controlled upgrade path for most applications.
    merging the tracking pull request, or merging upstream changes manually. Confirm that
    the chosen tag or commit exists in that shared repository. This shared-copy update
    does not change the application while the application remains pinned.
-2. Run guided setup from the version you are moving to, choose that version, make any configuration
-   changes the upgrade notes ask for, and apply through your normal review process. Setup updates `ref`
-   and regenerates workflows and pipelines together.
+2. Download `setup-github.ps1` or `setup-azdo.ps1` from the
+   [release](https://github.com/ALM4Dataverse/ALM4Dataverse/releases) you are moving to and run it. Choose
+   that version, make any configuration changes the upgrade notes ask for, and apply through your normal
+   review process. Setup updates `ref` and regenerates workflows and pipelines together. To choose the
+   version from the command line instead, extract `alm4d-cli.zip` from that release and run:
+
+   ```powershell
+   ./cli/bin/alm4d.ps1 setup --upgrade-to v1.2.3 --local 'C:\src\contoso-app'
+   ```
 3. If you maintain `alm-config.psd1` yourself instead, change `ref` there and regenerate with setup from the
    version you are moving to. Use a reviewed released setup script from that version when
    crossing releases. Regeneration through the launcher or APPLY-CONFIG is suitable only
@@ -227,20 +233,21 @@ The repository keeps following the branch, so future shared updates continue thr
 same check.
 
 For a fixed version, upgrade or pin explicitly first, then regenerate the workflows and
-pipelines. The `alm4d` CLI provides the same version actions without opening the wizard:
+pipelines. The `alm4d` CLI provides the same version actions. To move to a newer release, run these from the
+`alm4d-cli.zip` of that release rather than your repository's `./alm4d.ps1`:
 
 ```powershell
 $repo = 'C:\src\contoso-app'
 
 # Keep following the shared branch for automatic updates
-./alm4d.ps1 setup --keep-floating --local $repo
+./cli/bin/alm4d.ps1 setup --keep-floating --local $repo
 
 # Upgrade and pin a fixed version
-./alm4d.ps1 setup --upgrade-to v1.2.3 --yes --local $repo
+./cli/bin/alm4d.ps1 setup --upgrade-to v1.2.3 --yes --local $repo
 
 # Change the pin, then regenerate workflows and pipelines
-./alm4d.ps1 version pin v1.2.3 --yes --local $repo
-./alm4d.ps1 setup --apply-config --local $repo
+./cli/bin/alm4d.ps1 version pin v1.2.3 --yes --local $repo
+./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
 
 `./alm4d.ps1 version status --local $repo` and guided setup report the compatibility

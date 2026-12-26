@@ -328,6 +328,9 @@ function Invoke-Alm4dConfigIntent {
             if ($resolvedProfile.Floating -and -not $isCommitSha) {
                 Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "ALM4Dataverse version '$pinRef' is a moving branch, not a fixed version." -Hint "Use a supported release tag ($(Get-AlmSupportedVersionSummary)) or a 40-character commit SHA. Leave the ref unchanged to keep following the moving branch."
             }
+            if (-not $isCommitSha) {
+                $warnings.Add("The CLI doesn't check that '$pinRef' was released. Confirm that the tag exists in the shared repository '$([string](Get-Alm4dMapValue -Map $Config -Key 'repository'))'.")
+            }
             Set-Alm4dMapValue -Map $Config -Key 'ref' -Value $pinRef
             $warnings.Add("Pinning changes the configured ALM4Dataverse version to '$pinRef'. Run 'alm4d setup --apply-config' afterward to regenerate workflows and pipelines for that version.")
         }
@@ -943,7 +946,6 @@ function Invoke-Alm4dConfigIntent {
         }
         '^sharepoint add$|^sharepoint set$|^sharepoint remove$' {
             $root = Initialize-Alm4dConfigMap -Config $Config -Key 'sharepointpnp'
-            if (Test-Alm4dIntentOption -Options $o -Name 'site-url-env') { $root['siteUrlEnvironmentVariable'] = [string](Get-Alm4dIntentOption -Options $o -Name 'site-url-env') }
             $sets = @(Get-Alm4dMapValue -Map $root -Key 'sets' -Default @())
             $name = [string]$p[0]
             $index = Find-Alm4dEntryIndex -Entries $sets -Property 'name' -Value $name

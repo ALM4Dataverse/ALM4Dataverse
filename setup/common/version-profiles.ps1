@@ -11,7 +11,7 @@ function Get-AlmLatestReleaseVersion {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    return '1.58.0'
+    return '1.58.1'
 }
 
 function Get-AlmVersionProfileCatalog {
@@ -90,7 +90,7 @@ function ConvertTo-AlmReleaseVersion {
     param([Parameter()][AllowEmptyString()][string]$Ref = '')
 
     $normalized = $Ref.Trim() -replace '^refs/tags/', ''
-    if ($normalized -cnotmatch '^v(?<version>\d{1,9}(\.\d{1,9}){2,3})$') { return $null }
+    if ($normalized -cnotmatch '^v(?<version>(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2,3})$') { return $null }
     return [version]$Matches['version']
 }
 
@@ -369,7 +369,11 @@ function Get-AlmSetupTemplateVersionMismatchMessage {
     if ([string]::IsNullOrWhiteSpace($TemplateVersion)) { $TemplateVersion = Get-AlmSharedTemplateVersion }
     if (-not $VersionState.Supported -or [string]::IsNullOrWhiteSpace([string]$VersionState.TemplateVersion)) { return '' }
     if ([string]$VersionState.TemplateVersion -eq [string]$TemplateVersion) { return '' }
-    return "ALM4Dataverse $($VersionState.Label) uses shared template version $($VersionState.TemplateVersion), but this setup generates template version $TemplateVersion. Run setup from the $($VersionState.Label) release to pin this repository to it, or choose a version that uses template version $TemplateVersion."
+    $explanation = "ALM4Dataverse $($VersionState.Label) uses shared template version $($VersionState.TemplateVersion), but this setup generates template version $TemplateVersion."
+    # Setup in v1.38.0 to v1.57.1 doesn't recognize its own version, so it can't be used instead.
+    $release = ConvertTo-AlmReleaseVersion -Ref ([string]$VersionState.Label)
+    if ($null -ne $release -and $release -ge [version]'1.38.0' -and $release -le [version]'1.57.1') { return "$explanation Choose a version that uses template version $TemplateVersion." }
+    return "$explanation Run setup from the $($VersionState.Label) release to pin this repository to it, or choose a version that uses template version $TemplateVersion."
 }
 
 function Get-AlmSupportedVersionProfiles {
@@ -411,7 +415,8 @@ function Get-AlmVersionProfileUpgradeOptions {
         Returns newer supported release profiles in ascending order. An unrecognized ref
         can upgrade to every supported release. A moving branch, the newest release and a
         release newer than this tool have nothing to offer, so the options never include
-        a downgrade.
+        a downgrade. A commit is offered only the newest release, because its exact
+        version is unknown and an intermediate release could be older than the commit.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -425,7 +430,9 @@ function Get-AlmVersionProfileUpgradeOptions {
     $currentVersion = if ($VersionProfile.ContainsKey('ReleaseVersion') -and $VersionProfile.ReleaseVersion) { [version][string]$VersionProfile.ReleaseVersion }
     elseif ($VersionProfile.ContainsKey('Ref')) { ConvertTo-AlmReleaseVersion -Ref ([string]$VersionProfile.Ref) }
     if ($null -eq $currentVersion) { return @($supportedProfiles) }
-    return @($supportedProfiles | Where-Object { $_.ReleaseVersion -gt $currentVersion })
+    $newerProfiles = @($supportedProfiles | Where-Object { $_.ReleaseVersion -gt $currentVersion })
+    if ($VersionProfile.ContainsKey('Ref') -and [string]$VersionProfile.Ref -match '^[a-fA-F0-9]{40}$') { return @($newerProfiles | Select-Object -Last 1) }
+    return $newerProfiles
 }
 
 function Get-AlmSupportedVersionSummary {

@@ -144,8 +144,10 @@ moving branch or uses a fixed version. Features unavailable in that version are 
 in the wizard/CLI and checked again when planning. Direct commands return
 `feature_unsupported` or `version_profile_unsupported`.
 
-Older fixed versions can optionally upgrade and pin to a newer supported version. The menu
-lists only releases whose workflows and pipelines this CLI can generate. Moving branches produce a warning on commands and require an explicit
+Older fixed versions can optionally upgrade and pin to a newer supported version. The menu and
+`version status` list only releases whose workflows and pipelines this CLI can generate. Run
+the CLI from the release you're moving to: it doesn't recognize releases newer than itself, and
+your repository's `./alm4d.ps1` always runs the version you already use. Moving branches produce a warning on commands and require an explicit
 choice during setup:
 
 ```powershell
@@ -171,8 +173,13 @@ older fixed version unless `--upgrade-to` is passed, and still requires an expli
 choice when following a branch or using an unrecognized version.
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
-moving branch names. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
-`setup --apply-config`. When `setup --pin-to` or `--upgrade-to` moves to a newer
+moving branch names. It doesn't check that the tag was released, so confirm that it exists in
+your shared repository. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
+`setup --apply-config`. `--upgrade-to` accepts only a newer release; use `--pin-to` to choose an
+older one deliberately. Both stop before changing anything if the release uses an older template
+version than this CLI. With `--github` or `--azdo`, the new pin is normally published as a pull
+request. Setup then stops with exit code `5` and `version_pin_not_merged`; merge the pull request
+and run setup again. When `setup --pin-to` or `--upgrade-to` moves to a newer
 template version than the running CLI checkout, guided setup fetches and runs the
 destination version's setup sources instead of the older entrypoint. Following a moving branch keeps automatic updates active: when
 the branch moves to a newer template version, outdated workflows and pipelines stop with

@@ -432,12 +432,15 @@ and merge that change first.
 [SetupVersionProfiles.Tests.ps1](../../tests/SetupVersionProfiles.Tests.ps1) reads the catalog
 from every release tag and compares it with this one. A pull request fails if it changes what a
 published release supports. A release tag fails validation, and isn't published, if it is newer
-than `Get-AlmLatestReleaseVersion`. The tests need a checkout with all tags.
+than `Get-AlmLatestReleaseVersion`. A tag build ignores tags newer than its own, so you can run an
+older release again or publish a hotfix for it. The tests need a checkout with all tags.
+
+Test the version choice rules against the small fixed catalog in that file, not the real one.
 
 > [!NOTE]
 > **Why this exists.** The catalog arrived in `v1.38.0` with `v1.37.1` as its newest release.
 > Each later feature was added to the `current` profile only, no release step mentioned the
-> catalog, and the tests asserted that `v1.37.1` was the latest. The 29 releases from `v1.38.0`
+> catalog, and the tests asserted that `v1.37.1` was the latest. The 30 releases from `v1.38.0`
 > to `v1.57.1` therefore reported themselves as unsupported when an application was pinned to
 > them, and setup offered a downgrade to `v1.37.1` as the upgrade. Don't write a test that
 > asserts a particular release is the latest; compare with the release tags instead.
