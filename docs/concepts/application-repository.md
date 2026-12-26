@@ -41,12 +41,12 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | --- | --- | --- |
 | `solutions/<unique-name>/` | **EXPORT** | Deleted and re-created from the development environment on every export. Hand edits are lost at the next EXPORT unless the same change is made in Dataverse. Review it in pull requests; don't edit it directly. |
 | `solutions/<unique-name>/Other/Solution.xml` version | **EXPORT** | Incremented when the solution changes. See [version increments](../usage/exporting-changes.md#version-increments). |
-| `alm-config.psd1` | You | Solution list and order, configuration data, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
+| `alm-config.psd1` | **Setup** and the CLI, or you | Solution list and order, configuration data, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
 | `alm4d.ps1` | **Setup** | Run this launcher from an application clone to start the CLI. Run `./alm4d.ps1` for help or `./alm4d.ps1 setup` to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
-| Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
+| Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files as assets. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. Projects own their analyzer packages and configuration; ALM4Dataverse checks the recommended baseline and reports `ALM-100` to `ALM-114` warnings. See [recommended static analysis](../setup/static-analysis.md). |
-| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup or APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
+| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change the configuration in guided setup, which regenerates them. If you edit the file or use the CLI, commit it and run APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
 ## Static Analysis

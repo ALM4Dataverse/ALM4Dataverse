@@ -44,8 +44,8 @@ use an existing record whose region you know instead of adding a test order.
 
 1. Author Power BI projects as PBIP folders or save Fabric workspace items to a
    Git-connected repository in `<item-name>.<ItemType>` folders.
-2. Add each workspace to `fabric.workspaces` in `alm-config.psd1`, or use **Configure
-   Power BI and Fabric workspaces** in guided setup or `alm4d fabric`.
+2. Add each workspace in guided setup's **Configure Power BI and Fabric workspaces** step, or with
+   [`alm4d fabric`](../cli/fabric.md).
 3. EXPORT still handles Dataverse solutions and configured data. Fabric item folders
    are committed to Git by Fabric Git integration or by uploading exported items; the
    first release does not export Fabric workspaces automatically.

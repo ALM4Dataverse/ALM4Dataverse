@@ -1,22 +1,22 @@
 # Security Assignments
 
-`securityAssignments` applies environment-specific Dataverse security after data and the
-`postDeploy` hook, and before post-deployment settings. It connects solution components that ship in a solution to the users
+Security assignments apply environment-specific Dataverse security after data and the
+`postDeploy` hook, and before post-deployment settings. You define them in guided setup. They connect solution components that ship in a solution to the users
 and teams that exist in each target environment.
 
 Role definitions ship in solutions, but who has them differs in each environment. To choose between
 group teams, these rules and manual administration, see
 [Decide who gains or loses access](../concepts/identities-and-access.md#decide-who-gains-or-loses-access).
 
-Use it for:
+Use them for:
 
 - Column security profiles that must be assigned to a team.
 - Additional security roles for a user or team.
 - An exact set of direct roles in one business unit.
 - Adding users to an existing owner team.
 
-It does **not** create users, teams, roles, column security profiles, or connections. It
-also does not remove a team, role, or profile. Those remain environment administration.
+They do **not** create users, teams, roles, column security profiles, or connections, and they
+don't remove a team, role, or profile. Those remain environment administration.
 
 ## At A Glance
 
@@ -57,7 +57,12 @@ DEPLOY, IMPORT and BUILD validation apply them later. Setup assigns nothing in D
 
 Clearing every rule writes an empty configuration, which changes nothing at deployment.
 
+The CLI has no command for these rules. The sections below explain what each kind of rule does and show
+the entry that setup writes, for when you review a change or edit the file yourself.
+
 ## Add Roles
+
+Choose the **Add** mode for a role rule:
 
 ```powershell
 securityAssignments = @{
@@ -78,8 +83,7 @@ a team.
 
 ## Replace Direct Roles In One Business Unit
 
-Add a `Replace` rule to `securityRoles` in `securityAssignments`, keeping any other rules
-you already have:
+Choose the **Replace** mode for a role rule. In the file, it sits beside your other rules:
 
 ```powershell
 securityAssignments = @{
@@ -108,8 +112,7 @@ Each business unit has its own copy of a role. To manage two business units, dec
 
 ## Remove Listed Roles
 
-Add a `Remove` rule to `securityRoles` in `securityAssignments`, keeping any other rules
-you already have:
+Choose the **Remove** mode for a role rule. In the file, it sits beside your other rules:
 
 ```powershell
 securityAssignments = @{
@@ -147,8 +150,7 @@ always serialized. The default is `1`.
 
 ## Assign A Column Security Profile
 
-Add `columnSecurityProfiles` inside `securityAssignments`, keeping any other rules you
-already have:
+Add a column security profile rule. In the file, it sits beside your other rules:
 
 ```powershell
 securityAssignments = @{
@@ -168,8 +170,7 @@ the impact.
 
 ## Add Users To An Owner Team
 
-Add `teamMemberships` inside `securityAssignments`, keeping any other rules you already
-have:
+Add a team membership rule. In the file, it sits beside your other rules:
 
 ```powershell
 securityAssignments = @{
@@ -188,6 +189,8 @@ teams, access teams, and Microsoft Entra group teams are rejected. Manage group-
 membership in Entra ID.
 
 ## Skip Environments
+
+List the targets to skip in **Excluded environments**:
 
 ```powershell
 securityAssignments = @{

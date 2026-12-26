@@ -8,7 +8,7 @@ to that page. For where these warnings fit beside other checks, see
 [Quality And Validation](../usage/quality-and-validation.md).
 
 Warnings are **advisory by default**: they do not fail a build unless you promote their ID
-to an error with `warningErrors`, as described under
+to an error, as described under
 [escalating warnings to errors](#escalating-warnings-to-errors). Invalid selections that
 make a run fail are validation errors handled by the normal runtime checks, not warnings.
 
@@ -30,9 +30,9 @@ The **Assessed by** column tells you where a warning can appear:
 flowchart TD
     W["A warning ALM-NNN appears"] --> Q{"Is the reported configuration<br/>intentional and accepted?"}
     Q -->|"No"| F["Fix the cause using the<br/>warning page"]
-    Q -->|"Yes"| S["Add a narrow warningSuppressions entry<br/>with a justification"]
+    Q -->|"Yes"| S["Suppress it narrowly<br/>with a justification"]
     W --> E{"Must this check block BUILD?"}
-    E -->|"Yes"| X["Add the ID to warningErrors"]
+    E -->|"Yes"| X["Treat it as an error-level warning"]
     E -->|"No"| D["Keep the warning advisory"]
 ```
 
@@ -124,8 +124,16 @@ warning.
 
 ## Suppressing warnings
 
-Add `warningSuppressions` to `alm-config.psd1` to hide an accepted warning while
-keeping the reason with the repository:
+Suppress a warning to hide a finding you've accepted while keeping the reason with the repository. In
+guided setup, open **Advanced > Warning suppressions** and choose **Add a warning suppression**. From the
+CLI:
+
+```powershell
+./alm4d.ps1 warning add ALM-001 --scope solutions/ContosoApp `
+  --reason 'Code App source is maintained in another repository.'
+```
+
+Both write `warningSuppressions` in `alm-config.psd1`:
 
 ```powershell
 warningSuppressions = @(
@@ -158,7 +166,14 @@ ALM4Dataverse version profile with configuration warning support.
 
 ## Escalating warnings to errors
 
-Some rules can be made blocking for a repository by listing their IDs in `warningErrors`:
+You can make a rule block BUILD for a repository. In **Advanced > Warning suppressions**, choose **Add an
+error-level warning**, or use the CLI:
+
+```powershell
+./alm4d.ps1 warning error add ALM-007
+```
+
+Both write the IDs to `warningErrors`:
 
 ```powershell
 warningErrors = @('ALM-007', 'ALM-040')

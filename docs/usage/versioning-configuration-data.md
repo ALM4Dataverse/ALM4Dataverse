@@ -1,7 +1,7 @@
 # Version Configuration Data
 
-Use the `data` setting in `alm-config.psd1` to keep small, selected
-sets of configuration or reference records with your solutions. EXPORT writes the records
+Use the **Configure data** step in guided setup, or the [`alm4d data`](../cli/data.md) commands, to keep
+small, selected sets of configuration or reference records with your solutions. EXPORT writes the records
 to JSON folders in source control, BUILD packages them, and DEPLOY, IMPORT and BUILD
 validation create or update them after solutions are imported. The folder format remains
 compatible with files produced by existing data hook scripts.
@@ -18,9 +18,9 @@ resources and Code Apps, see [Adding Dataverse components](adding-dataverse-comp
 Not sure whether your records belong here? See
 [configuration, business data and integrations](../concepts/data-and-migration.md#separate-configuration-business-data-and-integrations).
 
-For custom data moves that the setting cannot express, see
+For custom data moves that a data entry cannot express, see
 [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md). For organization
-and environment settings, use the [setting maps](../setup/configuration-settings.md) instead.
+and environment settings, use [environment settings](../setup/configuration-settings.md) instead.
 
 ## At A Glance
 
@@ -53,49 +53,9 @@ Because BUILD validation and IMPORT run the normal deployment script, configurat
 records are also applied to those environments. Treat the records as environment
 settings and test them like any other deployment change.
 
-## Add An Entry
-
-Entries are table logical name strings or hashtables. List referenced tables before the
-tables that look them up:
-
-```powershell
-@{
-    data = @(
-        @{ tableName = 'contoso_category' }
-
-        @{
-            tableName       = 'contoso_setting'
-            path            = 'data/settings'
-            columns         = @('contoso_name', 'contoso_value', 'contoso_categoryid')
-            filterValues    = @(@{ 'contoso_name:Like' = 'App.%' })
-            activeOnly      = $true
-            idProperties    = @('contoso_name')
-            matchOn         = @('contoso_name')
-            noUpdateColumns = @('contoso_value')
-        }
-    )
-}
-```
-
-- `path` is optional and defaults to `data/<tableName>`. BUILD packages the folder
-  automatically, so it does not need an `assets` entry.
-- By default, all non-system columns are exported. Use `columns` to list them explicitly
-  or `excludeColumns` to remove specific columns.
-- `filterValues` is an array of filter hashtables. Each entry uses
-  `<column>:<operator>` as its key and the comparison value as its value, for example
-  `filterValues = @(@{ 'contoso_name:Like' = 'App.%' })` or
-  `@{ 'statecode:Equal' = 0 }`. Multiple conditions are combined by default; grouped
-  `and`/`or`/`not` hashtables can express more complex filters. `activeOnly = $true`
-  limits export to active rows. `excludeFilterValues`, `excludeFilterOr`, `orderBy` and
-  `top` are also available.
-
-> [!IMPORTANT]
-> Columns used by `idProperties` or `matchOn` must be exported. EXPORT fails when an
-> explicit `columns` list omits one of them, or when `excludeColumns` removes one.
-
 ## Configure In Guided Setup
 
-GitHub and Azure DevOps setup share an optional **Configure data** step. Add an entry, or select
+Open the optional **Configure data** step. Add an entry, or select
 a row to edit, move or remove it. If you change nothing, Apply leaves the committed value
 in place.
 
@@ -175,6 +135,60 @@ import a CMT package, or create, change or delete any record files under `data`.
 
 See [what the conversion maps](#convert-from-a-cmt-schema).
 
+## Add An Entry From The CLI
+
+List referenced tables before the tables that look them up:
+
+```powershell
+./alm4d.ps1 data add contoso_category
+./alm4d.ps1 data add contoso_setting --path data/settings `
+  --columns contoso_name --columns contoso_value --columns contoso_categoryid --active-only on
+```
+
+[`alm4d data`](../cli/data.md) covers the table, folder, columns, FetchXML, sorting, dependencies and
+create or update behavior. It has no options for natural keys, filters, protected columns or removed
+records. Set those in guided setup or in the file.
+
+## Write An Entry In The Config File
+
+Setup and the CLI both write the `data` list in `alm-config.psd1`. Entries are table logical name strings
+or hashtables:
+
+```powershell
+@{
+    data = @(
+        @{ tableName = 'contoso_category' }
+
+        @{
+            tableName       = 'contoso_setting'
+            path            = 'data/settings'
+            columns         = @('contoso_name', 'contoso_value', 'contoso_categoryid')
+            filterValues    = @(@{ 'contoso_name:Like' = 'App.%' })
+            activeOnly      = $true
+            idProperties    = @('contoso_name')
+            matchOn         = @('contoso_name')
+            noUpdateColumns = @('contoso_value')
+        }
+    )
+}
+```
+
+- `path` is optional and defaults to `data/<tableName>`. BUILD packages the folder
+  automatically, so it does not need an `assets` entry.
+- By default, all non-system columns are exported. Use `columns` to list them explicitly
+  or `excludeColumns` to remove specific columns.
+- `filterValues` is an array of filter hashtables. Each entry uses
+  `<column>:<operator>` as its key and the comparison value as its value, for example
+  `filterValues = @(@{ 'contoso_name:Like' = 'App.%' })` or
+  `@{ 'statecode:Equal' = 0 }`. Multiple conditions are combined by default; grouped
+  `and`/`or`/`not` hashtables can express more complex filters. `activeOnly = $true`
+  limits export to active rows. `excludeFilterValues`, `excludeFilterOr`, `orderBy` and
+  `top` are also available.
+
+> [!IMPORTANT]
+> Columns used by `idProperties` or `matchOn` must be exported. EXPORT fails when an
+> explicit `columns` list omits one of them, or when `excludeColumns` removes one.
+
 ## Property Reference
 
 Entries deploy in the listed order. Deletion markers are processed in reverse.
@@ -201,7 +215,8 @@ Entries deploy in the listed order. Deletion markers are processed in reverse.
 
 By default, each JSON file is named by the record's primary `Id`, and deployment matches
 target records on that `Id`. Use `idProperties` when primary IDs differ between
-environments, for example Teams created automatically with Business Units:
+environments, for example Teams created automatically with Business Units. In guided setup, set the
+**natural key** on the entry. It writes:
 
 ```powershell
 @{
@@ -277,7 +292,15 @@ Dataverse errors before saving; see
 ## Run Independent Jobs In Parallel
 
 By default each entry waits for every entry listed before it, so the plan is fully
-serial. Add `dependsOn` to opt into dependency-aware execution:
+serial. In guided setup, choose the entries that each job waits for, or `none`, and set the limit under
+**Advanced settings**. From the CLI:
+
+```powershell
+./alm4d.ps1 data add contoso_setting --depends-on contoso_category --depends-on contoso_product
+./alm4d.ps1 data parallel set --max-parallel 2
+```
+
+In the file, `dependsOn` holds the same choice:
 
 ```powershell
 @{
@@ -309,15 +332,13 @@ defaults pin `4.1.1`, which supports cloning; if you override `scriptDependencie
 an older version, either update the module or set `dataJobs.maxParallel = 1` to run
 sequentially.
 
-Guided setup edits the limit under the data step's **Advanced settings**;
-`alm4d data parallel set --max-parallel <1-8>` does the same.
-
 ![Data scheduling settings](../setup/screenshots/data-advanced-settings.png)
 
 ## Handle Removed Records
 
 When a record that was previously exported is no longer returned by the source query, it
-is written to the entry's `deletions` subfolder unless `onDelete = 'none'`. Deployment
+is written to the entry's `deletions` subfolder unless you choose to keep it. Guided setup asks what to do
+with removed records for each entry and stores the answer as `onDelete`. Deployment
 processes deletion markers in reverse entry order:
 
 | `onDelete` | Behavior |
@@ -392,7 +413,7 @@ Environment Analysis is a preview. See [its limits](environment-analysis.md).
 Repositories that used the supplied `data/system/export.ps1` and `data/system/import.ps1`
 hooks can migrate one table at a time:
 
-1. Add a `data` entry for the table, using the same columns, filters and
+1. Add an entry for the table in **Configure data** or with `alm4d data add`, using the same columns, filters and
    `-idproperties` values as the hook.
 2. Remove that table's export and import calls from the hook scripts. Remove the hook
    registrations and `assets` entries only when no other hook work remains.

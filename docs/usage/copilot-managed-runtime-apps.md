@@ -75,9 +75,16 @@ and role assignments.
 
 ## App entries
 
-Configure each CMR app independently of `solutions`. Each entry uses a stable,
-repository-owned key; CMR app IDs are platform-generated per environment and are not
-configuration keys. Source code is stored at `cmr-apps/<key>`:
+Add each CMR app separately from your solutions, in the setup step above or with the CLI:
+
+```powershell
+./alm4d.ps1 cmr add customer-contacts --deployment-mode artifact `
+  --display-name 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'
+```
+
+Each entry uses a stable, repository-owned key; CMR app IDs are platform-generated per environment and are
+not configuration keys. Source code is stored at `cmr-apps/<key>`. In `alm-config.psd1`, an entry looks
+like this:
 
 ```powershell
 cloud = 'public'

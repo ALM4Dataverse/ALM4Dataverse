@@ -173,7 +173,8 @@ loopback-only browser host through the platform's authenticated encrypted tunnel
 naming the setup script and ref, because the workflow or pipeline file is missing the expected version or
 carries an older one. Interactive setup no longer creates or edits these files by hand.
 
-**Do this:** change configuration only in `alm-config.psd1`, then regenerate the workflows or pipelines by
+**Do this:** change the configuration in guided setup, which regenerates the workflows or pipelines when it
+applies. If you use the CLI or edit `alm-config.psd1` yourself, commit the change and regenerate them by
 running `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`, or the
 APPLY-CONFIG pipeline or workflow. See [GitHub manual setup](../setup/github-manual-setup.md)
 or [Azure DevOps manual setup](../setup/azdo-manual-setup.md).
@@ -187,7 +188,7 @@ for review; if conversion fails, it starts with no branches.
 
 **Do this:** run interactive setup, check the converted branches and environments, and commit
 `alm-config.psd1`. Afterwards, change branch, environment, solution, BUILD validation and
-OIDC settings only in that file and apply again; `-ApplyConfig` has no editors for them.
+OIDC settings in guided setup, or edit that file and apply again. `-ApplyConfig` has no editors for them.
 See [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments).
 
 ### APPLY-CONFIG Opens A Pull Request

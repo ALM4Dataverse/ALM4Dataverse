@@ -53,9 +53,19 @@ in to the right cloud, that the selected branch has a DEV environment, and that 
 account can view that environment and its installed packages, then retry. Existing
 entries remain editable without a DEV environment; only adding new apps needs one.
 
+## Configure from the CLI
+
+Use the package's unique name, not its display name. Leave out the version to let EXPORT record the one
+installed in DEV:
+
+```powershell
+./alm4d.ps1 d365-app add msdyn_SalesApp
+./alm4d.ps1 d365-app add msdyn_CustomerService --minimum-version 1.0.0.0
+```
+
 ## Settings
 
-Use the package `uniqueName`, not its display name.
+Setup and the CLI write the list to `alm-config.psd1`:
 
 ```powershell
 d365Apps = @(

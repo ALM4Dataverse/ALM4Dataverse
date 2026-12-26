@@ -9,9 +9,9 @@ deployment scenarios may not work with it or may behave differently. Test the wo
 hooks, settings and data you rely on in a non-production environment before enabling it
 for production.
 
-To opt in, set the top-level `usePackageDeployer = $true` in the root `alm-config.psd1`
-(or use **Advanced > Build concurrency, workarounds and version collision guard** in
-guided setup) and run BUILD. It defaults to `$false`. For the standard managed deployment
+To opt in, turn it on in guided setup under **Advanced > Build concurrency, workarounds and version
+collision guard**, or run `./alm4d.ps1 tuning set --use-package-deployer on`. Both set
+`usePackageDeployer`, which defaults to `$false`. Then run BUILD. For the standard managed deployment
 path, DEPLOY then uses `ALM4Dataverse.PackageDeployer.pdpkg.zip` from the build artifacts
 with `pac package deploy`. Inside the package, the normal script-based deployment runs
 the configured settings, hooks, data, assets, code apps, Power Pages, security

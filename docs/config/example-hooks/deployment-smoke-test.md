@@ -5,8 +5,15 @@ built-in deployment checks pass. The script below checks a configured health
 endpoint and optional target record using platform environment variables. It
 is safe to rerun and never prints secret values.
 
-Register the script in `alm-config.psd1` and include it in `assets` so it is
-packaged in the build artifact:
+Register the script in guided setup's **Configure assets and hooks** step and add its folder as an asset,
+so it is packaged in the build artifact. From the CLI:
+
+```powershell
+./alm4d.ps1 hook set postDeployVerification --path hooks/smoke-test.ps1
+./alm4d.ps1 asset add hooks
+```
+
+Both write these entries to `alm-config.psd1`:
 
 ```powershell
 hooks = @{

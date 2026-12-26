@@ -93,7 +93,7 @@ certificate, so it is created after the first deployment report.
 
 The plug-in package or assembly must have an Authenticode signature. Sign it after the
 build and before it is packed into the solution. Add the signing command to the mapping's
-`buildCommand`, or sign it in the project's MSBuild target. Sign the exact file that the mapping
+build command, or sign it in the project's MSBuild target. Sign the exact file that the mapping
 copies. Signing another copy leaves the one in the solution unsigned.
 
 Strong naming is a different kind of signing. It identifies a .NET assembly and doesn't satisfy this
@@ -190,8 +190,12 @@ Content-Type: application/json
 
 ## Step 5: Configure the solution
 
-Add `managedIdentities` to the existing `ContosoPlugins` entry inside your `solutions`
-array in `alm-config.psd1`; keep your other solutions and solution properties:
+In guided setup, open **Configure solutions** and select the solution. Choose **Advanced settings**, then
+**Managed identities**, and add an identity. Setup checks that the record is in the exported solution and
+lists the values each environment must supply. It leaves the solution's other settings alone.
+
+The CLI can't edit managed identities. To maintain the file yourself, merge this property into the
+solution's existing entry in `solutions`:
 
 ```powershell
 @{
@@ -214,11 +218,8 @@ array in `alm-config.psd1`; keep your other solutions and solution properties:
 }
 ```
 
-Use guided setup's **Advanced settings** for the solution and select **Managed identities**
-to edit the same values. Setup preserves unrelated solution properties.
-
-Do not version `managedidentity` records through the declarative `data` setting. A data
-upsert writes through the Web API and creates an unmanaged layer; use `managedIdentities`
+Do not version `managedidentity` records as configuration data. A data
+upsert writes through the Web API and creates an unmanaged layer; use this setting
 so the record arrives as part of the solution.
 
 `component` is optional. When omitted, deployment verifies that the record is bound to at

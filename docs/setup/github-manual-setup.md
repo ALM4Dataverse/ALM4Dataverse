@@ -139,12 +139,13 @@ The complete settings are maintained in one
 
 Setup generates DEPLOY-<branch> with one job per entry in the branch's
 `deploymentEnvironments`, in promotion order. Select the promotion strategy with
-`GitHubDeploymentPromotionMode` in `alm-config.psd1` before applying: `'environment-approval'`
-or `'manual-gate-tag'`. Guided setup edits the same setting in its deployment strategy step. See the [deploy action reference](../config/pipelines.md#deploy).
+`./alm4d.ps1 deployment set --promotion environment-approval` or `--promotion manual-gate-tag` before
+applying. That sets `GitHubDeploymentPromotionMode` in `alm-config.psd1`. Guided setup offers the same choice
+in **Configure GitHub deployment strategy**. See the [deploy action reference](../config/pipelines.md#deploy).
 
 ### Environment Approval Mode
 
-Set `GitHubDeploymentPromotionMode = 'environment-approval'`. A successful BUILD
+Choose `environment-approval`. A successful BUILD
 automatically starts the first deployment stage, and later stages run after their
 predecessor stages succeed.
 
@@ -165,7 +166,7 @@ private Pro/Team repositories. It does not make private GitHub Free repositories
 supplied jobs still need GitHub environments, which private Free repositories lack. See
 [plan limitations](#github-licence-limitations).
 
-Set `GitHubDeploymentPromotionMode = 'manual-gate-tag'` in `alm-config.psd1`, commit it, and
+Choose `manual-gate-tag`, commit the configuration, and
 then [apply the configuration on GitHub Actions](apply-committed-config.md#run-on-github-actions)
 or [from a workstation](apply-committed-config.md#run-from-a-workstation) so the DEPLOY
 workflow is regenerated. In this mode, `target-environment` is a required choice
@@ -179,8 +180,9 @@ affect that control, so secure those permissions.
 
 ### Branches And Additional Stages
 
-For another deployment branch, add an entry to the `branches` map in `alm-config.psd1` with
-its own `developmentEnvironment` and `deploymentEnvironments`, commit it, then
+For another deployment branch, run `./alm4d.ps1 branch add <branch> --dev <name> --environment <name>`, or
+add an entry to the `branches` map in `alm-config.psd1` with
+its own `developmentEnvironment` and `deploymentEnvironments`. Commit it, then
 [apply the configuration](apply-committed-config.md#run-on-github-actions) (or apply from a
 workstation). Add a UAT stage by adding `UAT` to the branch's `deploymentEnvironments` in
 promotion order; the generated jobs chain and update predecessors automatically. Test

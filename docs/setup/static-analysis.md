@@ -8,7 +8,36 @@ NuGet. BUILD checks that every detected project uses the recommended configurati
 and reports gaps as configuration warnings, without injecting or rewriting project
 files.
 
-The setting is grouped by ecosystem so each rule has a clear owner:
+Open **Advanced > Static analysis** in guided setup to exclude folders, turn an ecosystem off or change its
+rules. The CLI covers the common choices:
+
+```powershell
+./alm4d.ps1 static-analysis set --npm on --dotnet on --exclude 'legacy/*'
+```
+
+Your project's ESLint and MSBuild files stay yours: setup and the CLI never change them. Check
+[what BUILD does and doesn't prove](#scope-and-limits) before relying on it.
+
+Analyzers catch predictable mistakes, not wrong logic. See
+[Testing](../concepts/testing.md#use-analyzers-for-mistakes-you-can-predict) for how they fit with
+Solution Checker and unit tests, and
+[Run Unit Tests And Linters In BUILD](../usage/quality-and-validation.md#run-unit-tests-and-linters-in-build)
+to make their findings block a build.
+
+## At A Glance
+
+| Question | Answer |
+| --- | --- |
+| When do you use it? | You keep JavaScript, TypeScript or .NET source in the repository and want agreed code checks. |
+| Where is it in setup? | **Advanced > Static analysis** |
+| Which setting is it? | `staticAnalysis` |
+| Which command? | [`static-analysis`](../cli/static-analysis.md) |
+| What should you know first? | BUILD checks that your projects are set up for analysis. Your projects run the analyzers. |
+
+## Setting Reference
+
+Setup and the CLI write the `staticAnalysis` setting in `alm-config.psd1`. It is grouped by ecosystem so
+each rule has a clear owner:
 
 ```powershell
 staticAnalysis = @{
@@ -26,30 +55,9 @@ staticAnalysis = @{
 }
 ```
 
-Disable an ecosystem with `enabled = $false`. All ecosystem rule defaults live
-in `alm-config-defaults.psd1` under `staticAnalysis.ecosystems`, so forks can
-override or disable them. Applications can override scalar values or append to
-arrays in `alm-config.psd1`. Guided setup edits `staticAnalysis` from
-**Advanced > Static analysis** in browser and console setup, and reports it as
-setup-managed in the **Configuration ownership** view. Project ESLint and MSBuild
-files remain project-owned and are never modified by setup. Check [what BUILD does and
-doesn't prove](#scope-and-limits) before relying on it.
-
-Analyzers catch predictable mistakes, not wrong logic. See
-[Testing](../concepts/testing.md#use-analyzers-for-mistakes-you-can-predict) for how they fit with
-Solution Checker and unit tests, and
-[Run Unit Tests And Linters In BUILD](../usage/quality-and-validation.md#run-unit-tests-and-linters-in-build)
-to make their findings block a build.
-
-## At A Glance
-
-| Question | Answer |
-| --- | --- |
-| When do you use it? | You keep JavaScript, TypeScript or .NET source in the repository and want agreed code checks. |
-| Where is it in setup? | **Advanced > Static analysis** |
-| Which setting is it? | `staticAnalysis` |
-| Which command? | [`static-analysis`](../cli/static-analysis.md) |
-| What should you know first? | BUILD checks that your projects are set up for analysis. Your projects run the analyzers. |
+All ecosystem rule defaults live in `alm-config-defaults.psd1` under `staticAnalysis.ecosystems`, so forks
+can override or disable them. Applications can override scalar values or append to arrays. Setup reports
+the setting as setup-managed in the **Configuration ownership** view.
 
 ## npm: JavaScript, TypeScript and React
 

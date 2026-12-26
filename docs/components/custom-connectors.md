@@ -17,7 +17,16 @@ set up separately in every environment.
 Azure must register the connector before a flow or connection reference can use it. If they're all in one
 solution, the registration may not be ready and
 [the import can fail](https://learn.microsoft.com/en-us/connectors/custom-connectors/customconnectorssolutions).
-Listing the connector solution first gives DEPLOY the right import order:
+Listing the connector solution first gives DEPLOY the right import order. Use **Move up** in guided setup's
+**Configure solutions** step, or the CLI:
+
+```powershell
+./alm4d.ps1 solution add ContosoConnectors
+./alm4d.ps1 solution move ContosoConnectors --before ContosoSuppliers
+```
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -27,6 +36,8 @@ Listing the connector solution first gives DEPLOY the right import order:
     )
 }
 ```
+
+</details>
 
 - Create the connector in that solution, or add it there before exporting anything that references it.
 - Keep connection references with the flows that use them, not with the connector.

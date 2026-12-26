@@ -7,6 +7,11 @@ deployment behavior, see [Exporting changes](exporting-changes.md),
 For Azure resources used by your application, see
 [Adding Azure resources](adding-azure-resources.md).
 
+Each section starts with guided setup, then gives the [`alm4d` command](../cli/overview.md) for scripts,
+agents and quick edits. Both write `alm-config.psd1` for you and check the result, so you rarely need to
+edit that file by hand. Run setup from your application repository with `./alm4d.ps1 setup`. The matching
+file entries are there for reviewing a change or maintaining the file yourself.
+
 Some components need work in each target that a solution can't do for you. Check
 [what the solution doesn't supply](#check-what-the-solution-doesnt-supply) before planning a release.
 
@@ -20,11 +25,22 @@ and [scaffold commands](../cli/scaffold.md).
 
 ## Organization-Wide Settings
 
-Some environment switches aren't solution components. Configure them in `alm-config.psd1`
-with `organizationSettings` or `orgDbOrgSettings` to apply them before deployment;
-use `postDeployOrganizationSettings` or `postDeployOrgDbOrgSettings` to apply values
-after deployment. For example, enable Power Apps component framework (PCF) controls and
-Code Apps, allow unmanaged customizations during deployment, then block them afterward:
+Some environment switches aren't solution components. In guided setup, open **Configure environment
+settings** and choose **Add setting**. Search for the setting, enter its value, and choose whether DEPLOY
+applies it before or after the release.
+
+The same choices are available from the command line. This example turns on Power Apps component framework
+(PCF) controls and Code Apps, allows unmanaged customizations during deployment, then blocks them afterward:
+
+```powershell
+./alm4d.ps1 setting set IsCustomControlsInCanvasAppsEnabled --value '$true'
+./alm4d.ps1 setting set PowerApps_AllowCodeApps --phase power-platform --value '$true'
+./alm4d.ps1 setting set IsLockdownOfUnmanagedCustomizationEnabled --phase orgdb --value '$false'
+./alm4d.ps1 setting set IsLockdownOfUnmanagedCustomizationEnabled --phase post-deploy-orgdb --value '$true'
+```
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 organizationSettings = @{
@@ -44,6 +60,8 @@ powerPlatformSettings = @{
 }
 ```
 
+</details>
+
 The post-deployment values are applied near the end, so a deployment that fails partway can leave the
 block off. Check it after any failure. See
 [block direct changes](../concepts/solution-layers.md#block-direct-changes).
@@ -56,25 +74,38 @@ complete public catalog; while changing a setting in the Power Platform admin ce
 ## Security Assignments
 
 Security role and column security profile definitions usually ship inside a solution, but
-their environment-specific assignments do not. Use `securityAssignments` to assign roles,
-column security profiles, or owner-team membership after deployment. See
+their environment-specific assignments do not. Use **Advanced > Security assignments** in guided setup
+to assign roles, column security profiles, or owner-team membership after deployment. See
 [Security assignments](security-assignments.md).
 
 ## Power BI and Fabric Workspaces
 
 Workspace-scoped Power BI and Microsoft Fabric items, such as semantic models, reports,
-notebooks, lakehouses and data pipelines, are configured under `fabric`. BUILD packages
+notebooks, lakehouses and data pipelines, are added in guided setup's **Configure Power BI and Fabric
+workspaces** step or with [`alm4d fabric`](../cli/fabric.md). BUILD packages
 their Git-format item folders and DEPLOY runs the pinned Fabric CLI with target
 workspace GUIDs and parameter values supplied by each target environment. See
-[Deploying Power BI and Fabric workspaces](powerbi-fabric.md) and the
-[configuration reference](powerbi-fabric.md).
+[Deploying Power BI and Fabric workspaces](powerbi-fabric.md).
 
 ## Configuration Data
 
-Configuration and reference records that are not solution components can be versioned
-with the `data` setting. EXPORT writes them to JSON folders, BUILD packages
+Configuration and reference records that are not solution components can be released with your
+solutions. In guided setup, open **Configure data** and choose **Add an entry** to pick a table, its
+columns and the natural key that identifies each record. EXPORT writes them to JSON folders, BUILD packages
 the folders, and DEPLOY, IMPORT and BUILD validation create or update them after solutions are
-imported. List referenced tables before the tables that look them up:
+imported. List referenced tables before the tables that look them up.
+
+The CLI adds the same entries, one command each:
+
+```powershell
+./alm4d.ps1 data add contoso_category
+./alm4d.ps1 data add contoso_setting --columns contoso_name --columns contoso_value
+```
+
+The CLI has no option for the natural key. Set it in guided setup, or with `idProperties` in the file.
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -88,10 +119,10 @@ imported. List referenced tables before the tables that look them up:
 }
 ```
 
+</details>
+
 See [Version configuration data](versioning-configuration-data.md) for scope, FetchXML,
-natural keys and removal handling, and the
-[configuration data reference](versioning-configuration-data.md) for every
-property.
+natural keys, removal handling and every property.
 
 ## Solutions
 
@@ -100,9 +131,17 @@ components in that solution. See Microsoft's
 [Create a solution in Power Apps](https://learn.microsoft.com/en-us/power-apps/maker/data-platform/create-solution)
 guide for the maker-portal steps.
 
-Add the solution's unique name to `solutions` in the root hashtable in
-`alm-config.psd1`. Merge it into the existing settings rather than replacing other
-configuration. For example, a minimal root hashtable with two solutions is:
+Then tell ALM4Dataverse about it. In guided setup, open **Configure solutions**, add the solution from
+your development environment and use **Move up** and **Move down** to set the order. Or use the CLI with
+the solution's unique name:
+
+```powershell
+./alm4d.ps1 solution add ContosoCore
+./alm4d.ps1 solution add ContosoApp
+```
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -113,9 +152,11 @@ configuration. For example, a minimal root hashtable with two solutions is:
 }
 ```
 
+</details>
+
 Keep solutions in dependency order: a solution that depends on another solution should
-come after it. If the application already has the solution, no configuration change is
-needed to add components to it.
+come after it. [`solution move`](../cli/solution.md) changes the order from the command line. If the
+application already has the solution, no configuration change is needed to add components to it.
 
 ### Check what the solution doesn't supply
 
@@ -129,7 +170,7 @@ check the result.
 | [Desktop flow](../components/flows.md#desktop-flows-need-a-machine) | Include the desktop flow and the cloud flow that calls it. | Machines, unattended capacity, Windows credentials and one real run. |
 | [Custom connector](../components/custom-connectors.md) | Put it in its own solution, listed before the solutions that use it. | The connection, its sharing and the API host in use. |
 | [Copilot Studio agent](../components/copilot-studio.md) | Add its solution after its dependencies. See [attachment-name repair](../setup/build-export-tuning.md#agent-file-attachment-workaround). | Publishing, channels, knowledge permissions and answers. |
-| [Power Platform dataflow](../components/dataflows.md) | Deploy its tables, but leave the dataflow's solution out of `solutions`. | A person imports it, reconnects it and checks a new refresh. |
+| [Power Platform dataflow](../components/dataflows.md) | Deploy its tables, but leave the dataflow's solution out of **Configure solutions**. | A person imports it, reconnects it and checks a new refresh. |
 
 An approval can hold a release while a person performs a task. It doesn't perform the task or supply evidence that it worked.
 
@@ -150,8 +191,24 @@ solution, add its unique name as described in [Solutions](#solutions).
 `plugins/Contoso.Plugins/` using Microsoft's instructions above. This rebuilds the
 package from the latest source during BUILD and includes it in the published solution,
 so code changes don't require registering the package in DEV and exporting it again.
-Add the `mappings` property to the existing `ContosoPlugins` solution entry inside your
-`solutions` array; keep your other solutions and solution properties:
+
+In guided setup, open **Configure plug-ins, Code Apps and web resources** and choose **Add a mapping**.
+Setup finds projects in the repository, suggests the build command and checks the path against the
+exported solution. From the CLI:
+
+```powershell
+./alm4d.ps1 solution mapping add ContosoPlugins --type FileToFile `
+  --source plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupkg `
+  --destination pluginpackages/Contoso.Plugins/package/Contoso.Plugins.nupkg `
+  --build-name 'Build Contoso plug-in package' --build-executable dotnet `
+  --build-arguments build --build-arguments plugins/Contoso.Plugins/Contoso.Plugins.csproj `
+  --build-arguments=--configuration --build-arguments Release
+```
+
+<details>
+<summary>Config file equivalent</summary>
+
+Merge this property into the solution's existing entry in `solutions`:
 
 ```powershell
 @{
@@ -171,8 +228,10 @@ Add the `mappings` property to the existing `ContosoPlugins` solution entry insi
 }
 ```
 
+</details>
+
 Use the actual package output filename and the package path and filename from the
-unpacked solution. `buildCommand` runs during BUILD, so build the package before EXPORT
+unpacked solution. The build command runs during BUILD, so build the package before EXPORT
 as well. See the [SolutionPackager mapping reference](../setup/component-mappings.md#mapping-reference)
 for path rules.
 
@@ -187,11 +246,23 @@ required components in the solution you export.
 run EXPORT.
 
 **Build the DLL from repository source:** Create the project at
-`plugins/Contoso.Plugin/Contoso.Plugin.csproj`, then add a `mappings` property to the
-existing `ContosoPlugins` solution entry inside your `solutions` array. Keep your other
-solutions and properties. This builds the checked-in project and packages its
-latest DLL with the solution, so source changes don't require registering the assembly
-in DEV and exporting it again:
+`plugins/Contoso.Plugin/Contoso.Plugin.csproj`, then choose **Add a mapping** in the same setup step.
+This builds the checked-in project and packages its latest DLL with the solution, so source changes
+don't require registering the assembly in DEV and exporting it again. From the CLI:
+
+```powershell
+./alm4d.ps1 solution mapping add ContosoPlugins --type FileToFile `
+  --source plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll `
+  --destination PluginAssemblies/Contoso.Plugin.dll `
+  --build-name 'Build Contoso plug-in' --build-executable dotnet `
+  --build-arguments build --build-arguments plugins/Contoso.Plugin/Contoso.Plugin.csproj `
+  --build-arguments=--configuration --build-arguments Release
+```
+
+<details>
+<summary>Config file equivalent</summary>
+
+Merge this property into the solution's existing entry in `solutions`:
 
 ```powershell
 @{
@@ -211,7 +282,9 @@ in DEV and exporting it again:
 }
 ```
 
-The `buildCommand` runs during BUILD, not EXPORT. For an existing solution, the mapped
+</details>
+
+The build command runs during BUILD, not EXPORT. For an existing solution, the mapped
 source path must be available when EXPORT compares the previous package. See the
 [SolutionPackager mapping reference](../setup/component-mappings.md#mapping-reference).
 
@@ -219,10 +292,14 @@ source path must be available when EXPORT compares the previous package. See the
 
 A plug-in that calls an Azure resource can use a Dataverse managed identity instead of a
 stored secret. The plug-in package or assembly must be signed, and the `managedidentity`
-record must be a solution component bound to the component in DEV. Add the
-`managedIdentities` property to the existing `ContosoPlugins` solution entry inside your
-`solutions` array, keeping other solutions and properties. Add the per-environment
-values there so deployment replaces the exported application ID:
+record must be a solution component bound to the component in DEV.
+
+In guided setup, open **Configure solutions**, select the solution, then choose **Advanced settings** and
+**Managed identities**. Use a `$(VARIABLE_NAME)` placeholder for the application ID so deployment replaces
+the exported one with each environment's value. The CLI can't edit managed identities.
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -241,6 +318,8 @@ values there so deployment replaces the exported application ID:
 }
 ```
 
+</details>
+
 BUILD validates the record and binding, DEPLOY and IMPORT patch the target application and
 tenant IDs before import, and the deployment report contains the federated identity
 credential values. See [Deploy plug-in managed identities](managed-identities.md) for the
@@ -255,11 +334,22 @@ For a small static JavaScript, HTML, CSS, or image file, use the
 to add it to the solution in DEV, then run EXPORT.
 
 **Map repository files into the solution:** Create
-`webresources/contoso/` and put the static files there. Add a `mappings` property to
-the existing `ContosoApp` solution entry inside your `solutions` array; keep other
-solutions and properties. This keeps the files in source control
+`webresources/contoso/` and put the static files there. This keeps the files in source control
 and includes the latest files in the published solution during BUILD, without manually
-adding each change to the DEV solution and exporting it again:
+adding each change to the DEV solution and exporting it again.
+
+In guided setup, open **Configure plug-ins, Code Apps and web resources** and choose **Add a mapping**.
+From the CLI:
+
+```powershell
+./alm4d.ps1 solution mapping add ContosoApp --type Folder `
+  --source webresources/contoso --destination WebResources/Contoso
+```
+
+<details>
+<summary>Config file equivalent</summary>
+
+Merge this property into the solution's existing entry in `solutions`:
 
 ```powershell
 @{
@@ -274,8 +364,10 @@ adding each change to the DEV solution and exporting it again:
 }
 ```
 
+</details>
+
 For an individual file, use `FileToFile` instead. These mappings put files into the
-solution package; they do not go in `assets`. Keep package paths consistent with the
+solution package, so don't list them as assets too. Keep package paths consistent with the
 web-resource names referenced by the app. See the
 [mapping reference](../setup/component-mappings.md#mapping-reference) for path rules.
 
@@ -288,8 +380,7 @@ Vite's [production build guide](https://vite.dev/guide/build) describes its defa
 DEV solution, then run EXPORT.
 
 **Build and map repository output:** Keep the Vite project and lockfile in
-`webresources/contoso/`. Add a `mappings` property to the existing `ContosoApp` solution
-entry inside your `solutions` array; keep other solutions and properties. This builds
+`webresources/contoso/`. A mapping with a build command builds
 the project during BUILD and packs `dist`, so each release includes the latest source
 and generated files without manually uploading them to DEV and exporting again.
 
@@ -306,7 +397,21 @@ first:
 }
 ```
 
-Then map its output:
+Then choose **Add a mapping** in guided setup, with `dist` as the source and the script as the build
+command. From the CLI:
+
+```powershell
+./alm4d.ps1 solution mapping add ContosoApp --type Folder `
+  --source webresources/contoso/dist --destination WebResources/Contoso `
+  --build-name 'Build Contoso web resources' --build-executable npm `
+  --build-arguments run --build-arguments build:package `
+  --build-working-directory webresources/contoso
+```
+
+<details>
+<summary>Config file equivalent</summary>
+
+Merge this property into the solution's existing entry in `solutions`:
 
 ```powershell
 @{
@@ -327,6 +432,8 @@ Then map its output:
 }
 ```
 
+</details>
+
 A change to the source alone doesn't raise the solution version. See
 [raise the solution version](../setup/component-mappings.md#raise-the-solution-version) before
 releasing one.
@@ -334,7 +441,7 @@ releasing one.
 Configure Vite's output and asset paths so the HTML resource and every emitted file
 resolve correctly after upload to Dataverse, then test them from the deployed app.
 
-The `buildCommand` above runs during BUILD only. EXPORT does not run it, and mapped
+The build command runs during BUILD only. EXPORT does not run it, and mapped
 source paths for an existing solution must be available when EXPORT reconstructs and
 compares the previous package. See [Build Processing](../setup/component-mappings.md#mapping-reference)
 and [Export Processing](../setup/build-export-tuning.md#export-concurrency) for these mapping
@@ -343,9 +450,17 @@ requirements and other supported options.
 ## Power Apps Code Apps
 
 Follow Microsoft's [Code Apps quickstart](https://learn.microsoft.com/en-us/power-apps/developer/code-apps/how-to/create-an-app-from-scratch)
-to create the app. Keep its project and npm lockfile in source control. Add the
-repository-relative project path to the owning solution entry's `codeApps` property
-inside your `solutions` array; keep your other solutions and properties:
+to create the app. Keep its project and npm lockfile in source control.
+
+In guided setup, open **Configure plug-ins, Code Apps and web resources** and choose **Add a Code App**.
+From the CLI, give the owning solution the project's path in the repository:
+
+```powershell
+./alm4d.ps1 solution set ContosoApp --code-app code-apps/ContosoCodeApp
+```
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -353,6 +468,8 @@ inside your `solutions` array; keep your other solutions and properties:
     codeApps = @('code-apps/ContosoCodeApp')
 }
 ```
+
+</details>
 
 BUILD and IMPORT install dependencies and run each app's build before packaging it.
 The artifact contains only `power.config.json` and the configured `buildPath`
@@ -363,8 +480,9 @@ lists the rejected names. This filename policy does not detect arbitrary secret 
 By default, DEPLOY and IMPORT patch the built files into the app's existing component in
 the owning solution before importing it. The Code App must already be included as a root
 component in that solution; otherwise deployment fails before any solution is imported.
-Set `codeAppPublishMethod = 'pac'` to use `pac code push` after import instead. Keep code
-app projects out of `assets`.
+To use `pac code push` after import instead, change **Code app publish method** in the solution's
+**Advanced settings**, or run `./alm4d.ps1 solution set ContosoApp --publish-method pac`. Don't list code
+app projects as assets.
 
 The PAC method requires a tenant-scoped Power Platform API RBAC role; Dataverse
 permissions alone aren't sufficient. See
@@ -380,15 +498,17 @@ Two kinds of Power Pages content are supported besides what travels in solutions
 [Power Pages sites](../setup/classic-power-pages.md) explains how each one is released.
 
 - **Classic sites** (content stored as a folder of files, with the standard or enhanced
-  data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with
+  data model) are added in guided setup's **Configure classic Power Pages sites** step or with
+  [`alm4d classic-pages`](../cli/classic-pages.md). EXPORT downloads each site with
   `pac pages download`, BUILD packs the folder, and DEPLOY runs `pac pages upload` using
   a deployment profile chosen for the target environment. Commit the site folder,
   including `.portalconfig/manifest.yml` and the development environment's `.portalconfig/*-manifest.yml`, so
   deletions you make in development reach the other environments. See
   [Classic Power Pages sites](../setup/classic-power-pages.md#classic-power-pages-sites) for the
   format, per-environment profiles and the delete-and-export workflow.
-- **Code sites** (single-page applications) are listed in a solution's `codeSites`
-  setting and are built with npm and uploaded with `pac pages upload-code-site`. See
+- **Code sites** (single-page applications) belong to a solution. Choose **Add a Code Site** in
+  **Configure plug-ins, Code Apps and web resources**, or use
+  [`alm4d solution code-site`](../cli/solution.md). They are built with npm and uploaded with `pac pages upload-code-site`. See
   [Power Pages code sites](../setup/classic-power-pages.md#power-pages-code-sites).
 
 Interactive setup can discover both from the development environment in the optional

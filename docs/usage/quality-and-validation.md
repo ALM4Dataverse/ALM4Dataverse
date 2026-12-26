@@ -109,8 +109,9 @@ finally {
 }
 ```
 
-Save it as, for example, `hooks/run-tests.ps1`, and add that path to `hooks.preBuild` in
-[guided setup or `alm-config.psd1`](writing-hooks.md#register-and-package-it). Then push a
+Save it as, for example, `hooks/run-tests.ps1`. Add it to the `preBuild` stage in guided setup's
+[**Configure assets and hooks**](writing-hooks.md#configure-in-guided-setup) step, or run
+`./alm4d.ps1 hook set preBuild --path hooks/run-tests.ps1`. Then push a
 deliberately failing test and confirm that BUILD fails.
 
 - **.NET Framework tests need a Windows job.** Test projects that setup scaffolds target `net48`, and

@@ -27,9 +27,14 @@ release tags.
 
 ## SemVer BUILD versions
 
-The shared configuration defaults `buildVersion.default` to `1.0`. Override
-that default or add full branch-name overrides in `alm-config.psd1` when
-branches need distinct version lines. See
+Versions start from `1.0` unless you change it. When branches need distinct version lines, open
+**Advanced > Version base and branch overrides** in guided setup, or use the CLI:
+
+```powershell
+./alm4d.ps1 tuning set --version-default 1.0 --branch-version main=2.0
+```
+
+See
 [BUILD SemVer configuration](../setup/build-export-tuning.md#version-base-and-branch-overrides) for details.
 
 > [!NOTE]
@@ -247,10 +252,10 @@ stop the pipeline from compiling.
 >
 > Successful validation proves deployment completed, not that end-user behavior is correct.
 
-Setup wires the validation environment into BUILD from the branch settings in
-`alm-config.psd1`. For manual
-configuration, set `branches.<branch>.buildValidation.environmentName` in
-`alm-config.psd1` to a matching Power Platform service connection and
+Turn on BUILD validation for a branch in guided setup's **Choose branches and environments** step, or
+with `./alm4d.ps1 branch set <branch> --build-environment <name> --build-validation on`. Setup wires the
+environment into BUILD. If you maintain the platform by hand, set
+`branches.<branch>.buildValidation.environmentName` in `alm-config.psd1` to a matching Power Platform service connection and
 `Environment-<name>` variable group, then run `setup-azdo.ps1 -ApplyConfig`. GitHub
 Actions uses the same name for the BUILD job's GitHub `environment` and the action's
 `environment-name` input.
@@ -269,8 +274,9 @@ deployment pointer yet, BUILD warns and validates only the candidate. Other
 baseline resolution, download, or deployment failures fail BUILD before the
 candidate is deployed.
 
-Configure `branches.<branch>.buildValidation.baselineRelease` in `alm-config.psd1`
-for each branch that BUILD validates. A branch-level value takes precedence over the
+Choose the baseline for each validated branch in **Choose branches and environments**, or with
+`./alm4d.ps1 branch set <branch> --baseline <value>`. Both store it as
+`branches.<branch>.buildValidation.baselineRelease`. A branch-level value takes precedence over the
 legacy top-level `buildValidation.baselineRelease`, which applies only to branches
 without that key. Setup copies the legacy value into branch settings when it converts
 a repository that predates the `branches` map:

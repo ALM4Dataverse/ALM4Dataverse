@@ -5,8 +5,8 @@ Choose the route by how the site is stored. Run `pac pages list -v` if you don't
 
 | Site | Use | What tends to go wrong |
 | --- | --- | --- |
-| Classic site, kept as files that the Power Platform CLI (PAC) downloads and uploads. A standard data model site has to use this route because its content can't go in a solution. | `classicPowerPagesSites`, below | Recorded deletions reach every environment. Site settings keep development values unless a deployment profile changes them. |
-| Single-page application that you build with npm | A solution's [`codeSites`](#power-pages-code-sites) | The site isn't active after its first upload. Development values are compiled into the bundle. |
+| Classic site, kept as files that the Power Platform CLI (PAC) downloads and uploads. A standard data model site has to use this route because its content can't go in a solution. | [Classic Power Pages sites](#classic-power-pages-sites), below | Recorded deletions reach every environment. Site settings keep development values unless a deployment profile changes them. |
+| Single-page application that you build with npm | A solution's [code sites](#power-pages-code-sites) | The site isn't active after its first upload. Development values are compiled into the bundle. |
 | Enhanced data model or code site that already ships as solution components | Nothing. The solution carries it. | Pages and tables added after the site joined the solution [aren't included automatically](https://learn.microsoft.com/en-us/power-platform/alm/power-pages/portals-alm#enhanced-data-model-sites). Add them before each EXPORT. |
 
 Use one route for each site. An upload writes directly to the target, so a site that is also in a managed
@@ -26,7 +26,7 @@ With every route, someone must [check the site itself](#check-the-site-not-the-u
 
 ## Classic Power Pages sites
 
-`classicPowerPagesSites` lists Power Pages sites that are exchanged with the
+These are Power Pages sites that are exchanged with the
 [`pac pages`](https://learn.microsoft.com/en-us/power-platform/developer/cli/reference/pages)
 download and upload commands, using the folder layout described in
 [Power Pages in source control](https://learn.microsoft.com/en-us/power-pages/configure/power-platform-cli).
@@ -36,7 +36,7 @@ enhanced (`2`) data models.
 
 ### Configure in guided setup
 
-The optional **Configure classic Power Pages sites** step edits this list.
+Open the optional **Configure classic Power Pages sites** step.
 
 ![Classic Power Pages sites and actions in one menu](screenshots/classic-power-pages-sites.png)
 
@@ -81,7 +81,18 @@ Removing a site asks for confirmation after you choose **Remove site**
 ([site actions](screenshots/classic-power-pages-remove.png)). Unknown keys you added
 by hand inside an entry are preserved.
 
+### Configure from the CLI
+
+```powershell
+./alm4d.ps1 classic-pages add ContosoPortal --path power-pages/contoso-portal `
+  --website-id 00000000-0000-0000-0000-000000000000 --model-version 1
+```
+
+[`alm4d classic-pages`](../cli/classic-pages.md) doesn't set deployment profiles. Use guided setup for those.
+
 ### Settings
+
+Setup and the CLI write each site to `alm-config.psd1`:
 
 ```powershell
 classicPowerPagesSites = @(

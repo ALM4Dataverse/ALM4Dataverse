@@ -42,7 +42,7 @@ describe the same choices with diagrams.
 ### Keep Dependencies Pointing One Way
 
 A dependent solution needs its base installed first, and the base can't be removed underneath it.
-Order `solutions` in `alm-config.psd1` with the base first. DEPLOY imports in that order and applies
+Put the base first in guided setup's **Configure solutions** step, or with `alm4d solution move`. DEPLOY imports in that order and applies
 staged upgrades in reverse. See [solution settings](../setup/solutions-and-solution-checker.md).
 
 Two solutions that extend each other's components are a trap: you may be unable to uninstall or

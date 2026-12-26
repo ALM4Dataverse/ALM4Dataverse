@@ -101,6 +101,9 @@ Each platform can define a `default`, then override only selected job scopes in
 `jobs`. Supported scopes are `build`, `export`, `import`, and `deployment`. A
 missing setting preserves the existing hosted-runner defaults.
 
+From the CLI, [`alm4d runner`](../cli/runner.md) sets one scope at a time. Setup and the CLI write the
+`runner` setting in `alm-config.psd1`:
+
 ```powershell
 runner = @{
     GitHub = @{

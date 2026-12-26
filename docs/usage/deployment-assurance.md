@@ -23,8 +23,15 @@ These checks read the target's state. They don't test whether your application w
 
 ## Turn It On
 
-Use the optional **Configure deployment assurance** step in guided setup, the
-[`alm4d assurance`](../cli/assurance.md) commands, or `alm-config.psd1`:
+Open the optional **Configure deployment assurance** step in guided setup, or use the CLI:
+
+```powershell
+./alm4d.ps1 assurance set --preflight on --verification on
+```
+
+![Deployment assurance editor showing preflight, verification and backup options](../setup/screenshots/deployment-assurance-editor.png)
+
+Both store the choices in `alm-config.psd1`. These are the defaults:
 
 ```powershell
 deploymentAssurance = @{
@@ -35,8 +42,6 @@ deploymentAssurance = @{
     }
 }
 ```
-
-![Deployment assurance editor showing preflight, verification and backup options](../setup/screenshots/deployment-assurance-editor.png)
 
 | Setting | What it does |
 | --- | --- |
@@ -49,7 +54,7 @@ configured deployment environment. Older pinned versions show the step as unavai
 
 ## Preflight
 
-With `preflight = $true`, DEPLOY checks credentials, service accounts, runtime inputs, target
+With preflight on, DEPLOY checks credentials, service accounts, runtime inputs, target
 solution state, settings prerequisites and CMR readiness. A blocked check stops the run before
 changes are applied and produces a `failed_preflight` receipt.
 
@@ -77,7 +82,7 @@ unassessable. Actual values are never written to findings, receipts or logs.
 
 ## Verification
 
-With `verification = $true`, DEPLOY checks installed solution versions, applied
+With verification on, DEPLOY checks installed solution versions, applied
 environment-variable and connection-reference values, required environment variables that
 were not supplied, process activation and ownership, and configuration data where feasible.
 It then runs any `postDeployVerification` hooks. Values are checked against their definitions,
