@@ -41,7 +41,8 @@ so they can't load their templates unless the shared repository has a branch wit
 also refused the correct `refs/tags/v1.57.1` form.
 
 **Do this:** make sure your shared repository has the release tag, then upgrade with guided setup or
-`setup --upgrade-to`. Both now write the `refs/tags/` form and update `alm4d.ps1`. If `alm-config.psd1` has a bare version and you aren't upgrading, change `ref` to
+`setup --upgrade-to`. Both now write the `refs/tags/` form and update `alm4d.ps1`. If you aren't upgrading, open guided setup from this
+release and apply. It corrects a bare version when the tag exists. To do it by hand, change `ref` to
 `refs/tags/<version>` and regenerate the pipelines.
 
 ## v1.58.0
