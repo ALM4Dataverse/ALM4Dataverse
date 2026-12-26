@@ -7,6 +7,19 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.58.0
+
+### Blocked `alm4d` Changes Return Exit Code 4
+
+**You'll see:** a script that runs a direct `alm4d` change, or `alm4d change-set apply`, now
+stops with exit code `4` and the error code `plan_blocked` when blockers prevent the change.
+Earlier versions listed the blockers, changed nothing and returned exit code `0`, so the
+script carried on as if the change had been made.
+
+**Do this:** fix the blockers named in the output. If the script plans changes without
+applying them, use `alm4d change-set plan`, which still returns `0` for a plan with blockers.
+See [exit codes](../cli/overview.md#exit-codes).
+
 ## v1.54.0
 
 ### Generated Workflows And Pipelines Need Regeneration For Package Deployer Preview
@@ -160,7 +173,8 @@ loopback-only browser host through the platform's authenticated encrypted tunnel
 naming the setup script and ref, because the workflow or pipeline file is missing the expected version or
 carries an older one. Interactive setup no longer creates or edits these files by hand.
 
-**Do this:** change configuration only in `alm-config.psd1`, then regenerate the workflows or pipelines by
+**Do this:** change the configuration in guided setup, which regenerates the workflows or pipelines when it
+applies. If you use the CLI or edit `alm-config.psd1` yourself, commit the change and regenerate them by
 running `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`, or the
 APPLY-CONFIG pipeline or workflow. See [GitHub manual setup](../setup/github-manual-setup.md)
 or [Azure DevOps manual setup](../setup/azdo-manual-setup.md).
@@ -174,7 +188,7 @@ for review; if conversion fails, it starts with no branches.
 
 **Do this:** run interactive setup, check the converted branches and environments, and commit
 `alm-config.psd1`. Afterwards, change branch, environment, solution, BUILD validation and
-OIDC settings only in that file and apply again; `-ApplyConfig` has no editors for them.
+OIDC settings in guided setup, or edit that file and apply again. `-ApplyConfig` has no editors for them.
 See [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments).
 
 ### APPLY-CONFIG Opens A Pull Request

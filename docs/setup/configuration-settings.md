@@ -1,8 +1,8 @@
 # Organization And Power Platform Settings
 
-Use six setting maps to configure environment-wide switches that are not solution
-components. Deployment applies them at two points, so you can relax a setting during import
-and tighten it afterwards.
+Set the environment-wide switches that are not solution components. Choose them in guided setup or with
+the [`alm4d setting`](../cli/setting.md) commands. Deployment applies them at two points, so you can relax
+a setting during import and tighten it afterwards.
 
 | Key | Setting type | When applied |
 | --- | --- | --- |
@@ -13,30 +13,8 @@ and tighten it afterwards.
 | `powerPlatformSettings` | Power Platform environment-management settings | At the start of deployment, before the `preDeploy` hook. |
 | `postDeployPowerPlatformSettings` | Power Platform environment-management settings | After the `postDeploy` hook, as the last deployment work. |
 
-```powershell
-organizationSettings = @{
-    IsCustomControlsInCanvasAppsEnabled = $true
-}
-
-orgDbOrgSettings = @{
-    IsLockdownOfUnmanagedCustomizationEnabled = $false
-}
-
-postDeployOrgDbOrgSettings = @{
-    IsLockdownOfUnmanagedCustomizationEnabled = $true
-}
-
-powerPlatformSettings = @{
-    PowerApps_AllowCodeApps = $true
-}
-```
-
-This example enables Power Apps component framework (PCF) controls in canvas apps,
-temporarily allows unmanaged customizations during deployment, then blocks them after
-successful deployment, and enables Code Apps. The setting keys and types must match the
-target feature's documentation.
-
-Do not put secrets in `alm-config.psd1`; use the platform's variables or secrets.
+Setup and the CLI store each choice under the matching key in `alm-config.psd1`. Do not put secrets
+there; use the platform's variables or secrets.
 
 ## At A Glance
 
@@ -44,13 +22,13 @@ Do not put secrets in `alm-config.psd1`; use the platform's variables or secrets
 | --- | --- |
 | When do you use it? | A Dataverse or Power Platform setting must be the same after every deployment. |
 | Where is it in setup? | **Configure environment settings** |
-| Which setting is it? | Six maps, listed below |
+| Which setting is it? | Six maps, listed above |
 | Which command? | [`setting`](../cli/setting.md) |
 | What should you know first? | The values apply on every deployment, so a manual change in the environment is overwritten. |
 
 ## Configure in guided setup
 
-The optional **Configure environment settings** step edits all six maps.
+Open the optional **Configure environment settings** step and choose **Add setting**.
 
 The picker combines a built-in catalog of common organization and OrgDbOrgSettings
 entries with the settings reported by the connected DEV environment. Every writable
@@ -72,6 +50,46 @@ deployment time.
 ![Organization and Power Platform settings menu](screenshots/configuration-settings-menu.png)
 
 ![Searchable organization and Power Platform setting catalog](screenshots/configuration-settings-catalog.png)
+
+## Configure from the CLI
+
+`--phase` chooses the setting type and when it applies. Leave it out for an organization-table setting
+applied before deployment:
+
+```powershell
+./alm4d.ps1 setting set IsCustomControlsInCanvasAppsEnabled --value '$true'
+./alm4d.ps1 setting set PowerApps_AllowCodeApps --phase power-platform --value '$true'
+./alm4d.ps1 setting set IsLockdownOfUnmanagedCustomizationEnabled --phase orgdb --value '$false'
+./alm4d.ps1 setting set IsLockdownOfUnmanagedCustomizationEnabled --phase post-deploy-orgdb --value '$true'
+```
+
+<details>
+<summary>Config file equivalent</summary>
+
+```powershell
+organizationSettings = @{
+    IsCustomControlsInCanvasAppsEnabled = $true
+}
+
+orgDbOrgSettings = @{
+    IsLockdownOfUnmanagedCustomizationEnabled = $false
+}
+
+postDeployOrgDbOrgSettings = @{
+    IsLockdownOfUnmanagedCustomizationEnabled = $true
+}
+
+powerPlatformSettings = @{
+    PowerApps_AllowCodeApps = $true
+}
+```
+
+</details>
+
+This example enables Power Apps component framework (PCF) controls in canvas apps,
+temporarily allows unmanaged customizations during deployment, then blocks them after
+successful deployment, and enables Code Apps. The setting keys and types must match the
+target feature's documentation.
 
 ## Values and placeholders
 

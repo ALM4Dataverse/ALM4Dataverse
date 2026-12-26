@@ -239,23 +239,23 @@ Describe 'alm4d configuration helpers' {
             @(Get-AlmUnsupportedConfigKey -Config @{} -VersionProfile @{ Supported = $false }).Count | Should -Be 0
 
             $supported = @(Get-AlmSupportedVersionProfiles)
-            $supported.Count | Should -Be 4
-            $supported[-1].Label | Should -Be 'v1.37.1'
+            $latestTag = "v$(Get-AlmLatestReleaseVersion)"
+            $supported[-1].Label | Should -Be $latestTag
             $oldState = Resolve-AlmSetupVersionState -Ref 'v1.26.1'
-            @($oldState.UpgradeOptions | ForEach-Object { $_.Label }) | Should -Be @('v1.27.0', 'v1.28.0', 'v1.37.1')
+            @($oldState.UpgradeOptions | ForEach-Object { $_.Label }) | Should -Be @($supported | Select-Object -Skip 1 | ForEach-Object { $_.Label })
             $oldState.UnsupportedFeatures | Should -Contain 'Dynamics 365 apps'
-            $oldState.Warnings -join ' ' | Should -Match 'optional upgrade to v1.37.1'
+            $oldState.Warnings -join ' ' | Should -Match "optional upgrade to $([regex]::Escape($latestTag))"
             @((Resolve-AlmSetupVersionState -Ref 'main').UpgradeOptions).Count | Should -Be 0
-            @((Resolve-AlmSetupVersionState -Ref 'mystery').UpgradeOptions).Count | Should -Be 4
-            (Get-AlmSetupVersionSummary -VersionState $oldState) | Should -Match 'optional upgrade to v1.37.1'
+            @((Resolve-AlmSetupVersionState -Ref 'mystery').UpgradeOptions).Count | Should -Be $supported.Count
+            (Get-AlmSetupVersionSummary -VersionState $oldState) | Should -Match "optional upgrade to $([regex]::Escape($latestTag))"
             (Get-AlmSetupVersionSummary -VersionState (Resolve-AlmSetupVersionState -Ref 'mystery')) | Should -Match 'unsupported'
             $oldChoices = @(Get-AlmSetupVersionChoices -VersionState $oldState)
-            $oldChoices[0].Label | Should -Be 'Upgrade and pin to v1.37.1 (latest)'
+            $oldChoices[0].Label | Should -Be "Upgrade and pin to $latestTag (latest)"
             $oldChoices[0].Highlight | Should -BeTrue
             $oldChoices[-1].Action | Should -Be 'Keep'
             $floatingChoices = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'main'))
             $floatingChoices[0].Action | Should -Be 'KeepFloating'
-            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' }).Count | Should -Be 0
+            @($floatingChoices | Where-Object { $_.Action -eq 'Pin' } | ForEach-Object { $_.Ref }) | Should -Be @($latestTag)
             @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'mystery')) | Where-Object { $_.Action -eq 'Keep' } | Should -BeNullOrEmpty
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Match 'not supported by ALM4Dataverse v1.26.1.*v1.37.1'
             (Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps') | Should -Be ''
@@ -350,9 +350,9 @@ Describe 'alm4d configuration helpers' {
             Mock Select-FromMenu { 0 }
             $chosen = Invoke-SetupVersionPreflight -Ref 'v1.26.1'
             $chosen.Changed | Should -BeTrue
-            $chosen.Ref | Should -Be 'v1.37.1'
+            $chosen.Ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
             $chosen.Action | Should -Be 'Upgrade'
-            $keepChoice = Invoke-SetupVersionPreflight -Ref 'v1.37.1'
+            $keepChoice = Invoke-SetupVersionPreflight -Ref "v$(Get-AlmLatestReleaseVersion)"
             $keepChoice.Changed | Should -BeFalse
         }
 
@@ -700,8 +700,23 @@ Describe 'alm4d provider adapters in isolation' {
             Mock Read-Host { '1' }
             $result = Invoke-Alm4dCli -Arguments @('setup', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
-            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
-            $script:interactiveSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+            $script:interactiveSetupCapture.ALM4DataverseRef | Should -Be "v$(Get-AlmLatestReleaseVersion)"
+        }
+
+        It 'does not start setup when the requested pin is blocked' {
+            $repo = Join-Path $TestDrive ("setup-blocked-pin-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $repo -Force
+            Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; ref = 'main'; branches = @{} }" -NoNewline
+            & git -C $repo init --quiet | Out-Null
+            & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            Mock Invoke-Alm4dSetupScript { throw 'Setup must not start.' }
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'v1.57.1', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.ExitCode | Should -Be 4
+            $result.Envelope.errors[0].code | Should -Be 'version_pin_failed'
+            $result.Envelope.errors[0].message | Should -Match "'v1.57.1' could not be pinned.*shared repository is required"
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'main'
+            Should -Invoke Invoke-Alm4dSetupScript -Times 0 -Exactly
         }
 
         It 'offers an optional upgrade for a pinned older profile and supports explicit upgrade flags' {
@@ -715,11 +730,11 @@ Describe 'alm4d provider adapters in isolation' {
             $interactive = Invoke-Alm4dCli -Arguments @('setup', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $interactive.ExitCode | Should -Be 0 -Because $(if ($interactive.Envelope.errors) { $interactive.Envelope.errors[0].message } else { 'no error' })
             $upgradedConfig = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
-            $upgradedConfig.ref | Should -Be 'v1.37.1'
+            $upgradedConfig.ref | Should -Be "v$(Get-AlmLatestReleaseVersion)"
             @($upgradedConfig.d365Apps).Count | Should -Be 1
-            $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+            $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be "v$(Get-AlmLatestReleaseVersion)"
 
-            (Get-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Raw).Replace("ref = 'v1.37.1'", "ref = 'v1.26.1'") | Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -NoNewline
+            (Get-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Raw).Replace("ref = 'v$(Get-AlmLatestReleaseVersion)'", "ref = 'v1.26.1'") | Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -NoNewline
             $kept = Invoke-Alm4dCli -Arguments @('setup', '--no-input', '--yes', '--local', $repo) -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $kept.ExitCode | Should -Be 0 -Because $(if ($kept.Envelope.errors) { $kept.Envelope.errors[0].message } else { 'no error' })
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.26.1'

@@ -224,7 +224,7 @@ Describe 'alm4d shared create' {
             $null = New-SharedCreateFixture -RootPath $TestDrive -Provider 'GitHub'
             $script:githubRepoExists = $true
             $result = Invoke-SharedCreateCli -StateDir $script:State -Arguments @('shared', 'create', '--github', 'acme/new-shared', '--upstream-github', 'acme/upstream', '--upstream-ref', 'main', '--yes')
-            $result.ExitCode | Should -Be 0
+            $result.ExitCode | Should -Be 4
             $result.Data.status | Should -Be 'blocked'
             ($result.Data.blockers -join ' ') | Should -Match 'already exists'
             @($script:githubApiCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 0
@@ -234,7 +234,7 @@ Describe 'alm4d shared create' {
             $null = New-SharedCreateFixture -RootPath $TestDrive -Provider 'azDO'
             $script:azdoReposExist = @('new-shared')
             $result = Invoke-SharedCreateCli -StateDir $script:State -Arguments @('shared', 'create', '--azdo', 'acme/MyProject/new-shared', '--upstream-github', 'acme/upstream', '--upstream-ref', 'main', '--yes')
-            $result.ExitCode | Should -Be 0
+            $result.ExitCode | Should -Be 4
             $result.Data.status | Should -Be 'blocked'
             ($result.Data.blockers -join ' ') | Should -Match 'already exists'
             @($script:azdoApiCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 0
@@ -252,7 +252,7 @@ Describe 'alm4d shared create' {
             $upstream = Invoke-SharedCreateCli -StateDir $script:State -Arguments @('shared', 'create', '--github', 'acme/new-shared', '--upstream-github', 'not-a-repo')
             $upstream.ExitCode | Should -Be 2
             $local = Invoke-SharedCreateCli -StateDir $script:State -Arguments @('shared', 'create', '--local', $fixture.Root)
-            $local.ExitCode | Should -Be 0
+            $local.ExitCode | Should -Be 4
             $local.Data.status | Should -Be 'blocked'
             ($local.Data.blockers -join ' ') | Should -Match 'requires a GitHub or Azure DevOps target'
         }

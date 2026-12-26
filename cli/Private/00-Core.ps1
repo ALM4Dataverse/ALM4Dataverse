@@ -560,6 +560,7 @@ function New-Alm4dResult {
         [object]$Data = $null,
         [AllowEmptyCollection()][string[]]$Human = @(),
         [AllowEmptyCollection()][string[]]$Warnings = @(),
+        [AllowEmptyCollection()][object[]]$Errors = @(),
         [int]$ExitCode = 0
     )
     return [pscustomobject]@{
@@ -567,6 +568,7 @@ function New-Alm4dResult {
         Data     = $Data
         Human    = @($Human)
         Warnings = @($Warnings)
+        Errors   = @($Errors)
         ExitCode = $ExitCode
     }
 }

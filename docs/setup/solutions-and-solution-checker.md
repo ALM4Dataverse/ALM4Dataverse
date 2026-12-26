@@ -27,7 +27,20 @@ Not sure where to split your solutions, or whether to split them at all? See
 | Which command? | [`solution`](../cli/solution.md), [`solution-check`](../cli/solution-check.md) |
 | What should you know first? | Order matters. A solution must come after the ones it depends on. |
 
+## Configure from the CLI
+
+```powershell
+./alm4d.ps1 solution add MySolution --code-app code-apps/customer-portal
+./alm4d.ps1 solution set MySolution --service-account-key MySolutionServiceAccountUpn
+./alm4d.ps1 solution move MySolution --after ContosoCore
+```
+
+[`alm4d solution`](../cli/solution.md) doesn't edit managed identities or a solution's checker overrides.
+Use guided setup for those.
+
 ## Solution settings
+
+Setup and the CLI write these properties to the `solutions` list in `alm-config.psd1`:
 
 ```powershell
 solutions = @(
@@ -142,13 +155,19 @@ BUILD validation is enabled for any branch, and leaves it off otherwise. Once yo
 the step, setup saves the values you choose. Preview shows the effective checker
 configuration.
 
+From the CLI, change the global settings with `alm4d solution-check set`:
+
+```powershell
+./alm4d.ps1 solution-check set --enabled on --geo Europe --fail-threshold Critical --max-parallel 4
+```
+
 - Global settings are defined in top-level `solutionCheck`.
 - Per-solution settings are defined in `solutions[].solutionCheck`.
 - They are merged, so you can set shared defaults globally and only override what differs per solution.
 - Arrays (`excludedFiles`, `ruleLevelOverride`) are merged by concatenation.
 - `ruleSet = 'none'` means `--ruleSet` is omitted.
 
-### Global example
+### Global settings in the config file
 
 ```powershell
 solutionCheck = @{
@@ -166,7 +185,7 @@ solutionCheck = @{
 }
 ```
 
-### Per-solution override example
+### Per-solution overrides in the config file
 
 ```powershell
 solutions = @(

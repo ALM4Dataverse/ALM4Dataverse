@@ -250,7 +250,12 @@ the intended automation without bypassing review requirements for human source c
 
 ## 10. Solution Configuration
 
-List solutions by unique name in dependency order in `alm-config.psd1`:
+You can still use [guided setup](automated-setup.md) or the [CLI](../cli/overview.md) for this step, even
+if you created the Azure DevOps resources by hand. For example, `./alm4d.ps1 solution add ContosoCore` and
+`./alm4d.ps1 branch set main --dev Dev-main --environment TEST-main --environment PROD` write the entries
+below for you.
+
+To edit the file yourself, list solutions by unique name in dependency order in `alm-config.psd1`:
 
 ```powershell
 @{
@@ -267,7 +272,7 @@ List solutions by unique name in dependency order in `alm-config.psd1`:
 ```
 
 Configure [Solution Checker](solutions-and-solution-checker.md#solution-checker),
-the [`data`](../usage/versioning-configuration-data.md) entries, additional assets or
+[configuration data](../usage/versioning-configuration-data.md), additional assets or
 hooks, and unmanaged deployment only where needed.
 
 Branch environments drive the generated pipelines. Configure the `branches` map so each

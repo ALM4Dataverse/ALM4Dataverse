@@ -126,8 +126,10 @@ Save common targets once:
 
 The CLI maps the application's configured ALM4Dataverse version to a **compatibility
 profile** using data shipped with the tool. It does not run setup code from the older
-shared version. Profiles currently cover `v1.26.1`, `v1.27.0`, `v1.28.0`, `v1.37.1` and
-the moving branch names `main`, `stable`, `latest` and `current`. In this guide, a
+shared version. Profiles cover `v1.26.1`, `v1.27.0`, `v1.28.0`, every release from `v1.37.1`
+to the release the CLI came from, and the moving branch names `main`, `stable`, `latest` and
+`current`. If your application uses a release newer than your CLI, the CLI stops and asks you
+to use the one from that release. In this guide, a
 **moving branch** (also called a floating ref, as in `--keep-floating` and the
 `floating_ref_choice_required` error code) is a branch that advances over time, as
 opposed to a fixed release tag or commit.
@@ -142,22 +144,24 @@ moving branch or uses a fixed version. Features unavailable in that version are 
 in the wizard/CLI and checked again when planning. Direct commands return
 `feature_unsupported` or `version_profile_unsupported`.
 
-Older fixed versions can optionally upgrade and pin to an intermediate or the latest
-supported version. Moving branches produce a warning on commands and require an explicit
+Older fixed versions can optionally upgrade and pin to a newer supported version. The menu
+lists only releases whose workflows and pipelines this CLI can generate. Moving branches produce a warning on commands and require an explicit
 choice during setup:
 
 ```powershell
+$tag = 'vX.Y.Z' # a release listed by version status
+
 # Keep following the shared branch for automatic updates
 ./cli/bin/alm4d.ps1 setup --keep-floating --local $repo
 
 # Upgrade and pin an older version (also possible when following a branch)
-./cli/bin/alm4d.ps1 setup --upgrade-to v1.37.1 --yes --local $repo
+./cli/bin/alm4d.ps1 setup --upgrade-to $tag --yes --local $repo
 
 # Pin a fixed version before setup
-./cli/bin/alm4d.ps1 setup --pin-to v1.37.1 --yes --local $repo
+./cli/bin/alm4d.ps1 setup --pin-to $tag --yes --local $repo
 
 # Pin without starting setup, then regenerate workflow and pipeline files
-./cli/bin/alm4d.ps1 version pin v1.37.1 --yes --local $repo
+./cli/bin/alm4d.ps1 version pin $tag --yes --local $repo
 ./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
 
@@ -378,11 +382,11 @@ until the plan succeeds or the change set is removed.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Command completed, including a read check with findings or a plan with blockers. |
+| `0` | Command completed, including a read check with findings or `change-set plan` for a plan with blockers. |
 | `1` | Unexpected failure. |
 | `2` | Invalid command, option or value. |
 | `3` | Authentication, authorization or missing prerequisite. |
-| `4` | Stale plan, conflict or missing resource. |
+| `4` | Nothing was applied: the change has blockers (`plan_blocked`), the plan is stale, or a resource conflicts or is missing. |
 | `5` | Apply finished with failed, not-run or unconfirmed actions. |
 | `6` | Input, sign-in or confirmation required in non-interactive mode. |
 

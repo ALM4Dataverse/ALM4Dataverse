@@ -355,13 +355,15 @@ the repository is configured to use and shows the available choices. A branch su
 `main` follows automatic updates; a release tag or commit SHA uses a fixed version.
 
 - **Older fixed version:** keep the current version (no upgrade) or optionally upgrade
-  and pin to an intermediate or the latest supported version. The latest upgrade is
-  highlighted first but is never selected automatically.
+  and pin to a newer release. The latest upgrade is highlighted first but is never selected
+  automatically.
 - **Moving branch:** keep following the branch for automatic updates, or pin a fixed
   version for this repository. Setup only offers a fixed version whose shared template
   version matches the setup you are running, because it must generate files that version
   accepts. If the version you want is not offered, run setup from that release and pin to
   it there.
+- **Version newer than the setup you're running:** setup stops and names the release whose
+  setup you need. It never offers an older version in its place.
 - **Unrecognized version:** choose a supported version to upgrade and pin before setup
   can configure the repository.
 

@@ -32,15 +32,15 @@ For a one-time move, see [data and migration](../concepts/data-and-migration.md)
 
 ## Keep It Out Of The Automated Solutions
 
-Put dataflows in a small solution that contains nothing else, and leave that solution out of `solutions`
-in `alm-config.psd1`. Otherwise DEPLOY, IMPORT and BUILD validation all try to install it as the
+Put dataflows in a small solution that contains nothing else, and don't add that solution in guided
+setup's **Configure solutions** step. Otherwise DEPLOY, IMPORT and BUILD validation all try to install it as the
 application user. Setting `deployUnmanaged = $true` doesn't help: it changes the package, not who
 imports it.
 
 This has two consequences:
 
 - **EXPORT and BUILD won't save it for you.** Export the dataflow solution yourself. Commit the `.zip`
-  file in a folder listed in [`assets`](../usage/writing-hooks.md#assets), so each build contains the
+  file in a folder listed as an [asset](../usage/writing-hooks.md#assets), so each build contains the
   exact file for the person who imports it.
 - **The tables need another home.** Keep them in a solution that ALM4Dataverse deploys. Dataflows don't
   add their destination tables as required components, so a missing table won't be obvious until you test

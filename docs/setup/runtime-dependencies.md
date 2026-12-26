@@ -3,7 +3,8 @@
 Choose the versions of PAC CLI, Node.js, Azure CLI, Bicep, Terraform, PowerShell modules and
 NuGet packages that jobs install. Leave a value unset to inherit
 [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared change still reaches you.
-Guided setup edits them under **Advanced**.
+Open **Advanced > Runtime dependencies** in guided setup, or use [`alm4d runtime`](../cli/runtime.md). The
+PowerShell blocks on this page show what both routes write to `alm-config.psd1`.
 
 CMR and Fabric tools have their own settings: see [CMR runtime versions](../usage/copilot-managed-runtime-apps.md#cmr-runtime-versions) and
 [Fabric workspaces](../usage/powerbi-fabric.md).
@@ -35,6 +36,12 @@ The build writes the exact loaded module versions, installed PAC version and, wh
 > substitute for the lock or installation step.
 
 ## PAC CLI version
+
+```powershell
+./alm4d.ps1 runtime set --kind pac --version 2.17.1
+```
+
+This writes:
 
 ```powershell
 pacCliVersion = '2.17.1'
@@ -69,6 +76,12 @@ and IMPORT.
 
 ## PowerShell modules
 
+Add a module in guided setup, or name it on the command line:
+
+```powershell
+./alm4d.ps1 runtime set --kind script --name PnP.PowerShell --version 3.4.0
+```
+
 ```powershell
 scriptDependencies = @{
     'PnP.PowerShell' = '3.4.0'      # Minimum for renewable platform-native federation
@@ -98,7 +111,7 @@ it to that shared default list in `alm-config-defaults.psd1`.
 ## NuGet packages
 
 Libraries used by deployment runtime helpers are declared as exact NuGet package
-versions:
+versions. Change them in guided setup, or with `./alm4d.ps1 runtime set --kind nuget --name DotLiquid --version 2.3.260`:
 
 ```powershell
 nugetDependencies = @{

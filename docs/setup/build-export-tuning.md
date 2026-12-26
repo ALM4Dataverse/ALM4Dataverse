@@ -12,6 +12,9 @@ The editor shows effective values in read-only fields with a direct Edit action,
 inherited values with **default**. Clearing a value, or using the reset action, removes
 the application override so the shared default applies again.
 
+From the CLI, [`alm4d tuning`](../cli/tuning.md) changes the same values, except where a section below
+says otherwise. The PowerShell blocks on this page show what both routes write to `alm-config.psd1`.
+
 ![Export concurrency editor](screenshots/build-export-tuning-editor.png)
 
 ## Before you start
@@ -24,8 +27,15 @@ the application override so the shared default applies again.
 
 ## Version base and branch overrides
 
-`buildVersion` assigns a MAJOR.MINOR version line to each branch. Set a shared
-default and, when needed, full branch-name overrides:
+Give each branch a MAJOR.MINOR version line. Open **Version base and branch overrides**, or set a shared
+default and any full branch-name overrides from the CLI:
+
+```powershell
+./alm4d.ps1 tuning set --version-default 1.0 `
+  --branch-version main=2.0 --branch-version develop=1.5 --branch-version release/1.x=1.4
+```
+
+Both write `buildVersion`:
 
 ```powershell
 buildVersion = @{
@@ -72,6 +82,9 @@ fail at the first export.
 
 ## Export concurrency
 
+Open **Export concurrency**, or run `./alm4d.ps1 tuning set --export-parallel on --export-max-parallel 2`.
+The CLI has no option for `maxConcurrentOperations`.
+
 ```powershell
 export = @{
     parallel = $true
@@ -98,6 +111,9 @@ or out-of-range limits fail with a configuration error. Unpacking, change detect
 version updates run in configured solution order.
 
 ## Build concurrency, workarounds and version collision guard
+
+Open the editor of the same name, or run
+`./alm4d.ps1 tuning set --build-parallel on --build-max-parallel 2 --version-collision-guard on`.
 
 ![Build concurrency and workaround editor](screenshots/build-export-tuning-build-editor.png)
 
@@ -141,6 +157,8 @@ solution content are made in source or are otherwise visible to EXPORT.
 
 ### Agent file attachment workaround
 
+Change this in the same editor, or run `./alm4d.ps1 workaround set --agent-file-attachment-paths on`:
+
 ```powershell
 workarounds = @{
     agentFileAttachmentPaths = $true
@@ -163,8 +181,6 @@ characters are restored exactly. Set it to `$false` only when the upstream
 and [filename decoding issue](https://github.com/microsoft/powerplatform-build-tools/issues/1253)
 are fixed or your solutions do not contain agent file attachments.
 
-From the command line, use [`alm4d workaround`](../cli/workaround.md).
-
 ## Package Deployer preview
 
 > [!WARNING]
@@ -174,9 +190,8 @@ From the command line, use [`alm4d workaround`](../cli/workaround.md).
 > enabling it for production deployments.
 
 `usePackageDeployer` is a top-level Boolean that opts into the Package Deployer preview.
-It defaults to `$false`. Set it in the application repository's root `alm-config.psd1`
-or under **Advanced > Build concurrency, workarounds and version collision guard** in
-guided setup:
+It defaults to `$false`. Turn it on under **Advanced > Build concurrency, workarounds and version collision
+guard** in guided setup, or run `./alm4d.ps1 tuning set --use-package-deployer on`. Both write:
 
 ```powershell
 @{
@@ -278,6 +293,8 @@ ID, an exact build number, or a release tag, or leave it empty. Apply no longer 
 value; the branch editor owns per-branch baselines.
 
 ## Import timeout
+
+Open **Import timeout** in guided setup, or run `./alm4d.ps1 tuning set --import-timeout 10800`.
 
 The `importTimeoutSeconds` setting is passed to `Import-DataverseSolution` for each individual solution import. The default is 10800 seconds (3 hours). A client-side timeout does not establish that the server-side Dataverse operation has stopped.
 

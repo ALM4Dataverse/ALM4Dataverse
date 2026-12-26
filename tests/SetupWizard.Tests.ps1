@@ -2092,17 +2092,19 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $null = & $Wizard @script:wizardParameters
 
-        foreach ($stepName in @(
-                'Configure Dataverse requirement',
-                'Configure Dynamics 365 apps',
-                'Configure Solution Checker',
-                'Configure SharePoint PnP templates',
-                'Configure classic Power Pages sites'
-            )) {
+        # The first release that has each feature, not the first one the catalog happens to name.
+        $firstReleases = [ordered]@{
+            'Configure Dataverse requirement' = 'v1.54.0'
+            'Configure Dynamics 365 apps' = 'v1.37.1'
+            'Configure Solution Checker' = 'v1.37.1'
+            'Configure SharePoint PnP templates' = 'v1.27.0'
+            'Configure classic Power Pages sites' = 'v1.27.0'
+        }
+        foreach ($stepName in $firstReleases.Keys) {
             $step = $script:setupWizardStepByName[$stepName]
             $reason = Get-SetupWizardStepUnavailableReason -Step $step
             $reason | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
-            $reason | Should -Match 'Upgrade the ALM4Dataverse version to v1\.(27|37)\.\d or later'
+            $reason | Should -Match "Upgrade the ALM4Dataverse version to $([regex]::Escape($firstReleases[$stepName])) or later"
             (Get-SetupWizardStepUnavailableWarning -Step $step) | Should -Be ''
         }
         $supportedStep = $script:setupWizardStepByName['Configure data']

@@ -51,7 +51,7 @@ templates, and override the site URL variable where a set belongs to another sit
 
 1. Author each template set as a folder in the application repository containing one
    or more top-level PnP XML files.
-2. Declare the sets in `sharepointpnp` (below). BUILD packages the configured paths
+2. Add the sets in guided setup or with the CLI. BUILD packages the configured paths
    automatically — they do not need to be repeated in `assets`.
 3. EXPORT writes `<folder-name>.xml` into each set folder, where the name is the set
    folder's final path component; renaming the set does not rename its exported
@@ -62,6 +62,16 @@ templates, and override the site URL variable where a set belongs to another sit
    file, checks every set, the PnP.PowerShell module and commands, and the selected
    federation context before changing the target or running deployment hooks, then
    applies the templates.
+
+From the CLI:
+
+```powershell
+./alm4d.ps1 sharepoint add core-site --path sharepoint/core-site
+./alm4d.ps1 sharepoint add intranet-site --path sharepoint/intranet-site `
+  --site-url-env SHAREPOINT_INTRANET_SITE_URL --export off
+```
+
+Both routes write the same entries to `alm-config.psd1`:
 
 ```powershell
 sharepointpnp = @{

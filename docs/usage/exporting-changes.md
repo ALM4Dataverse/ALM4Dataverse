@@ -167,16 +167,17 @@ two package exports at once. Unpacking, change detection, and version updates
 still run in the configured solution order. Pre-export and post-export hooks
 keep their existing order and context.
 
-Set `export.parallel = $false` in `alm-config.psd1` for sequential exports.
-`export.maxParallel` controls simultaneous package exports;
-`export.maxConcurrentOperations` limits package exports and environment version
-updates together. Both limits accept integers from `1` to `8`. Custom hooks are
+To change this, open **Advanced > Export concurrency** in guided setup, or run
+`./alm4d.ps1 tuning set --export-parallel off` for sequential exports. `--export-max-parallel`
+(`export.maxParallel`) controls simultaneous package exports. `export.maxConcurrentOperations` limits
+package exports and environment version updates together; set it in guided setup, because the CLI has no
+option for it. Both limits accept integers from `1` to `8`. Custom hooks are
 outside these limits. See [Export Processing settings](../setup/build-export-tuning.md#export-concurrency).
 
 Waiting for an export worker, an export hook worker or a shared operation slot is bounded
-by `importTimeoutSeconds` (default three hours). If a worker hangs, EXPORT fails with the
+by the import timeout (`importTimeoutSeconds`, default three hours). If a worker hangs, EXPORT fails with the
 active solution and phase instead of waiting for the pipeline job timeout. Increase
-`importTimeoutSeconds` only when legitimate exports or hooks take longer, and check the
+it under **Advanced > Import timeout**, or with `./alm4d.ps1 tuning set --import-timeout`, only when legitimate exports or hooks take longer, and check the
 environment before retrying because a timed-out package may still be completing in
 Dataverse.
 

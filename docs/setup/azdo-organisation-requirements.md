@@ -70,9 +70,10 @@ Install the [ALM4Dataverse Azure DevOps extension](https://marketplace.visualstu
 unless you have a specific reason not to. ALM4Dataverse uses it by default, and the
 extension is required for workload identity federation (WIF).
 
-If you must use Microsoft's Power Platform Build Tools connection task instead, set
-`azDOUseAlm4DataverseExtension = $false` in `alm-config.psd1` and regenerate the pipeline
-files with APPLY-CONFIG. In that mode, only client-secret authentication is supported;
+If you must use Microsoft's Power Platform Build Tools connection task instead, answer **No** when setup
+asks **Use ALM4Dataverse AzDO extension?**. From the CLI, run
+`./alm4d.ps1 deployment set --use-extension off`, commit the change and regenerate the pipeline files with
+APPLY-CONFIG. Both store `azDOUseAlm4DataverseExtension = $false`. In that mode, only client-secret authentication is supported;
 WIF is not available.
 
 1. Go to the Azure DevOps Marketplace: [ALM4Dataverse Azure DevOps Extensions](https://marketplace.visualstudio.com/items?itemName=ALM4Dataverse.alm4dataverse-azdo-extensions)

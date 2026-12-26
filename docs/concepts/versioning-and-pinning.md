@@ -37,9 +37,10 @@ record.
 ## Compatibility Profiles And Capability Gating
 
 Setup and the `alm4d` CLI map your configured version to a **compatibility profile**
-shipped with the tool — currently covering specific releases (such as `v1.26.1`,
-`v1.27.0`, `v1.28.0` and `v1.37.1`) and the moving branch names. The profile states
-which capabilities that version supports:
+shipped with the tool. Profiles cover `v1.26.1`, `v1.27.0`, `v1.28.0`, every release from
+`v1.37.1` to the release the tool came from, and the moving branch names. If your application
+uses a newer release than the tool, the tool stops and asks you to use setup or the CLI from
+that release. The profile states which capabilities that version supports:
 
 ```powershell
 $repo = '<application-repository>'

@@ -2,12 +2,12 @@
     # ALM for Dataverse configuration
     #
     # EASIEST WAY TO EDIT THIS FILE
-    # From a clone of this application repository, run the edit setup launcher:
-    #   .\edit-alm-config.ps1
+    # From a clone of this application repository, open guided setup:
+    #   ./alm4d.ps1 setup
     # It opens guided setup from the shared ALM4Dataverse version configured below,
     # validates changes, reports which keys setup preserves, and regenerates the
     # caller workflows or pipelines. To apply committed changes only, run:
-    #   .\edit-alm-config.ps1 -ApplyConfig
+    #   ./alm4d.ps1 setup --apply-config
     # Further steps: read "Re-Running Setup" and "Apply a Committed Configuration"
     # in docs/setup of the shared ALM4Dataverse repository version configured below.
     #

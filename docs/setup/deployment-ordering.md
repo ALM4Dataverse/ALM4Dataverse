@@ -67,7 +67,16 @@ flowchart TB
 
 ### Advanced overrides
 
-Add `dependsOn` to a configured item or a named hook step. For example:
+In guided setup, open **Advanced > Configure deployment order** and select an item to
+[change what it waits for](#edit-the-order-in-guided-setup). From the CLI, use `--depends-on` when you add
+or change the item:
+
+```powershell
+./alm4d.ps1 data set contoso_settings --depends-on phase:solutionsStaged
+./alm4d.ps1 sharepoint set core-site --depends-on data:contoso_settings
+```
+
+Both write `dependsOn` on the item. For example:
 
 - a data entry can depend on `phase:solutionsStaged`;
 - a SharePoint PnP set can depend on `data:contoso_settings`;
@@ -75,6 +84,9 @@ Add `dependsOn` to a configured item or a named hook step. For example:
 - a CMR app can depend on `sharepoint:core-site`;
 - a named hook step can depend on another hook, `solution:*`, a wildcard such as
   `data:*`, or a phase anchor.
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 @{
@@ -110,6 +122,8 @@ Add `dependsOn` to a configured item or a named hook step. For example:
     }
 }
 ```
+
+</details>
 
 An item's explicit `dependsOn` replaces its default placement; its phase is the latest
 phase required by its dependencies. Wildcards such as `data:*` depend on every other
@@ -269,6 +283,6 @@ Deployment ordering is available when the selected ALM4Dataverse version support
 Older pinned versions keep this step unavailable, and their preview rejects dependency
 ordering that relies on newer features: `dependsOn` on modules, SharePoint PnP sets,
 classic sites, CMR apps or code sites, deployment references in data `dependsOn`,
-named hook entries, or hooks in deployment stages added after v1.37.1. Legacy hook
+named hook entries, or hooks in deployment stages added in `v1.51.0`. Legacy hook
 paths in `preDeploy`, `dataMigrations` and `postDeploy`, and bare data-only `dependsOn`
 references remain supported without this step.

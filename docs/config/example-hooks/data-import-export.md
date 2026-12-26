@@ -22,7 +22,15 @@ your solutions.
 ## Register And Package The Hooks
 
 The supplied template does not include example data hook scripts; create them from the
-examples below. Register them in `alm-config.psd1`:
+examples below. Register them in guided setup's **Configure assets and hooks** step, or with the CLI:
+
+```powershell
+./alm4d.ps1 hook set postExport --path data/settings/export.ps1
+./alm4d.ps1 hook set postDeploy --path data/settings/import.ps1
+./alm4d.ps1 asset add data/settings
+```
+
+Both write these entries to `alm-config.psd1`:
 
 ```powershell
 @{
@@ -39,7 +47,7 @@ import hook. BUILD validation also runs deployment hooks against its validation
 environment.
 
 Unlike configured `data` folders, hook scripts and the folders they read or write must be
-listed in `assets`. Listing a hook does not package its script or record folders.
+listed as assets. Registering a hook does not package its script or record folders.
 
 ## Exporting
 

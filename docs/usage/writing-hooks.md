@@ -7,9 +7,9 @@ files that BUILD copies into the artifact, including your deployment hooks.
 
 > [!TIP]
 > Check the available settings before writing a hook. Configuration data,
-> organization settings, SolutionPackager mappings, Code Apps and connection references
-> are all configured directly in [`alm-config.psd1`](../config/alm-config.md). Most
-> configuration-record versioning needs the `data` setting, not a hook; see
+> organization settings, source mappings, Code Apps and connection references all have their own
+> steps in [guided setup](../setup/automated-setup.md) and commands in the [CLI](../cli/overview.md).
+> Most configuration records need a **Configure data** entry, not a hook; see
 > [Version configuration data](versioning-configuration-data.md).
 
 See [when a hook is the right choice](../concepts/data-and-migration.md#use-a-hook-only-when-settings-cant-do-the-job)
@@ -29,7 +29,7 @@ for the trade-offs, including why large data moves belong elsewhere.
 
 | You want to... | Use |
 | --- | --- |
-| Capture simple configuration records into source control | The [`data`](versioning-configuration-data.md) setting, not a hook |
+| Capture simple configuration records into source control | A [configuration data](versioning-configuration-data.md) entry, not a hook |
 | Do per-solution work during export, such as extra files for that solution | `postExportSolution` or `parallelExportSolution` |
 | Generate or validate files before packing | `preBuild` |
 | Inspect or add to the packed artifact | `postBuild` |
@@ -84,53 +84,9 @@ Rules that keep hooks predictable:
 - **Guard optional settings.** Under strict mode, test `ContainsKey` before reading an
   optional configuration key.
 
-## Register And Package It
-
-Add the script path to the hook list in `alm-config.psd1`. Paths are relative to the
-repository root:
-
-```powershell
-@{
-    hooks = @{
-        postDeploy = @('data/settings/import.ps1')
-    }
-    assets = @('data')
-}
-```
-
-To run a hook only when Dataverse is available, replace its string entry with a
-hashtable that sets `skipWhenDataverseDisabled = $true`:
-
-```powershell
-hooks = @{
-    postDeploy = @(
-        @{ path = 'data/settings/import.ps1'; skipWhenDataverseDisabled = $true }
-    )
-}
-```
-
-Unmarked hooks run regardless of `requiresDataverse`. Marked hooks are still skipped
-with a log message when `requiresDataverse = $false` and run normally when it is
-`$true`. In a Dataverse-independent repository, hooks receive no default Dataverse
-connection or `DATAVERSE_URL`; use environment variables for the values they need.
-
-Export and build hooks run from your source checkout, so registration is enough.
-**Deployment hooks run from the artifact**, so their scripts and any files they read
-must also be inside a folder listed in `assets`. A deployment hook that isn't packaged
-fails with a missing-file error.
-
-Changes to a deployment hook take effect only in a **new BUILD**. Redeploying an existing
-build runs the hook version packaged with that build.
-
-Environment Analysis compares configured deployment hook files between the last
-deployed build and the proposed build. It reports added, changed and removed files
-without running them, so hook effects remain unassessed.
-
-Unsupported properties and non-Boolean markers fail before any hook runs.
-
 ## Configure In Guided Setup
 
-The optional **Configure assets and hooks** step edits `assets` and `hooks`. Select **Assets**
+Open the optional **Configure assets and hooks** step. Select **Assets**
 or a hook stage to add, reorder or remove entries. Setup reports a hook that isn't packaged and
 blocks Apply until you fix it. A misspelled stage is kept but marked **Unsupported**, because
 nothing would run it.
@@ -164,6 +120,69 @@ when Dataverse is disabled.
 > [!CAUTION]
 > Hooks are trusted code that runs with pipeline credentials. Review every script before it
 > is committed, and keep secrets out of scripts and assets.
+
+## Register And Package It
+
+A deployment hook needs two entries: the script in its stage, and a folder that contains the script in
+the assets. **Scaffold a hook script** in guided setup adds both. From the CLI, add each one. Paths are
+relative to the repository root:
+
+```powershell
+./alm4d.ps1 hook set postDeploy --path data/settings/import.ps1
+./alm4d.ps1 asset add data
+```
+
+`hook set` replaces the stage's whole list unless you give `--name`, so repeat `--path` for every script
+you want to keep.
+
+<details>
+<summary>Config file equivalent</summary>
+
+```powershell
+@{
+    hooks = @{
+        postDeploy = @('data/settings/import.ps1')
+    }
+    assets = @('data')
+}
+```
+
+</details>
+
+To run a hook only when Dataverse is available, select the script in guided setup and choose **Skip when
+Dataverse is disabled**. The CLI has no option for this.
+
+<details>
+<summary>Config file equivalent</summary>
+
+```powershell
+hooks = @{
+    postDeploy = @(
+        @{ path = 'data/settings/import.ps1'; skipWhenDataverseDisabled = $true }
+    )
+}
+```
+
+</details>
+
+Unmarked hooks run regardless of `requiresDataverse`. Marked hooks are still skipped
+with a log message when `requiresDataverse = $false` and run normally when it is
+`$true`. In a Dataverse-independent repository, hooks receive no default Dataverse
+connection or `DATAVERSE_URL`; use environment variables for the values they need.
+
+Export and build hooks run from your source checkout, so registration is enough.
+**Deployment hooks run from the artifact**, so their scripts and any files they read
+must also be inside a folder listed under **Assets**. A deployment hook that isn't packaged
+fails with a missing-file error.
+
+Changes to a deployment hook take effect only in a **new BUILD**. Redeploying an existing
+build runs the hook version packaged with that build.
+
+Environment Analysis compares configured deployment hook files between the last
+deployed build and the proposed build. It reports added, changed and removed files
+without running them, so hook effects remain unassessed.
+
+Unsupported properties and non-Boolean markers fail before any hook runs.
 
 ## Hook Stages
 
@@ -245,7 +264,18 @@ they are installed and version-locked with the build.
 
 A hook stage list can contain legacy script path strings, legacy hashtables with `path`
 and optional `skipWhenDataverseDisabled`, or named hashtables with `name`, `script`,
-optional `dependsOn` and optional `skipWhenDataverseDisabled`:
+optional `dependsOn` and optional `skipWhenDataverseDisabled`. Named entries let other steps wait for a
+hook. Add one in guided setup under
+[**Advanced > Configure deployment order**](../setup/deployment-ordering.md#add-or-edit-named-hook-steps),
+or with the CLI:
+
+```powershell
+./alm4d.ps1 hook set postDeploy --name verify --path hooks/verify.ps1 `
+  --depends-on hook:seed-reference --depends-on phase:contentUploaded
+```
+
+<details>
+<summary>Config file equivalent</summary>
 
 ```powershell
 hooks = @{
@@ -258,6 +288,8 @@ hooks = @{
     )
 }
 ```
+
+</details>
 
 Named and legacy entries receive the same `-Context`, with `HookType` set to the stage
 name. Named entries also receive `StepName`. Legacy strings and named entries without

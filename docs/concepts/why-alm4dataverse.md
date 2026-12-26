@@ -59,7 +59,8 @@ each `solutions/<unique-name>/` folder. Don't let both write to the same folder.
 
 ## What ALM4Dataverse Adds
 
-You describe the application in `alm-config.psd1`. The shared implementation does the parts that are
+You describe the application in guided setup or with the CLI, and the result is kept in one reviewable
+file, `alm-config.psd1`. The shared implementation does the parts that are
 tedious to write and easy to get wrong:
 
 - numbers each build, keeps the package unchanged and packages the deployment scripts it was built

@@ -65,8 +65,9 @@ A bare name in the Azure DevOps setting is treated as a branch. For example, `v1
 becomes `refs/heads/v1.2.3`. To use a tag on Azure DevOps, write
 `refs/tags/v1.2.3`.
 
-Do not edit generated workflow or pipeline files to change the shared version. Change
-`alm-config.psd1`, commit it, and regenerate the files with setup as described in
+Do not edit generated workflow or pipeline files to change the shared version. Choose the version in
+guided setup, or run `./alm4d.ps1 setup --upgrade-to <version>`. Either one updates `alm-config.psd1` and
+regenerates the files together. If you edit `ref` in the file yourself, commit it and regenerate as described in
 [Update An Application](#update-an-application). An application configured by hand
 before setup generated these files may need every shared `uses:` line or repository
 resource updated consistently.
@@ -176,9 +177,10 @@ This is the controlled upgrade path for most applications.
    merging the tracking pull request, or merging upstream changes manually. Confirm that
    the chosen tag or commit exists in that shared repository. This shared-copy update
    does not change the application while the application remains pinned.
-2. Update `ref` and any required configuration changes in `alm-config.psd1`, following
-   your normal review process.
-3. Regenerate workflows and pipelines from the updated configuration with setup from the
+2. Run guided setup from the version you are moving to, choose that version, make any configuration
+   changes the upgrade notes ask for, and apply through your normal review process. Setup updates `ref`
+   and regenerates workflows and pipelines together.
+3. If you maintain `alm-config.psd1` yourself instead, change `ref` there and regenerate with setup from the
    version you are moving to. Use a reviewed released setup script from that version when
    crossing releases. Regeneration through the launcher or APPLY-CONFIG is suitable only
    after that route already runs the target version; APPLY-CONFIG also reads the
@@ -336,13 +338,13 @@ workstation and hosted instructions.
 
 ## Choose The Smallest Extension Point
 
-- **Application configuration:** solution order/options, assets, checker settings, module
-  versions, and import timeout belong in the application data file.
+- **Application configuration:** change solution order and options, assets, checker settings, module
+  versions, and the import timeout in guided setup or with the CLI.
 - **Hooks:** use the documented lifecycle points for data or organization changes. Package
   deployment scripts as assets, fail clearly, and make retries safe.
 - **Workflow and pipeline customization:** choose permissions, approvals, concurrency, and
-  runtime secret mappings in the platform. Branches, environments and deployment targets
-  belong in `alm-config.psd1`; setup regenerates workflows and pipelines from it.
+  runtime secret mappings in the platform. Choose branches, environments and deployment targets in
+  guided setup, which regenerates the workflows and pipelines.
 - **Shared fork:** change reusable behavior only when configuration or hooks are
   insufficient, and test all affected applications.
 

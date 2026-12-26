@@ -3,7 +3,7 @@
 GitHub or Azure DevOps variables and secrets are the recommended default for per-environment
 values. You can instead read variables from a repository JSON file and secrets from
 Azure Key Vault, separately, for every environment and with optional per-environment
-overrides. The CLI equivalent is [`alm4d value-source`](../cli/value-source.md).
+overrides. Choose the source in guided setup or with [`alm4d value-source`](../cli/value-source.md).
 
 Where a value lives decides who can change it, how that change is reviewed and how it rotates. See
 [Decide where each value lives](../concepts/settings-and-connections.md#decide-where-each-value-lives)
@@ -41,7 +41,9 @@ setup defaults to the repository default branch and recommends storing
 deployment values on a branch separate from the branches that build artifacts; choosing
 the current branch shows warning `ALM-030` because changing values there can invalidate
 artifact versions and labels. See
-[configuration warnings](../config/configuration-warnings.md).
+[configuration warnings](../config/configuration-warnings.md). Setup and the CLI store the choice like
+this:
+
 ```powershell
 environmentValueSources = @{
     variables = @{
@@ -89,7 +91,7 @@ request.
 ## Azure Key Vault Secrets
 
 Choose between GitHub or Azure DevOps secrets (default) and Azure Key Vault, with a secret-name
-convention and optional per-variable mappings.
+convention and optional per-variable mappings. The stored setting looks like this:
 
 ```powershell
 environmentValueSources = @{
