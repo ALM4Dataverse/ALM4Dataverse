@@ -62,24 +62,27 @@ upgrade message until you regenerate them with `APPLY-CONFIG` (or
 `setup --apply-config`) using the new shared tooling. Fixed versions never meet this
 mid-flight: they change template version only when you explicitly move the pin.
 
+Run these from the `alm4d-cli.zip` of the release you're moving to. Your repository's `./alm4d.ps1` runs the
+version you already use, which doesn't recognize newer releases:
+
 ```powershell
 $repo = '<application-repository>'
 $tag = 'vX.Y.Z'
 
 # Keep following the shared branch for automatic updates
-./alm4d.ps1 setup --keep-floating --local $repo
+./cli/bin/alm4d.ps1 setup --keep-floating --local $repo
 
 # Upgrade and pin a fixed version (also possible while following a branch)
-./alm4d.ps1 setup --upgrade-to $tag --yes --local $repo
+./cli/bin/alm4d.ps1 setup --upgrade-to $tag --yes --local $repo
 
-# Pin a fixed version before setup, then regenerate workflows and pipelines
-./alm4d.ps1 setup --pin-to $tag --yes --local $repo
-./alm4d.ps1 setup --apply-config --local $repo
+# Pin a fixed version, including an older one
+./cli/bin/alm4d.ps1 setup --pin-to $tag --yes --local $repo
 ```
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
-moving branch names; it changes only `alm-config.psd1`, so regenerate and publish the
-workflows and pipelines afterwards. Without `--upgrade-to` or `--pin-to`, interactive
+moving branch names. It changes only `alm-config.psd1`, so commit and merge that change, then
+regenerate the workflows and pipelines with `setup --apply-config`. `setup --upgrade-to` and
+`--pin-to` publish the version and the regenerated files together when you apply. Without `--upgrade-to` or `--pin-to`, interactive
 setup shows
 the keep, upgrade and pin choices and requires an explicit choice when following a
 branch or using an unrecognized version. When `setup --pin-to` or `--upgrade-to`

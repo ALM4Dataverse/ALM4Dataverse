@@ -119,6 +119,20 @@ Describe 'Application CLI launcher' {
         $result.Source | Should -Not -Exist
     }
 
+    It 'runs the shared CLI for an Azure DevOps <Kind>' -ForEach @(@{ Kind = 'release tag' }, @{ Kind = 'commit' }) {
+        $fixture = Initialize-LauncherFixture -Provider azDO -Reference 'refs/tags/v1.2.3'
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'tag', 'v1.2.3')
+        if ($Kind -eq 'commit') {
+            $commit = [string](& git -C $fixture.Shared rev-parse HEAD)
+            Set-Content -LiteralPath $fixture.Config "@{ provider = 'azDO'; repository = 'Shared Repo'; ref = '$commit' }"
+            Invoke-FixtureGit @('-C', $fixture.Application, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Pin commit')
+        }
+        Set-Content -LiteralPath (Join-Path $fixture.Shared 'marker.txt') -NoNewline 'newer source'
+        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Newer source')
+
+        (& $script:launcher -RepositoryPath $fixture.Application).Marker | Should -Be 'configured source'
+    }
+
     It 'does not override an explicit target supplied to the CLI' {
         $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'main'
 

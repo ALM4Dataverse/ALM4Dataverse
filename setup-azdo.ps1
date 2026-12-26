@@ -57,6 +57,9 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .PARAMETER ConfiguredSharedRepository
 Used by the application launcher with OrganizationName, ProjectName, RepositoryName
 and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
+.PARAMETER TargetRef
+    Used by the alm4d CLI with ConfiguredSharedRepository when an upgrade or pin was requested.
+    Guided setup starts from the committed version and writes this one with the regenerated files at Apply.
 .PARAMETER SharedRepository
 Optional Azure DevOps repository name to preselect as the shared workflow repository.
 .PARAMETER SharedRepositoryRef
@@ -198,6 +201,9 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
+    [string]$TargetRef,
+
+    [Parameter()]
     [string]$SharedRepository,
 
     [Parameter()]
@@ -261,6 +267,9 @@ elseif (-not [string]::IsNullOrWhiteSpace($SharedSourceRepository) -or -not [str
 }
 if ($useConfiguredSource -and (-not $OrganizationName -or -not $ProjectName -or -not $RepositoryName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires OrganizationName, ProjectName, RepositoryName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and (-not $useConfiguredSource -or $ApplyConfig)) {
+    throw 'TargetRef requires ConfiguredSharedRepository and cannot be used with ApplyConfig.'
 }
 if ($usePreferredSharedSource -and $useConfiguredSource) {
     throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
@@ -1220,6 +1229,27 @@ $sharedRepositoryRef = [string]$script:sharedRepositoryState.Ref
 $copyRoot = [string]$script:sharedRepositoryState.CopyRoot
 $sharedRepoClone = [string]$script:sharedRepositoryState.ClonePath
 
+$sharedRepositoryRefNames = [string[]]@()
+if (-not $useGitHubSharedSource -and -not $Dashboard) {
+    try {
+        $sharedRepositoryRefNames = [string[]]@(Get-AzDoSharedRepositoryRefName -Repository $script:sharedRepositoryState.Repository -AccessToken $azDevOpsAccessToken)
+    }
+    catch {
+        Write-Warning "$($_.Exception.Message) Setup can't check that the selected version exists there."
+    }
+    $recordedReleaseRef = Resolve-AzDoRecordedReleaseRef -RefNames $sharedRepositoryRefNames -Ref $sharedRepositoryRef
+    if ($recordedReleaseRef -cne $sharedRepositoryRef) {
+        if ($ApplyConfig) {
+            Write-Warning "alm-config.psd1 has ref '$sharedRepositoryRef', which Azure DevOps reads as a branch that doesn't exist. Change it to '$recordedReleaseRef', then apply again."
+        }
+        else {
+            Write-Host "Correcting the shared repository reference from '$sharedRepositoryRef' to the release tag '$recordedReleaseRef'." -ForegroundColor Yellow
+            $sharedRepositoryRef = $recordedReleaseRef
+            $script:sharedRepositoryState.Ref = $recordedReleaseRef
+        }
+    }
+}
+
 $setupCallerTemplateVersionForRef = if ($mainRepoWorkingRoot) { Get-AlmCallerTemplateVersion -RepositoryRoot $mainRepoWorkingRoot } else { '' }
 if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
     $versionPreflight = Invoke-SetupVersionPreflight `
@@ -1230,6 +1260,11 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
         throw (Get-AlmUnsupportedVersionMessage -Ref $sharedRepositoryRef)
     }
     if ($versionPreflight.Changed) {
+        $versionPreflight.Ref = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $versionPreflight.Ref
+        if (-not $useGitHubSharedSource -and $versionPreflight.Ref -like 'refs/tags/*') {
+            Assert-AzDoSharedRepositoryTag -RefNames $sharedRepositoryRefNames -Ref $versionPreflight.Ref -RepositoryName $sharedRepoName
+            if ($sharedRepoClone) { Switch-AzDoSharedRepositoryCloneToTag -ClonePath $sharedRepoClone -TagRef $versionPreflight.Ref }
+        }
         $sharedRepositoryRef = $versionPreflight.Ref
         $sharedTemplateRef = $versionPreflight.Ref
         $ALM4DataverseRef = $versionPreflight.Ref
@@ -1242,7 +1277,23 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
     $script:setupVersionState = $versionPreflight.VersionState
 }
 else {
+    if (-not [string]::IsNullOrWhiteSpace($TargetRef)) {
+        $TargetRef = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $TargetRef
+        Assert-AzDoSharedRepositoryTag -RefNames $sharedRepositoryRefNames -Ref $TargetRef -RepositoryName $sharedRepoName
+        $sharedRepositoryRef = $TargetRef
+        $sharedTemplateRef = $TargetRef
+        $ALM4DataverseRef = $TargetRef
+        if (-not $useGitHubSharedSource) {
+            $documentationRef = $ALM4DataverseRef
+        }
+        $script:sharedRepositoryState.Ref = $sharedRepositoryRef
+        Write-Host "Selected shared repository reference: $sharedRepositoryRef" -ForegroundColor Green
+    }
+    $setupCallerTemplateVersionForRef = Get-AlmSetupTemplateVersionForRef -RepositoryRoot $mainRepoWorkingRoot -Ref $sharedRepositoryRef
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
+    if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and $TargetRef -match '^[a-fA-F0-9]{40}$') {
+        $script:setupVersionState.Warnings = @($script:setupVersionState.Warnings) + "Setup can't check the template version of commit '$TargetRef'. Files are generated with template version $(Get-AlmSharedTemplateVersion), so use setup from the same commit or release."
+    }
 }
 
 # Guided setup writes generated pipeline files that embed this tool's shared template

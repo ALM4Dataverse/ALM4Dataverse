@@ -290,6 +290,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 # A commit SHA is not advertised by ls-remote, and the fetch above already
                 # brought it, so the reference itself is checked out when nothing matched.
                 $targetRef = $Reference
+                $pushRefspecs = @('main')
                 if ($lsRemoteExitCode -eq 0) {
                     $lsRemoteOutput = (& git @upstreamAuthArguments ls-remote origin $Reference | Select-Object -First 1)
                     if ($lsRemoteOutput -match '^([a-f0-9]+)\s+(.+)$') {
@@ -300,6 +301,8 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                         }
                         elseif ($fullRef -match '^refs/tags/') {
                             $targetRef = $commitSha
+                            # Applications can pin this release, so the shared repository needs its tag.
+                            $pushRefspecs += "${commitSha}:$fullRef"
                         }
                     }
                 }
@@ -321,7 +324,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 if ($LASTEXITCODE -ne 0) { throw "Git checkout failed with exit code $LASTEXITCODE" }
 
                 & git remote set-url origin $RepositoryRemoteUrl | Out-Null
-                & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" push -u origin main
+                & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" push -u origin @pushRefspecs
                 if ($LASTEXITCODE -ne 0) { throw "Git push failed with exit code $LASTEXITCODE" }
 
                 Write-Host "Shared repository initialized successfully."

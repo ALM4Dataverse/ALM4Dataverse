@@ -1089,10 +1089,13 @@ function Get-Alm4dSetupInvocation {
     .DESCRIPTION
         Uses the configured shared repository and ref from committed configuration so
         setup edits the same shared source the repository already uses. If a version
-        upgrade moved the target to a newer template version than the running CLI
+        upgrade moves the target to a newer template version than the running CLI
         checkout, setup sources are fetched from that destination version instead of
         running the older checkout's setup entrypoint. Returns the script path and
         parameter map without executing setup.
+    .PARAMETER TargetRef
+        Version to change to. Setup still starts from the committed version, then writes
+        this one together with the regenerated files when the user applies.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -1100,7 +1103,8 @@ function Get-Alm4dSetupInvocation {
         [Parameter(Mandatory)][hashtable]$Target,
         [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
         [Parameter()][AllowEmptyString()][string]$StateDir = '',
-        [Parameter()][hashtable]$VersionState = $null
+        [Parameter()][hashtable]$VersionState = $null,
+        [Parameter()][AllowEmptyString()][string]$TargetRef = ''
     )
 
     $provider = [string]$Target.Provider
@@ -1124,7 +1128,7 @@ function Get-Alm4dSetupInvocation {
         if ([string]::IsNullOrWhiteSpace($StateDir)) {
             Stop-Alm4d -ExitCode 1 -Code 'setup_source_missing' -Message 'Cannot fetch the destination setup sources without a state directory.'
         }
-        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $sharedRef -StateDir $StateDir
+        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $(if ($TargetRef) { $TargetRef } else { $sharedRef }) -StateDir $StateDir
     }
     $scriptPath = Join-Path $sourceRoot $scriptName
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
@@ -1132,6 +1136,7 @@ function Get-Alm4dSetupInvocation {
     }
 
     $parameters = @{ ALM4DataverseRef = $sharedRef; ConfiguredSharedRepository = $sharedRepository }
+    if ($TargetRef) { $parameters['TargetRef'] = $TargetRef }
     if ($provider -eq 'GitHub') {
         $repository = [string]$Target.Repository
         if (-not $repository -and $Target.Owner -and $Target.RepoName) { $repository = "$($Target.Owner)/$($Target.RepoName)" }
@@ -1217,24 +1222,36 @@ function Invoke-Alm4dVersionStatusCommand {
     return New-Alm4dResult -Data $data -Human @($human)
 }
 
-function Set-Alm4dPinnedRefForSetup {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Applies a reviewed version-pin plan through the normal apply engine when the user chose --pin-to in setup.')]
-    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$RefTo)
-    $pinContext = @{
-        Command = 'version pin'; CommandPath = @('version', 'pin'); Spec = $Context.Spec
-        Positionals = @($RefTo); Options = @{}
-        Global = $Context.Global; StateDir = $Context.StateDir; OutputFormat = $Context.OutputFormat
+function Assert-Alm4dSetupUpgradeTarget {
+    <#
+    .SYNOPSIS
+        Stops unless the requested release is a supported upgrade from the configured version.
+    .DESCRIPTION
+        Compares release versions, so every supported release is accepted and not only the
+        newest release of each profile. A deliberate move to an older release uses --pin-to.
+        A moving branch or an unrecognized ref has no release version to compare.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$VersionState, [Parameter(Mandatory)][string]$UpgradeRef)
+
+    if (Test-AlmNewerReleaseRef -Ref $UpgradeRef) {
+        Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message (Get-AlmUnsupportedVersionMessage -Ref $UpgradeRef) -Hint "Extract alm4d-cli.zip from the '$UpgradeRef' release and run its cli/bin/alm4d.ps1 with the same options."
     }
-    $changeSet = Add-Alm4dChangeSetIntent -Context $pinContext -Kind Configuration -IntentType 'version pin' -CommandName 'version pin' -Positionals @($RefTo) -Options @{}
-    $pinResult = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
-    if ($pinResult.ExitCode -ne 0) {
-        $pinFailure = (@("Setup did not start because '$RefTo' could not be pinned.") + @($pinResult.Errors | ForEach-Object { $_.message })) -join ' '
-        Stop-Alm4d -ExitCode $pinResult.ExitCode -Code 'version_pin_failed' -Message $pinFailure -Hint 'Fix the problem, then run setup again.' -Details $pinResult.Data
+    $upgradeProfile = Resolve-AlmVersionProfile -Ref $UpgradeRef
+    $upgradeVersion = ConvertTo-AlmReleaseVersion -Ref $UpgradeRef
+    if (-not $upgradeProfile.Supported -or $null -eq $upgradeVersion) {
+        Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$UpgradeRef' is not supported." -Hint "Use a supported version tag ($(Get-AlmSupportedVersionSummary))."
     }
-    # The pin just wrote the updated configuration locally. Read that new version for
-    # the rest of setup instead of the committed snapshot that selected the old one.
-    $Context.Global.ConfigSource = $null
-    $Context.Remove('ResolvedTarget')
+    $configuredRef = [string]$VersionState.Ref -replace '^refs/(heads|tags)/', ''
+    $configuredVersion = ConvertTo-AlmReleaseVersion -Ref $configuredRef
+    $isOlder = $null -ne $configuredVersion -and $upgradeVersion -le $configuredVersion
+    # A commit has no exact release version, so accept only the upgrades offered for it.
+    $isUnknownStep = $VersionState.Supported -and $configuredRef -match '^[a-fA-F0-9]{40}$' -and @($VersionState.UpgradeOptions | ForEach-Object { [string]$_.Label }) -notcontains [string]$upgradeProfile.Label
+    if ($isOlder -or $isUnknownStep) {
+        $offered = @($VersionState.UpgradeOptions | ForEach-Object { $_.Label }) -join ', '
+        $hint = if ($offered) { "Available upgrades: $offered." } else { 'No newer release is available in this version of the CLI.' }
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Version '$UpgradeRef' is not an upgrade from ALM4Dataverse '$($VersionState.Ref)'." -Hint "$hint Use --pin-to to choose an older version deliberately."
+    }
 }
 
 function Invoke-Alm4dSetupCommand {
@@ -1246,6 +1263,7 @@ function Invoke-Alm4dSetupCommand {
     $pinRef = [string](Get-Alm4dOption -Context $Context -Name 'pin-to' -Default '')
     $upgradeRef = [string](Get-Alm4dOption -Context $Context -Name 'upgrade-to' -Default '')
     $keepFloating = [bool](Get-Alm4dOption -Context $Context -Name 'keep-floating' -Default $false)
+    $applyConfig = [bool](Get-Alm4dOption -Context $Context -Name 'apply-config' -Default $false)
     if ($pinRef -and $upgradeRef) {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message 'Use either --pin-to or --upgrade-to, not both.'
     }
@@ -1256,14 +1274,7 @@ function Invoke-Alm4dSetupCommand {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message "--keep-floating only applies when the repository follows a moving branch. The configured version is '$($versionState.Ref)'."
     }
     if ($upgradeRef) {
-        $upgradeProfile = Resolve-AlmVersionProfile -Ref $upgradeRef
-        if (-not $upgradeProfile.Supported) {
-            Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$upgradeRef' is not supported." -Hint "Use a supported version tag ($(Get-AlmSupportedVersionSummary))."
-        }
-        $availableUpgrade = @($versionState.UpgradeOptions | Where-Object { [string]$_.Label -eq [string]$upgradeProfile.Label })
-        if ($availableUpgrade.Count -eq 0 -and $versionState.Supported) {
-            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Version '$upgradeRef' is not an available upgrade from ALM4Dataverse $($versionState.Label)." -Hint "Available upgrades: $(@($versionState.UpgradeOptions | ForEach-Object { $_.Label }) -join ', ')."
-        }
+        Assert-Alm4dSetupUpgradeTarget -VersionState $versionState -UpgradeRef $upgradeRef
         $pinRef = $upgradeRef
     }
     if (-not $versionState.Supported) {
@@ -1283,7 +1294,8 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     elseif ($versionState.Floating) {
-        if (-not $pinRef -and -not $keepFloating) {
+        # ApplyConfig uses the committed version, so there is no version to choose.
+        if (-not $pinRef -and -not $keepFloating -and ($Context.Global.NoInput -or -not $applyConfig)) {
             if ($Context.Global.NoInput) {
                 Stop-Alm4d -ExitCode 6 -Code 'floating_ref_choice_required' -Message "The repository follows the moving branch '$($versionState.Ref)'. Choose whether to keep following it or pin a fixed version before running setup." -Hint 'Pass --keep-floating to keep automatic updates, or --pin-to <version|sha> to pin a fixed version.'
             }
@@ -1295,7 +1307,7 @@ function Invoke-Alm4dSetupCommand {
             else { $pinRef = [string]$selectedChoice.Ref }
         }
     }
-    elseif (-not $pinRef -and @($versionState.UpgradeOptions).Count -gt 0 -and -not $Context.Global.NoInput) {
+    elseif (-not $pinRef -and @($versionState.UpgradeOptions).Count -gt 0 -and -not $Context.Global.NoInput -and -not $applyConfig) {
         $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
         if ($null -eq $selectedChoice) {
             Stop-Alm4d -ExitCode 6 -Code 'version_choice_declined' -Message 'Setup was cancelled before choosing whether to upgrade the shared version.'
@@ -1305,14 +1317,23 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     if ($pinRef) {
-        Set-Alm4dPinnedRefForSetup -Context $Context -RefTo $pinRef
-        $target = Get-Alm4dTargetForContext -Context $Context
-        $versionState = Get-Alm4dVersionState -Target $target
-        if (-not $versionState.Supported) {
-            Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Pinned version '$pinRef' is not supported by this tool." -Hint 'Pin a supported version tag or run alm4d version status to inspect supported versions.'
+        Assert-Alm4dPinnableRef -Ref $pinRef
+        $pinRef = ConvertTo-AlmSharedVersionRef -Provider ([string]$target.Provider) -Ref $pinRef
+        if ($applyConfig) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--apply-config regenerates files from the committed configuration, so it cannot be combined with --pin-to or --upgrade-to.' -Hint 'Leave out --apply-config to change the version and regenerate the files together in guided setup.'
         }
     }
-    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState
+    # Setup can't generate files for a release with an older template version, so stop
+    # before it starts. A commit has no known template version, so it isn't checked.
+    $effectiveRef = if ($pinRef) { $pinRef } else { [string]$versionState.Ref }
+    $effectiveProfile = Resolve-AlmVersionProfile -Ref $effectiveRef
+    if ($effectiveProfile.Supported -and -not $effectiveProfile.Floating -and [int]$effectiveProfile.TemplateVersion -lt [int](Get-AlmSharedTemplateVersion)) {
+        Stop-Alm4d -ExitCode 4 -Code 'version_template_mismatch' -Message "$(Get-AlmSetupTemplateVersionMismatchMessage -VersionState $effectiveProfile) Nothing was changed." -Hint 'Use --upgrade-to with a version that this setup can generate. alm4d version status lists the available upgrades.'
+    }
+    # Setup starts from the version on the default branch and publishes the new version
+    # with the regenerated files, so nothing is written before the user applies.
+    if ($pinRef) { $versionState = $effectiveProfile }
+    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState -TargetRef $pinRef
     $workingDirectory = if ($target.Path -and (Test-Path -LiteralPath $target.Path -PathType Container)) { [string]$target.Path } else { '' }
     try {
         # Setup scripts resolve local configuration and relative paths from the current

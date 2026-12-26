@@ -270,6 +270,7 @@ hook. Add one in guided setup under
 or with the CLI:
 
 ```powershell
+./alm4d.ps1 hook set preImport --name seed-reference --path hooks/seed.ps1
 ./alm4d.ps1 hook set postDeploy --name verify --path hooks/verify.ps1 `
   --depends-on hook:seed-reference --depends-on phase:contentUploaded
 ```
@@ -280,7 +281,6 @@ or with the CLI:
 ```powershell
 hooks = @{
     preImport = @(
-        'hooks/existing.ps1'
         @{ name = 'seed-reference'; script = 'hooks/seed.ps1' }
     )
     postDeploy = @(

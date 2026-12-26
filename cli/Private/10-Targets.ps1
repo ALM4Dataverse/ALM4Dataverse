@@ -349,7 +349,10 @@ function Get-Alm4dVersionState {
     if ([string]::IsNullOrWhiteSpace($ref)) { $ref = [string]$Target.Ref }
     $callerTemplateVersion = Get-Alm4dCallerTemplateVersion -Target $Target
     $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion
+    # Offer only releases whose workflows and pipelines this checkout can generate.
     $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $resolvedProfile)
+    $compatibleUpgrades = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($upgradeOptions | ForEach-Object { [string]$_.Label }))
+    $upgradeOptions = @($upgradeOptions | Where-Object { $compatibleUpgrades -contains [string]$_.Label })
     $unsupportedFeatures = @(Get-AlmVersionProfileUnsupportedFeatures -VersionProfile $resolvedProfile)
     $warnings = @()
     if ($resolvedProfile.Supported -and $resolvedProfile.Floating) {
@@ -382,9 +385,10 @@ function Read-Alm4dVersionChoice {
         $choice = $choices[$choiceIndex]
         Write-Host "  [$($choiceIndex + 1)] $($choice.Label)"
     }
-    $answer = Read-Host "Choose the ALM4Dataverse version for this repository [1-$($choices.Count)] (Enter keeps current)"
+    $keepChoice = @($choices | Where-Object { $_.Action -in @('Keep', 'KeepFloating') } | Select-Object -First 1)
+    $enterHint = if ($keepChoice.Count -gt 0) { 'Enter keeps current' } else { 'Enter cancels' }
+    $answer = Read-Host "Choose the ALM4Dataverse version for this repository [1-$($choices.Count)] ($enterHint)"
     if ([string]::IsNullOrWhiteSpace([string]$answer)) {
-        $keepChoice = @($choices | Where-Object { $_.Action -in @('Keep', 'KeepFloating') } | Select-Object -First 1)
         if ($keepChoice.Count -gt 0) { return $keepChoice[0] }
         return $null
     }

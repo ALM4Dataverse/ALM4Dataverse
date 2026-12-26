@@ -930,6 +930,85 @@ function Update-AzDoVariableGroup {
     }
 }
 
+function Get-AzDoSharedRepositoryRefName {
+    <#
+    .SYNOPSIS
+        Lists the branch and tag refs in the shared repository.
+    .DESCRIPTION
+        Returns an empty list for a new repository that setup has yet to seed.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object]$Repository,
+        [Parameter(Mandatory)][string]$AccessToken
+    )
+
+    $remoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'remoteUrl')
+    if ([string]::IsNullOrWhiteSpace($remoteUrl)) { return @() }
+    $lines = @(& git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" ls-remote --heads --tags --refs $remoteUrl 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the branches and tags in the shared repository (git exit code $LASTEXITCODE)." }
+    return @($lines | ForEach-Object { ([string]$_ -split '\s+', 2)[1] } | Where-Object { $_ })
+}
+
+function Assert-AzDoSharedRepositoryTag {
+    <#
+    .SYNOPSIS
+        Stops when the shared repository doesn't have the chosen release tag.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$RefNames,
+        [Parameter(Mandatory)][string]$Ref,
+        [Parameter()][string]$RepositoryName = ''
+    )
+
+    # Setup seeds an empty repository with the chosen release and its tag at Apply.
+    if ($Ref -notlike 'refs/tags/*' -or $RefNames.Count -eq 0 -or $RefNames -ccontains $Ref) { return }
+    $tag = $Ref -replace '^refs/tags/', ''
+    throw "Shared repository '$RepositoryName' has no tag '$tag'. Update the shared repository to that release and push its tag, then run setup again. The application's version was not changed."
+}
+
+function Resolve-AzDoRecordedReleaseRef {
+    <#
+    .SYNOPSIS
+        Returns the refs/tags/ form of a release recorded without it.
+    .DESCRIPTION
+        Earlier versions of setup and the CLI recorded a bare release, which Azure DevOps
+        reads as a branch. The value stays unchanged if a branch with that name exists or
+        the tag doesn't.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$RefNames,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Ref
+    )
+
+    $tagRef = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $Ref
+    if ($tagRef -cne $Ref -and $RefNames -ccontains $tagRef -and $RefNames -cnotcontains "refs/heads/$Ref") { return $tagRef }
+    return $Ref
+}
+
+function Switch-AzDoSharedRepositoryCloneToTag {
+    <#
+    .SYNOPSIS
+        Switches the temporary shared repository clone to a newly chosen release tag.
+    .DESCRIPTION
+        Setup copies template files from this clone. When the user chooses another version,
+        the clone must move to it, or old template files would be published with the new
+        version.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ClonePath,
+        [Parameter(Mandatory)][string]$TagRef
+    )
+
+    & git -C $ClonePath checkout --quiet --detach $TagRef 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not check out '$TagRef' in the shared repository clone (git exit code $LASTEXITCODE)." }
+}
+
 function Set-AzDoSharedRepositoryState {
     <#
     .SYNOPSIS
@@ -1124,6 +1203,12 @@ function Set-AzDoSharedRepositoryState {
                 }
             }
             else {
+                # Earlier versions of setup wrote a release without refs/tags/. Accept it here;
+                # setup corrects the recorded value afterward.
+                $releaseTagRef = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $selectedSharedRepositoryRef
+                if ($repositoryRefs -notcontains $repositoryCheckoutRef -and $releaseTagRef -like 'refs/tags/*' -and $repositoryRefs -contains $releaseTagRef) {
+                    $repositoryCheckoutRef = $releaseTagRef
+                }
                 Invoke-WithErrorHandling -OperationName 'Checking out selected shared repository ref' -StatusMessage "Checking out shared repository ref '$selectedSharedRepositoryRef'..." -CaptureOutputInPanel -ScriptBlock {
                     & git -C $newClonePath checkout --detach $repositoryCheckoutRef
                     if ($LASTEXITCODE -ne 0) {

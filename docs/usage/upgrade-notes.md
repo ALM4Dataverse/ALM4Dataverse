@@ -7,6 +7,44 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.58.1
+
+### Check SharePoint Sets Added From The CLI
+
+**You'll see:** nothing at first. In earlier versions, `alm4d sharepoint add` and `sharepoint set` with
+`--site-url-env` also changed the default site variable for every set without its own. Those templates
+could be applied to the wrong site.
+
+**Do this:** if you used that option, open **Configure SharePoint PnP templates** in guided setup and check
+**Default site URL variable**. Set it to the variable the other sets should use, normally
+`SHAREPOINT_SITE_URL`. In `alm-config.psd1` it is `sharepointpnp.siteUrlEnvironmentVariable`. Upgrading
+doesn't change the value.
+
+### `setup --pin-to` And `--upgrade-to` Publish The Version At Apply
+
+**You'll see:** `alm4d setup --pin-to` and `--upgrade-to` no longer change `alm-config.psd1` before guided
+setup opens, and they stop with exit code `2` when combined with `--apply-config`.
+
+**Do this:** choose Apply in guided setup to publish the version and the regenerated files together. A
+script that only changes the version can use `alm4d version pin`. Once that change is on the default
+branch, run `setup --apply-config`.
+
+Setup also stops with exit code `4` when the configured release uses an older template version than the
+CLI, because it would generate files that release rejects. Use `--upgrade-to`, or run setup from that
+release.
+
+### Check Azure DevOps Applications Pinned To A Release
+
+**You'll see:** in earlier versions, choosing a release in setup or the CLI for an Azure DevOps
+application wrote a bare version such as `ref = 'v1.57.1'`. Azure DevOps pipelines read that as a branch,
+so they can't load their templates unless the shared repository has a branch with that name. `./alm4d.ps1`
+also refused the correct `refs/tags/v1.57.1` form.
+
+**Do this:** make sure your shared repository has the release tag, then upgrade with guided setup or
+`setup --upgrade-to`. Both now write the `refs/tags/` form and update `alm4d.ps1`. If you aren't upgrading, open guided setup from this
+release and apply. It corrects a bare version when the tag exists. To do it by hand, change `ref` to
+`refs/tags/<version>` and regenerate the pipelines.
+
 ## v1.58.0
 
 ### Blocked `alm4d` Changes Return Exit Code 4

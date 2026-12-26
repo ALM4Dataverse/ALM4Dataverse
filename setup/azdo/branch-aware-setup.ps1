@@ -1443,7 +1443,7 @@ function Invoke-AzDoBranchAwareSetup {
     $setupVersionRef = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Ref')
     if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $SharedRepositoryRef }
     if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $ALM4DataverseRef }
-    $setupCallerTemplateVersion = Get-AlmCallerTemplateVersion -RepositoryRoot $MainRepoWorkingRoot
+    $setupCallerTemplateVersion = Get-AlmSetupTemplateVersionForRef -RepositoryRoot $MainRepoWorkingRoot -Ref $setupVersionRef
     $setupVersionProfile = Resolve-AlmVersionProfile -Ref $setupVersionRef -CallerTemplateVersion $setupCallerTemplateVersion
     $script:SetupVersionProfile = $setupVersionProfile
     $setupVersionConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')

@@ -567,6 +567,72 @@ Describe 'Azure DevOps repository selection and working trees' {
         }
     }
 
+    It 'opens a release tag that an earlier version recorded without refs/tags/' {
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'clone') {
+                New-Item -ItemType Directory -Path (Join-Path ([string]$args[-1]) 'copy-to-your-repo') -Force | Out-Null
+            }
+            elseif ($args -contains 'for-each-ref') {
+                'refs/remotes/origin/main'
+                'refs/tags/v1.57.1'
+            }
+        }
+        $state = [ordered]@{ Repository = $null; Name = ''; Ref = ''; CopyRoot = $null; ClonePath = $null; UsesLocalCopyRoot = $false }
+        $initialization = [pscustomobject]@{ SharedRepo = $script:workingRepository; SharedRepoName = 'shared'; SharedRepositoryRef = 'v1.57.1' }
+        try {
+            $null = Set-AzDoSharedRepositoryState -RepositoryState $state -Initialization $initialization -AccessToken fake-token -UpstreamGitSource https://example.invalid/upstream
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'checkout' -and $args -contains 'refs/tags/v1.57.1' }
+        }
+        finally {
+            if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) { Remove-Item -LiteralPath $state.ClonePath -Recurse -Force }
+        }
+    }
+
+    It 'moves the template clone to the chosen release' {
+        $clone = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:gitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Mock git { & $script:gitPath @args; $global:LASTEXITCODE = $LASTEXITCODE }
+        & git init -q -b main $clone
+        foreach ($version in 'v1.57.1', 'v1.58.0') {
+            Set-Content -LiteralPath (Join-Path $clone 'version.txt') -NoNewline $version
+            & git -C $clone add .
+            & git -C $clone -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm $version
+            & git -C $clone tag $version
+        }
+        & git -C $clone checkout -q --detach refs/tags/v1.57.1
+
+        Switch-AzDoSharedRepositoryCloneToTag -ClonePath $clone -TagRef 'refs/tags/v1.58.0'
+        Get-Content -LiteralPath (Join-Path $clone 'version.txt') -Raw | Should -Be 'v1.58.0'
+    }
+
+    It 'seeds a shared repository with the release tag that applications can pin' {
+        $script:gitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Mock git { & $script:gitPath @args; $global:LASTEXITCODE = $LASTEXITCODE }
+        Mock Invoke-WithErrorHandling { & $ScriptBlock }
+        Mock Get-SharedRepositoryUpstreamGitAuthArguments { @() }
+        $upstream = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $shared = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        & git init -q -b main $upstream
+        & git -C $upstream -c user.name=Fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m Release
+        & git -C $upstream -c user.name=Fixture -c user.email=fixture@example.invalid tag -a v1.58.1 -m v1.58.1
+        & git init -q --bare -b main $shared
+        $repository = [pscustomobject]@{ remoteUrl = $shared }
+        @(Get-AzDoSharedRepositoryRefName -Repository $repository -AccessToken fake-token).Count | Should -Be 0
+
+        $null = Initialize-AzDoSharedRepositoryFromUpstream -RepositoryName shared -RepositoryRemoteUrl $shared -UpstreamGitSource $upstream -Reference v1.58.1 -AccessToken fake-token
+
+        $refNames = [string[]]@(Get-AzDoSharedRepositoryRefName -Repository $repository -AccessToken fake-token)
+        $refNames | Sort-Object | Should -Be @('refs/heads/main', 'refs/tags/v1.58.1')
+        { Assert-AzDoSharedRepositoryTag -RefNames $refNames -Ref 'refs/tags/v1.58.1' -RepositoryName shared } | Should -Not -Throw
+        { Assert-AzDoSharedRepositoryTag -RefNames $refNames -Ref 'refs/tags/v1.59.0' -RepositoryName shared } | Should -Throw "*'shared' has no tag 'v1.59.0'*"
+        { Assert-AzDoSharedRepositoryTag -RefNames @() -Ref 'refs/tags/v1.59.0' -RepositoryName shared } | Should -Not -Throw
+        Resolve-AzDoRecordedReleaseRef -RefNames $refNames -Ref 'v1.58.1' | Should -Be 'refs/tags/v1.58.1'
+        Resolve-AzDoRecordedReleaseRef -RefNames ($refNames + 'refs/heads/v1.58.1') -Ref 'v1.58.1' | Should -Be 'v1.58.1'
+        Resolve-AzDoRecordedReleaseRef -RefNames $refNames -Ref 'v1.57.1' | Should -Be 'v1.57.1'
+        Resolve-AzDoRecordedReleaseRef -RefNames $refNames -Ref 'main' | Should -Be 'main'
+    }
+
     It 'clones and checks out the selected GitHub source for Azure Repos templates' {
         Mock git {
             $global:LASTEXITCODE = 0

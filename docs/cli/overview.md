@@ -144,8 +144,10 @@ moving branch or uses a fixed version. Features unavailable in that version are 
 in the wizard/CLI and checked again when planning. Direct commands return
 `feature_unsupported` or `version_profile_unsupported`.
 
-Older fixed versions can optionally upgrade and pin to a newer supported version. The menu
-lists only releases whose workflows and pipelines this CLI can generate. Moving branches produce a warning on commands and require an explicit
+Older fixed versions can optionally upgrade and pin to a newer supported version. The menu and
+`version status` list only releases whose workflows and pipelines this CLI can generate. Run
+the CLI from the release you're moving to: it doesn't recognize releases newer than itself, and
+your repository's `./alm4d.ps1` always runs the version you already use. Moving branches produce a warning on commands and require an explicit
 choice during setup:
 
 ```powershell
@@ -160,19 +162,25 @@ $tag = 'vX.Y.Z' # a release listed by version status
 # Pin a fixed version before setup
 ./cli/bin/alm4d.ps1 setup --pin-to $tag --yes --local $repo
 
-# Pin without starting setup, then regenerate workflow and pipeline files
+# Pin without starting setup. Commit and merge the change, then regenerate the files
 ./cli/bin/alm4d.ps1 version pin $tag --yes --local $repo
 ./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
 
 Without `--upgrade-to` or `--pin-to`, interactive setup shows the keep, upgrade and pin
-choices (the latest upgrade is highlighted). Non-interactive setup keeps a supported
-older fixed version unless `--upgrade-to` is passed, and still requires an explicit
+choices (the latest upgrade is highlighted). Non-interactive setup keeps a fixed version
+unless `--upgrade-to` is passed. If that release uses an older template version than this CLI, setup can't
+keep it: it stops with exit code `4`, and the menu offers only upgrades. Setup still requires an explicit
 choice when following a branch or using an unrecognized version.
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
-moving branch names. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
-`setup --apply-config`. When `setup --pin-to` or `--upgrade-to` moves to a newer
+moving branch names. It doesn't check that the tag was released, so confirm that it exists in
+your shared repository. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
+`setup --apply-config`. `--upgrade-to` accepts only a newer release; use `--pin-to` to choose an
+older one deliberately. Both open guided setup with the new version selected, and Apply publishes
+it together with the regenerated files; nothing changes before that. Setup starts from the version
+on your default branch, so merge any local change to `alm-config.psd1` first. `setup` stops if the
+release uses an older template version than this CLI. When `setup --pin-to` or `--upgrade-to` moves to a newer
 template version than the running CLI checkout, guided setup fetches and runs the
 destination version's setup sources instead of the older entrypoint. Following a moving branch keeps automatic updates active: when
 the branch moves to a newer template version, outdated workflows and pipelines stop with
