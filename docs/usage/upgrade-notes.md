@@ -20,6 +20,15 @@ could be applied to the wrong site.
 `SHAREPOINT_SITE_URL`. In `alm-config.psd1` it is `sharepointpnp.siteUrlEnvironmentVariable`. Upgrading
 doesn't change the value.
 
+### `setup --pin-to` And `--upgrade-to` Publish The Version At Apply
+
+**You'll see:** `alm4d setup --pin-to` and `--upgrade-to` no longer change `alm-config.psd1` before guided
+setup opens, and they stop with exit code `2` when combined with `--apply-config`.
+
+**Do this:** choose Apply in guided setup to publish the version and the regenerated files together. A
+script that only changes the version can use `alm4d version pin`. Once that change is on the default
+branch, run `setup --apply-config`.
+
 ## v1.58.0
 
 ### Blocked `alm4d` Changes Return Exit Code 4

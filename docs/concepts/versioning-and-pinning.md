@@ -75,14 +75,14 @@ $tag = 'vX.Y.Z'
 # Upgrade and pin a fixed version (also possible while following a branch)
 ./cli/bin/alm4d.ps1 setup --upgrade-to $tag --yes --local $repo
 
-# Pin a fixed version before setup, then regenerate workflows and pipelines
+# Pin a fixed version, including an older one
 ./cli/bin/alm4d.ps1 setup --pin-to $tag --yes --local $repo
-./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
-moving branch names; it changes only `alm-config.psd1`, so regenerate and publish the
-workflows and pipelines afterwards. Without `--upgrade-to` or `--pin-to`, interactive
+moving branch names. It changes only `alm-config.psd1`, so commit and merge that change, then
+regenerate the workflows and pipelines with `setup --apply-config`. `setup --upgrade-to` and
+`--pin-to` publish the version and the regenerated files together when you apply. Without `--upgrade-to` or `--pin-to`, interactive
 setup shows
 the keep, upgrade and pin choices and requires an explicit choice when following a
 branch or using an unrecognized version. When `setup --pin-to` or `--upgrade-to`

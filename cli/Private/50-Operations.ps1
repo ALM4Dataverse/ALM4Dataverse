@@ -1089,10 +1089,13 @@ function Get-Alm4dSetupInvocation {
     .DESCRIPTION
         Uses the configured shared repository and ref from committed configuration so
         setup edits the same shared source the repository already uses. If a version
-        upgrade moved the target to a newer template version than the running CLI
+        upgrade moves the target to a newer template version than the running CLI
         checkout, setup sources are fetched from that destination version instead of
         running the older checkout's setup entrypoint. Returns the script path and
         parameter map without executing setup.
+    .PARAMETER TargetRef
+        Version to change to. Setup still starts from the committed version, then writes
+        this one together with the regenerated files when the user applies.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -1100,7 +1103,8 @@ function Get-Alm4dSetupInvocation {
         [Parameter(Mandatory)][hashtable]$Target,
         [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
         [Parameter()][AllowEmptyString()][string]$StateDir = '',
-        [Parameter()][hashtable]$VersionState = $null
+        [Parameter()][hashtable]$VersionState = $null,
+        [Parameter()][AllowEmptyString()][string]$TargetRef = ''
     )
 
     $provider = [string]$Target.Provider
@@ -1124,7 +1128,7 @@ function Get-Alm4dSetupInvocation {
         if ([string]::IsNullOrWhiteSpace($StateDir)) {
             Stop-Alm4d -ExitCode 1 -Code 'setup_source_missing' -Message 'Cannot fetch the destination setup sources without a state directory.'
         }
-        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $sharedRef -StateDir $StateDir
+        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $(if ($TargetRef) { $TargetRef } else { $sharedRef }) -StateDir $StateDir
     }
     $scriptPath = Join-Path $sourceRoot $scriptName
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
@@ -1132,6 +1136,7 @@ function Get-Alm4dSetupInvocation {
     }
 
     $parameters = @{ ALM4DataverseRef = $sharedRef; ConfiguredSharedRepository = $sharedRepository }
+    if ($TargetRef) { $parameters['TargetRef'] = $TargetRef }
     if ($provider -eq 'GitHub') {
         $repository = [string]$Target.Repository
         if (-not $repository -and $Target.Owner -and $Target.RepoName) { $repository = "$($Target.Owner)/$($Target.RepoName)" }
@@ -1215,32 +1220,6 @@ function Invoke-Alm4dVersionStatusCommand {
         if ($state.CallerTemplateVersion) { $human.Add("Detected caller template version: $($state.CallerTemplateVersion)") }
     }
     return New-Alm4dResult -Data $data -Human @($human)
-}
-
-function Set-Alm4dPinnedRefForSetup {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Applies a reviewed version-pin plan through the normal apply engine when the user chose --pin-to in setup.')]
-    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$RefTo)
-    $pinContext = @{
-        Command = 'version pin'; CommandPath = @('version', 'pin'); Spec = $Context.Spec
-        Positionals = @($RefTo); Options = @{}
-        Global = $Context.Global; StateDir = $Context.StateDir; OutputFormat = $Context.OutputFormat
-    }
-    $changeSet = Add-Alm4dChangeSetIntent -Context $pinContext -Kind Configuration -IntentType 'version pin' -CommandName 'version pin' -Positionals @($RefTo) -Options @{}
-    $pinResult = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
-    if ($pinResult.ExitCode -ne 0) {
-        $pinFailure = (@("Setup did not start because '$RefTo' could not be pinned.") + @($pinResult.Errors | ForEach-Object { $_.message })) -join ' '
-        Stop-Alm4d -ExitCode $pinResult.ExitCode -Code 'version_pin_failed' -Message $pinFailure -Hint 'Fix the problem, then run setup again.' -Details $pinResult.Data
-    }
-    # Read the new version for the rest of setup instead of the committed snapshot that
-    # selected the old one.
-    $Context.Global.ConfigSource = $null
-    $Context.Remove('ResolvedTarget')
-    # A remote target is usually published as a pull request, so the default branch that
-    # setup reads can still have the old version. Never start setup against that version.
-    $configuredRef = [string](Get-Alm4dMapValue -Map (Get-Alm4dTargetForContext -Context $Context).Config -Key 'ref')
-    if ($configuredRef -cne $RefTo) {
-        Stop-Alm4d -ExitCode 5 -Code 'version_pin_not_merged' -Message "The change to pin '$RefTo' was published, but the default branch still uses '$configuredRef', so setup did not start." -Hint "Merge the published change, then run setup again without --pin-to or --upgrade-to." -Details $pinResult.Data
-    }
 }
 
 function Assert-Alm4dSetupUpgradeTarget {
@@ -1336,20 +1315,22 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     if ($pinRef) {
-        # Setup can't generate files for a release with an older template version, so stop
-        # before the pin is written. Newer template versions run that release's own setup.
-        $pinProfile = Resolve-AlmVersionProfile -Ref $pinRef
-        if ($pinProfile.Supported -and -not $pinProfile.Floating -and [int]$pinProfile.TemplateVersion -lt [int](Get-AlmSharedTemplateVersion)) {
-            Stop-Alm4d -ExitCode 4 -Code 'version_template_mismatch' -Message "$(Get-AlmSetupTemplateVersionMismatchMessage -VersionState $pinProfile) Nothing was changed." -Hint 'Choose a version that this setup can generate. alm4d version status lists the available upgrades.'
-        }
-        Set-Alm4dPinnedRefForSetup -Context $Context -RefTo $pinRef
-        $target = Get-Alm4dTargetForContext -Context $Context
-        $versionState = Get-Alm4dVersionState -Target $target
-        if (-not $versionState.Supported) {
-            Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Pinned version '$pinRef' is not supported by this tool." -Hint 'Pin a supported version tag or run alm4d version status to inspect supported versions.'
+        Assert-Alm4dPinnableRef -Ref $pinRef
+        if ([bool](Get-Alm4dOption -Context $Context -Name 'apply-config' -Default $false)) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--apply-config regenerates files from the committed configuration, so it cannot be combined with --pin-to or --upgrade-to.' -Hint 'Leave out --apply-config to change the version and regenerate the files together in guided setup.'
         }
     }
-    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState
+    # Setup can't generate files for a release with an older template version, so stop
+    # before it starts. A commit has no known template version, so it isn't checked.
+    $effectiveRef = if ($pinRef) { $pinRef } else { [string]$versionState.Ref }
+    $effectiveProfile = Resolve-AlmVersionProfile -Ref $effectiveRef
+    if ($effectiveProfile.Supported -and -not $effectiveProfile.Floating -and [int]$effectiveProfile.TemplateVersion -lt [int](Get-AlmSharedTemplateVersion)) {
+        Stop-Alm4d -ExitCode 4 -Code 'version_template_mismatch' -Message "$(Get-AlmSetupTemplateVersionMismatchMessage -VersionState $effectiveProfile) Nothing was changed." -Hint 'Use --upgrade-to with a version that this setup can generate. alm4d version status lists the available upgrades.'
+    }
+    # Setup starts from the version on the default branch and publishes the new version
+    # with the regenerated files, so nothing is written before the user applies.
+    if ($pinRef) { $versionState = $effectiveProfile }
+    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState -TargetRef $pinRef
     $workingDirectory = if ($target.Path -and (Test-Path -LiteralPath $target.Path -PathType Container)) { [string]$target.Path } else { '' }
     try {
         # Setup scripts resolve local configuration and relative paths from the current

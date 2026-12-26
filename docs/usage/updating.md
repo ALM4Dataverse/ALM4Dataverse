@@ -186,6 +186,8 @@ This is the controlled upgrade path for most applications.
    ```powershell
    ./cli/bin/alm4d.ps1 setup --upgrade-to v1.2.3 --local 'C:\src\contoso-app'
    ```
+
+   Guided setup opens with that version selected. Nothing changes until you apply.
 3. If you maintain `alm-config.psd1` yourself instead, change `ref` there and regenerate with setup from the
    version you are moving to. Use a reviewed released setup script from that version when
    crossing releases. Regeneration through the launcher or APPLY-CONFIG is suitable only
@@ -245,7 +247,7 @@ $repo = 'C:\src\contoso-app'
 # Upgrade and pin a fixed version
 ./cli/bin/alm4d.ps1 setup --upgrade-to v1.2.3 --yes --local $repo
 
-# Change the pin, then regenerate workflows and pipelines
+# Change only the pin. Commit and merge it, then regenerate workflows and pipelines
 ./cli/bin/alm4d.ps1 version pin v1.2.3 --yes --local $repo
 ./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```

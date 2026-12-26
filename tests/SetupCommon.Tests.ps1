@@ -6414,7 +6414,7 @@ Describe 'Setup configuration and validation helpers' {
 
         { Assert-AlmConfiguredSetupSource -Configuration $config @source } | Should -Not -Throw
         $config.ref = 'Stable'
-        { Assert-AlmConfiguredSetupSource -Configuration $config @source } | Should -Throw '*Run the launcher again*'
+        { Assert-AlmConfiguredSetupSource -Configuration $config @source } | Should -Throw '*Merge any local change to alm-config.psd1*'
     }
 
     It 'builds provider-neutral setup settings with explicit per-branch validation state' {

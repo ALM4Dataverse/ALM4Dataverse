@@ -53,6 +53,9 @@
 .PARAMETER ConfiguredSharedRepository
     Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
     Keeps the shared source fixed during guided setup and checks it against committed configuration.
+.PARAMETER TargetRef
+    Used by the alm4d CLI with ConfiguredSharedRepository when an upgrade or pin was requested.
+    Guided setup starts from the committed version and writes this one with the regenerated files at Apply.
 .PARAMETER SharedRepository
     Optional owner/repository in owner/name format to preselect as the shared workflow source in guided setup.
 .PARAMETER SharedRepositoryRef
@@ -179,6 +182,9 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
+    [string]$TargetRef,
+
+    [Parameter()]
     [string]$SharedRepository,
 
     [Parameter()]
@@ -211,6 +217,9 @@ if (($PSBoundParameters.ContainsKey('SharedRepository') -and $null -ne $SharedRe
 }
 if ($useConfiguredSource -and (-not $RepositoryFullName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires RepositoryFullName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and (-not $useConfiguredSource -or $ApplyConfig)) {
+    throw 'TargetRef requires ConfiguredSharedRepository and cannot be used with ApplyConfig.'
 }
 if ($usePreferredSharedSource -and $useConfiguredSource) {
     throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
@@ -1226,6 +1235,11 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
     $script:setupVersionState = $versionPreflight.VersionState
 }
 else {
+    if (-not [string]::IsNullOrWhiteSpace($TargetRef)) {
+        $sharedWorkflowReference = $TargetRef
+        $ALM4DataverseRef = $TargetRef
+        Write-Host "Selected shared workflow reference: $sharedWorkflowReference" -ForegroundColor Green
+    }
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 

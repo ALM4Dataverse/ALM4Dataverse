@@ -162,7 +162,7 @@ $tag = 'vX.Y.Z' # a release listed by version status
 # Pin a fixed version before setup
 ./cli/bin/alm4d.ps1 setup --pin-to $tag --yes --local $repo
 
-# Pin without starting setup, then regenerate workflow and pipeline files
+# Pin without starting setup. Commit and merge the change, then regenerate the files
 ./cli/bin/alm4d.ps1 version pin $tag --yes --local $repo
 ./cli/bin/alm4d.ps1 setup --apply-config --local $repo
 ```
@@ -176,10 +176,10 @@ choice when following a branch or using an unrecognized version.
 moving branch names. It doesn't check that the tag was released, so confirm that it exists in
 your shared repository. It changes only `alm-config.psd1`; regenerate and publish generated workflow and pipeline files with
 `setup --apply-config`. `--upgrade-to` accepts only a newer release; use `--pin-to` to choose an
-older one deliberately. Both stop before changing anything if the release uses an older template
-version than this CLI. With `--github` or `--azdo`, the new pin is normally published as a pull
-request. Setup then stops with exit code `5` and `version_pin_not_merged`; merge the pull request
-and run setup again. When `setup --pin-to` or `--upgrade-to` moves to a newer
+older one deliberately. Both open guided setup with the new version selected, and Apply publishes
+it together with the regenerated files; nothing changes before that. Setup starts from the version
+on your default branch, so merge any local change to `alm-config.psd1` first. `setup` stops if the
+release uses an older template version than this CLI. When `setup --pin-to` or `--upgrade-to` moves to a newer
 template version than the running CLI checkout, guided setup fetches and runs the
 destination version's setup sources instead of the older entrypoint. Following a moving branch keeps automatic updates active: when
 the branch moves to a newer template version, outdated workflows and pipelines stop with

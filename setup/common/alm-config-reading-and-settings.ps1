@@ -27,7 +27,7 @@ function Assert-AlmConfiguredSetupSource {
     )
 
     if ($Configuration['provider'] -ne $Provider -or $Configuration['repository'] -ne $Repository -or $Configuration['ref'] -cne $Reference) {
-        throw 'The application default branch no longer specifies the source loaded by alm4d.ps1. Run the launcher again to load its current configuration.'
+        throw "Setup was started for '$Repository' at '$Reference', but alm-config.psd1 on the application default branch specifies '$($Configuration['repository'])' at '$($Configuration['ref'])'. Merge any local change to alm-config.psd1 into the default branch, then run alm4d again."
     }
 }
 
