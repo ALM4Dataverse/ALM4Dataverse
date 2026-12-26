@@ -308,7 +308,7 @@ Describe 'alm4d shared update planning and apply' {
             $fixture = New-SharedUpdateFixture
             $null = Add-SharedUpdateCommit -WorkPath $fixture.UpstreamWork -FileName 'new.txt' -Content 'new' -Message 'Upstream update' -PushTo 'origin'
             $result = Invoke-SharedUpdateCli -Arguments $case.Args -TargetPath $fixture.AppRepo
-            $result.ExitCode | Should -Be 0 -Because $case.Name
+            $result.ExitCode | Should -Be 4 -Because $case.Name
             $result.Envelope.status | Should -Be 'blocked' -Because $case.Name
             ($result.Data.blockers -join '; ') | Should -Match $case.Pattern -Because $case.Name
             (& git -C $fixture.SharedBare rev-parse 'refs/heads/main').Trim() | Should -Be $fixture.BaseCommit -Because $case.Name
@@ -316,7 +316,7 @@ Describe 'alm4d shared update planning and apply' {
 
         $direct = New-SharedUpdateFixture -SharedRepository 'ALM4Dataverse/ALM4Dataverse'
         $blocked = Invoke-SharedUpdateCli -Arguments @('shared', 'update', '--strategy', 'fast-forward', '--yes') -TargetPath $direct.AppRepo
-        $blocked.ExitCode | Should -Be 0
+        $blocked.ExitCode | Should -Be 4
         $blocked.Envelope.status | Should -Be 'blocked'
         ($blocked.Data.blockers -join '; ') | Should -Match 'upstream repository itself'
     }

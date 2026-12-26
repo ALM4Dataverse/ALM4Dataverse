@@ -131,7 +131,10 @@ Errors use the same envelope with `data: null` and an `errors` array. Each error
 
 Use the process exit code for control flow and `status`/`errors` for explanation.
 Read-only checks such as `config validate` and `doctor` return exit code `0` when the
-check ran; inspect `data.valid` or `data.healthy` for findings.
+check ran; inspect `data.valid` or `data.healthy` for findings. `change-set plan` also
+returns `0` for a plan with blockers. A command that was asked to make a change but found
+blockers changes nothing, returns exit code `4` with the error code `plan_blocked`, and
+lists the reasons in `data.blockers`.
 
 ## Handle Apply Outcomes
 

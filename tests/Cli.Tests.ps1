@@ -299,7 +299,9 @@ Describe 'alm4d configuration workflow' {
         $status.ExitCode | Should -Be 0
         $status.Data.supported | Should -BeTrue
         $status.Data.floating | Should -BeTrue
-        $status.Data.label | Should -Be 'v1.37.1'
+        $latestTag = "v$(. (Join-Path $PSScriptRoot '../setup/common/version-profiles.ps1'); Get-AlmLatestReleaseVersion)"
+        $status.Data.label | Should -Be $latestTag
+        ($status.Envelope.warnings -join "`n") | Should -Match "version pin $([regex]::Escape($latestTag))"
         ($status.Envelope.warnings -join "`n") | Should -Match 'moving branch'
 
         $rejectedPin = Invoke-CliTest -Arguments @('version', 'pin', 'main', '--yes') -TargetPath $script:Repo
@@ -373,8 +375,11 @@ Describe 'alm4d configuration workflow' {
 
         $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
         $status.ExitCode | Should -Be 0
-        @($status.Data.upgradeOptions | ForEach-Object { $_.Label }) | Should -Be @('v1.27.0', 'v1.28.0', 'v1.37.1')
-        ($status.Envelope.warnings -join "`n") | Should -Match 'optional upgrade to v1.37.1'
+        $latestTag = "v$(. (Join-Path $PSScriptRoot '../setup/common/version-profiles.ps1'); Get-AlmLatestReleaseVersion)"
+        $upgradeLabels = @($status.Data.upgradeOptions | ForEach-Object { $_.Label })
+        $upgradeLabels[0..2] | Should -Be @('v1.27.0', 'v1.28.0', 'v1.37.1')
+        $upgradeLabels[-1] | Should -Be $latestTag
+        ($status.Envelope.warnings -join "`n") | Should -Match "optional upgrade to $([regex]::Escape($latestTag))"
 
         $noInput = Invoke-CliTest -Arguments @('setup', '--no-input', '--keep-floating', '--local', $repo) -NoTarget
         $noInput.ExitCode | Should -Be 2
@@ -638,6 +643,52 @@ Describe 'alm4d configuration workflow' {
         $apply.Envelope.errors[0].code | Should -Be 'plan_blocked'
     }
 
+    It 'fails a direct change that its blockers prevented, but not a plan of the same change' {
+        $repo = New-CliTestRepository
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw) -replace "(?m)^\s*repository = .*$", '' | Set-Content -LiteralPath $path -NoNewline
+        $before = Get-Content -LiteralPath $path -Raw
+
+        $direct = Invoke-CliTest -Arguments @('solution', 'add', 'ContosoCore', '--yes') -TargetPath $repo
+        $direct.ExitCode | Should -Be 4
+        $direct.Envelope.exitCode | Should -Be 4
+        $direct.Envelope.status | Should -Be 'blocked'
+        $direct.Envelope.errors[0].code | Should -Be 'plan_blocked'
+        $direct.Envelope.errors[0].message | Should -Match 'shared repository is required'
+        $direct.Data.blockers.Count | Should -BeGreaterThan 0
+        Get-Content -LiteralPath $path -Raw | Should -Be $before
+
+        $null = Invoke-CliTest -Arguments @('solution', 'add', 'ContosoCore', '--change-set', 'blocked-check') -TargetPath $repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'blocked-check') -TargetPath $repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'blocked'
+        $apply = Invoke-CliTest -Arguments @('change-set', 'apply', 'blocked-check', '--yes') -TargetPath $repo
+        $apply.ExitCode | Should -Be 4
+        $apply.Envelope.errors[0].code | Should -Be 'plan_blocked'
+        Get-Content -LiteralPath $path -Raw | Should -Be $before
+    }
+
+    It 'edits an application pinned to a recent release and names the tool to use for a newer one' {
+        $repo = New-CliTestRepository
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace("ref = 'main'", "ref = 'v1.57.1'") | Set-Content -LiteralPath $path -NoNewline
+        $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
+        $status.Data.supported | Should -BeTrue
+        $status.Data.label | Should -Be 'v1.57.1'
+        $status.Data.floating | Should -BeFalse
+        $edit = Invoke-CliTest -Arguments @('static-analysis', 'set', '--npm', 'off', '--yes') -TargetPath $repo
+        $edit.ExitCode | Should -Be 0 -Because $(if ($edit.Envelope.errors) { $edit.Envelope.errors[0].message } else { 'no error' })
+
+        (Get-Content -LiteralPath $path -Raw).Replace("ref = 'v1.57.1'", "ref = 'v99.0.0'") | Set-Content -LiteralPath $path -NoNewline
+        $newer = Invoke-CliTest -Arguments @('static-analysis', 'set', '--npm', 'on', '--yes') -TargetPath $repo
+        $newer.ExitCode | Should -Be 4
+        $newer.Envelope.errors[0].hint | Should -Match "from the 'v99.0.0' release"
+        $newerSetup = Invoke-CliTest -Arguments @('setup', '--yes') -TargetPath $repo
+        $newerSetup.ExitCode | Should -Be 4
+        $newerSetup.Envelope.errors[0].message | Should -Match 'newer than this version'
+        (Import-PowerShellDataFile -LiteralPath $path).ref | Should -Be 'v99.0.0'
+    }
+
     It 'exports and imports a portable plan bundle' {
         $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'bundle-check') -TargetPath $script:Repo
         $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'bundle-check') -TargetPath $script:Repo
@@ -757,8 +808,9 @@ Describe 'alm4d configuration workflow' {
         $legacy.Envelope.errors[0].code | Should -Be 'named_hooks_present'
 
         $remove = Invoke-CliTest -Arguments @('hook', 'remove', 'afterPublish', '--name', 'pages', '--yes') -TargetPath $repo
-        $remove.ExitCode | Should -Be 0
+        $remove.ExitCode | Should -Be 4
         $remove.Data.status | Should -Be 'blocked'
+        $remove.Envelope.errors[0].code | Should -Be 'plan_blocked'
         (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).hooks.afterPublish.Count | Should -Be 2
         $remove = Invoke-CliTest -Arguments @('hook', 'remove', 'afterPublish', '--name', 'second', '--yes') -TargetPath $repo
         $remove.ExitCode | Should -Be 0 -Because $(if ($remove.Envelope.errors) { $remove.Envelope.errors[0].message } else { 'no error' })

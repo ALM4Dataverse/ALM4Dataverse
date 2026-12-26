@@ -77,6 +77,15 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   repository/environments before being reported complete or merged; offline and CI
   checks alone do not satisfy this gate. Record live E2E evidence in the PR, or report
   `LIVE E2E BLOCKED` with the reason and obtain explicit maintainer waiver.
+- **Setup and the CLI must recognize every release, including the one being published.**
+  The [version profile catalog](setup/common/version-profiles.ps1) decides which versions they
+  can edit. When a change adds a capability or moves the shared template version, freeze the
+  last release in its own profile in the same change. Before pushing a tag, set
+  `Get-AlmLatestReleaseVersion` to that version. Never hard-code a release as "the latest" in
+  code, tests or docs. Follow
+  [Version Profiles](.github/contributing/maintainers.md#version-profiles).
+- **A command that didn't make the requested change must not report success.** Return a
+  non-zero exit code and an error, and test the exit code as well as the message.
 - **Configuration format changes require guided setup and CLI exposure.** A new,
   renamed or removed `alm-config.psd1` key is not complete until setup can read,
   validate and write it and the `alm4d` CLI exposes the matching read/edit commands,
@@ -127,7 +136,9 @@ for the editor, key, CLI command, default and warning links. Update both when a 
 Concept pages in `docs/concepts` own decisions, trade-offs and failure modes; feature pages own
 the procedure, options and limits; `docs/components` covers what one Dataverse component changes
 about a release. A concept page recommends a default, says when to choose differently, and links
-to the exact operation. Explain an idea in one place and link to it. Check the released
+to the exact operation. Explain an idea in one place and link to it. When a page explains how to change a setting, lead
+with the guided setup step, then the `alm4d` command, then the `alm-config.psd1` equivalent. If the
+CLI has no command for a setting, say so. Only the configuration reference leads with the file. Check the released
 implementation, not a proposal or an unmerged branch. Say which controls the product supplies and
 which the platform or the team must supply. An external coding agent runs the CLI with its own
 access; don't attribute its controls to the product.
@@ -177,7 +188,7 @@ generated screenshot to appear in the docs.
 Add only breaking changes that force action when upgrading to
 [upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that
 introduces the breaking behavior, newest first, and keep changes that are not yet released
-under `Unreleased`; rename that heading to the new version when tagging. Each entry gives the
+under `Unreleased`; rename that heading to the new version in the change that sets the latest release. Each entry gives the
 user-visible failure and the action. Put feature announcements, optional improvements, setup
 UX changes, and fixes whose only action is updating the ref in the release notes instead. Do
 not restate values that live in `alm-config-defaults.psd1`.

@@ -269,6 +269,6 @@ Deployment ordering is available when the selected ALM4Dataverse version support
 Older pinned versions keep this step unavailable, and their preview rejects dependency
 ordering that relies on newer features: `dependsOn` on modules, SharePoint PnP sets,
 classic sites, CMR apps or code sites, deployment references in data `dependsOn`,
-named hook entries, or hooks in deployment stages added after v1.37.1. Legacy hook
+named hook entries, or hooks in deployment stages added in `v1.51.0`. Legacy hook
 paths in `preDeploy`, `dataMigrations` and `postDeploy`, and bare data-only `dependsOn`
 references remain supported without this step.

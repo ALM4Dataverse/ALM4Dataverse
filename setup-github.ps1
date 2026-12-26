@@ -1216,7 +1216,7 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
         -CallerTemplateVersion $setupCallerTemplateVersionForRef `
         -NonInteractive:([bool]$headlessMode)
     if (-not $versionPreflight.VersionState.Supported -and $versionPreflight.Action -eq 'Keep') {
-        throw "The configured ALM4Dataverse version '$sharedWorkflowReference' is not supported. Upgrade and pin to a supported version to continue."
+        throw (Get-AlmUnsupportedVersionMessage -Ref $sharedWorkflowReference)
     }
     if ($versionPreflight.Changed) {
         $sharedWorkflowReference = $versionPreflight.Ref

@@ -36,7 +36,7 @@ open proposal as a preview or an optional capability as a default.
 | A setting, default or setup step | [Task map](../../docs/start-here.md), editor guide, [setting index](../../docs/config/alm-config.md#find-a-setting), reference and matching CLI group | Compare template, shared defaults, runtime fallback, actual saved value and unsupported older pin. |
 | A generated workflow or pipeline | Both quickstarts, manual routes, operation page, pipeline reference, diagnostics and recovery | Inspect the generated files for both platforms. Check triggers, required outside permissions, missing inputs, disabled gates and cancellation. |
 | An operation or warning | Setup, usage, CLI examples, warning catalog and individual fix page | Reproduce the symptom, fix it and identify the evidence that confirms it. Test a partial failure as well as success. |
-| A preview, compatibility boundary or upgrade | Preview list, version profiles, upgrade notes when breaking, shared-copy and application instructions | Identify which changes affect the next run, require regeneration or need a newly built artifact. |
+| A preview, compatibility boundary or upgrade | Preview list, [version profiles](#version-profiles), upgrade notes when breaking, shared-copy and application instructions | Identify which changes affect the next run, require regeneration or need a newly built artifact. |
 | A new page or renamed heading | Inbound links, setup help, CLI help, task map, docs-site navigation, compatibility map and redirects | Build the site. Follow links from the actual entry points and check the previous published version still works. |
 
 ### Keep concept and feature pages connected
@@ -395,6 +395,8 @@ the composite actions ([.github/actions](../actions)), or the workflow and
 pipeline generators requires application workflows and pipelines to be regenerated, move
 the version forward in all three places in the same change:
 
+Also freeze the last release in the [version profile catalog](#version-profiles).
+
 1. [setup/common/shared-template-version.ps1](../../setup/common/shared-template-version.ps1) — the value `Get-AlmSharedTemplateVersion` embeds in generated workflows and pipelines.
 2. [pipelines/templates/steps/validate-shared-template-version.yml](../../pipelines/templates/steps/validate-shared-template-version.yml) — the expected literal the Azure DevOps guard checks.
 3. [.github/actions/common/validate-caller-version.ps1](../actions/common/validate-caller-version.ps1) — the expected literal the composite-action guard checks.
@@ -402,6 +404,43 @@ the version forward in all three places in the same change:
 The test suites enforce that the three literals agree and that every template and
 action entry point carries the guard. Cosmetic comment or help-only changes that do
 not require workflows and pipelines to be regenerated do not need a version bump.
+
+## Version Profiles
+
+Setup and the CLI decide what a configured version supports from the
+[version profile catalog](../../setup/common/version-profiles.ps1), without running code from
+that version. They refuse to edit an application whose release isn't in the catalog. The
+documentation site also takes its "available from" ranges from it.
+
+Each profile covers a range of releases with the same capabilities and shared template
+version. The `current` profile covers the moving branches and every release from its
+`FirstVersion` to `Get-AlmLatestReleaseVersion`.
+
+**When a change adds or removes a capability, or moves the shared template version**, and the
+`current` profile already covers a published release, make these edits in the same change:
+
+1. Add a fixed profile that keeps the released capabilities and template version. Its range
+   starts at the old `current` `FirstVersion` and ends at the last published release.
+2. Set the `current` `FirstVersion` to the version that will introduce the change.
+3. Change the `current` capabilities or template version.
+
+Until the release step, setup doesn't offer the unreleased version as a pin.
+
+**Before every release**, set `Get-AlmLatestReleaseVersion` to the version you're about to tag
+and merge that change first.
+
+[SetupVersionProfiles.Tests.ps1](../../tests/SetupVersionProfiles.Tests.ps1) reads the catalog
+from every release tag and compares it with this one. A pull request fails if it changes what a
+published release supports. A release tag fails validation, and isn't published, if it is newer
+than `Get-AlmLatestReleaseVersion`. The tests need a checkout with all tags.
+
+> [!NOTE]
+> **Why this exists.** The catalog arrived in `v1.38.0` with `v1.37.1` as its newest release.
+> Each later feature was added to the `current` profile only, no release step mentioned the
+> catalog, and the tests asserted that `v1.37.1` was the latest. The 29 releases from `v1.38.0`
+> to `v1.57.1` therefore reported themselves as unsupported when an application was pinned to
+> them, and setup offered a downgrade to `v1.37.1` as the upgrade. Don't write a test that
+> asserts a particular release is the latest; compare with the release tags instead.
 
 ## Local Checks
 
@@ -780,10 +819,11 @@ from branch-suffixed BUILD prereleases and does not promote a BUILD artifact.
 Releasing is a deliberate remote operation:
 
 1. Review the intended source commit, docs, compatibility changes, local checks, and non-production hosted/Dataverse test results. If [upgrade notes](../../docs/usage/upgrade-notes.md) has an `Unreleased` heading, rename it to the new version and keep only breaking changes that require action.
-2. Create and push the intended version tag through the maintainer's authorized release process.
-3. The workflow calls Repository Validation for that commit and will not prepare assets, publish or move `stable` if validation fails.
-4. It prepares standalone setup scripts plus `SHA256SUMS`, creates or updates a non-draft/non-prerelease GitHub Release, generates setup links/notes, uploads or replaces the setup scripts, CLI archive and checksum file, then force-moves `stable` to that version commit only after publication succeeds.
-5. Verify the version Release, assets (including matching SHA256SUMS), `stable` ref, and onboarding links. Communicate required workflow, pipeline and configuration changes.
+2. In that change, set `Get-AlmLatestReleaseVersion` to the new version (see [Version Profiles](#version-profiles)). Merge it before tagging; validation fails for a tag newer than this value.
+3. Create and push the intended version tag through the maintainer's authorized release process.
+4. The workflow calls Repository Validation for that commit and will not prepare assets, publish or move `stable` if validation fails.
+5. It prepares standalone setup scripts plus `SHA256SUMS`, creates or updates a non-draft/non-prerelease GitHub Release, generates setup links/notes, uploads or replaces the setup scripts, CLI archive and checksum file, then force-moves `stable` to that version commit only after publication succeeds.
+6. Verify the version Release, assets (including matching SHA256SUMS), `stable` ref, and onboarding links. Communicate required workflow, pipeline and configuration changes.
 
 The workflow requires `contents: write` and permission to move `stable`. Bootstrap
 downloads are pinned by version, direct release URL and SHA-256 digest in

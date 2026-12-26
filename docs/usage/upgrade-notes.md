@@ -7,6 +7,19 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.58.0
+
+### Blocked `alm4d` Changes Return Exit Code 4
+
+**You'll see:** a script that runs a direct `alm4d` change, or `alm4d change-set apply`, now
+stops with exit code `4` and the error code `plan_blocked` when blockers prevent the change.
+Earlier versions listed the blockers, changed nothing and returned exit code `0`, so the
+script carried on as if the change had been made.
+
+**Do this:** fix the blockers named in the output. If the script plans changes without
+applying them, use `alm4d change-set plan`, which still returns `0` for a plan with blockers.
+See [exit codes](../cli/overview.md#exit-codes).
+
 ## v1.54.0
 
 ### Generated Workflows And Pipelines Need Regeneration For Package Deployer Preview

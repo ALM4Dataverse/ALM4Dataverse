@@ -1178,7 +1178,7 @@ function Invoke-Alm4dVersionStatusCommand {
     $target = Get-Alm4dTargetForContext -Context $Context
     $state = Get-Alm4dVersionState -Target $target
     $unsupportedKeys = @(if ($state.Supported) { Get-AlmUnsupportedConfigKey -Config $target.Config -VersionProfile $state })
-    $supportedProfiles = @((Get-AlmVersionProfileCatalog).Keys | Where-Object { $_ -ne 'current' })
+    $supportedProfiles = @(Get-AlmSupportedVersionProfiles | ForEach-Object { $_.Label })
     $data = [ordered]@{
         ref = $state.Ref; floating = [bool]$state.Floating; supported = [bool]$state.Supported
         profileId = $state.ProfileId; label = $state.Label; templateVersion = $state.TemplateVersion
@@ -1210,7 +1210,8 @@ function Invoke-Alm4dVersionStatusCommand {
     else {
         $human.Add("ALM4Dataverse version: $($state.Ref) (unsupported)")
         $human.Add("Compatibility profile: unsupported")
-        $human.Add("Supported versions: $($supportedProfiles -join ', ')")
+        $human.Add((Get-AlmUnsupportedVersionMessage -Ref ([string]$state.Ref)))
+        $human.Add("Supported versions: $(Get-AlmSupportedVersionSummary)")
         if ($state.CallerTemplateVersion) { $human.Add("Detected caller template version: $($state.CallerTemplateVersion)") }
     }
     return New-Alm4dResult -Data $data -Human @($human)
@@ -1225,7 +1226,11 @@ function Set-Alm4dPinnedRefForSetup {
         Global = $Context.Global; StateDir = $Context.StateDir; OutputFormat = $Context.OutputFormat
     }
     $changeSet = Add-Alm4dChangeSetIntent -Context $pinContext -Kind Configuration -IntentType 'version pin' -CommandName 'version pin' -Positionals @($RefTo) -Options @{}
-    $null = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
+    $pinResult = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
+    if ($pinResult.ExitCode -ne 0) {
+        $pinFailure = (@("Setup did not start because '$RefTo' could not be pinned.") + @($pinResult.Errors | ForEach-Object { $_.message })) -join ' '
+        Stop-Alm4d -ExitCode $pinResult.ExitCode -Code 'version_pin_failed' -Message $pinFailure -Hint 'Fix the problem, then run setup again.' -Details $pinResult.Data
+    }
     # The pin just wrote the updated configuration locally. Read that new version for
     # the rest of setup instead of the committed snapshot that selected the old one.
     $Context.Global.ConfigSource = $null
@@ -1253,7 +1258,7 @@ function Invoke-Alm4dSetupCommand {
     if ($upgradeRef) {
         $upgradeProfile = Resolve-AlmVersionProfile -Ref $upgradeRef
         if (-not $upgradeProfile.Supported) {
-            Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$upgradeRef' is not supported." -Hint "Use a supported version tag ($(@($upgradeProfile.PinOptions) -join ', '))."
+            Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$upgradeRef' is not supported." -Hint "Use a supported version tag ($(Get-AlmSupportedVersionSummary))."
         }
         $availableUpgrade = @($versionState.UpgradeOptions | Where-Object { [string]$_.Label -eq [string]$upgradeProfile.Label })
         if ($availableUpgrade.Count -eq 0 -and $versionState.Supported) {
@@ -1263,9 +1268,12 @@ function Invoke-Alm4dSetupCommand {
     }
     if (-not $versionState.Supported) {
         if (-not $pinRef) {
+            if (Test-AlmNewerReleaseRef -Ref ([string]$versionState.Ref)) {
+                Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message (Get-AlmUnsupportedVersionMessage -Ref ([string]$versionState.Ref)) -Hint "Extract alm4d-cli.zip from the '$($versionState.Ref)' release and run it instead." -Details @{ ref = $versionState.Ref; latestSupported = "v$(Get-AlmLatestReleaseVersion)" }
+            }
             if ($Context.Global.NoInput) {
                 $supported = @(Get-AlmSupportedVersionProfiles | ForEach-Object { $_.Label })
-                Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported, so setup cannot manage it in place." -Hint "Choose a supported version first with alm4d setup --upgrade-to <version> or --pin-to <version> (supported: $($supported -join ', '))." -Details @{ ref = $versionState.Ref; supportedProfiles = $supported }
+                Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported, so setup cannot manage it in place." -Hint "Choose a supported version first with alm4d setup --upgrade-to <version> or --pin-to <version> (supported: $(Get-AlmSupportedVersionSummary))." -Details @{ ref = $versionState.Ref; supportedProfiles = $supported }
             }
             $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
             if ($null -eq $selectedChoice -or $selectedChoice.Action -notin @('UpgradeRequired', 'Upgrade', 'Pin')) {

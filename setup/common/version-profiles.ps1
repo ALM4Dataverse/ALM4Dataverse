@@ -1,3 +1,19 @@
+function Get-AlmLatestReleaseVersion {
+    <#
+    .SYNOPSIS
+        Returns the newest ALM4Dataverse release this tool recognizes.
+    .DESCRIPTION
+        Set this to the version being released before pushing its tag. Setup and the CLI
+        refuse newer releases because they cannot know what those releases support. The
+        release tests fail for a tag newer than this value, so the release is not published.
+        See "Version Profiles" in .github/contributing/maintainers.md.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return '1.58.0'
+}
+
 function Get-AlmVersionProfileCatalog {
     <#
     .SYNOPSIS
@@ -5,9 +21,14 @@ function Get-AlmVersionProfileCatalog {
     .DESCRIPTION
         Profiles describe target shared releases without loading or executing code from
         those refs. Capabilities gate setup editors, CLI commands and plan compilation.
-        Extend this catalog when a new release changes capabilities, schemas, templates
-        or provider resources. The newest pinned release and the floating current profile
-        share the full feature set in this release.
+
+        Each profile covers every release from FirstVersion to ReleaseVersion. The
+        current profile covers the moving branches and every release from its
+        FirstVersion to Get-AlmLatestReleaseVersion. When a change alters the
+        capabilities or shared template version after a release, first copy the released
+        values to a new fixed profile that ends at that release, then set the current
+        FirstVersion to the next version. tests/SetupVersionProfiles.Tests.ps1 compares
+        this catalog with every release tag.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -17,29 +38,107 @@ function Get-AlmVersionProfileCatalog {
         'core', 'solutions', 'solution-mappings', 'configuration-data', 'infrastructure-modules',
         'build-tuning', 'runtime-dependencies', 'deployment', 'assets', 'hooks', 'environments-identities'
     )
-    return [ordered]@{
-        'v1.26.1' = @{
-            Label = 'v1.26.1'; ReleaseVersion = '1.26.1'; TemplateVersion = '2'; Floating = $false
-            Capabilities = @($coreCapabilities)
-        }
-        'v1.27.0' = @{
-            Label = 'v1.27.0'; ReleaseVersion = '1.27.0'; TemplateVersion = '3'; Floating = $false
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp')
-        }
-        'v1.28.0' = @{
-            Label = 'v1.28.0'; ReleaseVersion = '1.28.0'; TemplateVersion = '6'; Floating = $false
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp')
-        }
-        'v1.37.1' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $false
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
-        }
-        'current' = @{
-            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '15'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'fabric', 'playwright', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'dataverse-requirement', 'package-deployer')
-            Aliases = @('main', 'master', 'stable', 'latest', 'current')
+    # Each set adds to the one before it, so a profile states only what its releases gained.
+    $v127 = $coreCapabilities + @('classic-pages', 'sharepoint-pnp')
+    $v137 = $v127 + @('d365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
+    $v141 = $v137 + @('environment-value-sources')
+    $v143 = $v141 + @('fabric')
+    $v144 = $v143 + @('playwright')
+    $v146 = $v144 + @('deployment-assurance')
+    $v148 = $v146 + @('workarounds')
+    $v150 = $v148 + @('unmanaged-cleanup', 'configuration-warnings', 'static-analysis')
+    $v151 = $v150 + @('deployment-order')
+    $v154 = $v151 + @('dataverse-requirement', 'package-deployer')
+
+    $catalog = [ordered]@{}
+    foreach ($release in @(
+            @{ First = '1.26.1'; Last = '1.26.1'; Template = '2'; Capabilities = $coreCapabilities }
+            @{ First = '1.27.0'; Last = '1.27.0'; Template = '3'; Capabilities = $v127 }
+            @{ First = '1.28.0'; Last = '1.28.0'; Template = '6'; Capabilities = $v127 }
+            @{ First = '1.37.1'; Last = '1.37.1'; Template = '8'; Capabilities = $v137 }
+            @{ First = '1.38.0'; Last = '1.40.1'; Template = '8'; Capabilities = $v137 }
+            @{ First = '1.41.0'; Last = '1.42.0'; Template = '9'; Capabilities = $v141 }
+            @{ First = '1.43.0'; Last = '1.43.0'; Template = '10'; Capabilities = $v143 }
+            @{ First = '1.44.0'; Last = '1.45.0'; Template = '11'; Capabilities = $v144 }
+            @{ First = '1.46.0'; Last = '1.47.0'; Template = '12'; Capabilities = $v146 }
+            @{ First = '1.48.0'; Last = '1.49.0'; Template = '12'; Capabilities = $v148 }
+            @{ First = '1.49.1'; Last = '1.49.2'; Template = '13'; Capabilities = $v148 }
+            @{ First = '1.50.0'; Last = '1.50.0'; Template = '13'; Capabilities = $v150 }
+            @{ First = '1.51.0'; Last = '1.53.1'; Template = '13'; Capabilities = $v151 }
+        )) {
+        $catalog["v$($release.Last)"] = @{
+            Label = "v$($release.Last)"; FirstVersion = $release.First; ReleaseVersion = $release.Last
+            TemplateVersion = $release.Template; Floating = $false; Capabilities = @($release.Capabilities)
         }
     }
+    $latestRelease = Get-AlmLatestReleaseVersion
+    $catalog['current'] = @{
+        Label = "v$latestRelease"; FirstVersion = '1.54.0'; ReleaseVersion = $latestRelease; TemplateVersion = '15'; Floating = $true
+        Capabilities = @($v154)
+        Aliases = @('main', 'master', 'stable', 'latest', 'current')
+    }
+    return $catalog
+}
+
+function ConvertTo-AlmReleaseVersion {
+    <#
+    .SYNOPSIS
+        Reads the version from a release tag such as v1.2.3, or returns null for any other ref.
+    #>
+    [CmdletBinding()]
+    [OutputType([version])]
+    param([Parameter()][AllowEmptyString()][string]$Ref = '')
+
+    $normalized = $Ref.Trim() -replace '^refs/tags/', ''
+    if ($normalized -cnotmatch '^v(?<version>\d{1,9}(\.\d{1,9}){2,3})$') { return $null }
+    return [version]$Matches['version']
+}
+
+function Find-AlmVersionProfileId {
+    <#
+    .SYNOPSIS
+        Finds the catalog profile that covers a release version, or returns an empty string.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][version]$Version)
+
+    $catalog = Get-AlmVersionProfileCatalog
+    foreach ($profileId in @($catalog.Keys)) {
+        $versionProfile = $catalog[$profileId]
+        if ($Version -ge [version][string]$versionProfile.FirstVersion -and $Version -le [version][string]$versionProfile.ReleaseVersion) {
+            return [string]$profileId
+        }
+    }
+    return ''
+}
+
+function Test-AlmNewerReleaseRef {
+    <#
+    .SYNOPSIS
+        Reports whether a ref is a release tag newer than this tool recognizes.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowEmptyString()][string]$Ref = '')
+
+    $version = ConvertTo-AlmReleaseVersion -Ref $Ref
+    return ($null -ne $version -and $version -gt [version](Get-AlmLatestReleaseVersion))
+}
+
+function Get-AlmUnsupportedVersionMessage {
+    <#
+    .SYNOPSIS
+        Explains why a configured version is not supported and what to do about it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowEmptyString()][string]$Ref = '')
+
+    if (Test-AlmNewerReleaseRef -Ref $Ref) {
+        return "ALM4Dataverse '$Ref' is newer than this version of setup and the CLI, which supports releases up to v$(Get-AlmLatestReleaseVersion). Use setup or the CLI from the '$Ref' release."
+    }
+    return "The configured ALM4Dataverse version '$Ref' is not supported. Choose a supported version to upgrade and pin before setup can continue."
 }
 
 function Get-AlmVersionProfileAliases {
@@ -67,9 +166,7 @@ function Test-AlmFloatingVersionRef {
     $normalized = $Ref.Trim() -replace '^refs/(heads|tags)/', ''
     if ([string]::IsNullOrWhiteSpace($normalized)) { return $true }
     if ($normalized -match '^[a-fA-F0-9]{40}$') { return $false }
-    $catalog = Get-AlmVersionProfileCatalog
-    if ($catalog.Contains($normalized) -and $normalized -ne 'current') { return $false }
-    return $true
+    return ($null -eq (ConvertTo-AlmReleaseVersion -Ref $normalized))
 }
 
 function Resolve-AlmVersionProfile {
@@ -90,39 +187,49 @@ function Resolve-AlmVersionProfile {
     $catalog = Get-AlmVersionProfileCatalog
     $normalized = $Ref.Trim() -replace '^refs/(heads|tags)/', ''
     $floating = Test-AlmFloatingVersionRef -Ref $Ref
-    if ($catalog.Contains($normalized) -and $normalized -ne 'current') {
-        $versionProfile = $catalog[$normalized]
-        return @{
-            Supported = $true; ProfileId = $normalized; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
-            Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($normalized)
+    $releaseVersion = ConvertTo-AlmReleaseVersion -Ref $normalized
+    if ($null -ne $releaseVersion) {
+        $profileId = Find-AlmVersionProfileId -Version $releaseVersion
+        if ($profileId) {
+            $versionProfile = $catalog[$profileId]
+            return @{
+                Supported = $true; ProfileId = $profileId; Label = $normalized; ReleaseVersion = [string]$releaseVersion
+                TemplateVersion = [string]$versionProfile.TemplateVersion
+                Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($normalized)
+            }
         }
     }
+    $releaseLabels = @(Get-AlmSupportedVersionProfiles | ForEach-Object { [string]$_.Label })
     foreach ($profileId in @($catalog.Keys)) {
         $versionProfile = $catalog[$profileId]
         if ($versionProfile.ContainsKey('Aliases') -and @($versionProfile.Aliases) -contains $normalized) {
             return @{
                 Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
-                Capabilities = @($versionProfile.Capabilities); Floating = $true; Ref = $Ref; PinOptions = @($versionProfile.Label)
+                ReleaseVersion = [string]$versionProfile.ReleaseVersion
+                Capabilities = @($versionProfile.Capabilities); Floating = $true; Ref = $Ref; PinOptions = @($releaseLabels[-1])
             }
         }
     }
     # Caller template versions can identify the profile of a full commit SHA, which is
     # intrinsically fixed. Never infer a profile for an arbitrary tag or branch name:
     # an unrecognized ref must fail closed so setup asks the user to upgrade or pin.
+    # Several profiles can share a template version. Use the oldest, because its
+    # capabilities are the only ones that every commit with that template has.
     if ($normalized -match '^[a-fA-F0-9]{40}$' -and -not [string]::IsNullOrWhiteSpace($CallerTemplateVersion)) {
-        foreach ($profileId in @($catalog.Keys | Where-Object { $_ -ne 'current' })) {
+        foreach ($profileId in @($catalog.Keys)) {
             $versionProfile = $catalog[$profileId]
             if ([string]$versionProfile.TemplateVersion -eq $CallerTemplateVersion) {
                 return @{
                     Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
+                    ReleaseVersion = [string]$versionProfile.ReleaseVersion
                     Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($versionProfile.Label)
                 }
             }
         }
     }
     return @{
-        Supported = $false; ProfileId = ''; Label = ''; TemplateVersion = ''; Capabilities = @(); Floating = $floating; Ref = $Ref
-        PinOptions = @($catalog.Keys | Where-Object { $_ -ne 'current' })
+        Supported = $false; ProfileId = ''; Label = ''; ReleaseVersion = ''; TemplateVersion = ''; Capabilities = @(); Floating = $floating; Ref = $Ref
+        PinOptions = @($releaseLabels)
     }
 }
 
@@ -268,10 +375,11 @@ function Get-AlmSetupTemplateVersionMismatchMessage {
 function Get-AlmSupportedVersionProfiles {
     <#
     .SYNOPSIS
-        Lists the released version profiles in ascending version order.
+        Lists the newest release of each version profile in ascending version order.
     .DESCRIPTION
-        Excludes the floating current alias entry so callers can present immutable
-        version tags as upgrade or pin targets.
+        Callers present these immutable version tags as upgrade or pin targets. The
+        latest release comes from the current profile, unless current already describes
+        changes that no release contains yet.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -280,11 +388,13 @@ function Get-AlmSupportedVersionProfiles {
 
     $catalog = Get-AlmVersionProfileCatalog
     $profiles = [System.Collections.Generic.List[object]]::new()
-    foreach ($profileId in @($catalog.Keys | Where-Object { $_ -ne 'current' })) {
+    foreach ($profileId in @($catalog.Keys)) {
         $catalogProfile = $catalog[$profileId]
+        if ([version][string]$catalogProfile.FirstVersion -gt [version][string]$catalogProfile.ReleaseVersion) { continue }
         $profiles.Add([pscustomobject]@{
                 ProfileId       = [string]$profileId
                 Label           = [string]$catalogProfile.Label
+                FirstLabel      = "v$($catalogProfile.FirstVersion)"
                 ReleaseVersion  = [version][string]$catalogProfile.ReleaseVersion
                 TemplateVersion = [string]$catalogProfile.TemplateVersion
                 Capabilities    = @($catalogProfile.Capabilities)
@@ -298,9 +408,10 @@ function Get-AlmVersionProfileUpgradeOptions {
     .SYNOPSIS
         Lists optional upgrade targets for a resolved version profile.
     .DESCRIPTION
-        Returns newer supported release profiles in ascending order. An unsupported
-        profile can upgrade to every supported release; the current floating profile
-        and the newest pinned release have no newer release to offer.
+        Returns newer supported release profiles in ascending order. An unrecognized ref
+        can upgrade to every supported release. A moving branch, the newest release and a
+        release newer than this tool have nothing to offer, so the options never include
+        a downgrade.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -310,18 +421,25 @@ function Get-AlmVersionProfileUpgradeOptions {
     )
 
     $supportedProfiles = @(Get-AlmSupportedVersionProfiles)
-    if (-not $VersionProfile.Supported) {
-        return @($supportedProfiles)
-    }
-    if ($VersionProfile.ProfileId -eq 'current') {
-        return @()
-    }
-    $catalog = Get-AlmVersionProfileCatalog
-    if (-not $catalog.Contains([string]$VersionProfile.ProfileId)) {
-        return @($supportedProfiles)
-    }
-    $currentVersion = [version][string]$catalog[[string]$VersionProfile.ProfileId].ReleaseVersion
+    if ($VersionProfile.Supported -and $VersionProfile.Floating) { return @() }
+    $currentVersion = if ($VersionProfile.ContainsKey('ReleaseVersion') -and $VersionProfile.ReleaseVersion) { [version][string]$VersionProfile.ReleaseVersion }
+    elseif ($VersionProfile.ContainsKey('Ref')) { ConvertTo-AlmReleaseVersion -Ref ([string]$VersionProfile.Ref) }
+    if ($null -eq $currentVersion) { return @($supportedProfiles) }
     return @($supportedProfiles | Where-Object { $_.ReleaseVersion -gt $currentVersion })
+}
+
+function Get-AlmSupportedVersionSummary {
+    <#
+    .SYNOPSIS
+        Describes every supported release as a short list of versions and ranges.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    return (@(Get-AlmSupportedVersionProfiles | ForEach-Object {
+                if ($_.FirstLabel -eq $_.Label) { $_.Label } else { "$($_.FirstLabel) to $($_.Label)" }
+            }) -join ', ')
 }
 
 function Get-AlmCallerTemplateVersion {
@@ -441,6 +559,9 @@ function Get-SetupVersionCapabilityGateReason {
     $supportedProfiles = @(Get-AlmSupportedVersionProfiles)
     $latestLabel = if ($supportedProfiles.Count -gt 0) { [string]$supportedProfiles[-1].Label } else { '' }
     if (-not $VersionProfile.Supported) {
+        if (Test-AlmNewerReleaseRef -Ref ([string]$VersionProfile.Ref)) {
+            return "'$FeatureName' is unavailable. $(Get-AlmUnsupportedVersionMessage -Ref ([string]$VersionProfile.Ref))"
+        }
         return "'$FeatureName' requires a supported ALM4Dataverse version. The configured version '$($VersionProfile.Ref)' is not recognized. Upgrade and pin a supported version before using this step."
     }
     foreach ($requiredCapability in $Capability) {
@@ -450,7 +571,7 @@ function Get-SetupVersionCapabilityGateReason {
         $firstSupporting = @($supportedProfiles | Where-Object {
                 @($_.Capabilities) -contains $requiredCapability
             } | Select-Object -First 1)
-        $availableFrom = if ($firstSupporting.Count -gt 0) { [string]$firstSupporting[0].Label } else { $latestLabel }
+        $availableFrom = if ($firstSupporting.Count -gt 0) { [string]$firstSupporting[0].FirstLabel } else { $latestLabel }
         $featureLabel = Get-AlmVersionProfileFeatureLabel -Capability $requiredCapability
         return "'$FeatureName' needs $featureLabel, which is not supported by ALM4Dataverse $($VersionProfile.Label). Upgrade the ALM4Dataverse version to $availableFrom or later to enable this step."
     }
@@ -797,7 +918,7 @@ function Resolve-AlmSetupVersionState {
         $warnings += "ALM4Dataverse $($versionProfile.Label) has an optional upgrade to $latest. Steps that need newer features stay unavailable until you upgrade."
     }
     elseif (-not $versionProfile.Supported) {
-        $warnings += "The configured ALM4Dataverse version '$Ref' is not supported. Choose a supported version to upgrade and pin before setup can continue."
+        $warnings += Get-AlmUnsupportedVersionMessage -Ref $Ref
     }
     $unsupportedFeatures = @(Get-AlmVersionProfileUnsupportedFeatures -VersionProfile $versionProfile)
     return @{
@@ -847,9 +968,10 @@ function Get-AlmSetupVersionChoices {
         Lists the keep, pin and upgrade choices relevant to a version state.
     .DESCRIPTION
         Choice objects contain Label, Ref, Action and Highlight. The newest upgrade is
-        marked Highlight so setup can show it without forcing it. Pin targets whose
-        release uses a different shared template version than this setup are omitted,
-        because generating them here would produce files their own templates reject.
+        marked Highlight so setup can show it without forcing it. Upgrade and pin targets
+        whose release uses a different shared template version than this setup are omitted,
+        because generating them here would produce files their own templates reject. If no
+        upgrade matches, all are listed so an unrecognized version still has a way forward.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -861,6 +983,8 @@ function Get-AlmSetupVersionChoices {
 
     $choices = [System.Collections.Generic.List[object]]::new()
     $upgrades = @($VersionState.UpgradeOptions)
+    $compatibleLabels = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($upgrades | ForEach-Object { [string]$_.Label }) -TemplateVersion $TemplateVersion)
+    if ($compatibleLabels.Count -gt 0) { $upgrades = @($upgrades | Where-Object { $compatibleLabels -contains [string]$_.Label }) }
     $newestUpgradeLabel = if ($upgrades.Count -gt 0) { [string]$upgrades[-1].Label } else { '' }
     if ($VersionState.Supported -and $VersionState.Floating) {
         $choices.Add([pscustomobject]@{
@@ -953,6 +1077,7 @@ function Invoke-SetupVersionPreflight {
             CallerTemplateVersion = $CallerTemplateVersion
         }
     }
+    if (Test-AlmNewerReleaseRef -Ref $Ref) { throw (Get-AlmUnsupportedVersionMessage -Ref $Ref) }
     $choices = @(Get-AlmSetupVersionChoices -VersionState $versionState)
     if ($choices.Count -le 1 -and $choices.Count -gt 0 -and $choices[0].Action -eq 'Keep') {
         return $resolved

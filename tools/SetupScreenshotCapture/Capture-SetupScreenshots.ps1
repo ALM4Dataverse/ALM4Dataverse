@@ -578,10 +578,10 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'setup-version-upgrade-choice'
             Provider = 'common'
-            ExpectedText = 'Upgrade and pin to v1.37.1 (latest)'
+            ExpectedText = 'Upgrade and pin to v'
             Rows = 36
             Interactions = @()
-            WebWaitText = 'Upgrade and pin to v1.37.1 (latest)'
+            WebWaitText = 'Upgrade and pin to v'
         },
         [pscustomobject]@{
             Name = 'setup-version-floating-choice'

@@ -344,7 +344,7 @@ function Invoke-Alm4dLifecycleCommand {
             $changeSetName = [string]$Context.Positionals[0]
             $plan = Get-Alm4dChangeSetPlan -Context $Context -ChangeSetId $changeSetName
             if ([string]$plan['status'] -eq 'blocked') {
-                return New-Alm4dPlanSummaryResult -Plan $plan
+                return New-Alm4dBlockedApplyResult -Plan $plan
             }
             $applyResult = Invoke-Alm4dApplyPlan -Context $Context -PlanId ([string]$plan['id']) -Resume:([bool](Get-Alm4dOption -Context $Context -Name 'resume' -Default $false))
             return New-Alm4dAppliedPlanResult -Plan $plan -ApplyResult $applyResult
@@ -673,7 +673,7 @@ function Invoke-Alm4dCli {
                 $capability = [string]$spec['Capability']
                 $allowUnsupported = $commandName -in @('setup', 'version status', 'version pin', 'doctor', 'repo show', 'provider show', 'config show', 'config validate', 'config explain', 'config ownership', 'config diff', 'target show')
                 if (-not $versionState.Supported -and -not $allowUnsupported -and ([bool]$spec['Mutating'] -or $capability -ne 'core')) {
-                    Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported by this tool for '$commandName'." -Hint 'Check supported versions with alm4d version status, then upgrade or pin to a supported release.' -Details @{ ref = $versionState.Ref; supportedProfiles = @((Get-AlmVersionProfileCatalog).Keys) }
+                    Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported by this tool for '$commandName'." -Hint $(if (Test-AlmNewerReleaseRef -Ref ([string]$versionState.Ref)) { Get-AlmUnsupportedVersionMessage -Ref ([string]$versionState.Ref) } else { 'Check supported versions with alm4d version status, then upgrade or pin to a supported release.' }) -Details @{ ref = $versionState.Ref; supportedProfiles = @(Get-AlmSupportedVersionProfiles | ForEach-Object { $_.Label }) }
                 }
                 if ($versionState.Supported -and -not (Test-AlmVersionProfileCapability -ProfileId $versionState.ProfileId -Capability $capability)) {
                     Stop-Alm4d -ExitCode 4 -Code 'feature_unsupported' -Message "Feature '$capability' required by '$commandName' is not supported by ALM4Dataverse $($versionState.Label) (configured as '$($versionState.Ref)')." -Hint 'Upgrade the ALM4Dataverse version to use this feature or choose a command compatible with this version.' -Details @{ feature = $capability; profile = $versionState.ProfileId; label = $versionState.Label; ref = $versionState.Ref; capabilities = @($versionState.Capabilities) }
@@ -703,7 +703,7 @@ function Invoke-Alm4dCli {
     }
     $envelope = [ordered]@{
         schemaVersion = $script:Alm4dOutputSchemaVersion; command = $commandName; status = [string]$result.Status
-        exitCode = [int]$result.ExitCode; data = $result.Data; warnings = @($result.Warnings); errors = @()
+        exitCode = [int]$result.ExitCode; data = $result.Data; warnings = @($result.Warnings); errors = @($result.Errors)
     }
     $lines = [System.Collections.Generic.List[string]]::new()
     if ($outputFormat -eq 'human') {

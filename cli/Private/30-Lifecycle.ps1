@@ -322,7 +322,7 @@ function New-Alm4dPlanForChangeSet {
             }
         }
         if (-not $versionState.Supported) {
-            Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Change set '$ChangeSetId' targets unsupported ALM4Dataverse version '$($versionState.Ref)'." -Hint 'Upgrade or pin to a supported version first: alm4d version pin <version> or alm4d setup --pin-to <version>.' -Details @{ ref = $versionState.Ref; supportedProfiles = @((Get-AlmVersionProfileCatalog).Keys) }
+            Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Change set '$ChangeSetId' targets unsupported ALM4Dataverse version '$($versionState.Ref)'." -Hint 'Upgrade or pin to a supported version first: alm4d version pin <version> or alm4d setup --pin-to <version>.' -Details @{ ref = $versionState.Ref; supportedProfiles = @(Get-AlmSupportedVersionProfiles | ForEach-Object { $_.Label }) }
         }
         foreach ($intent in @($changeSet['intents'])) {
             $intentCapability = Get-AlmCommandCapability -CommandName ([string]$intent['type'])
@@ -483,6 +483,28 @@ function New-Alm4dPlanSummaryResult {
     return New-Alm4dResult -Status ([string]$Plan['status']) -Data $summary -Human @(Show-Alm4dPlan -Plan $Plan) -Warnings @($Plan['warnings']) -ExitCode 0
 }
 
+function New-Alm4dBlockedApplyResult {
+    <#
+    .SYNOPSIS
+        Reports a requested change that was not made because its plan has blockers.
+    .DESCRIPTION
+        Keeps the plan details in the result so the caller can read the blockers, but
+        returns the same exit code and error as applying a blocked plan. Planning alone
+        still succeeds; only a command that was asked to make the change fails.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory command result from an existing plan.')]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Plan)
+
+    $result = New-Alm4dPlanSummaryResult -Plan $Plan
+    $message = "Nothing was changed because the plan has blockers: $(@($Plan['blockers']) -join '; ')"
+    $hint = 'Fix the blockers, then run the command again.'
+    $result.ExitCode = 4
+    $result.Errors = @([ordered]@{ code = 'plan_blocked'; message = $message; hint = $hint; retryable = $false; details = @{ planId = [string]$Plan['id']; blockers = @($Plan['blockers']) } })
+    $result.Human = @($result.Human) + @('', "Error: $message", "Hint: $hint")
+    return $result
+}
+
 function New-Alm4dAppliedPlanResult {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory command result from an existing apply result.')]
     param(
@@ -554,9 +576,8 @@ function Complete-Alm4dChangeSetPlan {
     )
     $created = New-Alm4dPlanForChangeSet -Context $Context -ChangeSetId $ChangeSetId
     $plan = $created.Plan
-    if (-not $Apply -or [string]$plan['status'] -eq 'blocked') {
-        return New-Alm4dPlanSummaryResult -Plan $plan
-    }
+    if (-not $Apply) { return New-Alm4dPlanSummaryResult -Plan $plan }
+    if ([string]$plan['status'] -eq 'blocked') { return New-Alm4dBlockedApplyResult -Plan $plan }
     $applyResult = Invoke-Alm4dApplyPlan -Context $Context -PlanId ([string]$plan['id'])
     return New-Alm4dAppliedPlanResult -Plan $plan -ApplyResult $applyResult
 }
