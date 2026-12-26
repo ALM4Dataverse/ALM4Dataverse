@@ -72,7 +72,7 @@ Describe 'Version choices' {
     # These rules don't depend on what a particular release supports, so they use a small
     # fixed catalog. The real one changes with every capability and release.
     BeforeAll {
-        function New-TestCatalog {
+        function Get-TestCatalog {
             param([string]$Latest, [string]$CurrentFirst, [string]$CurrentTemplate)
             $catalog = [ordered]@{}
             foreach ($row in @(@('1.0.0', '1.0.0', '1'), @('1.1.0', '1.2.0', '2'), @('1.3.0', '1.3.4', '2'), @('1.4.0', '1.5.0', '3'))) {
@@ -86,7 +86,7 @@ Describe 'Version choices' {
     BeforeEach {
         Mock Get-AlmLatestReleaseVersion { '1.7.0' }
         Mock Get-AlmSharedTemplateVersion { '3' }
-        Mock Get-AlmVersionProfileCatalog { New-TestCatalog -Latest '1.7.0' -CurrentFirst '1.6.0' -CurrentTemplate '3' }
+        Mock Get-AlmVersionProfileCatalog { Get-TestCatalog -Latest '1.7.0' -CurrentFirst '1.6.0' -CurrentTemplate '3' }
     }
 
     It 'offers <Ref> only newer releases: <Expected>' -ForEach @(
@@ -133,7 +133,7 @@ Describe 'Version choices' {
     It 'does not offer unreleased changes as a version to pin' {
         Mock Get-AlmLatestReleaseVersion { '1.5.0' }
         Mock Get-AlmSharedTemplateVersion { '4' }
-        Mock Get-AlmVersionProfileCatalog { New-TestCatalog -Latest '1.5.0' -CurrentFirst '1.6.0' -CurrentTemplate '4' }
+        Mock Get-AlmVersionProfileCatalog { Get-TestCatalog -Latest '1.5.0' -CurrentFirst '1.6.0' -CurrentTemplate '4' }
         @(Get-AlmSupportedVersionProfiles)[-1].Label | Should -Be 'v1.5.0'
         (Resolve-AlmVersionProfile -Ref 'main').PinOptions | Should -Be @('v1.5.0')
         @((Resolve-AlmSetupVersionState -Ref 'main').PinOptions).Count | Should -Be 0
