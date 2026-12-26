@@ -15,9 +15,10 @@ safely.
 `--site-url-env` also changed the default site variable for every set without its own. Those templates
 could be applied to the wrong site.
 
-**Do this:** if you used that option, open `alm-config.psd1` and check
-`sharepointpnp.siteUrlEnvironmentVariable`. Remove it to go back to `SHAREPOINT_SITE_URL`, or set it to the
-site the other sets should use. Upgrading doesn't change the value.
+**Do this:** if you used that option, open **Configure SharePoint PnP templates** in guided setup and check
+**Default site URL variable**. Set it to the variable the other sets should use, normally
+`SHAREPOINT_SITE_URL`. In `alm-config.psd1` it is `sharepointpnp.siteUrlEnvironmentVariable`. Upgrading
+doesn't change the value.
 
 ## v1.58.0
 

@@ -90,7 +90,8 @@ sharepointpnp = @{
 The repository configuration contains paths and environment-variable names only —
 never a site URL. Each set resolves its site URL from its own
 `siteUrlEnvironmentVariable`, or `SHAREPOINT_SITE_URL` by default. To change the default for
-every set, add a top-level `siteUrlEnvironmentVariable` in the config file. A set can also
+every set, use **Default site URL variable** in guided setup, which writes a top-level
+`siteUrlEnvironmentVariable`. The CLI has no option for it. A set can also
 declare [`dependsOn`](../setup/deployment-ordering.md).
 
 ## Per-Environment Values
