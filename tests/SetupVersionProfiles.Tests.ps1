@@ -1,14 +1,12 @@
 BeforeDiscovery {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'The test definitions below read these values during discovery.')]
-    param()
     $repoRoot = Split-Path $PSScriptRoot -Parent
     # The release tags are the evidence for the catalog. The profile catalog arrived in
     # v1.38.0; earlier releases have no catalog of their own to compare with.
     $releaseTags = @(& git -C $repoRoot tag --list 'v*' 2>$null | Where-Object { $_ -cmatch '^v\d+\.\d+\.\d+(\.\d+)?$' })
     if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cmatch '^v\d+\.\d+\.\d+(\.\d+)?$') { $releaseTags += $env:GITHUB_REF_NAME }
     $releaseTags = @($releaseTags | Sort-Object -Unique { [version]$_.Substring(1) } | Where-Object { [version]$_.Substring(1) -ge [version]'1.38.0' })
-    $releaseCases = @($releaseTags | ForEach-Object { @{ Tag = $_ } })
-    $isUpstreamCi = $env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_REPOSITORY -eq 'ALM4Dataverse/ALM4Dataverse'
+    $script:releaseCases = @($releaseTags | ForEach-Object { @{ Tag = $_ } })
+    $script:isUpstreamCi = $env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_REPOSITORY -eq 'ALM4Dataverse/ALM4Dataverse'
 }
 
 BeforeAll {
@@ -19,11 +17,11 @@ BeforeAll {
 }
 
 Describe 'Released versions' {
-    It 'has the release tags to compare with in the upstream repository' -Skip:(-not $isUpstreamCi) -TestCases @{ TagCount = $releaseCases.Count } {
+    It 'has the release tags to compare with in the upstream repository' -Skip:(-not $script:isUpstreamCi) -TestCases @{ TagCount = $script:releaseCases.Count } {
         $TagCount | Should -BeGreaterThan 0 -Because 'these checks need a checkout with every tag (fetch-depth: 0)'
     }
 
-    It 'describes <Tag> exactly as that release does' -Skip:($releaseCases.Count -eq 0) -ForEach $releaseCases {
+    It 'describes <Tag> exactly as that release does' -Skip:($script:releaseCases.Count -eq 0) -ForEach $script:releaseCases {
         [version]$Tag.Substring(1) | Should -BeLessOrEqual ([version](Get-AlmLatestReleaseVersion)) -Because 'Get-AlmLatestReleaseVersion must be set to a version before its tag is pushed. See Version Profiles in .github/contributing/maintainers.md'
 
         $source = @(& git -C $script:repoRoot show "${Tag}:setup/common/version-profiles.ps1" 2>$null) -join "`n"
