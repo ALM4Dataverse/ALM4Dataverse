@@ -1240,7 +1240,11 @@ else {
         $ALM4DataverseRef = $TargetRef
         Write-Host "Selected shared workflow reference: $sharedWorkflowReference" -ForegroundColor Green
     }
+    $setupCallerTemplateVersionForRef = Get-AlmSetupTemplateVersionForRef -RepositoryRoot $cloneRoot -Ref $sharedWorkflowReference
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
+    if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and $TargetRef -match '^[a-fA-F0-9]{40}$') {
+        $script:setupVersionState.Warnings = @($script:setupVersionState.Warnings) + "Setup can't check the template version of commit '$TargetRef'. Files are generated with template version $(Get-AlmSharedTemplateVersion), so use setup from the same commit or release."
+    }
 }
 
 # Guided setup writes generated workflow files that embed this tool's shared template

@@ -385,9 +385,10 @@ function Read-Alm4dVersionChoice {
         $choice = $choices[$choiceIndex]
         Write-Host "  [$($choiceIndex + 1)] $($choice.Label)"
     }
-    $answer = Read-Host "Choose the ALM4Dataverse version for this repository [1-$($choices.Count)] (Enter keeps current)"
+    $keepChoice = @($choices | Where-Object { $_.Action -in @('Keep', 'KeepFloating') } | Select-Object -First 1)
+    $enterHint = if ($keepChoice.Count -gt 0) { 'Enter keeps current' } else { 'Enter cancels' }
+    $answer = Read-Host "Choose the ALM4Dataverse version for this repository [1-$($choices.Count)] ($enterHint)"
     if ([string]::IsNullOrWhiteSpace([string]$answer)) {
-        $keepChoice = @($choices | Where-Object { $_.Action -in @('Keep', 'KeepFloating') } | Select-Object -First 1)
         if ($keepChoice.Count -gt 0) { return $keepChoice[0] }
         return $null
     }

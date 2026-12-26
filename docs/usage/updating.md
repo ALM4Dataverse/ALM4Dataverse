@@ -63,7 +63,7 @@ source:
 
 A bare name in the Azure DevOps setting is treated as a branch. For example, `v1.2.3`
 becomes `refs/heads/v1.2.3`. To use a tag on Azure DevOps, write
-`refs/tags/v1.2.3`.
+`refs/tags/v1.2.3`. Setup and the CLI write a release you choose, such as `v1.2.3`, in that form for you.
 
 Do not edit generated workflow or pipeline files to change the shared version. Use setup or the CLI
 **from the release you're moving to**, as described in [Update An Application](#update-an-application).

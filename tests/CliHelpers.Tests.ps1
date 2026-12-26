@@ -254,7 +254,7 @@ Describe 'alm4d configuration helpers' {
             $oldChoices = @(Get-AlmSetupVersionChoices -VersionState $oldState)
             $oldChoices[0].Label | Should -Be "Upgrade and pin to $latestTag (latest)"
             $oldChoices[0].Highlight | Should -BeTrue
-            $oldChoices[-1].Action | Should -Be 'Keep'
+            @($oldChoices | Where-Object { $_.Action -eq 'Keep' }) | Should -BeNullOrEmpty -Because 'this setup cannot generate files for v1.26.1'
             $floatingChoices = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'main'))
             $floatingChoices[0].Action | Should -Be 'KeepFloating'
             @($floatingChoices | Where-Object { $_.Action -eq 'Pin' } | ForEach-Object { $_.Ref }) | Should -Be @($latestTag)
@@ -765,6 +765,29 @@ Describe 'alm4d provider adapters in isolation' {
             $script:committedCapture.ALM4DataverseRef | Should -Be 'v1.57.1'
             $script:committedCapture.TargetRef | Should -Be 'v1.58.0'
             Should -Invoke Invoke-Alm4dApplyPlan -Times 0 -Exactly
+        }
+
+        It 'uses the release tag, not a branch, for an Azure DevOps <Command>' -ForEach @(@{ Command = 'upgrade' }, @{ Command = 'pin' }) {
+            $repo = Join-Path $TestDrive ("setup-azdo-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $repo -Force
+            Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'azDO'; repository = 'Shared'; ref = 'refs/tags/v1.57.1'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
+            & git -C $repo init --quiet | Out-Null
+            & git -C $repo remote add origin 'https://dev.azure.com/acme/proj/_git/app' | Out-Null
+            Mock Get-AlmSharedTemplateVersion { '15' }
+            Mock Get-Alm4dAzDoToken { 'synthetic-token' }
+            Mock Invoke-Alm4dSetupScript { param($ScriptPath, $Parameters) $null = $ScriptPath; $script:azdoCapture = $Parameters }
+            $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+            if ($Command -eq 'upgrade') {
+                $result = Invoke-Alm4dCli -Arguments @('setup', '--upgrade-to', 'v1.58.0', '--yes', '--local', $repo) -StateDir $state
+                $chosen = { $script:azdoCapture.TargetRef }
+            }
+            else {
+                $result = Invoke-Alm4dCli -Arguments @('version', 'pin', 'v1.58.0', '--yes', '--local', $repo) -StateDir $state
+                $chosen = { (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref }
+            }
+            $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
+            . (Join-Path $script:Alm4dRepoRoot 'setup/azdo/repository-setup-state.ps1')
+            ConvertTo-AzDoRepositoryResourceRef -Ref (& $chosen) | Should -Be 'refs/tags/v1.58.0'
         }
 
         It 'does not regenerate files for a pinned release that would reject them' {

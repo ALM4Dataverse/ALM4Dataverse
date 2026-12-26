@@ -124,10 +124,41 @@ Describe 'Version choices' {
 
     It 'lists only upgrades this setup can generate' {
         $choices = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'v1.0.0'))
-        @($choices | ForEach-Object { $_.Action }) | Should -Be @('Upgrade', 'Upgrade', 'Keep')
+        @($choices | ForEach-Object { $_.Action }) | Should -Be @('Upgrade', 'Upgrade')
         $choices[0].Label | Should -Be 'Upgrade and pin to v1.7.0 (latest)'
         $older = @(Get-AlmSetupVersionChoices -VersionState (Resolve-AlmSetupVersionState -Ref 'v1.0.0') -TemplateVersion '2' | Where-Object { $_.Action -eq 'Upgrade' })
         @($older | ForEach-Object { $_.Ref }) | Should -Be @('v1.3.4', 'v1.2.0')
+    }
+
+    It 'offers to keep a version only when this setup can generate files for it' {
+        $state = Resolve-AlmSetupVersionState -Ref 'v1.0.0'
+        $template = [string]$state.TemplateVersion
+        @(Get-AlmSetupVersionChoices -VersionState $state -TemplateVersion $template | ForEach-Object { $_.Action }) | Should -Contain 'Keep'
+        @(Get-AlmSetupVersionChoices -VersionState $state -TemplateVersion ([string]([int]$template + 1)) | ForEach-Object { $_.Action }) | Should -Not -Contain 'Keep'
+    }
+
+    It 'writes <Ref> as <Expected> for <Provider>' -ForEach @(
+        @{ Provider = 'azDO'; Ref = 'v1.5.0'; Expected = 'refs/tags/v1.5.0' }
+        @{ Provider = 'azDO'; Ref = 'refs/tags/v1.5.0'; Expected = 'refs/tags/v1.5.0' }
+        @{ Provider = 'azDO'; Ref = 'stable'; Expected = 'stable' }
+        @{ Provider = 'azDO'; Ref = ('a' * 40); Expected = ('a' * 40) }
+        @{ Provider = 'GitHub'; Ref = 'v1.5.0'; Expected = 'v1.5.0' }
+    ) {
+        ConvertTo-AlmSharedVersionRef -Provider $Provider -Ref $Ref | Should -Be $Expected
+    }
+
+    It 'does not identify a newly chosen commit from files generated for the previous version' {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $root
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') "@{ ref = 'v1.0.0' }"
+        Mock Get-AlmCallerTemplateVersion { '1' }
+        Mock Get-AlmSharedTemplateVersion { '4' }
+        function Get-OptionalAlmConfigForSetup { param($ConfigPath) $null = $ConfigPath }
+        Mock Get-OptionalAlmConfigForSetup { Import-PowerShellDataFile -LiteralPath $ConfigPath }
+        Get-AlmSetupTemplateVersionForRef -RepositoryRoot $root -Ref ('a' * 40) | Should -Be '4'
+        Get-AlmSetupTemplateVersionForRef -RepositoryRoot $root -Ref 'v1.0.0' | Should -Be '1'
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') "@{ ref = '$('a' * 40)' }"
+        Get-AlmSetupTemplateVersionForRef -RepositoryRoot $root -Ref ('a' * 40) | Should -Be '1'
     }
 
     It 'does not offer unreleased changes as a version to pin' {

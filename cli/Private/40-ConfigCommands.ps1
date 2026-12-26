@@ -339,6 +339,7 @@ function Invoke-Alm4dConfigIntent {
             $pinRef = [string]$p[0]
             if ([string]::IsNullOrWhiteSpace($pinRef)) { Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message 'version pin requires a version tag or 40-character commit SHA.' }
             Assert-Alm4dPinnableRef -Ref $pinRef
+            $pinRef = ConvertTo-AlmSharedVersionRef -Provider ([string](Get-Alm4dMapValue -Map $Config -Key 'provider')) -Ref $pinRef
             $isCommitSha = $pinRef -match '^[a-fA-F0-9]{40}$'
             $resolvedProfile = Resolve-AlmVersionProfile -Ref $pinRef
             if (-not $isCommitSha) {
@@ -373,7 +374,7 @@ function Invoke-Alm4dConfigIntent {
             if (-not $ref) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'shared source set requires --source-ref or an existing configured ref.' }
             Set-Alm4dMapValue -Map $Config -Key 'provider' -Value $provider
             Set-Alm4dMapValue -Map $Config -Key 'repository' -Value $repository
-            Set-Alm4dMapValue -Map $Config -Key 'ref' -Value $ref
+            Set-Alm4dMapValue -Map $Config -Key 'ref' -Value (ConvertTo-AlmSharedVersionRef -Provider $provider -Ref $ref)
         }
         '^cloud set$' {
             $cloud = [string]$p[0]

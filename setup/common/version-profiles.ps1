@@ -894,6 +894,30 @@ function Get-AlmSetupVersionStepGate {
     return @{ Reason = $reason; Warning = $warning }
 }
 
+function Get-AlmSetupTemplateVersionForRef {
+    <#
+    .SYNOPSIS
+        Returns the template version that identifies the version setup is about to configure.
+    .DESCRIPTION
+        Existing workflow and pipeline files describe the version in the committed
+        configuration. When a different commit was chosen, they say nothing about it, so
+        this setup's own template version is used: it's what setup will generate.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$RepositoryRoot = '',
+        [Parameter()][AllowEmptyString()][string]$Ref = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) { return '' }
+    if ($Ref -match '^[a-fA-F0-9]{40}$') {
+        $configuration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepositoryRoot 'alm-config.psd1')
+        if ($configuration -and $configuration['ref'] -and [string]$configuration['ref'] -ne $Ref) { return [string](Get-AlmSharedTemplateVersion) }
+    }
+    return [string](Get-AlmCallerTemplateVersion -RepositoryRoot $RepositoryRoot)
+}
+
 function Resolve-AlmSetupVersionState {
     <#
     .SYNOPSIS
@@ -969,6 +993,26 @@ function Get-AlmSetupVersionSummary {
     return $summary
 }
 
+function ConvertTo-AlmSharedVersionRef {
+    <#
+    .SYNOPSIS
+        Returns the alm-config.psd1 ref for a chosen version on the application's platform.
+    .DESCRIPTION
+        Azure DevOps treats a bare name as a branch, so a release tag needs its refs/tags/
+        prefix there. GitHub resolves a bare tag name, so its value stays unchanged.
+        Branches, commits and full refs are returned as they are.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Provider,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Ref
+    )
+
+    if ($Provider -eq 'azDO' -and $Ref -notmatch '^refs/' -and $null -ne (ConvertTo-AlmReleaseVersion -Ref $Ref)) { return "refs/tags/$Ref" }
+    return $Ref
+}
+
 function Get-AlmSetupVersionChoices {
     <#
     .SYNOPSIS
@@ -1027,7 +1071,9 @@ function Get-AlmSetupVersionChoices {
                 })
         }
     }
-    elseif ($VersionState.Supported -and $upgrades.Count -gt 0) {
+    # Setup can't generate files for a fixed version with another template version, so
+    # keeping it isn't a choice.
+    elseif ($VersionState.Supported -and $upgrades.Count -gt 0 -and -not (Get-AlmSetupTemplateVersionMismatchMessage -VersionState $VersionState -TemplateVersion $TemplateVersion)) {
         $choices.Add([pscustomobject]@{
                 Label     = "Keep $($VersionState.Label) (no upgrade)"
                 Ref       = [string]$VersionState.Ref
@@ -1110,7 +1156,12 @@ function Invoke-SetupVersionPreflight {
         $guidanceLines += "Unavailable at $($versionState.Label): $(@($versionState.UnsupportedFeatures) -join ', ')."
     }
     if ($versionState.Supported -and -not $versionState.Floating -and @($versionState.UpgradeOptions).Count -gt 0) {
-        $guidanceLines += 'Keep the current version or choose an optional upgrade. Upgrading pins the selected version and regenerates workflows and pipelines when setup applies.'
+        $guidanceLines += if (@($choices | Where-Object { $_.Action -eq 'Keep' }).Count -gt 0) {
+            'Keep the current version or choose an optional upgrade. Upgrading pins the selected version and regenerates workflows and pipelines when setup applies.'
+        }
+        else {
+            'This setup cannot generate files for the current version. Choose an upgrade, which pins the selected version and regenerates workflows and pipelines when setup applies.'
+        }
     }
     elseif ($versionState.Supported -and $versionState.Floating) {
         if (@($versionState.PinOptions).Count -gt 0) {

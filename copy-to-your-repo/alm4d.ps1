@@ -119,10 +119,7 @@ try {
         $sharedUrl = "$remotePrefix$([uri]::EscapeDataString($repository))"
     }
 
-    if (-not $gitHub -and $ref.StartsWith('refs/')) {
-        throw 'Specify the Azure DevOps shared branch name in alm-config.psd1 without a refs/heads/ prefix.'
-    }
-    $commitRef = $gitHub -and $ref -match '^[a-f0-9]{40}$'
+    $commitRef = $ref -match '^[a-f0-9]{40}$'
     if (-not $commitRef) {
         $branchRef = if ($ref.StartsWith('refs/')) { $ref } else { "refs/heads/$ref" }
         if ($branchRef -cnotmatch '^refs/(heads|tags)/' -or $ref.StartsWith('-')) {

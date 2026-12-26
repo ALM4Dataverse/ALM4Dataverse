@@ -930,6 +930,31 @@ function Update-AzDoVariableGroup {
     }
 }
 
+function Switch-AzDoSharedRepositoryCloneToTag {
+    <#
+    .SYNOPSIS
+        Switches the temporary shared repository clone to a newly chosen release tag.
+    .DESCRIPTION
+        Setup copies template files from this clone. When the user chooses another version,
+        the clone must move to it, or old template files would be published with the new
+        version. Stops when the shared repository doesn't have the tag.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ClonePath,
+        [Parameter(Mandatory)][string]$TagRef,
+        [Parameter()][string]$RepositoryName = ''
+    )
+
+    & git -C $ClonePath show-ref --verify --quiet $TagRef
+    if ($LASTEXITCODE -ne 0) {
+        $tag = $TagRef -replace '^refs/tags/', ''
+        throw "Shared repository '$RepositoryName' has no tag '$tag'. Update the shared repository to that release and push its tag, then run setup again. Nothing was changed."
+    }
+    & git -C $ClonePath checkout --quiet --detach $TagRef 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not check out '$TagRef' in the shared repository clone (git exit code $LASTEXITCODE)." }
+}
+
 function Set-AzDoSharedRepositoryState {
     <#
     .SYNOPSIS
@@ -1124,6 +1149,12 @@ function Set-AzDoSharedRepositoryState {
                 }
             }
             else {
+                # Earlier versions of setup wrote a release without refs/tags/. Accept it so
+                # setup can open and correct it.
+                $releaseTagRef = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $selectedSharedRepositoryRef
+                if ($repositoryRefs -notcontains $repositoryCheckoutRef -and $releaseTagRef -like 'refs/tags/*' -and $repositoryRefs -contains $releaseTagRef) {
+                    $repositoryCheckoutRef = $releaseTagRef
+                }
                 Invoke-WithErrorHandling -OperationName 'Checking out selected shared repository ref' -StatusMessage "Checking out shared repository ref '$selectedSharedRepositoryRef'..." -CaptureOutputInPanel -ScriptBlock {
                     & git -C $newClonePath checkout --detach $repositoryCheckoutRef
                     if ($LASTEXITCODE -ne 0) {

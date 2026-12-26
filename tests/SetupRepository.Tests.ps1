@@ -567,6 +567,47 @@ Describe 'Azure DevOps repository selection and working trees' {
         }
     }
 
+    It 'opens a release tag that an earlier version recorded without refs/tags/' {
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'clone') {
+                New-Item -ItemType Directory -Path (Join-Path ([string]$args[-1]) 'copy-to-your-repo') -Force | Out-Null
+            }
+            elseif ($args -contains 'for-each-ref') {
+                'refs/remotes/origin/main'
+                'refs/tags/v1.57.1'
+            }
+        }
+        $state = [ordered]@{ Repository = $null; Name = ''; Ref = ''; CopyRoot = $null; ClonePath = $null; UsesLocalCopyRoot = $false }
+        $initialization = [pscustomobject]@{ SharedRepo = $script:workingRepository; SharedRepoName = 'shared'; SharedRepositoryRef = 'v1.57.1' }
+        try {
+            $null = Set-AzDoSharedRepositoryState -RepositoryState $state -Initialization $initialization -AccessToken fake-token -UpstreamGitSource https://example.invalid/upstream
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'checkout' -and $args -contains 'refs/tags/v1.57.1' }
+        }
+        finally {
+            if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) { Remove-Item -LiteralPath $state.ClonePath -Recurse -Force }
+        }
+    }
+
+    It 'moves the template clone to the chosen release and stops when the tag is missing' {
+        $clone = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:gitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Mock git { & $script:gitPath @args; $global:LASTEXITCODE = $LASTEXITCODE }
+        & git init -q -b main $clone
+        foreach ($version in 'v1.57.1', 'v1.58.0') {
+            Set-Content -LiteralPath (Join-Path $clone 'version.txt') -NoNewline $version
+            & git -C $clone add .
+            & git -C $clone -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm $version
+            & git -C $clone tag $version
+        }
+        & git -C $clone checkout -q --detach refs/tags/v1.57.1
+
+        Switch-AzDoSharedRepositoryCloneToTag -ClonePath $clone -TagRef 'refs/tags/v1.58.0' -RepositoryName 'shared'
+        Get-Content -LiteralPath (Join-Path $clone 'version.txt') -Raw | Should -Be 'v1.58.0'
+        { Switch-AzDoSharedRepositoryCloneToTag -ClonePath $clone -TagRef 'refs/tags/v1.59.0' -RepositoryName 'shared' } | Should -Throw "*'shared' has no tag 'v1.59.0'*"
+        Get-Content -LiteralPath (Join-Path $clone 'version.txt') -Raw | Should -Be 'v1.58.0'
+    }
+
     It 'clones and checks out the selected GitHub source for Azure Repos templates' {
         Mock git {
             $global:LASTEXITCODE = 0

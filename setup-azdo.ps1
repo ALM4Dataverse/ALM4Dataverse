@@ -1239,6 +1239,10 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
         throw (Get-AlmUnsupportedVersionMessage -Ref $sharedRepositoryRef)
     }
     if ($versionPreflight.Changed) {
+        $versionPreflight.Ref = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $versionPreflight.Ref
+        if ($sharedRepoClone -and -not $useGitHubSharedSource -and $versionPreflight.Ref -like 'refs/tags/*') {
+            Switch-AzDoSharedRepositoryCloneToTag -ClonePath $sharedRepoClone -TagRef $versionPreflight.Ref -RepositoryName $sharedRepoName
+        }
         $sharedRepositoryRef = $versionPreflight.Ref
         $sharedTemplateRef = $versionPreflight.Ref
         $ALM4DataverseRef = $versionPreflight.Ref
@@ -1252,6 +1256,7 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
 }
 else {
     if (-not [string]::IsNullOrWhiteSpace($TargetRef)) {
+        $TargetRef = ConvertTo-AlmSharedVersionRef -Provider azDO -Ref $TargetRef
         $sharedRepositoryRef = $TargetRef
         $sharedTemplateRef = $TargetRef
         $ALM4DataverseRef = $TargetRef
@@ -1261,7 +1266,11 @@ else {
         $script:sharedRepositoryState.Ref = $sharedRepositoryRef
         Write-Host "Selected shared repository reference: $sharedRepositoryRef" -ForegroundColor Green
     }
+    $setupCallerTemplateVersionForRef = Get-AlmSetupTemplateVersionForRef -RepositoryRoot $mainRepoWorkingRoot -Ref $sharedRepositoryRef
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
+    if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and $TargetRef -match '^[a-fA-F0-9]{40}$') {
+        $script:setupVersionState.Warnings = @($script:setupVersionState.Warnings) + "Setup can't check the template version of commit '$TargetRef'. Files are generated with template version $(Get-AlmSharedTemplateVersion), so use setup from the same commit or release."
+    }
 }
 
 # Guided setup writes generated pipeline files that embed this tool's shared template

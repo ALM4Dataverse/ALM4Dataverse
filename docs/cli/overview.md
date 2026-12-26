@@ -168,8 +168,9 @@ $tag = 'vX.Y.Z' # a release listed by version status
 ```
 
 Without `--upgrade-to` or `--pin-to`, interactive setup shows the keep, upgrade and pin
-choices (the latest upgrade is highlighted). Non-interactive setup keeps a supported
-older fixed version unless `--upgrade-to` is passed, and still requires an explicit
+choices (the latest upgrade is highlighted). Non-interactive setup keeps a fixed version
+unless `--upgrade-to` is passed. If that release uses an older template version than this CLI, setup can't
+keep it: it stops with exit code `4`, and the menu offers only upgrades. Setup still requires an explicit
 choice when following a branch or using an unrecognized version.
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects

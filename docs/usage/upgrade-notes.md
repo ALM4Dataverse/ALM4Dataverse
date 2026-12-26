@@ -29,6 +29,21 @@ setup opens, and they stop with exit code `2` when combined with `--apply-config
 script that only changes the version can use `alm4d version pin`. Once that change is on the default
 branch, run `setup --apply-config`.
 
+Setup also stops with exit code `4` when the configured release uses an older template version than the
+CLI, because it would generate files that release rejects. Use `--upgrade-to`, or run setup from that
+release.
+
+### Check Azure DevOps Applications Pinned To A Release
+
+**You'll see:** in earlier versions, choosing a release in setup or the CLI for an Azure DevOps
+application wrote a bare version such as `ref = 'v1.57.1'`. Azure DevOps pipelines read that as a branch,
+so they can't load their templates unless the shared repository has a branch with that name. `./alm4d.ps1`
+also refused the correct `refs/tags/v1.57.1` form.
+
+**Do this:** make sure your shared repository has the release tag, then upgrade with guided setup or
+`setup --upgrade-to`. Both now write the `refs/tags/` form and update `alm4d.ps1`. If `alm-config.psd1` has a bare version and you aren't upgrading, change `ref` to
+`refs/tags/<version>` and regenerate the pipelines.
+
 ## v1.58.0
 
 ### Blocked `alm4d` Changes Return Exit Code 4

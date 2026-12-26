@@ -1755,7 +1755,7 @@ function Invoke-GitHubBranchAwareSetup {
     if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $SharedWorkflowReference }
     if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $ALM4DataverseRef }
     $documentationRef = $setupVersionRef
-    $setupCallerTemplateVersion = Get-AlmCallerTemplateVersion -RepositoryRoot $CloneRoot
+    $setupCallerTemplateVersion = Get-AlmSetupTemplateVersionForRef -RepositoryRoot $CloneRoot -Ref $setupVersionRef
     $setupVersionProfile = Resolve-AlmVersionProfile -Ref $setupVersionRef -CallerTemplateVersion $setupCallerTemplateVersion
     $script:SetupVersionProfile = $setupVersionProfile
     $setupVersionConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')

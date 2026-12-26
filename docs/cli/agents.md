@@ -45,8 +45,9 @@ The interactive `setup` command starts guided setup directly for a person or an 
 with an interactive terminal. Before launching the wizard it checks the configured
 ALM4Dataverse version and shows keep, optional upgrade and pin choices when relevant.
 In non-interactive mode, pass `--keep-floating` when following a moving branch, or
-`--pin-to <version>` / `--upgrade-to <version>` to use a fixed version; an older fixed
-version is kept unless `--upgrade-to` is supplied.
+`--pin-to <version>` / `--upgrade-to <version>` to use a fixed version; a fixed version
+is kept unless `--upgrade-to` is supplied. Setup stops with exit code `4` if the kept release uses an
+older template version than the CLI.
 
 A single resource or day-2 mutation plans and applies immediately. In JSON mode,
 `--yes` is required to confirm apply; without it the command returns

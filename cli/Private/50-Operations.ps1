@@ -1263,6 +1263,7 @@ function Invoke-Alm4dSetupCommand {
     $pinRef = [string](Get-Alm4dOption -Context $Context -Name 'pin-to' -Default '')
     $upgradeRef = [string](Get-Alm4dOption -Context $Context -Name 'upgrade-to' -Default '')
     $keepFloating = [bool](Get-Alm4dOption -Context $Context -Name 'keep-floating' -Default $false)
+    $applyConfig = [bool](Get-Alm4dOption -Context $Context -Name 'apply-config' -Default $false)
     if ($pinRef -and $upgradeRef) {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message 'Use either --pin-to or --upgrade-to, not both.'
     }
@@ -1293,7 +1294,8 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     elseif ($versionState.Floating) {
-        if (-not $pinRef -and -not $keepFloating) {
+        # ApplyConfig uses the committed version, so there is no version to choose.
+        if (-not $pinRef -and -not $keepFloating -and ($Context.Global.NoInput -or -not $applyConfig)) {
             if ($Context.Global.NoInput) {
                 Stop-Alm4d -ExitCode 6 -Code 'floating_ref_choice_required' -Message "The repository follows the moving branch '$($versionState.Ref)'. Choose whether to keep following it or pin a fixed version before running setup." -Hint 'Pass --keep-floating to keep automatic updates, or --pin-to <version|sha> to pin a fixed version.'
             }
@@ -1305,7 +1307,7 @@ function Invoke-Alm4dSetupCommand {
             else { $pinRef = [string]$selectedChoice.Ref }
         }
     }
-    elseif (-not $pinRef -and @($versionState.UpgradeOptions).Count -gt 0 -and -not $Context.Global.NoInput) {
+    elseif (-not $pinRef -and @($versionState.UpgradeOptions).Count -gt 0 -and -not $Context.Global.NoInput -and -not $applyConfig) {
         $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
         if ($null -eq $selectedChoice) {
             Stop-Alm4d -ExitCode 6 -Code 'version_choice_declined' -Message 'Setup was cancelled before choosing whether to upgrade the shared version.'
@@ -1316,7 +1318,8 @@ function Invoke-Alm4dSetupCommand {
     }
     if ($pinRef) {
         Assert-Alm4dPinnableRef -Ref $pinRef
-        if ([bool](Get-Alm4dOption -Context $Context -Name 'apply-config' -Default $false)) {
+        $pinRef = ConvertTo-AlmSharedVersionRef -Provider ([string]$target.Provider) -Ref $pinRef
+        if ($applyConfig) {
             Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--apply-config regenerates files from the committed configuration, so it cannot be combined with --pin-to or --upgrade-to.' -Hint 'Leave out --apply-config to change the version and regenerate the files together in guided setup.'
         }
     }
