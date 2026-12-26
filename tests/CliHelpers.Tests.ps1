@@ -129,6 +129,7 @@ Describe 'alm4d configuration helpers' {
         }
 
         It 'resolves declarative version profiles and capability classifications' {
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             $catalog = Get-AlmVersionProfileCatalog
             $catalog.Keys | Should -Contain 'v1.26.1'
             $catalog.Keys | Should -Contain 'current'
@@ -239,6 +240,7 @@ Describe 'alm4d configuration helpers' {
             @(Get-AlmUnsupportedConfigKey -Config @{} -VersionProfile @{ Supported = $false }).Count | Should -Be 0
 
             $supported = @(Get-AlmSupportedVersionProfiles)
+            Mock Get-AlmSharedTemplateVersion { (Resolve-AlmVersionProfile -Ref "v$(Get-AlmLatestReleaseVersion)").TemplateVersion }
             $latestTag = "v$(Get-AlmLatestReleaseVersion)"
             $supported[-1].Label | Should -Be $latestTag
             $oldState = Resolve-AlmSetupVersionState -Ref 'v1.26.1'
