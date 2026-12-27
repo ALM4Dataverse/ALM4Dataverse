@@ -556,6 +556,11 @@ Describe 'Azure DevOps BUILD version branch resolution' {
         $script:prBuildConfigRoot = Join-Path $TestDrive 'pr-build-config'
         New-Item -ItemType Directory -Path $script:prBuildConfigRoot -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:prBuildConfigRoot 'alm-config.psd1') -Value "@{ buildVersion = @{ default = '1.0'; branches = @{ main = '2.5' } } }"
+        $script:savedTargetBranch = $env:ALM_BUILD_TARGET_BRANCH
+    }
+
+    AfterEach {
+        $env:ALM_BUILD_TARGET_BRANCH = $script:savedTargetBranch
     }
 
     It 'resolves the version step for a pull-request merge ref from its target branch' {
@@ -564,10 +569,10 @@ Describe 'Azure DevOps BUILD version branch resolution' {
             Replace('. "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"', ". '$($script:buildResolutionRepoRoot)/pipelines/scripts/common.ps1'").
             Replace('"$(Pipeline.Workspace)/self"', "'$($script:prBuildConfigRoot)'").
             Replace('"$(Build.SourceBranch)"', "'refs/pull/42/merge'").
-            Replace('"$(System.PullRequest.TargetBranch)"', "'main'").
             Replace('"$(Build.BuildId)"', "'42'").
             Replace('$(Build.Repository.Name)', 'Example')
 
+        $env:ALM_BUILD_TARGET_BRANCH = 'main'
         $output = & ([scriptblock]::Create($scriptText)) 6>&1 | Out-String
 
         $output | Should -Match '##vso\[build\.updatebuildnumber\]Example-2\.5\.42-main'
@@ -580,10 +585,11 @@ Describe 'Azure DevOps BUILD version branch resolution' {
             Replace('. "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"', ". '$($script:buildResolutionRepoRoot)/pipelines/scripts/common.ps1'").
             Replace('"$(Pipeline.Workspace)/self"', "'$($script:prBuildConfigRoot)'").
             Replace('"$(Build.SourceBranch)"', "'refs/heads/develop'").
-            Replace('"$(System.PullRequest.TargetBranch)"', "'`$(System.PullRequest.TargetBranch)'").
             Replace('"$(Build.BuildId)"', "'43'").
             Replace('$(Build.Repository.Name)', 'Example')
 
+        # Azure DevOps leaves an undefined variable as literal macro text.
+        $env:ALM_BUILD_TARGET_BRANCH = '$(System.PullRequest.TargetBranch)'
         $output = & ([scriptblock]::Create($scriptText)) 6>&1 | Out-String
 
         $output | Should -Match 'Resolved BUILD version 1\.0\.43-develop'
