@@ -181,6 +181,7 @@ Describe 'GitLab job helpers' {
             if ($Path -like 'pipelines/11/jobs*') {
                 return @(
                     [pscustomobject]@{ id = 110; name = 'build'; status = 'success'; artifacts_file = @{ filename = 'artifacts.zip' } }
+                    [pscustomobject]@{ id = 19360430727; name = 'build'; status = 'success'; artifacts_file = @{ filename = 'artifacts.zip' } }
                     [pscustomobject]@{ id = 111; name = 'deploy-test'; status = 'success'; artifacts_file = $null }
                 )
             }
@@ -202,10 +203,10 @@ Describe 'GitLab job helpers' {
             $metadata = if ($Destination -like '*branch*') { '{"version":"1.0.11-main","tag":"v1.0.11-main","branch":"main","sourceCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}' } else { '{"version":"1.0.12-main","tag":"v1.0.12-main","branch":"main","sourceCommit":"cccccccccccccccccccccccccccccccccccccccc"}' }
             Set-Content -LiteralPath (Join-Path $Destination 'build-version.json') -Value $metadata
         }
-        (Find-GitLabBuildJob -PipelineId '11').id | Should -Be 110
+        (Find-GitLabBuildJob -PipelineId '11').id | Should -Be 19360430727
         $explicit = Resolve-GitLabBuildArtifact -Branch 'main' -PipelineId '11' -Destination (Join-Path $TestDrive 'artifact-explicit')
         $explicit.PipelineId | Should -Be '11'
-        $explicit.JobId | Should -Be '110'
+        $explicit.JobId | Should -Be '19360430727'
         $explicit.Version | Should -Be '1.0.12-main'
         $discovered = Resolve-GitLabBuildArtifact -Branch 'main' -Destination (Join-Path $TestDrive 'artifact-branch')
         $discovered.PipelineId | Should -Be '12'

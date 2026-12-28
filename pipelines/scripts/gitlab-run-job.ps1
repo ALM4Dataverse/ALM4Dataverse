@@ -215,7 +215,7 @@ function Find-GitLabBuildJob {
             [string](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'name') -ieq 'build' -and
             [string](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'status') -eq 'success' -and
             $null -ne (Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'artifacts_file')
-        }) | Sort-Object { [int](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'id') } -Descending | Select-Object -First 1
+        }) | Sort-Object { [long](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'id') } -Descending | Select-Object -First 1
     return $buildJob
 }
 
