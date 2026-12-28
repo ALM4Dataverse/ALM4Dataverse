@@ -20,7 +20,7 @@ it does and what stays with you](responsibilities.md) and a trial on one of your
 > **Check approvals before you choose GitHub.** For a private repository, GitHub enforces required reviewers only on
 > Enterprise Cloud. On Pro or Team, ALM4Dataverse can check that a build passed the previous stage, but nothing stops
 > one person from releasing alone. Azure DevOps includes approval checks. See [choosing between
-> them](../setup/platform-limitations.md#choosing-between-github-and-azure-devops).
+> them](../setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab).
 
 ## Choose A Route
 

@@ -266,19 +266,19 @@ function Get-AlmDeploymentBuildIdentity {
         }
     }
     if ([string]::IsNullOrWhiteSpace($identity.Provider)) {
-        $identity.Provider = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) { 'github' } elseif (-not [string]::IsNullOrWhiteSpace($env:TF_BUILD)) { 'azdo' } else { '' }
+        $identity.Provider = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) { 'github' } elseif (-not [string]::IsNullOrWhiteSpace($env:TF_BUILD)) { 'azdo' } elseif (-not [string]::IsNullOrWhiteSpace($env:GITLAB_CI)) { 'gitlab' } else { '' }
     }
     if ([string]::IsNullOrWhiteSpace($identity.RunId)) {
-        $identity.RunId = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)) { $env:GITHUB_RUN_ID } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_BUILDID)) { $env:BUILD_BUILDID } else { '' }
+        $identity.RunId = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)) { $env:GITHUB_RUN_ID } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_BUILDID)) { $env:BUILD_BUILDID } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_PIPELINE_ID)) { $env:CI_PIPELINE_ID } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_JOB_ID)) { $env:CI_JOB_ID } else { '' }
     }
     if ([string]::IsNullOrWhiteSpace($identity.RunNumber)) {
-        $identity.RunNumber = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_NUMBER)) { $env:GITHUB_RUN_NUMBER } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_BUILDNUMBER)) { $env:BUILD_BUILDNUMBER } else { '' }
+        $identity.RunNumber = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_NUMBER)) { $env:GITHUB_RUN_NUMBER } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_BUILDNUMBER)) { $env:BUILD_BUILDNUMBER } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_PIPELINE_IID)) { $env:CI_PIPELINE_IID } else { '' }
     }
     if ([string]::IsNullOrWhiteSpace($identity.Branch)) {
-        $identity.Branch = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REF_NAME)) { $env:GITHUB_REF_NAME } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH)) { $env:BUILD_SOURCEBRANCH } else { '' }
+        $identity.Branch = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REF_NAME)) { $env:GITHUB_REF_NAME } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH)) { $env:BUILD_SOURCEBRANCH } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_COMMIT_REF_NAME)) { $env:CI_COMMIT_REF_NAME } else { '' }
     }
     if ([string]::IsNullOrWhiteSpace($identity.SourceCommit)) {
-        $identity.SourceCommit = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) { $env:GITHUB_SHA } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) { $env:BUILD_SOURCEVERSION } else { '' }
+        $identity.SourceCommit = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) { $env:GITHUB_SHA } elseif (-not [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) { $env:BUILD_SOURCEVERSION } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_COMMIT_SHA)) { $env:CI_COMMIT_SHA } else { '' }
     }
     return $identity
 }

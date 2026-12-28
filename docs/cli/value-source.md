@@ -1,7 +1,9 @@
 # Environment value source commands
 
 Show or change the per-environment variable and secret sources stored in
-`environmentValueSources`. GitHub and Azure DevOps variables and secrets remain the default.
+`environmentValueSources`. `value-source set --variables-mode` and `--secrets-mode` accept the literal values
+`provider` or `repository` and `provider` or `keyVault`. GitHub, Azure DevOps and GitLab
+variables and secrets remain the default.
 Repository variables files store deployment values on a branch separate from artifact
 build branches; leaving `--variables-branch` blank uses the current branch and produces a
 not-recommended warning.

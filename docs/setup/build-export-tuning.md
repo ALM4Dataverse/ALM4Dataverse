@@ -246,10 +246,12 @@ are copied back to the outer artifact directory when it is available.
   version; `'prerelease'` is not supported by the Windows MSI path. Repositories without
   Package Deployer keep the .NET tool path on Windows.
 - `setup-github.ps1` generates GitHub BUILD and DEPLOY jobs on `windows-latest` when
-  `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
-  setup after enabling the setting to regenerate existing workflows and pipelines.
-  Manually maintained GitHub workflows and Azure DevOps pipelines must use Windows agents
-  for both stages. IMPORT does not use Package Deployer, so its runner is unaffected.
+  `usePackageDeployer` is enabled and no explicit runner override is configured.
+  `setup-gitlab.ps1` uses the configured GitLab runner tags and image; the default
+  `windows` tag must match a Windows runner. Rerun setup after enabling the setting to
+  regenerate existing workflows and pipelines. Manually maintained GitHub workflows,
+  Azure DevOps pipelines and GitLab pipelines must use Windows agents for both stages.
+  IMPORT does not use Package Deployer, so its runner is unaffected.
 - Package Deployer deployment applies to `DEPLOY` and BUILD validation operations.
   `UseUnmanagedSolutions` (IMPORT) and any solution that sets `deployUnmanaged = $true`
   use the script-based deployment path; IMPORT also skips Package Deployer package
@@ -257,10 +259,12 @@ are copied back to the outer artifact directory when it is available.
   package itself, script-based deployment steps run without recursively invoking package
   deploy. A configured `deployUnmanaged = $true` solution emits ALM-119 in guided setup
   and BUILD.
-- Job containers are not validated for the Windows .NET Framework, PowerShell 7 and PAC
-  MSI requirements, and GitHub-hosted Windows runners do not support container jobs.
-  Remove `container.image` from BUILD and DEPLOY runners or validate a self-hosted
-  container; setup and BUILD emit ALM-119 when one is configured.
+- Job containers and GitLab images are not validated for the Windows .NET Framework,
+  PowerShell 7 and PAC MSI requirements, and GitHub-hosted Windows runners do not support
+  container jobs. A GitLab job image replaces the runner shell environment. Remove
+  `container.image` (GitHub or Azure DevOps) or `image` (GitLab) from BUILD and DEPLOY
+  runners or validate a self-hosted container or image; setup and BUILD emit ALM-119
+  when one is configured.
 - `requiresDataverse = $false` is rejected as a validation error when
   `usePackageDeployer` is enabled. BUILD needs at least one solution entry so it can
   package a managed solution.

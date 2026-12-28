@@ -293,8 +293,8 @@ function Test-Alm4dConfigData {
         }
     }
     $provider = [string]$Config['provider']
-    if ($provider -and $provider -notin @('GitHub', 'azDO')) {
-        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'provider'; Message = "Provider must be 'GitHub' or 'azDO'." })
+    if ($provider -and $provider -notin @('GitHub', 'azDO', 'GitLab')) {
+        $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'provider'; Message = "Provider must be 'GitHub', 'azDO' or 'GitLab'." })
     }
     if ($provider -and [string]::IsNullOrWhiteSpace([string]$Config['repository'])) {
         $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'repository'; Message = 'A shared repository is required when provider is set.' })

@@ -131,16 +131,18 @@ you want to version.
 | `fabricCliVersion` | String | `'1.9.0'`; exact Fabric CLI (`ms-fabric-cli`) version, `''` for latest stable, or `'prerelease'`. Exact pins are recommended. |
 | `fabric` | Hashtable | `@{ workspaces = @() }`; workspace-scoped Power BI and Fabric items. See [Power BI and Fabric workspaces](../usage/powerbi-fabric.md). |
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation, and for bounded parallel export, hook, operation-budget and configuration-data worker waits. |
-| `provider` | String | Empty until setup; `GitHub` or `azDO`. |
-| `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
+| `provider` | String | Empty until setup; `GitHub`, `azDO` or `GitLab`. |
+| `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. For GitLab, `repository` is the shared project path (`group/project` or nested groups). |
 | `GitHubUseEnvironments` | Boolean | `$true`; use GitHub environments for credential scoping. |
 | `GitHubDeploymentPromotionMode` | String | `'manual-gate-tag'`; or `'environment-approval'`. |
 | `GitHubUseRepositoryVariablePrefix` | Boolean | `$true`; prefix repository-level variables by environment. |
 | `GitHubUseImmutableWifSubject` | Boolean | `$false`; use immutable owner/repository IDs in GitHub OIDC subjects. |
+| `GitLabDeploymentPromotionMode` | String | `'manual'`; or `'environment-approval'`. |
+| `GitLabUseProtectedEnvironments` | Boolean | `$true`; protect GitLab deployment environments. |
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
 | `runner` | Hashtable | Optional platform defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
-| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. GitHub or Azure DevOps storage is the default. |
+| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. GitHub, Azure DevOps or GitLab storage is the default. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template. See [Solution Checker](../setup/solutions-and-solution-checker.md#solution-checker). |
@@ -153,12 +155,14 @@ you want to version.
 
 The setup scripts store platform and repository-generation settings in
 `alm-config.psd1`. They use these values to seed future edits and generate the
-GitHub Actions workflow and Azure DevOps pipeline files. GitHub and Azure DevOps share `provider`, `repository`, and
-`ref`; platform-specific options remain flat and use the `GitHub` or `azDO` prefix.
+GitHub Actions workflow, Azure DevOps pipeline and GitLab CI pipeline files. GitHub,
+Azure DevOps and GitLab share `provider`, `repository`, and `ref`; platform-specific
+options remain flat and use the `GitHub`, `azDO` or `GitLab` prefix.
 
 `repository` identifies the shared ALM4Dataverse source repository, not the
-application repository. For GitHub it is an `owner/repository` name; for Azure
-DevOps it is the shared repository name. `ref` is the shared source branch/ref.
+application repository. For GitHub it is an `owner/repository` name; for GitLab it is
+a `group/project` path, including nested groups; for Azure DevOps it is the shared
+repository name. `ref` is the shared source branch/ref.
 The exact branch names under `branches` identify application branches and must
 match the branches used by the platform. Use plain branch names such as `main`
 or `feature/customer-import`, without a `refs/heads/` prefix. On Azure DevOps,
@@ -175,6 +179,11 @@ Each `branches.<branch>` entry can set:
 | `scheduledAnalysisEnvironments` | Array of strings | Subset of deployment environments checked by scheduled COMPARE runs; omitted or `@()` disables scheduled analysis. Manual COMPARE runs can still select any deployment environment. |
 | `buildValidation.environmentName` | String | BUILD validation environment for that branch; `''` disables validation there. |
 | `buildValidation.baselineRelease` | String | Optional baseline selector used by BUILD for that branch. |
+
+For GitLab, `developmentEnvironment` must be `Dev-<branch>` and
+`buildValidation.environmentName` must be `Build-<branch>`. The generated pipeline attaches
+those convention names dynamically so one job can run for every configured branch. Setup
+writes the convention names and rejects a different name.
 
 For example:
 
@@ -211,7 +220,10 @@ For example:
 
 For Azure DevOps, set `provider = 'azDO'`, use the shared Azure DevOps repository
 name in `repository`, set its branch in `ref`, and use
-`azDOUseAlm4DataverseExtension` instead of the GitHub-specific options. Do not put
+`azDOUseAlm4DataverseExtension` instead of the GitHub-specific options. For GitLab,
+set `provider = 'GitLab'`, use the shared project path in `repository`, set its branch
+or tag in `ref`, and use `GitLabDeploymentPromotionMode` and
+`GitLabUseProtectedEnvironments` instead of the GitHub-specific options. Do not put
 credentials, tenant IDs, or environment URLs in this metadata; setup stores
 credential values in the platform's environment configuration.
 
@@ -221,8 +233,9 @@ workflow or pipeline files. An existing repository without configured branches s
 with its default branch and empty environment mappings; configure those values in the
 guided editor and commit the config before applying it.
 
-Run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` to regenerate and
-publish workflow and pipeline files from the config committed on the repository's default branch. This
+Run `setup-github.ps1 -ApplyConfig`, `setup-azdo.ps1 -ApplyConfig` or
+`setup-gitlab.ps1 -ApplyConfig` to regenerate and publish workflow and pipeline files
+from the config committed on the repository's default branch. This
 mode requires `provider`, non-empty `repository` and `ref` strings, and a non-empty
 `branches` map. It skips settings editors and platform-resource provisioning; it still
 previews the config and generated files and asks how to publish each branch. Its

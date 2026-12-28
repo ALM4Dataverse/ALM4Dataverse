@@ -101,6 +101,8 @@ $SetupAzDoBootstrapLibPlaceholder  = '__SETUP_AZDO_BOOTSTRAP_LIB__'
 $SetupAzDoLibPlaceholder           = '__SETUP_AZDO_LIB__'
 $SetupGitHubBootstrapLibPlaceholder = '__SETUP_GITHUB_BOOTSTRAP_LIB__'
 $SetupGitHubLibPlaceholder         = '__SETUP_GITHUB_LIB__'
+$SetupGitLabBootstrapLibPlaceholder = '__SETUP_GITLAB_BOOTSTRAP_LIB__'
+$SetupGitLabLibPlaceholder         = '__SETUP_GITLAB_LIB__'
 
 $SetupSourceDirectory = Join-Path $ScriptDir 'setup'
 $SetupSourceManifestPath = Join-Path $SetupSourceDirectory 'setup-sources.psd1'
@@ -111,7 +113,7 @@ if (-not (Test-Path -LiteralPath $SetupSourceManifestPath -PathType Leaf)) {
 
 try {
     $setupSourceManifest = Import-PowerShellDataFile -LiteralPath $SetupSourceManifestPath
-    foreach ($sourceGroup in @('Common', 'AzDoBootstrap', 'AzDo', 'GitHubBootstrap', 'GitHub')) {
+    foreach ($sourceGroup in @('Common', 'AzDoBootstrap', 'AzDo', 'GitHubBootstrap', 'GitHub', 'GitLabBootstrap', 'GitLab')) {
         if (-not $setupSourceManifest.ContainsKey($sourceGroup) -or @($setupSourceManifest[$sourceGroup]).Count -eq 0) {
             throw "Setup source manifest is missing the '$sourceGroup' source list."
         }
@@ -151,6 +153,8 @@ try {
     $azdoLibraryContent = ConvertTo-EmbeddedSetupSource -Content (Get-SetupSourceContent -RelativePaths $setupSourceManifest.AzDo)
     $githubBootstrapLibraryContent = ConvertTo-EmbeddedSetupSource -Content (Get-SetupSourceContent -RelativePaths $setupSourceManifest.GitHubBootstrap)
     $githubLibraryContent = ConvertTo-EmbeddedSetupSource -Content (Get-SetupSourceContent -RelativePaths $setupSourceManifest.GitHub)
+    $gitlabBootstrapLibraryContent = ConvertTo-EmbeddedSetupSource -Content (Get-SetupSourceContent -RelativePaths $setupSourceManifest.GitLabBootstrap)
+    $gitlabLibraryContent = ConvertTo-EmbeddedSetupSource -Content (Get-SetupSourceContent -RelativePaths $setupSourceManifest.GitLab)
 }
 catch {
     Write-Host "ERROR: Could not assemble setup source: $($_.Exception.Message)" -ForegroundColor Red
@@ -290,6 +294,18 @@ Invoke-ProcessSetupScript `
     -BootstrapLibraryPlaceholder $SetupGitHubBootstrapLibPlaceholder `
     -BootstrapLibraryContent $githubBootstrapLibraryContent
 
+# Step 3b: Process setup-gitlab.ps1
+Write-Host "Step 3b: Processing setup-gitlab.ps1 ..." -ForegroundColor Yellow
+Invoke-ProcessSetupScript `
+    -SourceFile  (Join-Path $ScriptDir 'setup-gitlab.ps1') `
+    -OutputFile  (Join-Path $OutputDir 'setup-gitlab.ps1') `
+    -ScriptLabel 'setup-gitlab.ps1' `
+    -PlaceholdersToVerify @($Alm4DataverseRefPlaceholder, $Alm4DataverseVersionPlaceholder, $RnwoodDataverseVersionPlaceholder, $SetupCommonLibPlaceholder, $SetupGitLabBootstrapLibPlaceholder, $SetupGitLabLibPlaceholder) `
+    -ProviderLibraryPlaceholder $SetupGitLabLibPlaceholder `
+    -ProviderLibraryContent $gitlabLibraryContent `
+    -BootstrapLibraryPlaceholder $SetupGitLabBootstrapLibPlaceholder `
+    -BootstrapLibraryContent $gitlabBootstrapLibraryContent
+
 # Step 4: Package the alm4d CLI with the shared setup and runtime sources it loads.
 Write-Host "Step 4: Packaging alm4d CLI ..." -ForegroundColor Yellow
 $cliPackagePath = Join-Path $OutputDir 'alm4d-cli.zip'
@@ -306,7 +322,7 @@ try {
         Copy-Item -LiteralPath $sourceDirectory -Destination $destinationDirectory -Recurse -Force
     }
     Copy-Item -LiteralPath (Join-Path $ScriptDir 'alm-config-defaults.psd1') -Destination (Join-Path $cliStagingPath 'alm-config-defaults.psd1') -Force
-    foreach ($generatedSetupName in @('setup-github.ps1', 'setup-azdo.ps1')) {
+    foreach ($generatedSetupName in @('setup-github.ps1', 'setup-azdo.ps1', 'setup-gitlab.ps1')) {
         $generatedSetupPath = Join-Path $OutputDir $generatedSetupName
         if (-not (Test-Path -LiteralPath $generatedSetupPath -PathType Leaf)) {
             throw "Generated setup script not found for CLI packaging: $generatedSetupPath"
@@ -331,7 +347,7 @@ Write-Host "Step 5: Generating SHA256SUMS ..." -ForegroundColor Yellow
 $checksumPath = Join-Path $OutputDir 'SHA256SUMS'
 $checksumLines = [System.Collections.Generic.List[string]]::new()
 try {
-    foreach ($assetName in @('setup-azdo.ps1', 'setup-github.ps1', 'alm4d-cli.zip')) {
+    foreach ($assetName in @('setup-azdo.ps1', 'setup-github.ps1', 'setup-gitlab.ps1', 'alm4d-cli.zip')) {
         $assetPath = Join-Path $OutputDir $assetName
         if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) {
             throw "Release asset not found for checksum generation: $assetPath"
@@ -358,6 +374,7 @@ Write-Host ""
 Write-Host "Output files:"
 Write-Host "  $(Join-Path $OutputDir 'setup-azdo.ps1')"
 Write-Host "  $(Join-Path $OutputDir 'setup-github.ps1')"
+Write-Host "  $(Join-Path $OutputDir 'setup-gitlab.ps1')"
 Write-Host "  $cliPackagePath"
 Write-Host "  $checksumPath"
 Write-Host ""

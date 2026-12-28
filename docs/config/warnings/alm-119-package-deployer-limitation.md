@@ -13,10 +13,7 @@ finding names the affected setting:
   no entry under `solutions`, BUILD cannot create the Package Deployer package and fails.
 - **Prerelease Power Platform CLI.** `pacCliVersion = 'prerelease'` cannot be installed by
   the Windows Power Platform CLI MSI launcher that Package Deployer uses on Windows.
-- **Job container configured.** A BUILD or DEPLOY runner sets `container.image`. Package
-  Deployer requires a Windows host with .NET Framework 4.7.2, PowerShell 7 and the
-  Power Platform CLI MSI launcher; job containers are not validated for these tools, and
-  GitHub-hosted Windows runners do not support job containers.
+- **Job container or GitLab image configured.** A BUILD or DEPLOY runner sets `container.image` for GitHub or Azure DevOps, or `image` for GitLab. Package Deployer requires a Windows host with .NET Framework 4.7.2, PowerShell 7 and the Power Platform CLI MSI launcher; job containers and GitLab images are not validated for these tools, and GitHub-hosted Windows runners do not support job containers. A GitLab job image replaces the runner shell environment.
 
 ## Potential impact
 
@@ -29,7 +26,7 @@ Use guided setup to resolve each finding:
 - **Unmanaged solution:** open **Configure solutions**, edit the solution and turn off unmanaged package deployment. Alternatively set `deployUnmanaged = $false` in `alm-config.psd1` or set `usePackageDeployer = $false`.
 - **No solution:** open **Configure solutions** and add the managed solution, or set `usePackageDeployer = $false`.
 - **Prerelease PAC CLI:** open **Advanced > Runtime dependencies** and set PAC CLI to the latest stable release or an exact version. Alternatively edit `pacCliVersion` (`''` for latest stable or an exact version) or set `usePackageDeployer = $false`.
-- **Job container:** open **Advanced > Configure job runners** and remove `container.image` from the BUILD and DEPLOY runners. Alternatively remove it in `alm-config.psd1` or verify a self-hosted container provides the required Windows tools.
+- **Job container or GitLab image:** open **Advanced > Configure job runners** and remove `container.image` for GitHub or Azure DevOps, or `image` for GitLab, from the BUILD and DEPLOY runners. Alternatively remove it in `alm-config.psd1` or verify a self-hosted container or GitLab image provides the required Windows tools.
 
 Additional requirements fail validation rather than warning: `usePackageDeployer`
 requires `requiresDataverse = $true`, and the selected runner must be Windows (see

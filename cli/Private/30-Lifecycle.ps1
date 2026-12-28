@@ -741,7 +741,7 @@ function Write-Alm4dGitAuthenticationConfig {
         $lines = @($block.Lines)
         $meaningful = @($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         if ($matched -eq $block -and -not $Basic -and $meaningful.Count -eq 0) { continue }
-        if (-not $targetHeader -and $meaningful.Count -eq 0 -and $block.Header -match '^\[http "https://(?:github\.com|dev\.azure\.com)/"\]$') { continue }
+        if (-not $targetHeader -and $meaningful.Count -eq 0 -and $block.Header -match '^\[http "https://(?:github\.com|dev\.azure\.com|gitlab\.com)/"\]$') { continue }
         $output.Add($block.Header)
         foreach ($line in $lines) { $output.Add($line) }
     }
@@ -764,6 +764,11 @@ function Set-Alm4dGitAuthentication {
         $token = Get-Alm4dAzDoToken -Optional
         $urlPrefix = 'https://dev.azure.com/'
     }
+    elseif ($Provider -eq 'GitLab') {
+        $token = Get-Alm4dGitLabToken -Optional
+        $urlPrefix = "$(Get-Alm4dGitLabBaseUrl)/"
+        $userName = 'oauth2'
+    }
     if (-not $token) { return }
     $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$token"))
     Write-Alm4dGitAuthenticationConfig -RepositoryPath $RepositoryPath -UrlPrefix $urlPrefix -Basic $basic
@@ -782,7 +787,7 @@ function Clear-Alm4dGitAuthentication {
     if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) {
         $content = [System.IO.File]::ReadAllText($gitConfigPath)
         # Remove the empty host sections left after dropping our temporary headers.
-        $content = [regex]::Replace($content, '(?ms)^\[http "https://(?:github\.com|dev\.azure\.com)/[^"]*"\]\r?\n(?=^\[|\z)', '')
+        $content = [regex]::Replace($content, '(?ms)^\[http "https://(?:github\.com|dev\.azure\.com|gitlab\.com)/[^"]*"\]\r?\n(?=^\[|\z)', '')
         [System.IO.File]::WriteAllText($gitConfigPath, $content.TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
     }
     while ($script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $null = $script:Alm4dGitAuthPaths.Remove($RepositoryPath) }
@@ -832,7 +837,7 @@ function Publish-Alm4dRemoteFiles {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Publication,
         [Parameter(Mandatory)][string]$StateDir
     )
-    $url = if ($Publication['remoteUrl']) { [string]$Publication['remoteUrl'] } else { Get-Alm4dRepositoryUrl -Descriptor @{ Mode = $Plan['target']['mode']; Owner = $Plan['target']['owner']; RepoName = $Plan['target']['repoName']; Organization = $Plan['target']['organization']; Project = $Plan['target']['project'] } }
+    $url = if ($Publication['remoteUrl']) { [string]$Publication['remoteUrl'] } else { Get-Alm4dRepositoryUrl -Descriptor @{ Mode = $Plan['target']['mode']; Repository = $Plan['target']['repository']; Owner = $Plan['target']['owner']; RepoName = $Plan['target']['repoName']; Organization = $Plan['target']['organization']; Project = $Plan['target']['project'] } }
     $cloneRoot = Join-Path (Join-Path $StateDir 'snapshots') ("apply-" + [guid]::NewGuid().ToString('n'))
     try {
         $null = New-Item -ItemType Directory -Path $cloneRoot -Force

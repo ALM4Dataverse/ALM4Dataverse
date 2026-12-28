@@ -1,14 +1,14 @@
 # Repository commands
 
-Show application repository details or plan GitHub or Azure DevOps repository creation and initialization.
+Show application repository details or plan GitHub, Azure DevOps or GitLab repository creation and initialization.
 
-Repository creation and initialization are reviewable plans. Apply publishes according to the selected target and publication mode.
+Repository creation and initialization are reviewable plans. Apply publishes according to the selected target and publication mode. For GitLab, `--publish pull-request` opens a merge request.
 
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `alm4d repo create` | Action | Required | Not required | Yes | Plan creation of a GitHub or Azure DevOps repository. |
+| `alm4d repo create` | Action | Required | Not required | Yes | Plan creation of a GitHub, Azure DevOps or GitLab repository. |
 | `alm4d repo initialize` | Action | Required | Not required | Yes | Plan seeding an empty application repository. |
 | `alm4d repo show` | Read | Required | Not required | No | Show application repository details. |
 

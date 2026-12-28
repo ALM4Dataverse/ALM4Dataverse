@@ -107,7 +107,7 @@ function Get-Alm4dHelpLines {
             $first = $script:Alm4dCommands | Where-Object { $_['Command'][0] -ieq $name } | Select-Object -First 1
             $lines += ('  {0,-24} {1}' -f $name, $first['Summary'])
         }
-        $lines += @('', 'Global options:', '  --local <path> | --github <owner>/<repo> | --azdo <org>/<project>/<repo> | --context <name>', '  --change-set <name> (stage multi-step changes)  --ref <ref>  --publish none|commit|pull-request', '  --output human|json|ndjson  --yes  --no-input  --state-dir <path>  --config-source <path>', '', "Run 'alm4d help <group>' or 'alm4d schema --json' for details.")
+        $lines += @('', 'Global options:', '  --local <path> | --github <owner>/<repo> | --azdo <org>/<project>/<repo> | --gitlab <group>/<project> | --context <name>', '  --change-set <name> (stage multi-step changes)  --ref <ref>  --publish none|commit|pull-request', '  --output human|json|ndjson  --yes  --no-input  --state-dir <path>  --config-source <path>', '', "Run 'alm4d help <group>' or 'alm4d schema --json' for details.")
         return @($lines)
     }
     if (-not $Spec -and $Group) {
@@ -217,13 +217,15 @@ function Invoke-Alm4dAuthCommand {
     param([Parameter(Mandatory)][hashtable]$Context)
     $command = [string]$Context.Command
     $provider = [string](Get-Alm4dOption -Context $Context -Name 'provider' -Default 'github')
-    $normalized = if ($provider -ieq 'github') { 'github' } elseif ($provider -in @('azdo', 'AzureDevOps')) { 'azdo' } else { Stop-Alm4d -ExitCode 2 -Code 'invalid_provider' -Message "Provider '$provider' must be github or azdo." }
+    $normalized = if ($provider -ieq 'github') { 'github' } elseif ($provider -in @('azdo', 'AzureDevOps')) { 'azdo' } elseif ($provider -in @('gitlab', 'GitLab')) { 'gitlab' } else { Stop-Alm4d -ExitCode 2 -Code 'invalid_provider' -Message "Provider '$provider' must be github, azdo or gitlab." }
     if ($command -eq 'auth status') {
         $rows = @()
         $ghToken = Get-Alm4dGitHubToken -Optional
         $azToken = Get-Alm4dAzDoToken -Optional
+        $glToken = Get-Alm4dGitLabToken -Optional
         $rows += [ordered]@{ Provider = 'github'; Credential = if ($ghToken) { 'available' } else { 'missing' }; Detail = if ($env:GH_TOKEN -or $env:GITHUB_TOKEN) { 'environment token' } elseif ($ghToken) { 'GitHub CLI session' } else { 'run gh auth login' } }
         $rows += [ordered]@{ Provider = 'azdo'; Credential = if ($azToken) { 'available' } else { 'missing' }; Detail = if ($env:AZURE_DEVOPS_EXT_PAT -or $env:AZURE_DEVOPS_TOKEN -or $env:AZDO_TOKEN) { 'environment token' } elseif ($azToken) { 'Azure CLI session' } else { 'run az login or set a PAT' } }
+        $rows += [ordered]@{ Provider = 'gitlab'; Credential = if ($glToken) { 'available' } else { 'missing' }; Detail = if ($env:GITLAB_TOKEN -or $env:GL_TOKEN -or $env:GITLAB_PAT -or $env:CI_JOB_TOKEN) { 'environment token' } elseif ($glToken) { 'GitLab CLI session' } else { 'run glab auth login or set GITLAB_TOKEN' } }
         return New-Alm4dResult -Data @{ providers = @($rows) } -Human @(Format-Alm4dTable -Rows $rows -Properties 'Provider', 'Credential', 'Detail')
     }
     if ($command -eq 'auth login') {
@@ -235,6 +237,16 @@ function Invoke-Alm4dAuthCommand {
             if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "GitHub sign-in did not complete: $(($result.StdErr + $result.StdOut).Trim())" -Hint 'Run gh auth login interactively in a terminal.' }
             return New-Alm4dResult -Data @{ provider = 'github'; method = $method } -Human @('GitHub sign-in complete.')
         }
+        if ($normalized -eq 'gitlab') {
+            if (Get-Alm4dGitLabToken -Optional) {
+                return New-Alm4dResult -Data @{ provider = 'gitlab'; method = 'token' } -Human @('GitLab token is already available from the environment or GitLab CLI.')
+            }
+            $glabArgs = @('auth', 'login', '--hostname', ([uri](Get-Alm4dGitLabBaseUrl)).Host, '--git-protocol', 'https')
+            if ($method -eq 'browser') { $glabArgs += '--web' }
+            $result = Invoke-Alm4dProcess -FilePath 'glab' -Arguments $glabArgs
+            if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "GitLab sign-in did not complete: $(($result.StdErr + $result.StdOut).Trim())" -Hint 'Install GitLab CLI (glab) and run glab auth login, or set GITLAB_TOKEN.' }
+            return New-Alm4dResult -Data @{ provider = 'gitlab'; method = $method } -Human @('GitLab sign-in complete.')
+        }
         $azArgs = @('login')
         $result = Invoke-Alm4dProcess -FilePath 'az' -Arguments $azArgs
         if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "Azure sign-in did not complete: $(($result.StdErr + $result.StdOut).Trim())" -Hint 'Run az login interactively in a terminal.' }
@@ -245,6 +257,11 @@ function Invoke-Alm4dAuthCommand {
             $result = Invoke-Alm4dProcess -FilePath 'gh' -Arguments @('auth', 'logout', '--hostname', 'github.com')
             if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "GitHub sign-out did not complete: $(($result.StdErr + $result.StdOut).Trim())" }
             return New-Alm4dResult -Data @{ provider = 'github' } -Human @('Signed out of GitHub CLI.')
+        }
+        if ($normalized -eq 'gitlab') {
+            $result = Invoke-Alm4dProcess -FilePath 'glab' -Arguments @('auth', 'logout', '--hostname', ([uri](Get-Alm4dGitLabBaseUrl)).Host)
+            if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "GitLab sign-out did not complete: $(($result.StdErr + $result.StdOut).Trim())" }
+            return New-Alm4dResult -Data @{ provider = 'gitlab' } -Human @('Signed out of GitLab CLI.')
         }
         $result = Invoke-Alm4dProcess -FilePath 'az' -Arguments @('logout')
         if ($result.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'auth_failed' -Message "Azure sign-out did not complete: $(($result.StdErr + $result.StdOut).Trim())" }
@@ -277,11 +294,13 @@ function Invoke-Alm4dDoctor {
     if ('auth' -in $want) {
         $gh = [bool](Get-Alm4dGitHubToken -Optional)
         $az = [bool](Get-Alm4dAzDoToken -Optional)
+        $gl = [bool](Get-Alm4dGitLabToken -Optional)
         $findings.Add([ordered]@{ Area = 'auth'; Check = 'github'; Status = if ($gh) { 'ok' } else { 'missing' }; Detail = if ($gh) { 'credential available' } else { 'no GitHub token' }; Remedy = if ($gh) { '' } else { 'Run alm4d auth login --provider github.' } })
         $findings.Add([ordered]@{ Area = 'auth'; Check = 'azdo'; Status = if ($az) { 'ok' } else { 'missing' }; Detail = if ($az) { 'credential available' } else { 'no Azure DevOps token' }; Remedy = if ($az) { '' } else { 'Run alm4d auth login --provider azdo or set AZURE_DEVOPS_EXT_PAT.' } })
+        $findings.Add([ordered]@{ Area = 'auth'; Check = 'gitlab'; Status = if ($gl) { 'ok' } else { 'missing' }; Detail = if ($gl) { 'credential available' } else { 'no GitLab token' }; Remedy = if ($gl) { '' } else { 'Run alm4d auth login --provider gitlab or set GITLAB_TOKEN.' } })
     }
     $target = $null
-    if (($Context.Global.Local -or $Context.Global.GitHub -or $Context.Global.AzDo -or $Context.Global.Context) -and ('config' -in $want -or 'provider' -in $want -or 'dataverse' -in $want)) {
+    if (($Context.Global.Local -or $Context.Global.GitHub -or $Context.Global.AzDo -or $Context.Global.GitLab -or $Context.Global.Context) -and ('config' -in $want -or 'provider' -in $want -or 'dataverse' -in $want)) {
         $target = Get-Alm4dTargetForContext -Context $Context
     }
     if ('config' -in $want -and $target) {
@@ -292,7 +311,7 @@ function Invoke-Alm4dDoctor {
         }
     }
     if ('provider' -in $want -and $target) {
-        $ready = if ($target.Provider -eq 'GitHub') { [bool](Get-Alm4dGitHubToken -Optional) } elseif ($target.Provider -eq 'azDO') { [bool](Get-Alm4dAzDoToken -Optional) } else { $false }
+        $ready = if ($target.Provider -eq 'GitHub') { [bool](Get-Alm4dGitHubToken -Optional) } elseif ($target.Provider -eq 'azDO') { [bool](Get-Alm4dAzDoToken -Optional) } elseif ($target.Provider -eq 'GitLab') { [bool](Get-Alm4dGitLabToken -Optional) } else { $false }
         $findings.Add([ordered]@{ Area = 'provider'; Check = 'target'; Status = if ($ready) { 'ok' } else { 'warning' }; Detail = if ($target.Provider) { "$($target.Provider) $($target.Repository)" } else { 'provider not resolved' }; Remedy = if ($ready) { '' } else { 'Save a target with a provider remote or sign in.' } })
     }
     if ('dataverse' -in $want -and $target) {
@@ -512,13 +531,13 @@ function Initialize-Alm4dCommandRegistry {
         @('infrastructure-module remove', 'Remove an infrastructure module.', @{}, 1, 1),
         @('setting set', 'Set an organization or Power Platform setting.', @{ phase = 'String'; value = 'String' }, 1, 1),
         @('setting unset', 'Remove an organization or Power Platform setting.', @{ phase = 'String' }, 1, 1),
-        @('runner set', 'Set job runner configuration.', @{ provider = 'String'; scope = 'String'; 'runs-on' = 'StringArray'; 'vm-image' = 'String'; pool = 'String'; demands = 'StringArray'; 'container-image' = 'String' }, 0, 0),
+        @('runner set', 'Set job runner configuration.', @{ provider = 'String'; scope = 'String'; 'runs-on' = 'StringArray'; 'vm-image' = 'String'; pool = 'String'; demands = 'StringArray'; 'container-image' = 'String'; tags = 'StringArray'; image = 'String' }, 0, 0),
         @('tuning set', 'Set build, export, versioning or timeout tuning.', @{ 'version-default' = 'String'; 'branch-version' = 'StringArray'; 'export-parallel' = 'Bool'; 'export-max-parallel' = 'Int'; 'build-parallel' = 'Bool'; 'build-max-parallel' = 'Int'; 'version-collision-guard' = 'Bool'; 'use-package-deployer' = 'Bool'; 'import-timeout' = 'Int'; baseline = 'String' }, 0, 0),
         @('workaround set', 'Set build workaround settings.', @{ 'agent-file-attachment-paths' = 'Bool' }, 0, 0),
         @('static-analysis set', 'Set static analysis check settings and exclusions.', @{ npm = 'Bool'; dotnet = 'Bool'; exclude = 'StringArray'; 'clear-exclude' = 'Switch'; reset = 'Switch' }, 0, 0),
         @('runtime set', 'Set a runtime dependency version.', @{ kind = 'String'; name = 'String'; version = 'String' }, 0, 0),
         @('runtime remove', 'Remove a runtime dependency override.', @{ kind = 'String'; name = 'String' }, 0, 0),
-        @('deployment set', 'Set deployment strategy and credential storage.', @{ promotion = 'String'; 'use-environments' = 'Bool'; 'use-repository-variable-prefix' = 'Bool'; 'immutable-subject' = 'Bool'; 'use-extension' = 'Bool' }, 0, 0),
+        @('deployment set', 'Set deployment strategy and credential storage.', @{ promotion = 'String'; 'use-environments' = 'Bool'; 'use-repository-variable-prefix' = 'Bool'; 'immutable-subject' = 'Bool'; 'use-extension' = 'Bool'; 'gitlab-promotion' = 'String'; 'gitlab-protected-environments' = 'Bool' }, 0, 0),
         @('assurance set', 'Set deployment assurance settings.', @{ preflight = 'Bool'; verification = 'Bool'; 'backup-environment' = 'StringArray'; 'clear-backup-environments' = 'Switch' }, 0, 0),
         @('value-source set', 'Set environment variable and secret sources.', @{ environment = 'String'; 'variables-mode' = 'String'; 'variables-path' = 'String'; 'variables-branch' = 'String'; 'secrets-mode' = 'String'; 'key-vault' = 'String'; 'convention-enabled' = 'Bool'; 'convention-template' = 'String'; 'unprefixed-fallback' = 'Bool'; 'secret-mapping' = 'StringArray' }, 0, 0),
         @('value-source remove', 'Remove environment value source settings or an environment override.', @{ environment = 'String' }, 0, 0),

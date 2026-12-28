@@ -2,7 +2,7 @@
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO', 'GitLab')][string]$Provider,
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Branches,
         [Parameter()][AllowEmptyCollection()][object[]]$PendingApprovals = @(),

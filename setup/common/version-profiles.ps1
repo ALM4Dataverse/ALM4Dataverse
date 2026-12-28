@@ -49,6 +49,7 @@ function Get-AlmVersionProfileCatalog {
     $v150 = $v148 + @('unmanaged-cleanup', 'configuration-warnings', 'static-analysis')
     $v151 = $v150 + @('deployment-order')
     $v154 = $v151 + @('dataverse-requirement', 'package-deployer')
+    $v159 = $v154 + @('gitlab')
 
     $catalog = [ordered]@{}
     foreach ($release in @(
@@ -65,6 +66,7 @@ function Get-AlmVersionProfileCatalog {
             @{ First = '1.49.1'; Last = '1.49.2'; Template = '13'; Capabilities = $v148 }
             @{ First = '1.50.0'; Last = '1.50.0'; Template = '13'; Capabilities = $v150 }
             @{ First = '1.51.0'; Last = '1.53.1'; Template = '13'; Capabilities = $v151 }
+            @{ First = '1.54.0'; Last = '1.58.2'; Template = '15'; Capabilities = $v154 }
         )) {
         $catalog["v$($release.Last)"] = @{
             Label = "v$($release.Last)"; FirstVersion = $release.First; ReleaseVersion = $release.Last
@@ -73,8 +75,8 @@ function Get-AlmVersionProfileCatalog {
     }
     $latestRelease = Get-AlmLatestReleaseVersion
     $catalog['current'] = @{
-        Label = "v$latestRelease"; FirstVersion = '1.54.0'; ReleaseVersion = $latestRelease; TemplateVersion = '15'; Floating = $true
-        Capabilities = @($v154)
+        Label = "v$latestRelease"; FirstVersion = '1.59.0'; ReleaseVersion = $latestRelease; TemplateVersion = '15'; Floating = $true
+        Capabilities = @($v159)
         Aliases = @('main', 'master', 'stable', 'latest', 'current')
     }
     return $catalog
@@ -315,6 +317,7 @@ function Get-AlmConfigKeyCapability {
         '^(warningSuppressions|warningErrors)$' { return 'configuration-warnings' }
         '^(staticAnalysis)$' { return 'static-analysis' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
+        '^(GitLabDeploymentPromotionMode|GitLabUseProtectedEnvironments)$' { return 'gitlab' }
         default { return 'core' }
     }
 }
@@ -469,6 +472,7 @@ function Get-AlmCallerTemplateVersion {
     $files = @(
         Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $RepositoryRoot -Filter '.gitlab-ci.yml' -File -ErrorAction SilentlyContinue
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
@@ -508,6 +512,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'deployment-assurance' { return 'deployment assurance' }
         'workarounds' { return 'build workarounds' }
         'package-deployer' { return 'Package Deployer preview' }
+        'gitlab' { return 'GitLab CI' }
         'configuration-warnings' { return 'configuration warning suppressions' }
         'static-analysis' { return 'static analysis checks' }
         'deployment-order' { return 'deployment ordering' }
@@ -535,7 +540,7 @@ function Get-AlmVersionProfileUnsupportedFeatures {
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
             'assets', 'hooks', 'sharepoint-pnp', 'fabric', 'playwright', 'classic-pages', 'runner-configuration',
-            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'dataverse-requirement', 'package-deployer'
+            'managed-identities', 'deployment-assurance', 'workarounds', 'unmanaged-cleanup', 'configuration-warnings', 'static-analysis', 'deployment-order', 'dataverse-requirement', 'package-deployer', 'gitlab'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -749,6 +754,13 @@ function Test-AlmSetupFeatureConfigured {
         }
         'package-deployer' {
             return ($Configuration.Contains('usePackageDeployer') -and $Configuration['usePackageDeployer'] -eq $true)
+        }
+        'gitlab' {
+            if ($Configuration.Contains('provider') -and ([string]$Configuration['provider']) -ieq 'GitLab') { return $true }
+            foreach ($key in @('GitLabDeploymentPromotionMode', 'GitLabUseProtectedEnvironments')) {
+                if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
+            }
+            return $false
         }
         'configuration-warnings' {
             return (($Configuration.Contains('warningSuppressions') -and (Test-AlmSetupConfigurationValue -Value $Configuration['warningSuppressions'])) -or
@@ -1237,6 +1249,10 @@ function Get-AlmUnsupportedConfigKey {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $unsupported += [pscustomobject]@{ Key = [string]$key; Capability = $capability; Profile = [string]$VersionProfile.ProfileId }
         }
+    }
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability 'gitlab') -and
+        $Config.Contains('provider') -and ([string]$Config['provider']) -ieq 'GitLab') {
+        $unsupported += [pscustomobject]@{ Key = 'provider'; Capability = 'gitlab'; Profile = [string]$VersionProfile.ProfileId }
     }
     $managedIdentitiesCapability = Get-AlmConfigKeyCapability -Key 'solutions.managedIdentities'
     if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $managedIdentitiesCapability) -and

@@ -41,12 +41,15 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Azure DevOps environment**: a pipeline resource that records deployment history and
   can hold approval checks. It holds no credentials or settings; those live in a service
   connection and a variable group with the same name.
+- **GitLab environment**: a named deployment target with its own environment-scoped
+  project variables and optional protection approval rules. Its `DATAVERSE_URL`
+  variable selects the Dataverse environment.
 - **Development environment**: the Dataverse environment makers use for a branch, named
   `Dev-<branch>` by convention. See
   [branch and environment names](../usage/branching-strategies.md#branch-and-environment-names).
-- **Environment value source**: where a per-environment value is read from at deployment —
-  GitHub or Azure DevOps variables/secrets, a repository JSON file (variables), or Azure Key Vault
-  (secrets) — declared in `environmentValueSources`. See
+- **Environment value source**: where a per-environment value is read from at deployment -
+  GitHub, Azure DevOps or GitLab variables/secrets, a repository JSON file (variables), or
+  Azure Key Vault (secrets) - declared in `environmentValueSources`. See
   [Environment value sources](../usage/environment-value-sources.md).
 - **BUILD validation environment**: an optional non-production Dataverse environment that
   BUILD deploys every candidate package to. It is updated in place and is not reset.
@@ -69,6 +72,8 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   deployment. It is not the application user.
 - **WIF / OIDC**: workload identity federation. The CI platform presents a short-lived
   token that Entra trusts, so no client secret is stored. Recommended where available.
+  GitLab CI issues its job `id_token` as `ALM_OIDC_TOKEN` and the shared scripts
+  materialize it into `AZURE_FEDERATED_TOKEN_FILE`.
 
 ## Operations
 
@@ -105,8 +110,11 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Artifact** (build package): the output of BUILD. It contains packed solutions,
   assets, the configuration, a snapshot of the shared deployment scripts, and a
   dependency lock. On GitHub it is also attached to a prerelease as `artifacts.zip`.
-- **Build identity**: the exact build being deployed, such as an Azure DevOps run or a
-  GitHub Release tag, BUILD name or run ID. Promote by build identity, not solution version.
+  On GitLab CI it is stored as the BUILD job artifact; successful branch builds also
+  publish a tagged GitLab release.
+- **Build identity**: the exact build being deployed, such as an Azure DevOps run,
+  GitHub Release tag, BUILD name or run ID, or GitLab BUILD pipeline ID or release tag.
+  Promote by build identity, not solution version.
 - **BUILD version**: the SemVer version of a build, such as `1.0.42-main` for build 42
   from `main`. It combines the branch's `MAJOR.MINOR` base, the CI run number as `PATCH`,
   and the branch name as a suffix. The branch suffix is always kept, even when the build
@@ -187,7 +195,9 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Baseline**: a previous build that BUILD validation installs before the candidate, to
   test the upgrade path a real target will take.
 - **Gate tag**: in GitHub `manual-gate-tag` promotion, a tag recording that a build
-  succeeded in a stage. The next stage requires it. It records order, not approval.
+  succeeded in a stage. The next stage requires it. It records order, not approval. In
+  GitLab `manual` promotion, manual jobs and pipeline runs record stage order; protected
+  environments provide approval when available.
 - **Reservation / content claim**: append-only tags that stop two branches using the same
   solution version, or one version identifying different package content. See the
   [Git tag catalog](../config/git-tags.md).
@@ -197,7 +207,8 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Application repository**: your repository, holding solution source, `alm-config.psd1`,
   data, hooks and small workflow or pipeline files. See [application repository layout](application-repository.md).
 - **Shared repository**: ALM4Dataverse itself, or your fork, holding the reusable scripts,
-  templates and actions. Azure DevOps imports a copy into your project; GitHub workflows
-  reference it directly.
+  templates and actions. Azure DevOps imports a copy into your project; GitLab CI clones
+  a shared GitLab project into every job; GitHub workflows reference the shared repository
+  directly.
 - **Generated workflow or pipeline**: a small file in your application repository that
   starts an operation and passes its settings to the shared implementation.

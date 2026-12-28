@@ -2,19 +2,20 @@
 .SYNOPSIS
     Provider-aware console output and run-summary helpers for pipeline scripts.
 .DESCRIPTION
-    Detects GitHub Actions, Azure Pipelines or a local host from the process
-    environment and emits the matching logging syntax. Dot-source this file before
-    calling the Write-AlmCi*, Start-AlmCiGroup, Stop-AlmCiGroup, Add-AlmCiPath and
-    Set-AlmCiSecret helpers.
+    Detects GitHub Actions, Azure Pipelines, GitLab CI or a local host from the
+    process environment and emits the matching logging syntax. Dot-source this file
+    before calling the Write-AlmCi*, Start-AlmCiGroup, Stop-AlmCiGroup, Add-AlmCiPath
+    and Set-AlmCiSecret helpers.
 #>
 
 function Get-AlmCiProvider {
     <#
     .SYNOPSIS
-        Returns GitHub, AzureDevOps or Local for the current process environment.
+        Returns GitHub, AzureDevOps, GitLab or Local for the current process environment.
     .DESCRIPTION
         GITHUB_ACTIONS=true selects GitHub Actions. Otherwise TF_BUILD=True selects
-        Azure Pipelines. Any other combination is a local run.
+        Azure Pipelines. Otherwise GITLAB_CI=true selects GitLab CI. Any other
+        combination is a local run.
     .OUTPUTS
         System.String
     #>
@@ -28,7 +29,25 @@ function Get-AlmCiProvider {
     if ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
         return 'AzureDevOps'
     }
+    if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return 'GitLab'
+    }
     return 'Local'
+}
+
+function Get-AlmCiGitLabSectionId {
+    <#
+    .SYNOPSIS
+        Builds a GitLab collapsible-section identifier from a display title.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowEmptyString()][string]$Title = '')
+
+    $identifier = ([string]$Title -replace '[^A-Za-z0-9_-]+', '_').Trim('_')
+    if ([string]::IsNullOrWhiteSpace($identifier)) { $identifier = 'section' }
+    if ($identifier.Length -gt 48) { $identifier = $identifier.Substring(0, 48) }
+    return $identifier
 }
 
 function ConvertTo-AlmCiGitHubEscapedData {
@@ -91,6 +110,7 @@ function Write-AlmCiSection {
     switch (Get-AlmCiProvider) {
         'AzureDevOps' { Write-Host "##[section]$safeTitle" }
         'GitHub' { Write-Host "== $safeTitle ==" }
+        'GitLab' { Write-Host "`e[1;36m$safeTitle`e[0m" }
         default { Write-Host $safeTitle }
     }
 }
@@ -108,6 +128,11 @@ function Start-AlmCiGroup {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host "::group::$safeTitle" }
         'AzureDevOps' { Write-Host "##[group] $safeTitle" }
+        'GitLab' {
+            $timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $sectionId = Get-AlmCiGitLabSectionId -Title $safeTitle
+            Write-Host "section_start:${timestamp}:${sectionId}`r`e[0K$safeTitle"
+        }
         default { Write-Host "--- $safeTitle ---" }
     }
 }
@@ -124,6 +149,10 @@ function Stop-AlmCiGroup {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host '::endgroup::' }
         'AzureDevOps' { Write-Host '##[endgroup]' }
+        'GitLab' {
+            $timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            Write-Host "section_end:${timestamp}`r`e[0K"
+        }
         default { }
     }
 }
@@ -143,6 +172,13 @@ function Write-AlmCiDebug {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host "::debug::$(ConvertTo-AlmCiGitHubEscapedData -Text $Message)" }
         'AzureDevOps' { Write-Host "##[debug]$(ConvertTo-AlmCiAzureEscapedData -Text $Message)" }
+        'GitLab' {
+            if ([string]::Equals([string]$env:ALM_CI_DEBUG, 'true', [System.StringComparison]::OrdinalIgnoreCase) -or
+                [string]::Equals([string]$env:ALM_CI_DEBUG, '1', [System.StringComparison]::OrdinalIgnoreCase) -or
+                [string]::Equals([string]$env:CI_DEBUG_TRACE, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "[debug] $Message"
+            }
+        }
         default {
             if ([string]::Equals([string]$env:ALM_CI_DEBUG, 'true', [System.StringComparison]::OrdinalIgnoreCase) -or
                 [string]::Equals([string]$env:ALM_CI_DEBUG, '1', [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -163,6 +199,7 @@ function Write-AlmCiWarning {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host "::warning::$(ConvertTo-AlmCiGitHubEscapedData -Text $Message)" }
         'AzureDevOps' { Write-Host "##vso[task.logissue type=warning]$(ConvertTo-AlmCiAzureEscapedData -Text $Message)" }
+        'GitLab' { Write-Host "`e[33mWARNING: $Message`e[0m" }
         default { Write-Warning $Message }
     }
 }
@@ -178,6 +215,7 @@ function Write-AlmCiError {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host "::error::$(ConvertTo-AlmCiGitHubEscapedData -Text $Message)" }
         'AzureDevOps' { Write-Host "##vso[task.logissue type=error]$(ConvertTo-AlmCiAzureEscapedData -Text $Message)" }
+        'GitLab' { Write-Host "`e[31mERROR: $Message`e[0m" }
         default { Write-Host "ERROR: $Message" }
     }
 }
@@ -185,12 +223,14 @@ function Write-AlmCiError {
 function Write-AlmCiSummary {
     <#
     .SYNOPSIS
-        Publishes Markdown to the GitHub step summary and/or Azure Pipelines run summary.
+        Publishes Markdown to the GitHub step summary, Azure Pipelines run summary or GitLab summary file.
     .DESCRIPTION
         Appends to GITHUB_STEP_SUMMARY when set. On Azure Pipelines, writes a temporary
-        Markdown file and emits task.uploadsummary. Does nothing when neither summary
-        channel is available. The Markdown is written verbatim, so callers should end
-        sections with a newline when appending multiple summaries.
+        Markdown file and emits task.uploadsummary. On GitLab CI, appends to
+        GITLAB_STEP_SUMMARY or CI_PROJECT_DIR/alm4dataverse-summary.md so the generated
+        pipeline can publish it as an artifact. Does nothing when no summary channel is
+        available. The Markdown is written verbatim, so callers should end sections with
+        a newline when appending multiple summaries.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Markdown)
@@ -203,6 +243,18 @@ function Write-AlmCiSummary {
         $summaryPath = Join-Path $temporaryRoot "alm4dataverse-summary-$([guid]::NewGuid().ToString('N')).md"
         Set-Content -LiteralPath $summaryPath -Value $Markdown -NoNewline -Encoding utf8
         Write-Host "##vso[task.uploadsummary]$summaryPath"
+    }
+    if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $gitLabSummaryPath = if (-not [string]::IsNullOrWhiteSpace($env:GITLAB_STEP_SUMMARY)) {
+            $env:GITLAB_STEP_SUMMARY
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($env:CI_PROJECT_DIR)) {
+            Join-Path $env:CI_PROJECT_DIR 'alm4dataverse-summary.md'
+        }
+        else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($gitLabSummaryPath)) {
+            Add-Content -LiteralPath $gitLabSummaryPath -Value $Markdown -NoNewline -Encoding utf8
+        }
     }
 }
 
@@ -280,10 +332,11 @@ function Write-AlmCiOperationSummary {
 function Add-AlmCiPath {
     <#
     .SYNOPSIS
-        Adds a directory to the current job's PATH through GitHub or Azure channels.
+        Adds a directory to the current job's PATH through GitHub, Azure or GitLab channels.
     .DESCRIPTION
         The caller is responsible for updating the current process PATH. This helper
-        persists the directory for later steps in GitHub Actions or Azure Pipelines.
+        persists the directory for later steps in GitHub Actions, Azure Pipelines or a
+        GitLab dotenv file named by GITLAB_ENV.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Directory)
@@ -293,6 +346,10 @@ function Add-AlmCiPath {
     }
     if ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
         Write-Host "##vso[task.prependpath]$Directory"
+    }
+    if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase) -and
+        -not [string]::IsNullOrWhiteSpace($env:GITLAB_ENV)) {
+        Add-Content -LiteralPath $env:GITLAB_ENV -Value "PATH=$Directory$([System.IO.Path]::PathSeparator)$([Environment]::GetEnvironmentVariable('PATH'))" -Encoding utf8
     }
 }
 
@@ -315,6 +372,8 @@ function Set-AlmCiSecret {
     elseif ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
         Write-Host "##vso[task.setsecret]$(ConvertTo-AlmCiAzureEscapedData -Text $Value)"
     }
+    # GitLab masks values configured as masked project, group or environment
+    # variables. It has no runtime masking command, so there is nothing to emit.
 }
 
 function Get-AlmCiTimingPath {

@@ -24,6 +24,75 @@ function Get-Alm4dAzDoToken {
     Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'An Azure DevOps token is required.' -Hint 'Run alm4d auth login --provider azdo, or set AZURE_DEVOPS_EXT_PAT.'
 }
 
+function Get-Alm4dGitLabToken {
+    [CmdletBinding()]
+    param([switch]$Optional)
+    foreach ($name in @('GITLAB_TOKEN', 'GL_TOKEN', 'GITLAB_PAT', 'CI_JOB_TOKEN')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $glab = Invoke-Alm4dProcess -FilePath 'glab' -Arguments @('auth', 'status', '--hostname', ([uri](Get-Alm4dGitLabBaseUrl)).Host, '--show-token')
+    if ($glab.ExitCode -eq 0) {
+        $statusLines = @(([string]$glab.StdOut -split '\r?\n') + ([string]$glab.StdErr -split '\r?\n'))
+        $tokenLine = $statusLines | Where-Object { $_ -match '(?i)\bToken\b' -and $_ -match ':' } | Select-Object -First 1
+        if ($tokenLine) {
+            $candidate = $tokenLine.Substring($tokenLine.LastIndexOf(':') + 1).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($candidate) -and $candidate -notmatch '\s') { return $candidate }
+        }
+    }
+    if ($Optional) { return $null }
+    Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'A GitLab token is required.' -Hint 'Run alm4d auth login --provider gitlab, or set GITLAB_TOKEN or GL_TOKEN.'
+}
+
+function Invoke-Alm4dGitLabApi {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Returns parsed JSON objects or raw text depending on RawText; the return shape varies with the request.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Method = 'GET',
+        [object]$Body = $null,
+        [switch]$Optional,
+        [switch]$RawText
+    )
+    $token = Get-Alm4dGitLabToken
+    $headers = @{ Accept = 'application/json' }
+    if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) {
+        $headers['JOB-TOKEN'] = $token
+    }
+    else {
+        $headers['Authorization'] = "Bearer $token"
+    }
+    $uri = "$(Get-Alm4dGitLabBaseUrl)/api/v4/$($Path.TrimStart('/'))"
+    if ($RawText) {
+        try {
+            $response = Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ErrorAction Stop
+            return [string]$response
+        }
+        catch {
+            $code = 0
+            try { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } } catch { Write-Verbose "Could not inspect the GitLab HTTP status: $($_.Exception.Message)" }
+            if ($Optional -and $code -in @(404, 409)) { return $null }
+            Stop-Alm4d -ExitCode (Get-Alm4dApiErrorExitCode -ErrorRecord $_) -Code 'provider_api_failed' -Message "$Method $uri failed: $($_.Exception.Message)" -Details @{ statusCode = $code; uri = $uri }
+        }
+    }
+    return Invoke-Alm4dHttpJson -Uri $uri -Method $Method -Headers $headers -Body $Body -Optional:$Optional
+}
+
+function Get-Alm4dGitLabProjectPath {
+    param([Parameter(Mandatory)][hashtable]$Target)
+    $repository = [string]$Target.Repository
+    if (-not $repository -and $Target.Owner -and $Target.RepoName) { $repository = "$($Target.Owner)/$($Target.RepoName)" }
+    if (-not $repository) { $repository = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository') }
+    return $repository.Trim().Trim('/')
+}
+
+function Get-Alm4dGitLabProjectEndpoint {
+    param([Parameter(Mandatory)][hashtable]$Target)
+    $project = Get-Alm4dGitLabProjectPath -Target $Target
+    if (-not $project) { Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitLab project could not be resolved for this target.' -Hint 'Add a GitLab origin remote, pass --gitlab group/project, or save a context.' }
+    return "projects/$([uri]::EscapeDataString($project))"
+}
+
 function Get-Alm4dGraphToken {
     [CmdletBinding()]
     param([switch]$Optional)
@@ -234,6 +303,12 @@ function New-Alm4dPullRequest {
         $url = if ($response._links.web.href) { [string]$response._links.web.href } else { '' }
         return [pscustomobject]@{ Url = $url; Number = [int]$response.pullRequestId; Title = $title }
     }
+    if ($provider -eq 'GitLab') {
+        $project = [string]$Plan['target']['repository']
+        if (-not $project) { $project = "$($Plan['target']['owner'])/$($Plan['target']['repoName'])" }
+        $response = Invoke-Alm4dGitLabApi -Path "projects/$([uri]::EscapeDataString($project))/merge_requests" -Method 'POST' -Body @{ source_branch = $BranchName; target_branch = [string]$Publication['targetBranch']; title = $title; description = $body }
+        return [pscustomobject]@{ Url = [string]$response.web_url; Number = [int]$response.iid; Title = $title }
+    }
     return $null
 }
 
@@ -278,7 +353,19 @@ function Invoke-Alm4dProviderQuery {
             }
             return @{ environment = $environment; values = @($rows) }
         }
-        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Values can only be listed for a configured GitHub or Azure DevOps target.'
+        if ($Target.Provider -eq 'GitLab') {
+            $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $Target
+            $variables = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables?per_page=100"
+            $rows = @()
+            foreach ($variable in @($variables)) {
+                $scope = [string](Get-Alm4dMapValue -Map $variable -Key 'environment_scope' -Default '*')
+                if ($scope -ne '*' -and $scope -ine $environment) { continue }
+                $isMasked = [bool](Get-Alm4dMapValue -Map $variable -Key 'masked' -Default $false)
+                $rows += [ordered]@{ Name = [string](Get-Alm4dMapValue -Map $variable -Key 'key'); Kind = if ($isMasked) { 'secret' } else { 'variable' }; Value = if ($isMasked) { '(hidden)' } else { [string](Get-Alm4dMapValue -Map $variable -Key 'value') } }
+            }
+            return @{ environment = $environment; values = @($rows) }
+        }
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Values can only be listed for a configured GitHub, Azure DevOps or GitLab target.'
     }
     Stop-Alm4d -ExitCode 2 -Code 'unsupported_query' -Message "Unsupported provider query '$kind'."
 }
@@ -384,7 +471,34 @@ function Set-Alm4dProviderValue {
         Set-Alm4dAzDoVariableGroupValue -Target $Target -Environment $Environment -Name $Name -Value $Value -Secret $Secret -Remove:$Remove
         return
     }
-    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Provider variables require a GitHub or Azure DevOps target.'
+    if ($Target.Provider -eq 'GitLab') {
+        $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $Target
+        $scope = if ([string]::IsNullOrWhiteSpace($Environment)) { '*' } else { $Environment }
+        $variables = @(Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables?per_page=100")
+        $existing = @($variables | Where-Object {
+                [string](Get-Alm4dMapValue -Map $_ -Key 'key') -ieq $Name -and
+                [string](Get-Alm4dMapValue -Map $_ -Key 'environment_scope' -Default '*') -ieq $scope
+            }) | Select-Object -First 1
+        $escapedName = [uri]::EscapeDataString($Name)
+        $escapedScope = [uri]::EscapeDataString($scope)
+        if ($Remove) {
+            if ($null -ne $existing) {
+                $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables/${escapedName}?filter%5Benvironment_scope%5D=$escapedScope" -Method 'DELETE' -Optional
+            }
+            return
+        }
+        $masked = $Secret -and $Value -match '^[^\s]{8,}$'
+        $body = @{ key = $Name; value = $Value; environment_scope = $scope; masked = $masked; protected = [bool]$Secret; raw = $true }
+        if ($null -ne $existing) {
+            $body.Remove('key')
+            $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables/${escapedName}?filter%5Benvironment_scope%5D=$escapedScope" -Method 'PUT' -Body $body
+        }
+        else {
+            $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables" -Method 'POST' -Body $body
+        }
+        return
+    }
+    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Provider variables require a GitHub, Azure DevOps or GitLab target.'
 }
 
 function Get-Alm4dRuntimeConfig {
@@ -563,7 +677,7 @@ function Get-Alm4dActionPlan {
     }
     elseif ($type -eq 'repo create') {
         $mode = $Target.Mode
-        if ($mode -eq 'Local') { Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message 'repo create requires --github or --azdo.' }
+        if ($mode -eq 'Local') { Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message 'repo create requires --github, --azdo or --gitlab.' }
         $null = Add-Alm4dPlanAction -Actions $actions -Type 'provider.repo.create' -Title "Create repository '$($Target.Repository)'" -Summary 'Create an empty or initialized repository in the selected provider.' -Payload @{ mode = $mode; repository = $Target.Repository; owner = $Target.Owner; repoName = $Target.RepoName; organization = $Target.Organization; project = $Target.Project; visibility = [string](Get-Alm4dIntentOption -Options $o -Name 'visibility' -Default 'private'); initialize = [bool](Get-Alm4dIntentOption -Options $o -Name 'initialize' -Default $false) }
     }
     elseif ($type -eq 'repo initialize') {
@@ -608,6 +722,12 @@ function Get-Alm4dPlanTargetContext {
     }
     if ($context.Provider -eq 'azDO' -and (-not $context.Organization -or -not $context.Project -or -not $context.RepoName)) {
         Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The Azure DevOps organization, project and repository could not be resolved for this target.' -Hint 'Add an Azure DevOps origin remote, pass --azdo org/project/repo, or save a context.'
+    }
+    if ($context.Provider -eq 'GitLab' -and -not $context.Repository) {
+        if ($context.Owner -and $context.RepoName) { $context.Repository = "$($context.Owner)/$($context.RepoName)" }
+    }
+    if ($context.Provider -eq 'GitLab' -and -not $context.Repository) {
+        Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitLab project could not be resolved for this target.' -Hint 'Add a GitLab origin remote, pass --gitlab group/project, or save a context.'
     }
     return $context
 }
@@ -709,7 +829,25 @@ function Invoke-Alm4dPipelineDispatch {
         $run = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'build/builds?api-version=7.1' -Method 'POST' -Body $buildBody
         return [pscustomobject]@{ Summary = "Queued $($operation.ToUpperInvariant()) as Azure DevOps build $($run.id)."; RunId = [string]$run.id; Definition = $definitionName }
     }
-    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Pipeline dispatch requires a GitHub or Azure DevOps target.'
+    if ($p.Provider -eq 'GitLab') {
+        $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target @{ Repository = $p.Repository; Owner = $p.Owner; RepoName = $p.RepoName; Config = $p.Config }
+        $variables = @(
+            @{ key = 'ALM_OPERATION'; value = $operation }
+            @{ key = 'ALM_BRANCH'; value = $branch }
+        )
+        if ($operation -in @('compare', 'deploy')) {
+            $variables += @{ key = 'ALM_ENVIRONMENT'; value = [string]$Payload['environment'] }
+        }
+        if ($operation -eq 'deploy' -and $Payload['buildId']) {
+            $variables += @{ key = 'ALM_BUILD_ID'; value = [string]$Payload['buildId'] }
+        }
+        if ($operation -eq 'export') {
+            $variables += @{ key = 'ALM_COMMIT_MESSAGE'; value = "ALM4Dataverse export for branch '$branch'" }
+        }
+        $response = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/pipeline?ref=$([uri]::EscapeDataString($branch))" -Method 'POST' -Body @{ variables = $variables }
+        return [pscustomobject]@{ Summary = "Queued $($operation.ToUpperInvariant()) as GitLab pipeline $($response.id)."; RunId = [string]$response.id; Url = [string]$response.web_url; Ref = $branch; Variables = @($variables) }
+    }
+    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Pipeline dispatch requires a GitHub, Azure DevOps or GitLab target.'
 }
 
 function Invoke-Alm4dGraphEnsureIdentity {
@@ -753,7 +891,7 @@ function Invoke-Alm4dIdentityBind {
         # environment variable uses the compact runtime-style name, while Azure DevOps
         # uses the variable-group key that guided setup discovers. An explicit empty
         # value clears the override so the root business unit is used instead.
-        $businessUnitVariableName = if ($p.Provider -eq 'GitHub') { 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' } else { 'DataverseServiceAccountBusinessUnit' }
+        $businessUnitVariableName = if ($p.Provider -in @('GitHub', 'GitLab')) { 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' } else { 'DataverseServiceAccountBusinessUnit' }
         if ([string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
             Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name $businessUnitVariableName -Remove
         }
@@ -764,6 +902,15 @@ function Invoke-Alm4dIdentityBind {
     if ($p.Provider -eq 'GitHub' -and $graph.ObjectId) {
         $issuer = 'https://token.actions.githubusercontent.com'
         $subject = "repo:$($p.Owner)/$($p.RepoName):environment:$environment"
+        $credentialName = "alm4d-$environment".Replace('/', '-').Replace(' ', '-')
+        $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
+        if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
+            $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
+        }
+    }
+    if ($p.Provider -eq 'GitLab' -and $graph.ObjectId) {
+        $issuer = Get-Alm4dGitLabBaseUrl
+        $subject = Get-AlmGitLabFederatedSubject -ProjectPath $p.Repository -EnvironmentName $environment
         $credentialName = "alm4d-$environment".Replace('/', '-').Replace(' ', '-')
         $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
         if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
@@ -788,6 +935,11 @@ function Invoke-Alm4dPipelineCancel {
         $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/builds/${runId}?api-version=7.1" -Method 'PATCH' -Body @{ status = 'cancelling' }
         return [pscustomobject]@{ Summary = "Requested cancellation of Azure DevOps build $runId."; RunId = $runId }
     }
+    if ($p.Provider -eq 'GitLab') {
+        $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target @{ Repository = $p.Repository; Owner = $p.Owner; RepoName = $p.RepoName; Config = $p.Config }
+        $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/pipelines/$([uri]::EscapeDataString($runId))/cancel" -Method 'POST'
+        return [pscustomobject]@{ Summary = "Requested cancellation of GitLab pipeline $runId."; RunId = $runId }
+    }
     Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run cancellation requires a provider target.'
 }
 
@@ -802,6 +954,9 @@ function Invoke-Alm4dApprovalDecision {
         $body = @(@{ approvalId = $id; status = $decision; comment = $reason })
         $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'pipelines/approvals?api-version=7.1' -Method 'PATCH' -Body $body
         return [pscustomobject]@{ Summary = "Submitted $decision for Azure DevOps approval $id." }
+    }
+    if ($p.Provider -eq 'GitLab') {
+        Stop-Alm4d -ExitCode 4 -Code 'unsupported_provider_feature' -Message "Submitting deployment approvals is not implemented for GitLab. Approve the deployment in the GitLab environment UI for '$id'."
     }
     Stop-Alm4d -ExitCode 4 -Code 'unsupported_provider_feature' -Message "Submitting deployment approvals is only implemented for Azure DevOps. Use the GitHub environment UI for '$id'."
 }
@@ -874,7 +1029,24 @@ function Invoke-Alm4dPlanAction {
                 if ($payload['dataverseUrl']) { Set-Alm4dAzDoVariableGroupValue -Target $p -Environment $name -Name 'DATAVERSE_URL' -Value ([string]$payload['dataverseUrl']) }
                 return [pscustomobject]@{ Summary = "Ensured Azure DevOps environment '$name'."; Environment = $name }
             }
-            Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Environment provisioning requires a GitHub or Azure DevOps target.'
+            if ($p.Provider -eq 'GitLab') {
+                $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $p
+                $existing = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/environments?name=$([uri]::EscapeDataString($name))" -Optional
+                if ($null -eq $existing -or @($existing).Count -eq 0) {
+                    $body = @{ name = $name }
+                    if ($payload['dataverseUrl']) { $body['external_url'] = [string]$payload['dataverseUrl'] }
+                    $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/environments" -Method 'POST' -Body $body
+                }
+                if ([bool](Get-Alm4dMapValue -Map $p.Config -Key 'GitLabUseProtectedEnvironments' -Default $true)) {
+                    $protected = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/protected_environments/$([uri]::EscapeDataString($name))" -Optional
+                    if ($null -eq $protected) {
+                        $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/protected_environments" -Method 'POST' -Body @{ name = $name; deploy_access_levels = @(@{ access_level = 40 }) } -Optional
+                    }
+                }
+                if ($payload['dataverseUrl']) { Set-Alm4dProviderValue -Target $p -Environment $name -Name 'DATAVERSE_URL' -Value ([string]$payload['dataverseUrl']) }
+                return [pscustomobject]@{ Summary = "Ensured GitLab environment '$name'."; Environment = $name }
+            }
+            Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Environment provisioning requires a GitHub, Azure DevOps or GitLab target.'
         }
         'provider.environment.remove' {
             $name = [string]$payload['environment']
@@ -891,6 +1063,17 @@ function Invoke-Alm4dPlanAction {
                 }
                 return [pscustomobject]@{ Summary = "Removed Azure DevOps environment '$name' when it existed." }
             }
+            if ($p.Provider -eq 'GitLab') {
+                $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $p
+                $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/protected_environments/$([uri]::EscapeDataString($name))" -Method 'DELETE' -Optional
+                $existing = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/environments?name=$([uri]::EscapeDataString($name))" -Optional
+                foreach ($environment in @($existing)) {
+                    if ($null -ne $environment -and [string](Get-Alm4dMapValue -Map $environment -Key 'name') -ieq $name) {
+                        $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/environments/$([string](Get-Alm4dMapValue -Map $environment -Key 'id'))" -Method 'DELETE' -Optional
+                    }
+                }
+                return [pscustomobject]@{ Summary = "Removed GitLab environment '$name' when it existed." }
+            }
             Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Environment removal requires a provider target.'
         }
         'provider.value.set' {
@@ -906,6 +1089,10 @@ function Invoke-Alm4dPlanAction {
                 # GitHub stores variables and secrets in separate endpoints; unset
                 # removes both possible kinds for the requested name.
                 Set-Alm4dProviderValue -Target $p -Environment $environment -Name $name -Secret $true -Remove
+            }
+            if ($p.Provider -eq 'GitLab') {
+                # GitLab project variables are unified; the remove above already
+                # deleted the environment-scoped entry.
             }
             return [pscustomobject]@{ Summary = "Removed '$name' from '$environment'." }
         }
@@ -972,6 +1159,16 @@ function Invoke-Alm4dPlanAction {
                 $response = Invoke-Alm4dGitHubApi -Endpoint $endpoint -Method 'POST' -Body $body
                 return [pscustomobject]@{ Summary = "Created GitHub repository '$($response.full_name)'."; Repository = [string]$response.full_name; Url = [string]$response.html_url }
             }
+            if ([string]$payload['mode'] -eq 'GitLab') {
+                $groupPath = [string]$payload['owner']
+                $body = @{ name = [string]$payload['repoName']; path = [string]$payload['repoName']; visibility = [string]$payload['visibility']; initialize_with_readme = [bool]$payload['initialize'] }
+                if ($groupPath) {
+                    $group = Invoke-Alm4dGitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
+                    $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $group -Key 'id')
+                }
+                $response = Invoke-Alm4dGitLabApi -Path 'projects' -Method 'POST' -Body $body
+                return [pscustomobject]@{ Summary = "Created GitLab project '$($response.path_with_namespace)'."; Repository = [string]$response.path_with_namespace; Url = [string]$response.web_url }
+            }
             $body = @{ name = [string]$payload['repoName'] }
             $response = Invoke-Alm4dAzDoApi -Organization ([string]$payload['organization']) -Project ([string]$payload['project']) -Path 'git/repositories?api-version=7.1' -Method 'POST' -Body $body
             return [pscustomobject]@{ Summary = "Created Azure DevOps repository '$($response.name)'."; Repository = [string]$response.name; Url = [string]$response.webUrl }
@@ -1000,7 +1197,7 @@ function Invoke-Alm4dPlanAction {
             return Invoke-Alm4dSharedRepositorySeedAction -Action $Action
         }
         'shared.repository.update' {
-            if ($p.Provider -notin @('GitHub', 'azDO')) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Shared repository updates require a GitHub or Azure DevOps application target.' }
+            if ($p.Provider -notin @('GitHub', 'azDO', 'GitLab')) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Shared repository updates require a GitHub, Azure DevOps or GitLab application target.' }
             return Invoke-Alm4dSharedRepositoryUpdateAction -Action $Action
         }
         'shared.repository.backup' {
@@ -1039,7 +1236,23 @@ function Get-Alm4dProviderRunRows {
             }
         }
     }
-    else { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Runs require a configured GitHub or Azure DevOps target.' }
+    elseif ($Target.Provider -eq 'GitLab') {
+        $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $Target
+        $pipelines = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/pipelines?per_page=30&order_by=updated_at&sort=desc"
+        foreach ($pipeline in @($pipelines)) {
+            $rows += [ordered]@{
+                Id        = [string](Get-Alm4dMapValue -Map $pipeline -Key 'id')
+                Name      = [string](Get-Alm4dMapValue -Map $pipeline -Key 'name' -Default 'Pipeline')
+                Provider  = 'GitLab'
+                Branch    = [string](Get-Alm4dMapValue -Map $pipeline -Key 'ref')
+                Status    = [string](Get-Alm4dMapValue -Map $pipeline -Key 'status')
+                Result    = [string](Get-Alm4dMapValue -Map $pipeline -Key 'status')
+                Url       = [string](Get-Alm4dMapValue -Map $pipeline -Key 'web_url')
+                CreatedAt = [string](Get-Alm4dMapValue -Map $pipeline -Key 'created_at')
+            }
+        }
+    }
+    else { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Runs require a configured GitHub, Azure DevOps or GitLab target.' }
     $branch = [string](Get-Alm4dMapValue -Map $Options -Key 'branch')
     $status = [string](Get-Alm4dMapValue -Map $Options -Key 'status')
     if ($branch) { $rows = @($rows | Where-Object { $_.Branch -ieq $branch }) }
@@ -1072,6 +1285,14 @@ function Get-Alm4dSharedSetupSource {
         }
         $parts = $SharedRepository.Split('/', 2)
         $descriptor = @{ Mode = 'GitHub'; Provider = 'GitHub'; Repository = $SharedRepository; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = $SharedRef }
+    }
+    elseif ($provider -eq 'GitLab') {
+        $sharedPath = $SharedRepository.Trim().Trim('/')
+        if ($sharedPath -notmatch '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The shared GitLab project '$SharedRepository' must use group/project format, including nested groups."
+        }
+        $parts = @($sharedPath.Split('/'))
+        $descriptor = @{ Mode = 'GitLab'; Provider = 'GitLab'; Repository = $sharedPath; Owner = ($parts[0..($parts.Count - 2)] -join '/'); RepoName = $parts[-1]; Organization = ($parts[0..($parts.Count - 2)] -join '/'); Project = ''; Ref = $SharedRef }
     }
     else {
         if ($SharedRepository -match '[/\\]' -or $SharedRepository -in @('', '.', '..') -or [string]::IsNullOrWhiteSpace($SharedRepository)) {
@@ -1108,8 +1329,8 @@ function Get-Alm4dSetupInvocation {
     )
 
     $provider = [string]$Target.Provider
-    $scriptName = if ($provider -eq 'GitHub') { 'setup-github.ps1' } elseif ($provider -eq 'azDO') { 'setup-azdo.ps1' } else {
-        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Guided setup requires a GitHub or Azure DevOps target.' -Hint 'Use --local from a clone with a provider origin, pass --github or --azdo, or select a saved context.'
+    $scriptName = if ($provider -eq 'GitHub') { 'setup-github.ps1' } elseif ($provider -eq 'azDO') { 'setup-azdo.ps1' } elseif ($provider -eq 'GitLab') { 'setup-gitlab.ps1' } else {
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Guided setup requires a GitHub, Azure DevOps or GitLab target.' -Hint 'Use --local from a clone with a provider origin, pass --github, --azdo or --gitlab, or select a saved context.'
     }
     $sharedRepository = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository')
     $sharedRef = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')
@@ -1144,6 +1365,15 @@ function Get-Alm4dSetupInvocation {
             Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitHub application repository could not be resolved for setup.' -Hint 'Add a GitHub origin remote, pass --github owner/repo, or save a context.'
         }
         $parameters['RepositoryFullName'] = $repository
+    }
+    elseif ($provider -eq 'GitLab') {
+        $repository = [string]$Target.Repository
+        if (-not $repository -and $Target.Owner -and $Target.RepoName) { $repository = "$($Target.Owner)/$($Target.RepoName)" }
+        if (-not $repository) {
+            Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitLab application project could not be resolved for setup.' -Hint 'Add a GitLab origin remote, pass --gitlab group/project, or save a context.'
+        }
+        $parameters['RepositoryFullName'] = $repository
+        $parameters['AccessToken'] = Get-Alm4dGitLabToken
     }
     else {
         if (-not $Target.Organization -or -not $Target.Project -or -not $Target.RepoName) {
@@ -1448,6 +1678,27 @@ function Invoke-Alm4dOperationsRead {
             $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)", "URL: $($data.url)") }
             return New-Alm4dResult -Data $data -Human $human
         }
+        if ($target.Provider -eq 'GitLab') {
+            $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $target
+            $pipeline = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/pipelines/$([uri]::EscapeDataString($runId))"
+            $data = [ordered]@{ id = [string](Get-Alm4dMapValue -Map $pipeline -Key 'id'); name = [string](Get-Alm4dMapValue -Map $pipeline -Key 'name' -Default 'Pipeline'); branch = [string](Get-Alm4dMapValue -Map $pipeline -Key 'ref'); status = [string](Get-Alm4dMapValue -Map $pipeline -Key 'status'); result = [string](Get-Alm4dMapValue -Map $pipeline -Key 'status'); url = [string](Get-Alm4dMapValue -Map $pipeline -Key 'web_url'); logs = @() }
+            if ($command -eq 'run logs') {
+                $jobs = @(Invoke-Alm4dGitLabApi -Path "$projectEndpoint/pipelines/$([uri]::EscapeDataString($runId))/jobs?per_page=100")
+                $logLines = [System.Collections.Generic.List[string]]::new()
+                foreach ($job in $jobs) {
+                    $jobId = [string](Get-Alm4dMapValue -Map $job -Key 'id')
+                    $jobName = [string](Get-Alm4dMapValue -Map $job -Key 'name')
+                    $trace = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/jobs/$([uri]::EscapeDataString($jobId))/trace" -RawText -Optional
+                    if ($trace) {
+                        $logLines.Add("== $jobName ($jobId) ==")
+                        foreach ($line in @($trace -split "`r?`n")) { $logLines.Add($line) }
+                    }
+                }
+                $data.logs = @($logLines.ToArray())
+            }
+            $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status)", "URL: $($data.url)") }
+            return New-Alm4dResult -Data $data -Human $human
+        }
         if ($target.Provider -eq 'azDO') {
             $build = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path "build/builds/$runId`?api-version=7.1"
             $definition = Get-Alm4dMapValue -Map $build -Key 'definition' -Default @{}
@@ -1472,7 +1723,7 @@ function Invoke-Alm4dOperationsRead {
             $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)", "URL: $($data.url)") }
             return New-Alm4dResult -Data $data -Human $human
         }
-        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run details require a configured GitHub or Azure DevOps target.'
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run details require a configured GitHub, Azure DevOps or GitLab target.'
     }
     if ($command -eq 'approval list' -or $command -eq 'approval show') {
         $target = Get-Alm4dTargetForContext -Context $Context
@@ -1517,11 +1768,11 @@ function Invoke-Alm4dOperationsRead {
     }
     if ($command -eq 'dashboard open') {
         $target = Get-Alm4dTargetForContext -Context $Context
-        $script = if ($target.Provider -eq 'azDO') { 'setup-azdo.ps1' } elseif ($target.Provider -eq 'GitHub') { 'setup-github.ps1' } else { '' }
-        if (-not $script) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'dashboard open requires a configured GitHub or Azure DevOps target.' }
+        $script = if ($target.Provider -eq 'azDO') { 'setup-azdo.ps1' } elseif ($target.Provider -eq 'GitHub') { 'setup-github.ps1' } elseif ($target.Provider -eq 'GitLab') { 'setup-gitlab.ps1' } else { '' }
+        if (-not $script) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'dashboard open requires a configured GitHub, Azure DevOps or GitLab target.' }
         $scriptPath = Join-Path $script:Alm4dRepoRoot $script
         $arguments = @('-NoLogo', '-NoProfile', '-File', $scriptPath, '-Dashboard')
-        if ($target.Provider -eq 'GitHub') { $arguments += @('-RepositoryFullName', $target.Repository) }
+        if ($target.Provider -in @('GitHub', 'GitLab')) { $arguments += @('-RepositoryFullName', $target.Repository) }
         else { $arguments += @('-OrganizationName', $target.Organization, '-ProjectName', $target.Project, '-RepositoryName', $target.RepoName) }
         if (Test-Alm4dOption -Context $Context -Name 'console') { $arguments += '-Console' }
         $process = Start-Process -FilePath 'pwsh' -ArgumentList $arguments -PassThru

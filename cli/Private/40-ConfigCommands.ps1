@@ -358,8 +358,9 @@ function Invoke-Alm4dConfigIntent {
             $local = [string](Get-Alm4dIntentOption -Options $o -Name 'source-local')
             $github = [string](Get-Alm4dIntentOption -Options $o -Name 'source-github')
             $azdo = [string](Get-Alm4dIntentOption -Options $o -Name 'source-azdo')
+            $gitlab = [string](Get-Alm4dIntentOption -Options $o -Name 'source-gitlab')
             if ($local) {
-                Stop-Alm4d -ExitCode 2 -Code 'unsupported_source' -Message 'A local shared source cannot be recorded in provider caller configuration.' -Hint 'Use --source-github or --source-azdo.'
+                Stop-Alm4d -ExitCode 2 -Code 'unsupported_source' -Message 'A local shared source cannot be recorded in provider caller configuration.' -Hint 'Use --source-github, --source-azdo or --source-gitlab.'
             }
             elseif ($github) {
                 if ($github -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Shared GitHub source must use owner/repository.' }
@@ -370,7 +371,12 @@ function Invoke-Alm4dConfigIntent {
                 if ($parts.Count -ne 3) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Shared Azure DevOps source must use organization/project/repository.' }
                 $provider = 'azDO'; $repository = $parts[2]
             }
-            else { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'shared source set requires --source-github owner/repo or --source-azdo org/project/repo.' }
+            elseif ($gitlab) {
+                $gitlabPath = $gitlab.Trim().Trim('/')
+                if ($gitlabPath -notmatch '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$') { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Shared GitLab source must use group/project, including nested groups.' }
+                $provider = 'GitLab'; $repository = $gitlabPath
+            }
+            else { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'shared source set requires --source-github owner/repo, --source-azdo org/project/repo or --source-gitlab group/project.' }
             if (-not $ref) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'shared source set requires --source-ref or an existing configured ref.' }
             Set-Alm4dMapValue -Map $Config -Key 'provider' -Value $provider
             Set-Alm4dMapValue -Map $Config -Key 'repository' -Value $repository
@@ -1087,7 +1093,7 @@ function Invoke-Alm4dConfigIntent {
         }
         '^runner set$' {
             $providerName = [string](Get-Alm4dIntentOption -Options $o -Name 'provider' -Default '')
-            if ($providerName -notin @('GitHub', 'azDO')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'runner set requires --provider GitHub|azDO.' }
+            if ($providerName -notin @('GitHub', 'azDO', 'GitLab')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'runner set requires --provider GitHub|azDO|GitLab.' }
             $scope = [string](Get-Alm4dIntentOption -Options $o -Name 'scope' -Default 'default')
             $runner = Initialize-Alm4dConfigMap -Config $Config -Key 'runner'
             $providerMap = if ($runner.Contains($providerName) -and $runner[$providerName] -is [System.Collections.IDictionary]) { $runner[$providerName] } else { [ordered]@{ default = [ordered]@{}; jobs = [ordered]@{} } }
@@ -1095,6 +1101,10 @@ function Invoke-Alm4dConfigIntent {
             if ($providerName -eq 'GitHub') {
                 if (Test-Alm4dIntentOption -Options $o -Name 'runs-on') { $entry['runsOn'] = @(Get-Alm4dIntentArray -Options $o -Name 'runs-on') }
                 if (Test-Alm4dIntentOption -Options $o -Name 'container-image') { $entry['container'] = @{ image = [string](Get-Alm4dIntentOption -Options $o -Name 'container-image') } }
+            }
+            elseif ($providerName -eq 'GitLab') {
+                if (Test-Alm4dIntentOption -Options $o -Name 'tags') { $entry['tags'] = @(Get-Alm4dIntentArray -Options $o -Name 'tags') }
+                if (Test-Alm4dIntentOption -Options $o -Name 'image') { $entry['image'] = [string](Get-Alm4dIntentOption -Options $o -Name 'image') }
             }
             else {
                 $pool = [ordered]@{}
@@ -1226,6 +1236,12 @@ function Invoke-Alm4dConfigIntent {
             if (Test-Alm4dIntentOption -Options $o -Name 'use-repository-variable-prefix') { Set-Alm4dMapValue -Map $Config -Key 'GitHubUseRepositoryVariablePrefix' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'use-repository-variable-prefix')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'immutable-subject') { Set-Alm4dMapValue -Map $Config -Key 'GitHubUseImmutableWifSubject' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'immutable-subject')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'use-extension') { Set-Alm4dMapValue -Map $Config -Key 'azDOUseAlm4DataverseExtension' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'use-extension')) }
+            if (Test-Alm4dIntentOption -Options $o -Name 'gitlab-promotion') {
+                $value = [string](Get-Alm4dIntentOption -Options $o -Name 'gitlab-promotion')
+                if ($value -notin @('manual', 'environment-approval')) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'GitLab promotion must be manual or environment-approval.' }
+                Set-Alm4dMapValue -Map $Config -Key 'GitLabDeploymentPromotionMode' -Value $value
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'gitlab-protected-environments') { Set-Alm4dMapValue -Map $Config -Key 'GitLabUseProtectedEnvironments' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'gitlab-protected-environments')) }
         }
         '^value-source set$' {
             $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
@@ -1475,7 +1491,7 @@ function Invoke-Alm4dStageConfigCommand {
     $options = @{}
     foreach ($key in $Context.Options.Keys) { $options[$key] = $Context.Options[$key] }
     if ($Context.Command -eq 'shared source set') {
-        foreach ($pair in @(@('source-local', 'SourceLocal'), @('source-github', 'SourceGitHub'), @('source-azdo', 'SourceAzDo'), @('source-ref', 'SourceRef'))) {
+        foreach ($pair in @(@('source-local', 'SourceLocal'), @('source-github', 'SourceGitHub'), @('source-azdo', 'SourceAzDo'), @('source-gitlab', 'SourceGitLab'), @('source-ref', 'SourceRef'))) {
             if ($Context.Global[$pair[1]]) { $options[$pair[0]] = $Context.Global[$pair[1]] }
         }
     }
@@ -1562,6 +1578,8 @@ function Invoke-Alm4dConfigRead {
             useRepositoryVariablePrefix = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitHubUseRepositoryVariablePrefix' -Default $true)
             immutableSubject = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitHubUseImmutableWifSubject' -Default $false)
             useAzDoExtension = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'azDOUseAlm4DataverseExtension' -Default $true)
+            gitLabPromotionMode = [string](Get-Alm4dMapValue -Map $target.Config -Key 'GitLabDeploymentPromotionMode' -Default 'manual')
+            gitLabUseProtectedEnvironments = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitLabUseProtectedEnvironments' -Default $true)
         }
         return New-Alm4dResult -Data $data -Human @("Promotion: $($data.promotionMode)", "Use environments: $($data.useEnvironments)")
     }
@@ -2059,6 +2077,8 @@ function Invoke-Alm4dConfigRead {
                 useRepositoryVariablePrefix = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitHubUseRepositoryVariablePrefix' -Default $true)
                 immutableSubject = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitHubUseImmutableWifSubject' -Default $false)
                 useAzDoExtension = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'azDOUseAlm4DataverseExtension' -Default $true)
+                gitLabPromotionMode = [string](Get-Alm4dMapValue -Map $target.Config -Key 'GitLabDeploymentPromotionMode' -Default 'manual')
+                gitLabUseProtectedEnvironments = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'GitLabUseProtectedEnvironments' -Default $true)
             }
             $human = @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 10) -split "`n")
         }

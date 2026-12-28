@@ -11,7 +11,7 @@ function Get-SetupRunnerConfiguration {
     }
 
     $copy = [ordered]@{}
-    foreach ($provider in @('GitHub', 'azDO')) {
+    foreach ($provider in @('GitHub', 'azDO', 'GitLab')) {
         if (-not $runner.Contains($provider)) { continue }
         $providerConfiguration = $runner[$provider]
         if ($providerConfiguration -isnot [System.Collections.IDictionary]) {
@@ -24,8 +24,8 @@ function Get-SetupRunnerConfiguration {
     }
 
     foreach ($key in $runner.Keys) {
-        if ([string]$key -notin @('GitHub', 'azDO')) {
-            throw "Unsupported runner provider '$key' in alm-config.psd1. Supported providers are GitHub and azDO."
+        if ([string]$key -notin @('GitHub', 'azDO', 'GitLab')) {
+            throw "Unsupported runner provider '$key' in alm-config.psd1. Supported providers are GitHub, azDO and GitLab."
         }
     }
 
@@ -56,7 +56,7 @@ function Assert-SetupRunnerConfiguration {
     }
 
     $knownScopes = @('build', 'export', 'import', 'deployment')
-    foreach ($provider in @('GitHub', 'azDO')) {
+    foreach ($provider in @('GitHub', 'azDO', 'GitLab')) {
         if (-not $Configuration.Contains($provider)) { continue }
         $providerConfiguration = $Configuration[$provider]
         if ($providerConfiguration -isnot [System.Collections.IDictionary]) {
@@ -92,6 +92,23 @@ function Assert-SetupRunnerConfiguration {
                 }
             }
         }
+        elseif ($provider -eq 'GitLab') {
+            $containers = @()
+            if ($providerConfiguration.Contains('default')) { $containers += @($providerConfiguration['default']) }
+            if ($providerConfiguration.Contains('jobs')) { $containers += @($providerConfiguration['jobs'].Values) }
+            foreach ($container in $containers) {
+                if ($null -eq $container) { continue }
+                if ($container.Contains('tags')) {
+                    $tags = @($container.tags)
+                    if ($tags.Count -eq 0 -or @($tags | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+                        throw 'GitLab runner tags must contain at least one non-empty tag.'
+                    }
+                }
+                if ($container.Contains('image') -and [string]::IsNullOrWhiteSpace([string]$container.image)) {
+                    throw 'GitLab runner image must be a non-empty string when specified.'
+                }
+            }
+        }
         else {
             $containers = @()
             if ($providerConfiguration.Contains('default')) { $containers += @($providerConfiguration['default']) }
@@ -121,7 +138,7 @@ function Get-SetupEffectiveRunner {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO', 'GitLab')][string]$Provider,
         [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
     )
@@ -143,6 +160,9 @@ function Get-SetupEffectiveRunner {
     $effective = [ordered]@{}
     if ($Provider -eq 'azDO') {
         $effective['pool'] = [ordered]@{ vmImage = 'windows-2022' }
+    }
+    elseif ($Provider -eq 'GitLab') {
+        $effective['tags'] = @('windows')
     }
     foreach ($source in @($defaults, $override)) {
         foreach ($key in $source.Keys) {
@@ -204,11 +224,47 @@ function Get-SetupGitHubContainerYaml {
     return "container:`n            image: '$($image.Replace("'", "''"))'"
 }
 
+function Get-SetupGitLabTagsYaml {
+    <#
+    .SYNOPSIS
+        Formats GitLab runner tags as a YAML list for generated pipelines.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{},
+        [Parameter()][AllowNull()][AllowEmptyCollection()][string[]]$DefaultTags = @('windows')
+    )
+
+    $effective = Get-SetupEffectiveRunner -Provider GitLab -Scope $Scope -Configuration $Configuration
+    $tags = if ($effective.Contains('tags')) { @($effective.tags) } elseif ($null -ne $DefaultTags -and @($DefaultTags).Count -gt 0) { @($DefaultTags) } else { @('windows') }
+    $quoted = @($tags | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+    return "tags: [$($quoted -join ', ')]"
+}
+
+function Get-SetupGitLabImageYaml {
+    <#
+    .SYNOPSIS
+        Returns the GitLab job image line for the selected runner scope, or an empty string.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
+    )
+
+    $effective = Get-SetupEffectiveRunner -Provider GitLab -Scope $Scope -Configuration $Configuration
+    if (-not $effective.Contains('image') -or [string]::IsNullOrWhiteSpace([string]$effective.image)) { return '' }
+    return "image: '$(([string]$effective.image).Replace("'", "''"))'"
+}
+
 function Invoke-SetupRunnerConfigurationEditor {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO', 'GitLab')][string]$Provider,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialConfiguration = @{},
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/advanced-settings.md#job-runners',
         [Parameter()][string]$HelpRef = 'main'
@@ -235,7 +291,7 @@ function Invoke-SetupRunnerConfigurationEditor {
     }
 
     $configuration = [ordered]@{}
-    foreach ($initialProvider in @('GitHub', 'azDO')) {
+    foreach ($initialProvider in @('GitHub', 'azDO', 'GitLab')) {
         if ($InitialConfiguration.Contains($initialProvider)) {
             $configuration[$initialProvider] = [ordered]@{}
             foreach ($key in $InitialConfiguration[$initialProvider].Keys) {
@@ -375,12 +431,45 @@ function Invoke-SetupRunnerConfigurationEditor {
         return $runner
     }
 
+    function Edit-GitLabRunner {
+        param([System.Collections.IDictionary]$Existing)
+        $runner = [ordered]@{}
+        $existingTags = if ($Existing -and $Existing.Contains('tags')) { @($Existing.tags) -join ', ' } else { 'windows' }
+        while ($true) {
+            $tagsText = Read-TextWithDefault `
+                -Prompt 'GitLab runner tags (comma-separated)' `
+                -DefaultValue $existingTags `
+                -PromptGuidanceLines @(
+                    'Use tags that match a runner available to this project, for example windows or saas-windows-medium-amd64.',
+                    'Package Deployer requires a Windows runner.'
+                ) `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            $tags = @(ConvertTo-RunnerList -Value $tagsText)
+            if ($tags.Count -gt 0) {
+                $runner['tags'] = $tags
+                break
+            }
+            Write-Host 'Enter at least one runner tag.' -ForegroundColor Yellow
+        }
+        $existingImage = if ($Existing -and $Existing.Contains('image')) { [string]$Existing.image } else { '' }
+        $image = Read-TextWithDefault `
+            -Prompt 'GitLab job image (optional; leave blank for the runner default)' `
+            -DefaultValue $existingImage `
+            -AllowEmpty `
+            -PromptGuidanceLines @('Use a fully qualified image reference, for example mcr.microsoft.com/powershell:latest.') `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if (-not [string]::IsNullOrWhiteSpace($image)) { $runner['image'] = $image }
+        return $runner
+    }
+
     $providerName = $Provider
     if (-not $configuration.Contains($providerName)) {
         $configuration[$providerName] = [ordered]@{}
     }
     $providerSettings = $configuration[$providerName]
-    $editRunner = if ($providerName -eq 'GitHub') { ${function:Edit-GitHubRunner} } else { ${function:Edit-AzureRunner} }
+    $editRunner = if ($providerName -eq 'GitHub') { ${function:Edit-GitHubRunner} } elseif ($providerName -eq 'GitLab') { ${function:Edit-GitLabRunner} } else { ${function:Edit-AzureRunner} }
     $providerSettings['default'] = & $editRunner $(if ($providerSettings.Contains('default')) { $providerSettings.default } else { @{} })
 
     while ($true) {

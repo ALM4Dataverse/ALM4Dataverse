@@ -8402,7 +8402,7 @@ Describe 'Setup entrypoint call signatures' {
         }
 
         $violations = @()
-        foreach ($entrypointName in @('setup-azdo.ps1', 'setup-github.ps1')) {
+        foreach ($entrypointName in @('setup-azdo.ps1', 'setup-github.ps1', 'setup-gitlab.ps1')) {
             $tokens = $null
             $parseErrors = $null
             $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile(

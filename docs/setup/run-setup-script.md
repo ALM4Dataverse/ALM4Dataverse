@@ -10,8 +10,9 @@ Azure Cloud Shell. It opens the same [guided setup](automated-setup.md#guided-se
 | [Azure Cloud Shell](#run-in-azure-cloud-shell) | Nothing to install. Choose PowerShell |
 | [Dev Container](#run-in-a-dev-container) | The container supplied with ALM4Dataverse |
 
-Your computer needs network access to GitHub or Azure DevOps and to Microsoft services. On Windows, GitHub setup can
-download a temporary GitHub CLI if you don't have it.
+Your computer needs network access to GitHub, Azure DevOps or GitLab and to Microsoft services. On Windows, GitHub
+setup can download a temporary GitHub CLI if you don't have it. GitLab setup reads `GITLAB_TOKEN`, `GL_TOKEN` or
+`GITLAB_PAT`, or asks the signed-in GitLab CLI for the token.
 
 ## Download, Check And Run
 
@@ -49,11 +50,28 @@ if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne 
 .\setup-azdo.ps1
 ```
 
-Use the released script, not the file in the source repository. The released one includes everything it needs. For tenant
-and version options, see [setup script parameters](../config/setup-script-parameters.md).
+**GitLab CI**
 
-Then follow the [GitHub](../getting-started/quickstart-github.md#2-answer-the-main-questions) or
-[Azure DevOps](../getting-started/quickstart-azdo.md#2-answer-the-main-questions) quickstart from step 2.
+```powershell
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+$assetName = 'setup-gitlab.ps1'
+$releaseBase = "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag"
+Invoke-WebRequest "$releaseBase/$assetName" -OutFile "./$assetName"
+Invoke-WebRequest "$releaseBase/SHA256SUMS" -OutFile './SHA256SUMS'
+$expectedHash = (Get-Content './SHA256SUMS' | Where-Object { $_ -match "  $([regex]::Escape($assetName))$" } | Select-Object -First 1) -replace '  .*$', ''
+if ((Get-FileHash "./$assetName" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) {
+    throw "SHA256SUMS verification failed for $assetName."
+}
+.\setup-gitlab.ps1
+```
+
+Use the released script, not the file in the source repository. The released one includes everything it needs. For tenant
+and version options, see [setup script parameters](../config/setup-script-parameters.md). For a self-hosted GitLab
+instance, pass `-GitLabUrl https://gitlab.example.com` or set `ALM_GITLAB_URL`.
+
+Then follow the [GitHub](../getting-started/quickstart-github.md#2-answer-the-main-questions),
+[Azure DevOps](../getting-started/quickstart-azdo.md#2-answer-the-main-questions) or
+[GitLab CI](../getting-started/quickstart-gitlab.md#2-answer-the-main-questions) quickstart from step 2.
 
 ## Run In Azure Cloud Shell
 
@@ -75,6 +93,7 @@ Add `-Console` to use a text menu. It has the same steps, choices and effects as
 ```powershell
 .\setup-github.ps1 -Console
 .\setup-azdo.ps1 -Console
+.\setup-gitlab.ps1 -Console
 ```
 
 Setup also uses the terminal by itself in a remote shell without a local browser, or if the browser page can't start.
@@ -98,4 +117,9 @@ iex (irm "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$rele
 ```powershell
 $releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
 iex (irm "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-azdo.ps1")
+```
+
+```powershell
+$releaseTag = 'vX.Y.Z' # Replace with the reviewed release tag.
+iex (irm "https://github.com/ALM4Dataverse/ALM4Dataverse/releases/download/$releaseTag/setup-gitlab.ps1")
 ```

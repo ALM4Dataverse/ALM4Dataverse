@@ -254,7 +254,7 @@ Describe 'alm4d shared create' {
             $local = Invoke-SharedCreateCli -StateDir $script:State -Arguments @('shared', 'create', '--local', $fixture.Root)
             $local.ExitCode | Should -Be 4
             $local.Data.status | Should -Be 'blocked'
-            ($local.Data.blockers -join ' ') | Should -Match 'requires a GitHub or Azure DevOps target'
+            ($local.Data.blockers -join ' ') | Should -Match 'requires a GitHub, Azure DevOps or GitLab target'
         }
 
         It 'fails clearly when the upstream ref cannot be resolved' {

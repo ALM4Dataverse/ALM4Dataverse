@@ -165,9 +165,10 @@ values with `--secret-file <path>` or `--secret-stdin`. The change set and plan
 contain only a secret slot ID. Apply reads the protected slot, and a successful apply
 deletes it.
 
-`git` prompts, browser sign-in and interactive GitHub and Azure CLI sign-in must be completed before
+`git` prompts, browser sign-in and interactive GitHub, Azure CLI and GitLab CLI sign-in must be completed before
 an unattended run. Check `auth status` or use environment tokens (`GH_TOKEN`,
-`GITHUB_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, `AZURE_DEVOPS_TOKEN`). For a private upstream
+`GITHUB_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, `AZURE_DEVOPS_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`,
+`GITLAB_PAT`). For a private upstream
 GitHub repository, set `UPSTREAM_READ_TOKEN`; `shared upstream releases` and
 `shared update --upstream-ref latest` can then list and select its releases. `doctor --scope
 tools,auth,config` gives a structured readiness report.

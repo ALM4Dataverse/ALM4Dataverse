@@ -46,10 +46,12 @@ with other makers sharing that environment.
 >
 > - **Azure DevOps**: looks for a service connection named `Dev-<Build.SourceBranchName>` (e.g. `Dev-main`). A branch such as `feature/customer-import` uses its last path component: `Dev-customer-import`.
 > - **GitHub Actions**: uses the GitHub environment named `Dev-<branchname>` (e.g. `Dev-main`).
+> - **GitLab CI**: uses the GitLab environment named `Dev-<branchname>` (e.g. `Dev-main`).
 >
-> GitHub uses the full branch name, so that same feature branch defaults to
-> `Dev-feature/customer-import`. An explicit action `environment-name` can override
-> credential resolution; update the job environment and OIDC credential consistently.
+> GitHub Actions and GitLab CI use the full branch name, so that same feature branch
+> defaults to `Dev-feature/customer-import`. On GitHub, an explicit action
+> `environment-name` can override credential resolution; update the job environment and
+> OIDC credential consistently. GitLab requires the `Dev-<branch>` convention.
 > See [branching strategies](branching-strategies.md).
 
 ## Run EXPORT

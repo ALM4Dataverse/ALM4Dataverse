@@ -36,9 +36,11 @@ The `IMPORT` pipeline for each repo is used:
 >
 > - **Azure DevOps**: uses `Dev-<Build.SourceBranchName>`, the final branch path component. For `feature/customer-import`, this is `Dev-customer-import`.
 > - **GitHub Actions**: uses the GitHub environment named `Dev-<branchname>` (e.g. `Dev-main`).
+> - **GitLab CI**: uses the GitLab environment named `Dev-<branchname>` (e.g. `Dev-main`).
 >
-> GitHub uses the full branch name. See [branching strategies](branching-strategies.md)
-> for the naming difference and the sequence EXPORT, integrate source, then IMPORT.
+> GitHub Actions and GitLab CI use the full branch name. See
+> [branching strategies](branching-strategies.md) for the naming difference and the
+> sequence EXPORT, integrate source, then IMPORT.
 
 ## Run IMPORT
 

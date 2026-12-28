@@ -68,7 +68,7 @@ References: [GitHub mapping and OIDC](../config/github-secrets.md),
 
 ## EXPORT Or IMPORT Uses The Wrong Development Target
 
-GitHub's default is `Dev-<full-branch-name>`; Azure DevOps uses
+GitHub and GitLab use `Dev-<full-branch-name>`; Azure DevOps uses
 `Dev-<Build.SourceBranchName>`, the last path component. For `feature/customer-import`,
 these are `Dev-feature/customer-import` and `Dev-customer-import` respectively. Check
 all matching credentials/groups and avoid Azure DevOps branches with duplicate leaf names.

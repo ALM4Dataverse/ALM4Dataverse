@@ -22,6 +22,11 @@ Manage deployment environments, ordering, approval settings and scheduled analys
 | `alm4d environment set` | `<environment>` (required): deployment environment name to update. | `--branch <branch>`: owning branch; optional when the environment is already assigned. `--compare-schedule <on\|off>`: include or remove the environment in daily scheduled COMPARE. `--approval-mode <value>`: platform approval mode for the environment. `--reviewer <identity>` (repeatable): reviewer to apply for environment approval. |
 | `alm4d environment show` | `<environment>` (required): deployment environment name to show. | `--branch <name>`: listed in the command schema; show matches the environment name across branches. |
 
+GitLab deployment environment approval is configured in **Settings > CI/CD >
+Protected environments**. `environment add` and `environment remove` can provision or
+remove the GitLab environment and its protection when those actions are planned.
+`--approval-mode` and `--reviewer` are GitHub and Azure DevOps settings.
+
 ## Shared Options And Behavior
 
 See [Shared options and behavior](overview.md#shared-options-and-behavior) for target

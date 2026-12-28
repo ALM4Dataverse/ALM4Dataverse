@@ -33,6 +33,8 @@ Secret rotation is a planned action. Avoid passing secret values on a command li
 See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
 selectors, output modes, plans and change sets, version compatibility and help.
 
+`identity bind` creates the matching workload identity federation credential for GitHub, Azure DevOps or GitLab. GitLab uses the instance URL as issuer and `project_path:<group/project>:environment:<environment>` as subject.
+
 `identity bind --service-account-business-unit <value>` stores the optional Dataverse
 business unit name for the environment's service account in platform environment state.
 An empty value removes the stored override so the root business unit is used instead of

@@ -82,6 +82,15 @@ Describe 'Setup provider source aggregators' {
 
         $loaded | Should -BeTrue
     }
+
+    It 'loads the GitLab helper modules into the caller scope' {
+        $loaded = & {
+            . (Join-Path $repoRoot 'setup/setup-gitlab.ps1')
+            [bool](Get-Command -Name Get-GitLabAccessibleRepository -ErrorAction SilentlyContinue)
+        }
+
+        $loaded | Should -BeTrue
+    }
 }
 
 Describe 'Setup bootstrap source aggregators' {
@@ -102,14 +111,26 @@ Describe 'Setup bootstrap source aggregators' {
 
         $loaded | Should -BeTrue
     }
+
+    It 'loads GitLab bootstrap helpers into the caller scope' {
+        $loaded = & {
+            . (Join-Path $repoRoot 'setup/setup-gitlab-bootstrap.ps1')
+            [bool](Get-Command -Name Install-PortableGit -ErrorAction SilentlyContinue)
+        }
+
+        $loaded | Should -BeTrue
+    }
 }
 
-Describe 'Azure DevOps Git bootstrap' {
+Describe 'Portable Git bootstrap' -ForEach @(
+    @{ ScriptPath = 'setup/azdo/bootstrap.ps1' }
+    @{ ScriptPath = 'setup/gitlab/bootstrap.ps1' }
+) {
     BeforeAll {
         $script:portableGitInfo = Get-PortableGitBootstrapInfo
         $tokens = $null
         $parseErrors = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup/azdo/bootstrap.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $ScriptPath), [ref]$tokens, [ref]$parseErrors)
         $definition = $ast.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Install-PortableGit'

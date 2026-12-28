@@ -45,6 +45,7 @@ jobs:
           {
             echo "SETUP_AZDO_FILE=release/setup-azdo.ps1"
             echo "SETUP_GITHUB_FILE=release/setup-github.ps1"
+            echo "SETUP_GITLAB_FILE=release/setup-gitlab.ps1"
             echo "CLI_FILE=release/alm4d-cli.zip"
             echo "CHECKSUMS_FILE=release/SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
@@ -60,7 +61,7 @@ jobs:
 
           ### ALM4Dataverse Setup and Dashboard in XrmToolBox (Recommended)
 
-          Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library on Windows to run guided setup for GitHub Actions or Azure DevOps and open the project dashboard. You do not need to connect to Dataverse first. The tool needs XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime.
+          Install [ALM4Dataverse Setup and Dashboard](https://www.xrmtoolbox.com/plugins/Alm4Dataverse.XrmToolBox/) from the XrmToolBox Tool Library on Windows to run guided setup for GitHub Actions, Azure DevOps or GitLab CI and open the project dashboard. You do not need to connect to Dataverse first. The tool needs XrmToolBox 1.2026.9.78 or later, the .NET 10 runtime and the Microsoft Edge WebView2 Runtime.
 
           **Power Platform ToolBox Desktop (coming soon):** The same tool is waiting for Power Platform ToolBox marketplace approval. Until it is approved, [sideload it into Power Platform ToolBox](https://alm4dataverse.github.io/alm4dataverse-toolbox/stable/power-platform-toolbox-sideload/).
 
@@ -82,9 +83,17 @@ jobs:
           iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-github.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
           \`\`\`
 
+          ### GitLab CI - Automated Setup
+
+          Run this command in Windows PowerShell to set up ALM4Dataverse with GitLab CI:
+
+          \`\`\`powershell
+          iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-gitlab.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
+          \`\`\`
+
           📚 **Documentation:**
           - [What You Need Before You Start](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/prepare/) - Accounts, permissions and environments
-          - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
+          - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/), [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) and [Quickstart: GitLab CI](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-gitlab/) - First deployment, step by step
           - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
           - [Guided Setup](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - What each setup step does
           - [How Your Team Works](https://alm4dataverse.github.io/${TAG_NAME}/concepts/how-your-team-works/) - Day-to-day habits, and what ALM4Dataverse leaves to you
@@ -164,6 +173,7 @@ jobs:
             const setupFiles = [
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_GITHUB_FILE }}', name: 'setup-github.ps1' },
+              { path: '${{ steps.prepare_setup.outputs.SETUP_GITLAB_FILE }}', name: 'setup-gitlab.ps1' },
               { path: '${{ steps.prepare_setup.outputs.CLI_FILE }}',         name: 'alm4d-cli.zip' },
               { path: '${{ steps.prepare_setup.outputs.CHECKSUMS_FILE }}',   name: 'SHA256SUMS' },
             ];

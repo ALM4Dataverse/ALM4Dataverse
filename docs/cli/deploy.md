@@ -1,6 +1,7 @@
 # DEPLOY commands
 
 Request a DEPLOY pipeline or workflow operation for a configured branch and environment.
+GitLab deploy jobs deploy the selected BUILD pipeline artifacts and update the `deployed/<environment>` tag after success.
 
 A deploy request can finish with a run waiting for approval. Review and approve that pending deployment separately.
 
@@ -14,7 +15,7 @@ A deploy request can finish with a run waiting for approval. Review and approve 
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d deploy request` | none | `--branch <branch>`: branch whose deployment workflow or pipeline to trigger; defaults to the target's checked-out branch. `--environment <environment>` (required): configured deployment environment for that branch. `--build <build>`: build identity to deploy. Azure DevOps requires a numeric BUILD run ID; GitHub Actions accepts a Release tag, BUILD name or run ID and defaults to the latest successful BUILD when omitted. |
+| `alm4d deploy request` | none | `--branch <branch>`: branch whose deployment workflow or pipeline to trigger; defaults to the target's checked-out branch. `--environment <environment>` (required): configured deployment environment for that branch. `--build <build>`: build identity to deploy. Azure DevOps and GitLab require a numeric BUILD run or pipeline ID; GitHub Actions accepts a Release tag, BUILD name or run ID and defaults to the latest successful BUILD when omitted. |
 
 ## Shared Options And Behavior
 

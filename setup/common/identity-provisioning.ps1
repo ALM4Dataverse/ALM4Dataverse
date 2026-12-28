@@ -56,7 +56,7 @@ function Initialize-EntraIdServicePrincipal {
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter()][bool]$CreateIfMissing = $true,
         [Parameter()][bool]$SkipConfirmation = $false,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub'
     )
 
     $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
@@ -169,7 +169,7 @@ function Add-EntraIdFederatedCredential {
         [Parameter(Mandatory)][string]$CredentialName,
         [Parameter()][string]$Issuer,
         [Parameter()][string]$Description,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub',
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub',
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
@@ -177,11 +177,17 @@ function Add-EntraIdFederatedCredential {
         if ($Provider -eq 'AzureDevOps') {
             throw "An issuer is required to add an Azure DevOps federated identity credential."
         }
+        if ($Provider -eq 'GitLab') {
+            throw "An issuer is required to add a GitLab federated identity credential. Use the GitLab instance URL, for example https://gitlab.com."
+        }
         $Issuer = 'https://token.actions.githubusercontent.com'
     }
     if ([string]::IsNullOrWhiteSpace($Description)) {
         $Description = if ($Provider -eq 'AzureDevOps') {
             'Workload Identity Federation for Azure DevOps service connection'
+        }
+        elseif ($Provider -eq 'GitLab') {
+            'GitLab CI WIF credential (created by setup-gitlab.ps1)'
         }
         else {
             'GitHub Actions WIF credential (created by setup-github.ps1)'
@@ -323,7 +329,7 @@ function New-EntraIdApplication {
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter()][string]$AuthType,
         [Parameter()][switch]$CreateNew,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub'
     )
 
     if (-not $PSBoundParameters.ContainsKey('AuthType')) {

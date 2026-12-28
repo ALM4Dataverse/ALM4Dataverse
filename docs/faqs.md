@@ -6,33 +6,35 @@ whether to adopt ALM4Dataverse, start with [Why ALM4Dataverse](concepts/why-alm4
 ## Where Should I Start?
 
 Use [Start Here](start-here.md) to choose a guide for your task. For a first
-application, follow the [GitHub Actions](getting-started/quickstart-github.md) or
-[Azure DevOps](getting-started/quickstart-azdo.md) quickstart. For an existing
-application, start with [Automated Setup](setup/automated-setup.md) or
+application, follow the [GitHub Actions](getting-started/quickstart-github.md),
+[Azure DevOps](getting-started/quickstart-azdo.md) or
+[GitLab CI](getting-started/quickstart-gitlab.md) quickstart. For an existing
+application, start with [Guided Setup](setup/automated-setup.md) or
 [Updating And Customizing ALM4Dataverse](usage/updating.md).
 
 For ownership and limits before production, read
 [Responsibilities And Limits](concepts/responsibilities.md). For what the available
 checks prove, see [Quality And Validation](usage/quality-and-validation.md).
 
-## Should I Use Azure DevOps Or GitHub?
+## Should I Use Azure DevOps, GitHub Or GitLab?
 
-Start with the platform your organization already uses and licenses. Both run the same
-core ALM4Dataverse automation. The usual reason to choose differently is production
+Start with the platform your organization already uses and licenses. All three run the
+same core ALM4Dataverse automation. The usual reason to choose differently is production
 approval on a private repository: Azure DevOps includes approval checks, while GitHub
-needs Enterprise Cloud for required reviewers.
+needs Enterprise Cloud for required reviewers and GitLab protected-environment approval
+rules depend on the plan.
 
-See [Choosing Between GitHub And Azure DevOps](setup/platform-limitations.md#choosing-between-github-and-azure-devops)
+See [Choosing Between GitHub, Azure DevOps And GitLab](setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab)
 for the decision, and [Platform pricing and runner limits](setup/platform-pricing-and-limits.md)
 for allowances, job durations and costs.
 
 ## Can I Run Setup Without Installing PowerShell On My Computer?
 
-Yes. Both setup scripts can run in [Azure Cloud Shell](https://shell.azure.com), which
+Yes. The setup scripts can run in [Azure Cloud Shell](https://shell.azure.com), which
 provides PowerShell in your browser without installing anything on your computer. Choose
-**PowerShell** in Cloud Shell, then follow the Cloud Shell instructions for
-[GitHub Actions](setup/run-setup-script.md#run-in-azure-cloud-shell) or
-[Azure DevOps](setup/run-setup-script.md#run-in-azure-cloud-shell). Cloud Shell has no local browser,
+**PowerShell** in Cloud Shell, then follow the Cloud Shell instructions in
+[Run the setup script](setup/run-setup-script.md#run-in-azure-cloud-shell). For GitLab CI,
+set `GITLAB_TOKEN` or run `glab auth login` before starting `setup-gitlab.ps1`. Cloud Shell has no local browser,
 so setup prints the port to expose through the Cloud Shell **Web preview** menu; the
 guided wizard opens in the new browser tab. To use the console menu instead, stop setup
 and run it again with `-Console`. For other machines where the browser page cannot be
@@ -53,7 +55,7 @@ you take on with a Git-based route.
 ## Do I Need Managed Environments Or Premium Power Platform Licenses?
 
 ALM4Dataverse does not require Managed Environments for its target environments. It
-uses your Azure DevOps or GitHub pipeline plan, an Entra application identity, and
+uses your Azure DevOps, GitHub or GitLab pipeline plan, an Entra application identity, and
 Dataverse APIs and tools. You still need the applicable Dataverse licenses, environment
 access, and permissions for the identities and users who build and deploy. See
 [responsibilities and limits](concepts/responsibilities.md) and
@@ -65,11 +67,11 @@ Environments require licenses granting premium use rights. Development and host
 environments have separate rules. Check Microsoft's current requirements before
 comparing cost.
 
-## Do We Have To Move From Azure DevOps To GitHub?
+## Do We Have To Move To A Different Platform?
 
-No. Setup supports both and generates pipelines or workflows for the platform you
-choose. Don't move source control just to adopt ALM4Dataverse. If a plan limit is
-blocking you, compare the cost of [a plan or runner change](setup/platform-limitations.md#choosing-between-github-and-azure-devops)
+No. Setup supports Azure DevOps, GitHub and GitLab and generates pipelines or workflows
+for the platform you choose. Don't move source control just to adopt ALM4Dataverse. If a
+plan limit is blocking you, compare the cost of [a plan or runner change](setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab)
 with the cost of moving.
 
 ## Why Not Use The Power Platform CLI Or Our Own Pipeline YAML?
@@ -77,8 +79,8 @@ with the cost of moving.
 You can. The Power Platform CLI (`pac`) handles export, packing and import, and
 ALM4Dataverse uses it too. The larger job is everything around those commands: numbered
 builds, dependency ordering, target settings, process ownership, release selection and
-recovery from partial failures. ALM4Dataverse supplies those from configuration instead of code you
-maintain. See [what building your own costs](concepts/why-alm4dataverse.md#what-building-your-own-costs).
+recovery from partial failures. ALM4Dataverse supplies those from configuration for
+GitHub Actions, Azure DevOps and GitLab CI instead of code you maintain. See [what building your own costs](concepts/why-alm4dataverse.md#what-building-your-own-costs).
 
 If you need behavior outside the [configuration](config/alm-config.md) or
 [pipeline contract](config/pipelines.md), use hooks first and a fork of the shared
@@ -90,10 +92,11 @@ Keep them if they work. Move an application only when the shared release model s
 more effort than maintaining your own. You can move
 [one application at a time](concepts/why-alm4dataverse.md#run-it-beside-another-route).
 
-Other pipelines and workflows in the same organization are unaffected. Existing
-extension installations and service connections can remain for them. On Azure DevOps,
-ALM4Dataverse uses the Power Platform Build Tools extension and PAC CLI; on GitHub it
-uses GitHub Actions and PAC CLI.
+Other Azure DevOps pipelines, GitHub workflows and GitLab pipelines in the same
+organization are unaffected. Existing extension installations and service connections can
+remain for them. On Azure DevOps, ALM4Dataverse uses the Power Platform Build Tools
+extension and PAC CLI; on GitHub it uses GitHub Actions and PAC CLI; on GitLab it uses
+GitLab CI runners and PAC CLI.
 
 ## Why would I use this instead of my own Pipelines/Workflows?
 
@@ -108,13 +111,14 @@ features or reviewing issues for it. Microsoft's current guidance points new sce
 to Power Platform Pipelines or to source-control integration and extended pipelines with
 Azure DevOps, GitHub, and other platforms. If you already use ALM Accelerator, plan a
 transition rather than selecting it for a new project. ALM4Dataverse is an independent
-choice for teams that want a repository-based flow on Azure DevOps or GitHub.
+choice for teams that want a repository-based flow on Azure DevOps, GitHub or GitLab.
 
 ## Do We Still Need To Set Up Branch Policies, Tests, And Backups?
 
 Yes. ALM4Dataverse automates export, packaging, deployment, and release bookkeeping; it
 does not decide who may merge or deploy, test your application, reset environments, or
-guarantee rollback. Configure GitHub or Azure DevOps branch policies or rulesets, required
+guarantee rollback. Configure GitHub branch protection or rulesets, Azure DevOps branch
+policies or GitLab protected branches and merge request approval rules, required
 reviewers, functional tests, and environment backups yourself. The
 [responsibilities and limits](concepts/responsibilities.md) page lists what setup leaves
 to your team, and the [branching strategies](usage/branching-strategies.md) guide
@@ -122,12 +126,13 @@ explains how branches map to development and deployment environments.
 
 ## Do I Need A Second Repository For The Shared Code?
 
-On Azure DevOps, yes; on GitHub, no. Each application has its own **application
-repository** for solution source, configuration, data, and workflows or pipelines. The
-**shared repository** holds the reusable automation, so multiple applications can use
-the same tested code.
+On Azure DevOps and GitLab, yes; on GitHub, no. Each application has its own
+**application repository** for solution source, configuration, data, and workflows or
+pipelines. The **shared repository** holds the reusable automation, so multiple
+applications can use the same tested code.
 
 - **Azure DevOps:** setup imports a copy of the shared repository into your project, and the pipelines reference it as `ALM4Dataverse`.
+- **GitLab:** each generated job clones the shared GitLab project into `alm`, so configure a shared project path such as `group/ALM4Dataverse` or a fork.
 - **GitHub:** workflows can use the public shared repository's actions directly; you do not need a second repository in your organization unless you want to maintain your own copy or fork.
 
 > [!NOTE]
@@ -155,9 +160,11 @@ different identities, and [both need access to the flows' connections](component
 The service account also needs the relevant permissions and licensing;
 setting its user name does not create a user or a connection. In Azure DevOps, identify
 it with `DataverseServiceAccountUpn` in the variable group; on GitHub, use the
-`DATAVERSESERVICEACCOUNTUPN` environment variable. See
-[Azure DevOps settings](config/azdo-environment-variable-group.md) or
-[GitHub settings](config/github-secrets.md).
+`DATAVERSESERVICEACCOUNTUPN` environment variable; on GitLab, use the environment-scoped
+`DATAVERSESERVICEACCOUNTUPN` project variable. See
+[Azure DevOps settings](config/azdo-environment-variable-group.md),
+[GitHub settings](config/github-secrets.md) or
+[GitLab settings](config/gitlab-variables.md).
 
 ## Does IMPORT Overwrite My Development Environment?
 
@@ -210,6 +217,16 @@ Free private repositories do not include environments, and the supplied jobs req
 them. Paying for extra Actions minutes does not add environments. See
 [Platform pricing and runner limits](setup/platform-pricing-and-limits.md) for free
 allowances, paid costs, and the difference between environments and approval gates.
+
+## Is GitLab Free Enough?
+
+It can be for a small project, depending on your edition and runner setup. GitLab.com
+Free includes a limited monthly compute-minutes allowance, but protected-environment
+approval rules, hosted Windows runners and other features depend on your GitLab edition
+or runner configuration. The generated pipeline defaults to a Windows runner tag, so
+confirm that a suitable runner is available to your project. See
+[Platform pricing and runner limits](setup/platform-pricing-and-limits.md) and
+[GitLab manual setup](setup/gitlab-manual-setup.md).
 
 ## Why Is A Git Push Rejected For Workflow Files?
 

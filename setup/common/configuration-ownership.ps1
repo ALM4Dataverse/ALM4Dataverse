@@ -56,7 +56,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export', 'dependsOn')
         'fabric'                     = @('workspaces')
         'fabric.workspaces'          = @('name', 'path', 'workspaceIdEnvironmentVariable', 'itemTypes', 'parameterFile', 'unpublish')
-        'runner'                       = @('GitHub', 'azDO')
+        'runner'                       = @('GitHub', 'azDO', 'GitLab')
         'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'accountAuthentication', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
         'environmentValueSources'      = @('variables', 'secrets', 'environments')
         'environmentValueSources.variables' = @('mode', 'file')

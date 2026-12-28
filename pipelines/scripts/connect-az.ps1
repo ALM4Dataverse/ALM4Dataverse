@@ -24,6 +24,9 @@ else {
 }
 $script:AlmCloudConfiguration = $cloud
 $env:AZURE_AUTHORITY_HOST = $cloud.AuthorityHostWithSlash
+# GitLab exposes its OIDC token as an environment variable; materialize it for
+# Azure CLI and Az PowerShell before checking AZURE_FEDERATED_TOKEN_FILE.
+$null = Initialize-AlmGitLabFederatedTokenFile
 
 $clientId = $env:AZURE_CLIENT_ID
 $tenantId = $env:AZURE_TENANT_ID

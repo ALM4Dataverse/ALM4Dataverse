@@ -43,9 +43,9 @@ function ConvertTo-Alm4dSharedGitHubRepositoryName {
 
     if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
     $trimmed = $Value.Trim()
-    if ($trimmed -match '^(?<owner>[A-Za-z0-9_.-]{1,100})/(?<repository>[A-Za-z0-9_.-]{1,100})$') {
-        $repository = $Matches['repository'] -replace '\.git$', ''
-        if (-not [string]::IsNullOrWhiteSpace($repository)) { return "$($Matches['owner'])/$repository" }
+    if ($trimmed -match '^(?<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)$') {
+        $repository = $Matches['path'] -replace '\.git$', ''
+        if (-not [string]::IsNullOrWhiteSpace($repository)) { return $repository }
     }
     return $trimmed
 }
@@ -67,7 +67,7 @@ function ConvertTo-Alm4dSharedRepositoryName {
         [Parameter()][AllowEmptyString()][string]$Provider = ''
     )
 
-    if ($Provider -eq 'GitHub') { return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value $Value) }
+    if ($Provider -in @('GitHub', 'GitLab')) { return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value $Value) }
     if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
     return $Value.Trim()
 }
@@ -234,6 +234,10 @@ function Set-Alm4dSharedWorkRepositoryGitAuthentication {
             Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'azDO'
             if ($upstreamRepositoryName) { Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitHub' }
         }
+        elseif ($SharedProvider -eq 'GitLab') {
+            Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitLab'
+            if ($upstreamRepositoryName) { Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitHub' }
+        }
         elseif ($SharedProvider -eq 'GitHub' -or $upstreamRepositoryName) {
             Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitHub'
         }
@@ -243,6 +247,9 @@ function Set-Alm4dSharedWorkRepositoryGitAuthentication {
     $upstreamBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$upstreamToken"))
     if ($SharedProvider -eq 'azDO') {
         Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'azDO'
+    }
+    elseif ($SharedProvider -eq 'GitLab') {
+        Set-Alm4dGitAuthentication -RepositoryPath $RepositoryPath -Provider 'GitLab'
     }
     elseif ($SharedProvider -eq 'GitHub' -and $SharedRepositoryUrl) {
         $sharedToken = Get-Alm4dGitHubToken -Optional
@@ -280,6 +287,9 @@ function Get-Alm4dSharedRepositoryTrackingMetadata {
     $sharedRepositoryName = ConvertTo-Alm4dSharedRepositoryName -Value $SharedRepository -Provider $SharedProvider
     $sharedUrl = if ($SharedProvider -eq 'GitHub') {
         "https://github.com/$sharedRepositoryName.git"
+    }
+    elseif ($SharedProvider -eq 'GitLab') {
+        "$(Get-Alm4dGitLabBaseUrl)/$sharedRepositoryName.git"
     }
     else {
         Get-Alm4dAzureDevOpsRepositoryUrl -Organization $Organization -Project $Project -Repository $sharedRepositoryName
@@ -335,7 +345,7 @@ function Resolve-Alm4dSharedUpstreamRepository {
     if ($explicit) { return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value $explicit) }
     $environment = [Environment]::GetEnvironmentVariable('UPSTREAM_REPOSITORY')
     if (-not [string]::IsNullOrWhiteSpace($environment)) { return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value $environment) }
-    if ($SharedProvider -in @('GitHub', 'azDO') -and $SharedRepository -and $Branch) {
+    if ($SharedProvider -in @('GitHub', 'azDO', 'GitLab') -and $SharedRepository -and $Branch) {
         $metadata = Get-Alm4dSharedRepositoryTrackingMetadata -SharedProvider $SharedProvider -SharedRepository $SharedRepository -Branch $Branch -Organization $Organization -Project $Project
         if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.UpstreamRepository)) {
             return (ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string]$metadata.UpstreamRepository))
@@ -378,7 +388,7 @@ function Invoke-Alm4dSharedUpstreamRead {
     param([Parameter(Mandatory)][hashtable]$Context)
 
     $target = Get-Alm4dTargetForContext -Context $Context
-    $sharedProvider = if ($target.Provider -in @('GitHub', 'azDO')) { $target.Provider } elseif ($target.Provider -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
+    $sharedProvider = if ($target.Provider -in @('GitHub', 'azDO', 'GitLab')) { $target.Provider } elseif ($target.Provider -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
     $sharedRepository = ConvertTo-Alm4dSharedRepositoryName -Value ([string](Get-Alm4dMapValue -Map $target.Config -Key 'repository')) -Provider $sharedProvider
     $branch = ([string](Get-Alm4dMapValue -Map $target.Config -Key 'ref')).Trim()
     if ($branch.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) { $branch = $branch.Substring('refs/heads/'.Length) }
@@ -417,7 +427,7 @@ function Get-Alm4dSharedUpdateRequestFromPayload {
         upstreamRepository = ConvertTo-Alm4dSharedGitHubRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Payload -Key 'upstreamRepository'))
         upstreamRef        = [string](Get-Alm4dMapValue -Map $Payload -Key 'upstreamRef')
     }
-    if ($request.sharedProvider -notin @('GitHub', 'azDO') -or
+    if ($request.sharedProvider -notin @('GitHub', 'azDO', 'GitLab') -or
         [string]::IsNullOrWhiteSpace($request.sharedRepository) -or
         [string]::IsNullOrWhiteSpace($request.branch) -or
         [string]::IsNullOrWhiteSpace($request.upstreamRepository) -or
@@ -472,6 +482,9 @@ function Get-Alm4dSharedUpdateRemoteState {
     $upstreamRef = [string]$Request['upstreamRef']
     $sharedUrl = if ($provider -eq 'GitHub') {
         "https://github.com/$sharedRepository.git"
+    }
+    elseif ($provider -eq 'GitLab') {
+        "$(Get-Alm4dGitLabBaseUrl)/$sharedRepository.git"
     }
     else {
         Get-Alm4dAzureDevOpsRepositoryUrl -Organization ([string]$Request['organization']) -Project ([string]$Request['project']) -Repository $sharedRepository
@@ -615,11 +628,11 @@ function Get-Alm4dSharedUpdatePlan {
     }
 
     $sharedProviderRaw = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'provider')
-    $sharedProvider = if ($sharedProviderRaw -ieq 'GitHub') { 'GitHub' } elseif ($sharedProviderRaw -in @('azDO', 'AzureDevOps')) { 'azDO' } else { '' }
+    $sharedProvider = if ($sharedProviderRaw -ieq 'GitHub') { 'GitHub' } elseif ($sharedProviderRaw -in @('azDO', 'AzureDevOps')) { 'azDO' } elseif ($sharedProviderRaw -ieq 'GitLab') { 'GitLab' } else { '' }
     $sharedRepository = ConvertTo-Alm4dSharedRepositoryName -Value ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository')) -Provider $sharedProvider
     $branch = ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')).Trim()
     if ($branch.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) { $branch = $branch.Substring('refs/heads/'.Length) }
-    if (-not $sharedProvider) { $blockers.Add('The configured shared source must use GitHub or Azure DevOps. Set provider, repository and ref in alm-config.psd1.') }
+    if (-not $sharedProvider) { $blockers.Add('The configured shared source must use GitHub, Azure DevOps or GitLab. Set provider, repository and ref in alm-config.psd1.') }
     if ([string]::IsNullOrWhiteSpace($sharedRepository)) { $blockers.Add('The shared source repository is not configured in alm-config.psd1.') }
     if ([string]::IsNullOrWhiteSpace($branch)) { $blockers.Add('The shared source branch or ref is not configured in alm-config.psd1.') }
     if ($blockers.Count -gt 0) { return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) } }
@@ -640,6 +653,14 @@ function Get-Alm4dSharedUpdatePlan {
         }
         elseif ($sharedRepository -ieq $upstreamRepository) {
             $blockers.Add("The configured shared repository '$sharedRepository' is the upstream repository itself and is never modified. Configure a GitHub fork or Azure Repos copy before updating.")
+        }
+    }
+    elseif ($sharedProvider -eq 'GitLab') {
+        if ($sharedRepository -notmatch '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$') {
+            $blockers.Add("The configured GitLab shared project '$sharedRepository' must use group/project format, including nested groups.")
+        }
+        elseif ($sharedRepository -ieq $upstreamRepository) {
+            $blockers.Add("The configured shared repository '$sharedRepository' is the upstream repository itself and is never modified. Configure a GitLab fork or copy before updating.")
         }
     }
     else {
@@ -857,7 +878,7 @@ function Get-Alm4dSharedCreateRequestFromPayload {
         upstreamRef        = [string](Get-Alm4dMapValue -Map $Payload -Key 'upstreamRef')
         targetCommit       = [string](Get-Alm4dMapValue -Map $Payload -Key 'targetCommit')
     }
-    if ($request.sharedProvider -notin @('GitHub', 'azDO') -or
+    if ($request.sharedProvider -notin @('GitHub', 'azDO', 'GitLab') -or
         [string]::IsNullOrWhiteSpace($request.sharedRepository) -or
         [string]::IsNullOrWhiteSpace($request.branch) -or
         [string]::IsNullOrWhiteSpace($request.upstreamRepository) -or
@@ -865,8 +886,8 @@ function Get-Alm4dSharedCreateRequestFromPayload {
         $request.visibility -notin @('private', 'public')) {
         Stop-Alm4d -ExitCode 4 -Code 'invalid_plan' -Message 'The shared create plan is missing its resolved repository, branch or upstream target.' -Hint 'Create a new shared create plan.'
     }
-    if ($request.sharedProvider -eq 'GitHub' -and ([string]::IsNullOrWhiteSpace($request.repoName) -or [string]::IsNullOrWhiteSpace($request.owner))) {
-        Stop-Alm4d -ExitCode 4 -Code 'invalid_plan' -Message 'The GitHub shared create plan is missing its owner or repository name.' -Hint 'Create a new shared create plan.'
+    if ($request.sharedProvider -in @('GitHub', 'GitLab') -and ([string]::IsNullOrWhiteSpace($request.repoName) -or [string]::IsNullOrWhiteSpace($request.owner))) {
+        Stop-Alm4d -ExitCode 4 -Code 'invalid_plan' -Message 'The GitHub or GitLab shared create plan is missing its owner or repository name.' -Hint 'Create a new shared create plan.'
     }
     if ($request.sharedProvider -eq 'azDO' -and
         ([string]::IsNullOrWhiteSpace($request.organization) -or [string]::IsNullOrWhiteSpace($request.project) -or [string]::IsNullOrWhiteSpace($request.repoName))) {
@@ -961,6 +982,10 @@ function Test-Alm4dSharedCreateTargetRepository {
         $existing = Invoke-Alm4dGitHubApi -Endpoint "repos/$($Request['sharedRepository'])" -Optional
         return ($null -ne $existing)
     }
+    if ([string]$Request['sharedProvider'] -eq 'GitLab') {
+        $existing = Invoke-Alm4dGitLabApi -Path "projects/$([uri]::EscapeDataString([string]$Request['sharedRepository']))" -Optional
+        return ($null -ne $existing)
+    }
     $response = Invoke-Alm4dAzDoApi -Organization ([string]$Request['organization']) -Project ([string]$Request['project']) -Path 'git/repositories?api-version=7.1'
     foreach ($repository in @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @())) {
         if ([string](Get-Alm4dMapValue -Map $repository -Key 'name') -ieq [string]$Request['repoName']) { return $true }
@@ -990,13 +1015,14 @@ function Get-Alm4dSharedCreatePlan {
     $options = if ($Intent['options'] -is [System.Collections.IDictionary]) { $Intent['options'] } else { @{} }
 
     if ([string]$Target.Mode -eq 'Local') {
-        $blockers.Add('shared create requires a GitHub or Azure DevOps target that names the shared repository to create.')
+        $blockers.Add('shared create requires a GitHub, Azure DevOps or GitLab target that names the shared repository to create.')
         return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) }
     }
     if ($Target.Provider -eq 'GitHub') { $provider = 'GitHub' }
     elseif ($Target.Provider -in @('azDO', 'AzureDevOps')) { $provider = 'azDO' }
+    elseif ($Target.Provider -eq 'GitLab') { $provider = 'GitLab' }
     else {
-        $blockers.Add('shared create requires a GitHub or Azure DevOps target.')
+        $blockers.Add('shared create requires a GitHub, Azure DevOps or GitLab target.')
         return [pscustomobject]@{ Actions = @(); Warnings = @(); Blockers = @($blockers) }
     }
 
@@ -1020,20 +1046,20 @@ function Get-Alm4dSharedCreatePlan {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Upstream ref '$upstreamRef' is not valid." -Hint 'Pass a branch, tag or commit without whitespace.'
     }
 
-    if ($provider -eq 'GitHub') {
+    if ($provider -in @('GitHub', 'GitLab')) {
         $owner = [string]$Target.Owner
         $repoName = [string]$Target.RepoName
         $repository = [string]$Target.Repository
         if ([string]::IsNullOrWhiteSpace($owner) -or [string]::IsNullOrWhiteSpace($repoName)) {
-            $blockers.Add('The GitHub shared repository target must use owner/repository format.')
+            $blockers.Add("The $provider shared repository target must use group/project format.")
         }
         elseif ($repository -ieq $upstreamRepository) {
             $blockers.Add("The target repository '$repository' is the upstream repository itself and cannot be created as a shared copy.")
         }
         else {
-            $request = @{ sharedProvider = 'GitHub'; sharedRepository = $repository; owner = $owner; repoName = $repoName; visibility = $visibility }
+            $request = @{ sharedProvider = $provider; sharedRepository = $repository; owner = $owner; repoName = $repoName; visibility = $visibility }
             if (Test-Alm4dSharedCreateTargetRepository -Request $request) {
-                $blockers.Add("GitHub repository '$repository' already exists. Choose a different name, or use alm4d shared source set to select it.")
+                $blockers.Add("$provider repository '$repository' already exists. Choose a different name, or use alm4d shared source set to select it.")
             }
         }
     }
@@ -1057,16 +1083,19 @@ function Get-Alm4dSharedCreatePlan {
     }
 
     $targetCommit = Get-Alm4dSharedCreateUpstreamCommit -UpstreamRepository $upstreamRepository -UpstreamRef $upstreamRef
-    $ownerValue = if ($provider -eq 'GitHub') { [string]$Target.Owner } else { '' }
-    $repoNameValue = if ($provider -eq 'GitHub') { [string]$Target.RepoName } else { [string]$Target.RepoName }
+    $ownerValue = if ($provider -in @('GitHub', 'GitLab')) { [string]$Target.Owner } else { '' }
+    $repoNameValue = [string]$Target.RepoName
     $organizationValue = if ($provider -eq 'azDO') { [string]$Target.Organization } else { '' }
     $projectValue = if ($provider -eq 'azDO') { [string]$Target.Project } else { '' }
-    $repositoryValue = if ($provider -eq 'GitHub') { [string]$Target.Repository } else { [string]$Target.Repository }
+    $repositoryValue = [string]$Target.Repository
     $creationSummary = if ($provider -eq 'GitHub' -and $visibility -eq 'public') {
         "Fork '$repositoryValue' from '$upstreamRepository' and align branch '$branch' to '$upstreamRef'."
     }
     elseif ($provider -eq 'GitHub') {
         "Create private GitHub repository '$repositoryValue' and seed branch '$branch' from '$upstreamRef'."
+    }
+    elseif ($provider -eq 'GitLab') {
+        "Create GitLab project '$repositoryValue' and seed branch '$branch' from '$upstreamRef'."
     }
     else {
         "Create Azure Repos repository '$repoNameValue' in project '$projectValue' and seed branch '$branch' from '$upstreamRef'."
@@ -1167,6 +1196,23 @@ function Invoke-Alm4dSharedRepositoryCreateAction {
         }
         return [pscustomobject]@{ Summary = $summary; SharedProvider = 'GitHub'; SharedRepository = $request['sharedRepository']; Visibility = $request['visibility'] }
     }
+    if ([string]$request['sharedProvider'] -eq 'GitLab') {
+        $groupPath = [string]$request['owner']
+        $body = @{ name = [string]$request['repoName']; path = [string]$request['repoName']; visibility = [string]$request['visibility']; initialize_with_readme = $false }
+        if ($groupPath) {
+            $group = Invoke-Alm4dGitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
+            $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $group -Key 'id')
+        }
+        $response = Invoke-Alm4dGitLabApi -Path 'projects' -Method 'POST' -Body $body
+        return [pscustomobject]@{
+            Summary          = "Created GitLab project '$($response.path_with_namespace)'."
+            SharedProvider   = 'GitLab'
+            SharedRepository = $request['sharedRepository']
+            RepositoryId     = [string](Get-Alm4dMapValue -Map $response -Key 'id' -Default '')
+            Url              = [string](Get-Alm4dMapValue -Map $response -Key 'web_url' -Default '')
+            Visibility       = [string]$request['visibility']
+        }
+    }
     $body = @{ name = [string]$request['repoName'] }
     $response = Invoke-Alm4dAzDoApi -Organization ([string]$request['organization']) -Project ([string]$request['project']) -Path 'git/repositories?api-version=7.1' -Method 'POST' -Body $body
     return [pscustomobject]@{
@@ -1209,6 +1255,9 @@ function Invoke-Alm4dSharedRepositorySeedAction {
     }
     $targetUrl = if ($provider -eq 'GitHub') {
         "https://github.com/$(ConvertTo-Alm4dSharedGitHubRepositoryName -Value $sharedRepository).git"
+    }
+    elseif ($provider -eq 'GitLab') {
+        "$(Get-Alm4dGitLabBaseUrl)/$(ConvertTo-Alm4dSharedGitHubRepositoryName -Value $sharedRepository).git"
     }
     else {
         Get-Alm4dAzureDevOpsRepositoryUrl -Organization ([string]$request['organization']) -Project ([string]$request['project']) -Repository ([string]$request['repoName'])

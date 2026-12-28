@@ -1244,6 +1244,23 @@ function Resolve-AlmSharePointPnpAuthenticationContext {
     [OutputType([pscustomobject])]
     param()
 
+    $gitLabToken = Get-AlmGitLabOidcToken
+    if (-not [string]::IsNullOrWhiteSpace($gitLabToken)) {
+        if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+            throw 'SharePoint PnP GitLab CI federation requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+        }
+        $tokenFile = Initialize-AlmGitLabFederatedTokenFile
+        $authorityHost = [Environment]::GetEnvironmentVariable('AZURE_AUTHORITY_HOST')
+        if ([string]::IsNullOrWhiteSpace($authorityHost)) { $authorityHost = 'https://login.microsoftonline.com/' }
+        $authentication = [pscustomobject]@{
+            Mode = 'WorkloadIdentity'
+            ClientId = $env:AZURE_CLIENT_ID
+            TenantId = $env:AZURE_TENANT_ID
+            TokenFile = $tokenFile
+            AuthorityHost = $authorityHost
+        }
+    }
+    else {
     $actionsTokenUrl = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL')
     $actionsToken = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
     if (-not [string]::IsNullOrWhiteSpace($actionsTokenUrl) -and -not [string]::IsNullOrWhiteSpace($actionsToken)) {
@@ -1272,7 +1289,7 @@ function Resolve-AlmSharePointPnpAuthenticationContext {
         } else {
             $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
             if ([string]::IsNullOrWhiteSpace($federatedTokenFile) -or -not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
-                throw 'SharePoint PnP requires provider-native federation or a refreshable AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+                throw 'SharePoint PnP requires GitHub, Azure DevOps or GitLab federation or a refreshable AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID.'
             }
             if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
                 throw 'SharePoint PnP workload identity requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
@@ -1289,6 +1306,7 @@ function Resolve-AlmSharePointPnpAuthenticationContext {
                 AuthorityHost = $authorityHost
             }
         }
+    }
     }
 
     $connectCommand = Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue
@@ -3698,6 +3716,7 @@ function Get-AlmSharedRuntimeExclusion {
             'setup'
             'setup-azdo.ps1'
             'setup-github.ps1'
+            'setup-gitlab.ps1'
             'tests'
             'tools'
         )
@@ -4396,6 +4415,84 @@ function Update-SolutionCodeAppPackage {
     }
 }
 
+function Get-AlmGitLabOidcToken {
+    <#
+    .SYNOPSIS
+        Returns the GitLab CI OIDC token available to the current job.
+    .DESCRIPTION
+        Reads the token variable named by ALM_OIDC_TOKEN (configured through GitLab
+        id_tokens), then the legacy CI_JOB_JWT_V2 and CI_JOB_JWT variables. Returns
+        an empty string when no token is available.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    foreach ($name in @('ALM_OIDC_TOKEN', 'CI_JOB_JWT_V2', 'CI_JOB_JWT')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    return ''
+}
+
+function Initialize-AlmGitLabFederatedTokenFile {
+    <#
+    .SYNOPSIS
+        Materializes a GitLab OIDC token into AZURE_FEDERATED_TOKEN_FILE for Azure libraries.
+    .DESCRIPTION
+        Azure CLI, Az PowerShell, PAC CLI, Fabric CLI and PnP.PowerShell read a
+        federated token from AZURE_FEDERATED_TOKEN_FILE. GitLab exposes the token as
+        an environment variable, so this helper writes it to a temporary file and
+        sets AZURE_FEDERATED_TOKEN_FILE when no existing token file is configured.
+        Returns the token file path, or an empty string when no GitLab token exists.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $existing = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+    if (-not [string]::IsNullOrWhiteSpace($existing) -and (Test-Path -LiteralPath $existing -PathType Leaf)) {
+        return $existing
+    }
+    $token = Get-AlmGitLabOidcToken
+    if ([string]::IsNullOrWhiteSpace($token)) { return '' }
+    $tokenPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-gitlab-oidc-$([guid]::NewGuid().ToString('n')).token"
+    [System.IO.File]::WriteAllText($tokenPath, $token, [System.Text.UTF8Encoding]::new($false))
+    [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+    return $tokenPath
+}
+
+function Get-AlmGitLabFederatedSubject {
+    <#
+    .SYNOPSIS
+        Builds the GitLab OIDC subject claim for a project branch or environment.
+    .DESCRIPTION
+        GitLab's sub claim uses project_path:<group/project>:environment:<name> for
+        environment-scoped tokens and project_path:<group/project>:ref_type:branch:ref:<branch>
+        for branch-scoped tokens. Pass EnvironmentName for environment-scoped
+        credentials; otherwise BranchName is required.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$ProjectPath,
+        [Parameter()][AllowEmptyString()][string]$EnvironmentName = '',
+        [Parameter()][AllowEmptyString()][string]$BranchName = ''
+    )
+
+    $project = $ProjectPath.Trim().Trim('/')
+    if ([string]::IsNullOrWhiteSpace($project)) {
+        throw 'A GitLab project path is required to build a federated identity subject.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
+        return "project_path:${project}:environment:$($EnvironmentName.Trim())"
+    }
+    if ([string]::IsNullOrWhiteSpace($BranchName)) {
+        throw 'A GitLab environment name or branch name is required to build a federated identity subject.'
+    }
+    return "project_path:${project}:ref_type:branch:ref:$($BranchName.Trim())"
+}
+
 function Resolve-AlmBuildBranch {
     <#
     .SYNOPSIS
@@ -4403,13 +4500,15 @@ function Resolve-AlmBuildBranch {
     .DESCRIPTION
         Azure DevOps branch-policy validation runs check out a synthetic
         refs/pull/<id>/merge ref while the pull request's target branch owns the
-        version line, validation map entry and baseline selector. For those runs
-        this returns the target branch as a full refs/heads ref, accepting both
-        refs/heads/<name> (Azure Repos) and a bare <name> (GitHub); other runs
-        return the source branch unchanged so tag and other non-branch refs keep
-        their existing versioning diagnostic. Unresolved $(...) macro text and
-        blank values count as unavailable. A pull-request ref without a usable
-        target branch throws because neither value then identifies branch settings.
+        version line, validation map entry and baseline selector. GitLab merge
+        request pipelines use refs/merge-requests/<id>/head or /merge with
+        CI_MERGE_REQUEST_TARGET_BRANCH_NAME. For those runs this returns the target
+        branch as a full refs/heads ref, accepting refs/heads/<name>, a bare <name>
+        (GitHub or GitLab) and a merge-request target branch; other runs return the
+        source branch unchanged so tag and other non-branch refs keep their existing
+        versioning diagnostic. Unresolved $(...) macro text and blank values count as
+        unavailable. A pull-request ref without a usable target branch throws because
+        neither value then identifies branch settings.
     .OUTPUTS
         A refs/heads ref, or the unchanged source ref so callers can report it.
     #>
@@ -4440,6 +4539,19 @@ function Resolve-AlmBuildBranch {
         }
         if ($target -match '^refs/') {
             throw "Pull-request BUILD target branch '$target' is not a refs/heads branch, so BUILD cannot select branch settings or a version."
+        }
+
+        return "refs/heads/$target"
+    }
+    if ($source -match '^refs/merge-requests/') {
+        if ([string]::IsNullOrWhiteSpace($target)) {
+            throw "Merge-request BUILD run '$source' has no target branch. Branch settings and versioning need CI_MERGE_REQUEST_TARGET_BRANCH_NAME to be set for the run."
+        }
+        if ($target -match '^refs/heads/(?<name>.+)$') {
+            return "refs/heads/$($Matches.name)"
+        }
+        if ($target -match '^refs/') {
+            throw "Merge-request BUILD target branch '$target' is not a refs/heads branch, so BUILD cannot select branch settings or a version."
         }
 
         return "refs/heads/$target"
@@ -4952,7 +5064,7 @@ function Resolve-AlmBuildVersion {
         [string]$RunNumber,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('github', 'azdo')]
+        [ValidateSet('github', 'azdo', 'gitlab')]
         [string]$Provider
     )
 
@@ -5072,6 +5184,7 @@ function Write-AlmBuildVersionInfo {
         $clientId = [System.Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
         $tenantId = [System.Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
         $clientSecret = [System.Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET')
+        $gitLabTokenFile = Initialize-AlmGitLabFederatedTokenFile
         $createArgs = @('auth', 'create')
         $authenticationDescription = 'managed identity / Azure identity context'
         if (-not [string]::IsNullOrWhiteSpace($clientId) -and
@@ -5092,6 +5205,14 @@ function Write-AlmBuildVersionInfo {
             [string]::IsNullOrWhiteSpace($env:AZURE_FEDERATED_TOKEN_FILE)) {
             $createArgs += @('--azureDevOpsFederated', '--applicationId', $clientId, '--tenant', $tenantId)
             $authenticationDescription = 'Azure DevOps federated service principal'
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($clientId) -and
+            -not [string]::IsNullOrWhiteSpace($tenantId) -and
+            -not [string]::IsNullOrWhiteSpace($gitLabTokenFile)) {
+            # PAC's managed identity mode uses DefaultAzureCredential, which reads
+            # AZURE_FEDERATED_TOKEN_FILE materialized from the GitLab id_token.
+            $createArgs += '--managedIdentity'
+            $authenticationDescription = 'GitLab federated service principal'
         }
         else {
             $createArgs += '--managedIdentity'

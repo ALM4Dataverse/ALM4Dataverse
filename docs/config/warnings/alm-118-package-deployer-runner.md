@@ -7,9 +7,9 @@
 > [Package Deployer preview](../../setup/build-export-tuning.md#package-deployer-preview) for its limits,
 > requirements and supported deployment path.
 
-`usePackageDeployer` is enabled, and a configured GitHub or Azure DevOps runner for the
-BUILD or DEPLOY scope is not a Windows runner, or its configuration does not prove that
-it is Windows. Package Deployer BUILD and DEPLOY require Windows because the package
+`usePackageDeployer` is enabled, and a configured GitHub, Azure DevOps or GitLab runner
+for the BUILD or DEPLOY scope is not a Windows runner, or its configuration does not
+prove that it is Windows. Package Deployer BUILD and DEPLOY require Windows because the package
 project targets .NET Framework 4.7.2, the deployment host runs PowerShell 7
 (`pwsh.exe`) and `pac package deploy` needs the Windows Power Platform CLI MSI launcher.
 Package Deployer deployment applies to DEPLOY and BUILD validation operations; IMPORT
@@ -36,10 +36,11 @@ The warning is reported when the effective runner for BUILD or DEPLOY:
 - Contains conflicting Windows and non-Windows platform labels or demands.
 
 When no runner is configured, setup generates `windows-latest` for GitHub BUILD and
-DEPLOY jobs and uses `windows-2022` for Azure DevOps, so no warning is reported. An
-override for the `build` or `deployment` job scope replaces the matching platform
-default. Check both scopes after editing. See [job runners](../../setup/advanced-settings.md#job-runners)
-and [Package Deployer preview](../../setup/build-export-tuning.md#package-deployer-preview).
+DEPLOY jobs, uses `windows-2022` for Azure DevOps, and uses the GitLab tag `windows` for
+GitLab jobs, so no warning is reported. An override for the `build` or `deployment` job
+scope replaces the matching platform default. Check both scopes after editing. See
+[job runners](../../setup/advanced-settings.md#job-runners) and
+[Package Deployer preview](../../setup/build-export-tuning.md#package-deployer-preview).
 
 **Verify the fix.** Run guided setup and open **Advanced > Configure job runners** to
 confirm the BUILD and DEPLOY entries are Windows, or inspect the effective `runner`

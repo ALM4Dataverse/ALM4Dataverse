@@ -1,6 +1,7 @@
 # Platform value commands
 
 List platform variables and secret names for an environment, or set and remove platform values.
+GitLab values are environment-scoped project variables; secret values are masked when GitLab masking rules allow and stored as protected variables otherwise.
 
 Never pass a secret value as a command-line argument. Use `--secret-file <path>` or `--secret-stdin` with `value set --secret`. Secret inputs stay in the local secret store only until the plan succeeds or the change set is removed.
 

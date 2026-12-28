@@ -30,21 +30,23 @@
     # This is useful for running custom hook scripts provided by the ALM4Dataverse fork.
     # The placeholder is replaced with the absolute path to the ALM repo root before execution.
 
-    # Provider: '' until setup selects 'GitHub' or 'azDO'. Selects the setup flow and
-    # the generated provider callers. Setup with -ApplyConfig requires this,
+    # Provider: '' until setup selects 'GitHub', 'azDO' or 'GitLab'. Selects the setup
+    # flow and the generated provider callers. Setup with -ApplyConfig requires this,
     # repository, ref, and at least one branch below.
     provider = ''
     # Shared ALM4Dataverse source repository, not the application repository. For
-    # GitHub use 'owner/repository'; for Azure DevOps use the shared repository name
-    # in the selected project. Empty until setup.
+    # GitHub use 'owner/repository'; for GitLab use 'group/project' or a nested
+    # 'group/subgroup/project'; for Azure DevOps use the shared repository name in the
+    # selected project. Empty until setup.
     repository = ''
     # Shared source ref used by generated callers. Azure DevOps callers use
-    # 'refs/heads/<ref>', so use a branch name there; GitHub callers accept a branch,
-    # tag, or commit SHA. Setup also uses this ref when it clones templates.
+    # 'refs/heads/<ref>', so use a branch name there; GitHub and GitLab callers accept
+    # a branch, tag, or commit SHA. Setup also uses this ref when it clones templates.
     ref = ''
 
-    # GitHub-only options; ignored when provider = 'azDO'. Guided setup edits them in
-    # the GitHub deployment strategy step; -ApplyConfig reads the committed values.
+    # GitHub-only options; ignored when provider is 'azDO' or 'GitLab'. Guided setup
+    # edits them in the GitHub deployment strategy step; -ApplyConfig reads the
+    # committed values.
 
     # Store environment values in GitHub environments and run deployment jobs in
     # those environments. Set $false to store non-sensitive values as repository
@@ -71,12 +73,24 @@
     # setting itself must be changed interactively, not by -ApplyConfig.
     GitHubUseImmutableWifSubject = $false
 
-    # Azure DevOps-only option; ignored when provider = 'GitHub'. Use the
+    # Azure DevOps-only option; ignored when provider is 'GitHub' or 'GitLab'. Use the
     # ALM4Dataverse extension Set Connection Variables task, which supports
     # client-secret and workload identity federation service connections. Set $false
     # to use the Power Platform Build Tools Set Connection Variables task; that mode
     # supports client-secret connections only and never offers WIF.
     azDOUseAlm4DataverseExtension = $true
+
+    # GitLab-only options; ignored when provider is 'GitHub' or 'azDO'. Guided setup
+    # edits them in the GitLab deployment strategy step; -ApplyConfig reads the
+    # committed values.
+    #
+    # 'manual' runs each DEPLOY job manually with when: manual. 'environment-approval'
+    # relies on protected environment approval rules before the job runs.
+    GitLabDeploymentPromotionMode = 'manual'
+
+    # Protect GitLab deployment environments so only authorized users can run
+    # deployment jobs.
+    GitLabUseProtectedEnvironments = $true
 
     # Optional provider-specific job runner settings. Each provider has a default
     # used by every job, with optional per-job overrides. Supported job scopes are
@@ -85,7 +99,7 @@
     #
     # GitHub uses runsOn labels and an optional job container. Azure DevOps uses a
     # hosted vmImage or a self-hosted pool name with optional demands, plus an
-    # optional job container image.
+    # optional job container image. GitLab uses runner tags and an optional job image.
     #
     # runner = @{
     #     GitHub = @{
@@ -115,6 +129,17 @@
     #                     name = 'Contoso-Production'
     #                     demands = @('Agent.OS -equals Linux')
     #                 }
+    #             }
+    #         }
+    #     }
+    #     GitLab = @{
+    #         default = @{
+    #             tags = @('windows')
+    #             image = 'mcr.microsoft.com/powershell:latest'
+    #         }
+    #         jobs = @{
+    #             deployment = @{
+    #                 tags = @('windows', 'dataverse-deployment')
     #             }
     #         }
     #     }

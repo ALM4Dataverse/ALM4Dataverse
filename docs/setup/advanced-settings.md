@@ -80,10 +80,12 @@ The Advanced setup menu also includes **Configure job runners**. It sets the
 platform default and optional overrides for build, export, import, and
 deployment jobs. GitHub supports hosted or self-hosted labels and optional
 container images. Azure DevOps supports hosted images, self-hosted pools,
-demands, and optional container images. When `usePackageDeployer` is enabled,
+demands, and optional container images. GitLab uses runner tags and an optional job
+image. When `usePackageDeployer` is enabled,
 BUILD and DEPLOY jobs must use Windows runners (and PowerShell 7 on `PATH`);
 generated GitHub workflows default to `windows-latest` unless you configure an
-explicit override there. Setup warns for non-Windows or unconfirmed BUILD/DEPLOY
+explicit override there, and generated GitLab jobs use the `windows` tag by default.
+Setup warns for non-Windows or unconfirmed BUILD/DEPLOY
 runners (ALM-118) and for settings limited by the preview (ALM-119). IMPORT never
 uses Package Deployer, skips package generation, and keeps the script deployment
 path on its configured runner. Other Package Deployer build or deployment attempts
@@ -131,15 +133,28 @@ runner = @{
             }
         }
     }
+    GitLab = @{
+        default = @{
+            tags = @('windows')
+            image = 'mcr.microsoft.com/powershell:latest'
+        }
+        jobs = @{
+            deployment = @{
+                tags = @('windows', 'dataverse-deployment')
+            }
+        }
+    }
 }
 ```
 
 GitHub `runsOn` labels must all match the selected self-hosted runner. Azure
 DevOps uses either `pool.vmImage` for a Microsoft-hosted agent or `pool.name`
 for a self-hosted pool; do not specify both. `pool.demands` restricts which
-agents in a self-hosted pool may run the job.
+agents in a self-hosted pool may run the job. GitLab `tags` must match a runner
+available to the project; the default is `windows`. GitLab `image` optionally selects
+the job image.
 
-Both platforms also accept an optional `container.image` in a default or job
+GitHub and Azure DevOps also accept an optional `container.image` in a default or job
 override. This selects a job container; it does not replace the host runner or
 agent pool. The image must be available to the selected platform and runner,
 and must include the tools required by the jobs it runs, such as PowerShell,

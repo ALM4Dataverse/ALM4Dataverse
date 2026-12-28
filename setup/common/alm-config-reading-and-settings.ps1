@@ -392,7 +392,7 @@ function Assert-AlmSetupConfigurationForApply {
     [OutputType([System.Collections.IDictionary])]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO', 'GitLab')][string]$Provider
     )
 
     if ([string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'provider') -ine $Provider) {
@@ -563,7 +563,7 @@ function Get-AlmSetupConfiguration {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO', 'GitLab')][string]$Provider,
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$Ref,
         [Parameter(Mandatory)][array]$BranchStates,

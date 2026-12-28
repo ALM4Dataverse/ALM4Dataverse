@@ -1227,7 +1227,8 @@ function Get-AlmPackageDeployerRunnerSelection {
     $activeProvider = ([string](Get-AlmDiagnosticPropertyValue -InputObject $application -PropertyName 'provider')).Trim()
     $providers = if ($activeProvider -ieq 'GitHub') { @('GitHub') }
     elseif ($activeProvider -ieq 'azDO') { @('azDO') }
-    else { @('GitHub', 'azDO') }
+    elseif ($activeProvider -ieq 'GitLab') { @('GitLab') }
+    else { @('GitHub', 'azDO', 'GitLab') }
 
     $selections = [System.Collections.Generic.List[object]]::new()
     foreach ($provider in $providers) {
@@ -1270,7 +1271,7 @@ function Get-AlmPackageDeployerRunnerFinding {
     $findings = [System.Collections.Generic.List[object]]::new()
     foreach ($selection in @(Get-AlmPackageDeployerRunnerSelection -Configuration $Context.Configuration)) {
         $provider = [string]$selection.Provider
-        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } else { 'GitHub' }
+        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } elseif ($provider -eq 'GitLab') { 'GitLab' } else { 'GitHub' }
         $scope = [string]$selection.Scope
         $basePath = [string]$selection.ProviderPath
         $override = $selection.OverrideConfiguration
@@ -1281,7 +1282,32 @@ function Get-AlmPackageDeployerRunnerFinding {
         $display = ''
         $fix = ''
 
-        if ($provider -eq 'GitHub') {
+        if ($provider -eq 'GitLab') {
+            $hasTags = $effective.Contains('tags')
+            $hasImage = $effective.Contains('image')
+            if (-not $hasTags -and -not $hasImage) { continue }
+            $tags = @(if ($hasTags) {
+                    $effective['tags'] | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+                })
+            $image = if ($hasImage) { ([string]$effective['image']).Trim() } else { '' }
+            $tagPath = if ($override.Contains('tags')) { "$basePath.jobs.$scope.tags" } elseif ($defaults.Contains('tags')) { "$basePath.default.tags" } else { "$basePath.tags" }
+            $imagePath = if ($override.Contains('image')) { "$basePath.jobs.$scope.image" } elseif ($defaults.Contains('image')) { "$basePath.default.image" } else { "$basePath.image" }
+            $tagPlatforms = @($tags | ForEach-Object { Get-AlmDiagnosticRunnerLabelPlatform -Label $_ } | Where-Object { $_ })
+            $tagWindows = @($tagPlatforms | Where-Object { $_ -eq 'Windows' }).Count -gt 0
+            $tagOther = @($tagPlatforms | Where-Object { $_ -eq 'Other' }).Count -gt 0
+            $imagePlatform = if ($image) { Get-AlmDiagnosticRunnerLabelPlatform -Label $image } else { '' }
+            $display = if ($tags.Count -gt 0) { "tags @('$($tags -join "', '")')" } else { "image '$image'" }
+            if ($tagOther -and -not $tagWindows) { $status = 'Unsupported'; $settingPath = $tagPath }
+            elseif ($imagePlatform -eq 'Other' -and -not $tagWindows) { $status = 'Unsupported'; $settingPath = $imagePath }
+            elseif (-not $tagWindows -and $imagePlatform -ne 'Windows') { $status = 'Unknown'; $settingPath = if ($tags.Count -gt 0) { $tagPath } else { $imagePath } }
+            if ($status -eq 'Unsupported') {
+                $fix = "In guided setup, open Advanced > Configure job runners and set $settingPath to a Windows runner tag or image such as 'windows' or 'mcr.microsoft.com/windows/servercore:ltsc2022'; alternatively edit $settingPath in alm-config.psd1."
+            }
+            elseif ($status -eq 'Unknown') {
+                $fix = "In guided setup, open Advanced > Configure job runners and add a Windows runner tag such as 'windows' to $settingPath, or use a Windows image; alternatively edit $settingPath in alm-config.psd1 so the runner platform is confirmed."
+            }
+        }
+        elseif ($provider -eq 'GitHub') {
             $hasRunsOn = $effective.Contains('runsOn')
             if (-not $hasRunsOn) { continue }
             $labels = @($effective['runsOn'] | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -1401,13 +1427,13 @@ function Get-AlmPackageDeployerFeatureFinding {
         $image = ([string](Get-AlmDiagnosticPropertyValue -InputObject $container -PropertyName 'image')).Trim()
         if ([string]::IsNullOrWhiteSpace($image)) { continue }
         $provider = [string]$selection.Provider
-        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } else { 'GitHub' }
+        $providerLabel = if ($provider -eq 'azDO') { 'Azure DevOps' } elseif ($provider -eq 'GitLab') { 'GitLab' } else { 'GitHub' }
         $scope = [string]$selection.Scope
         $basePath = [string]$selection.ProviderPath
         $settingPath = if ($selection.OverrideConfiguration.Contains('container')) { "$basePath.jobs.$scope.container.image" }
         elseif ($selection.DefaultConfiguration.Contains('container')) { "$basePath.default.container.image" }
         else { "$basePath.container.image" }
-        $containerNote = if ($provider -eq 'GitHub') { ' GitHub-hosted Windows runners do not support job containers.' } else { '' }
+        $containerNote = if ($provider -eq 'GitHub') { ' GitHub-hosted Windows runners do not support job containers.' } elseif ($provider -eq 'GitLab') { ' GitLab job images replace the runner shell environment.' } else { '' }
         $findings.Add((New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runner' -ComponentName $settingPath `
                     -Message "Package Deployer needs a Windows host, but the $providerLabel $scope runner uses job container '$image'.$containerNote" `
                     -Fix "In guided setup, open Advanced > Configure job runners and remove the container for BUILD and DEPLOY; alternatively remove $settingPath in alm-config.psd1, or verify the job container provides the required Windows tools on a supported self-hosted runner." `
@@ -1544,6 +1570,8 @@ function Get-AlmConfigurationOwnershipDefinition {
         'GitHubDeploymentPromotionMode'    = 'Managed'
         'GitHubUseRepositoryVariablePrefix' = 'Managed'
         'GitHubUseImmutableWifSubject'     = 'Managed'
+        'GitLabDeploymentPromotionMode'    = 'Managed'
+        'GitLabUseProtectedEnvironments'   = 'Managed'
         'azDOUseAlm4DataverseExtension'    = 'Managed'
         'playwright'                       = 'Managed'
         'runner'                            = 'Managed'
@@ -4070,6 +4098,7 @@ function Get-AlmRepositoryDependencyUpdateTarget {
         'npm'            = 'npm'
         'nuget'          = '.NET / NuGet'
         'github-actions' = 'GitHub Actions'
+        'gitlab-ci'      = 'GitLab CI'
         'devcontainers'  = 'Dev Container'
         'docker'         = 'Docker'
         'terraform'      = 'Terraform'
@@ -4148,6 +4177,11 @@ function Get-AlmRepositoryDependencyUpdateTarget {
             & $addTarget 'github-actions' '.' $relative
         }
     }
+    foreach ($gitLabPipelineName in @('.gitlab-ci.yml', '.gitlab-ci.yaml')) {
+        if (Test-Path -LiteralPath (Join-Path $RepositoryRoot $gitLabPipelineName) -PathType Leaf) {
+            & $addTarget 'gitlab-ci' '.' $gitLabPipelineName
+        }
+    }
     foreach ($rootActionName in @('action.yml', 'action.yaml')) {
         $rootAction = Join-Path $RepositoryRoot $rootActionName
         if (Test-Path -LiteralPath $rootAction -PathType Leaf) { & $addTarget 'github-actions' '.' $rootActionName }
@@ -4195,6 +4229,7 @@ function Get-AlmDiagnosticRenovateManager {
         'npm' { return 'npm' }
         'nuget' { return 'nuget' }
         'github-actions' { return 'github-actions' }
+        'gitlab-ci' { return 'gitlabci' }
         'devcontainers' { return 'devcontainer' }
         'docker' { return 'dockerfile' }
         'terraform' { return 'terraform' }
@@ -4420,6 +4455,7 @@ function Get-AlmRepositoryDependencyUpdateFact {
     $platform = ''
     if ($providerValue -match '^(?i:github)$') { $platform = 'GitHub' }
     elseif ($providerValue -match '^(?i:azdo|azure.?devops)$') { $platform = 'Azure DevOps' }
+    elseif ($providerValue -match '^(?i:gitlab)$') { $platform = 'GitLab' }
 
     $excludePatterns = @()
     if ($null -ne $Configuration -and $Configuration -is [System.Collections.IDictionary]) {
@@ -4467,6 +4503,17 @@ function Get-AlmRepositoryDependencyUpdateFact {
                         InactiveReason = 'no checked-in Azure DevOps pipeline runs the dependabot task.'
                     })
             }
+        }
+    }
+    elseif ($platform -eq 'GitLab') {
+        # GitLab dependency updates use Renovate or GitLab dependency scanning.
+        # A GitHub Dependabot file is not active on GitLab.
+        if (-not [string]::IsNullOrWhiteSpace($githubFile)) {
+            $dependabotFiles.Add([pscustomobject]@{
+                    Path           = $githubFile
+                    Active         = $false
+                    InactiveReason = 'GitHub Dependabot configuration is not active on GitLab.'
+                })
         }
     }
     else {
