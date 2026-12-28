@@ -465,16 +465,6 @@ function New-GitLabRelease {
     return Invoke-GitLabJobApi -Path 'releases' -Method 'POST' -Body $body
 }
 
-function Invoke-GitLabPipelineTrigger {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Ref,
-        [Parameter()][System.Collections.IDictionary]$Variables = @{}
-    )
-    $variableList = @(foreach ($key in $Variables.Keys) { @{ key = [string]$key; value = [string]$Variables[$key] } })
-    return Invoke-GitLabJobApi -Path "pipeline?ref=$([uri]::EscapeDataString($Ref))" -Method 'POST' -Body @{ variables = $variableList }
-}
-
 function Connect-GitLabJobEnvironment {
     [CmdletBinding()]
     param(
@@ -597,8 +587,10 @@ function Invoke-GitLabJobOperation {
             }
             $null = & git -C $SourceDirectory config user.email 'alm4dataverse@users.noreply.gitlab.com'
             $null = & git -C $SourceDirectory config user.name 'ALM4Dataverse export'
-            $null = & git -C $SourceDirectory add -A -- . ':(exclude)playwright-report' ':(exclude)playwright-results' ':(exclude)export-logs' ':(exclude)alm4dataverse-summary.md'
-            $null = & git -C $SourceDirectory add -A -- . ':(exclude)playwright-report' ':(exclude)playwright-results' ':(exclude)export-logs' ':(exclude)alm4dataverse-summary.md'
+            # The job checkout contains the shared runtime clone in alm; never stage it
+            # into the application repository. The push starts the generated BUILD job.
+            $null = & git -C $SourceDirectory add -A -- . ':(exclude)playwright-report' ':(exclude)playwright-results' ':(exclude)export-logs' ':(exclude)alm4dataverse-summary.md' ':(exclude)alm'
+            $null = & git -C $SourceDirectory add -A -- . ':(exclude)playwright-report' ':(exclude)playwright-results' ':(exclude)export-logs' ':(exclude)alm4dataverse-summary.md' ':(exclude)alm'
             $staged = @(& git -C $SourceDirectory diff --cached --name-only 2>&1)
             $pushed = $false
             $pushedSha = ''
@@ -609,12 +601,6 @@ function Invoke-GitLabJobOperation {
                 if ($LASTEXITCODE -ne 0) { throw "Could not push exported changes to '$BranchName': $($push -join ' ')" }
                 $pushedSha = (& git -C $SourceDirectory rev-parse HEAD).Trim()
                 $pushed = $true
-                try {
-                    $null = Invoke-GitLabPipelineTrigger -Ref $BranchName -Variables @{ ALM_OPERATION = 'build'; ALM_BRANCH = $BranchName }
-                }
-                catch {
-                    Write-AlmCiWarning "Exported changes were pushed, but the BUILD pipeline could not be triggered automatically: $($_.Exception.Message)"
-                }
             }
             $operationStatus = 'Succeeded'
             Write-GitLabOperationSummary -OperationName 'EXPORT' -Status $operationStatus -Fields ([ordered]@{

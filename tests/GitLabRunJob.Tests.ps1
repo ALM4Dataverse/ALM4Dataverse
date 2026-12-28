@@ -341,7 +341,7 @@ Describe 'GitLab job helpers' {
         Invoke-GitLabBuildValidation -ConfigRoot $candidate -SourceDirectory $candidate -ArtifactsPath $candidate -BuildValidation $disabled -BranchName 'main'
     }
 
-    It 'creates tags, releases and pipeline triggers through the API' {
+    It 'creates tags and releases through the API' {
         Mock Invoke-GitLabJobApi {
             if ($Path -like 'repository/tags/*') { return [pscustomobject]@{ name = 'existing' } }
             return [pscustomobject]@{ id = 1 }
@@ -359,11 +359,6 @@ Describe 'GitLab job helpers' {
         Mock Invoke-GitLabJobApi { return $null }
         $null = New-GitLabRelease -TagName 'v1.0.2-main' -Name '1.0.2-main' -Description 'Desc'
         Should -Invoke Invoke-GitLabJobApi -ParameterFilter { $Method -eq 'POST' -and $Body.tag_name -eq 'v1.0.2-main' }
-
-        Mock Invoke-GitLabJobApi { [pscustomobject]@{ id = 99 } }
-        $trigger = Invoke-GitLabPipelineTrigger -Ref 'main' -Variables @{ ALM_OPERATION = 'build'; ALM_BRANCH = 'main' }
-        $trigger.id | Should -Be 99
-        Should -Invoke Invoke-GitLabJobApi -ParameterFilter { $Path -eq 'pipeline?ref=main' -and $Method -eq 'POST' -and $Body.variables.Count -eq 2 }
     }
 
     It 'connects the job environment with validation and Dataverse sign-in' {
@@ -424,11 +419,12 @@ Describe 'GitLab job operations' {
         Restore-JobEnvironmentVariables -Saved $script:savedEnvironment
     }
 
-    It 'exports changes, copies logs and triggers a BUILD pipeline' {
+    It 'exports changes, excludes the shared runtime clone and lets the push start BUILD' {
         $repo = New-JobTestRepository -WithRemote
         $script:exportTestRepo = $repo
-        $null = New-Item -ItemType Directory -Path (Join-Path $repo 'solutions') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $repo 'solutions'), (Join-Path $repo 'alm') -Force
         Set-Content -LiteralPath (Join-Path $repo 'solutions/change.txt') -Value 'exported'
+        Set-Content -LiteralPath (Join-Path $repo 'alm/shared.txt') -Value 'shared runtime'
         Mock Get-AlmConfig { @{ requiresDataverse = $true } }
         Mock Test-AlmRequiresDataverse { $true }
         Mock Invoke-GitLabScriptFile {
@@ -440,7 +436,6 @@ Describe 'GitLab job operations' {
             }
         }
         Mock Set-GitLabJobGitAuthentication { }
-        Mock Invoke-GitLabPipelineTrigger { @{ id = 5 } }
         $env:DATAVERSE_URL = 'https://env.example.invalid'
         $env:CI_PIPELINE_ID = '7'
         $env:CI_PIPELINE_URL = 'https://gitlab.example.com/acme/app/-/pipelines/7'
@@ -451,33 +446,22 @@ Describe 'GitLab job operations' {
         $summary.Status | Should -Be 'Succeeded'
         $summary.Fields.Result | Should -Match 'Committed and pushed'
         Test-Path -LiteralPath (Join-Path $repo 'export-logs/export.log') | Should -BeTrue
-        Should -Invoke Invoke-GitLabPipelineTrigger -Times 1 -Exactly -ParameterFilter { $Ref -eq 'main' -and $Variables.ALM_OPERATION -eq 'build' }
         Test-Path -LiteralPath (Join-Path $repo 'solutions/change.txt') | Should -BeTrue
 
         $remote = (& git -C $repo remote get-url origin).Trim()
         (& git -C $remote rev-parse refs/heads/main).Trim() | Should -Match '^[0-9a-f]{40}$'
+        $tracked = @(& git -C $remote ls-tree -r --name-only refs/heads/main)
+        $tracked | Should -Contain 'solutions/change.txt'
+        $tracked | Should -Not -Contain 'alm/shared.txt'
+        $tracked | Should -Not -Contain 'alm'
 
         $script:summaryCalls.Clear()
         Mock Invoke-GitLabScriptFile {
             $script:scriptCalls.Add([pscustomobject]@{ Path = $Path; Arguments = $Arguments })
         }
-        Mock Invoke-GitLabPipelineTrigger { }
         Mock Set-GitLabJobGitAuthentication { }
         Invoke-GitLabJobOperation -Operation Export -SourceDirectory $repo -BranchName 'main' -DefaultBranchName 'main'
         $script:summaryCalls[-1].Fields.Result | Should -Be 'No source changes were exported.'
-
-        Mock Invoke-GitLabPipelineTrigger { throw 'pipeline unavailable' }
-        Set-Content -LiteralPath (Join-Path $repo 'solutions/change.txt') -Value 'second'
-        Mock Invoke-GitLabScriptFile {
-            $script:scriptCalls.Add([pscustomobject]@{ Path = $Path; Arguments = $Arguments })
-            if ($Path -like '*export.ps1') {
-                $target = Join-Path $script:exportTestRepo 'solutions'
-                Set-Content -LiteralPath (Join-Path $target 'change.txt') -Value 'second'
-            }
-        }
-        $script:warnings.Clear()
-        Invoke-GitLabJobOperation -Operation Export -SourceDirectory $repo -BranchName 'main' -DefaultBranchName 'main'
-        $script:warnings | Should -Contain 'Exported changes were pushed, but the BUILD pipeline could not be triggered automatically: pipeline unavailable'
     }
 
     It 'builds artifacts and publishes the tag and release' {
