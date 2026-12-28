@@ -202,7 +202,19 @@ function Expand-GitLabArtifactZip {
     finally {
         if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $Destination 'alm-config.psd1') -PathType Leaf)) {
+    $artifactConfigPath = Join-Path $Destination 'alm-config.psd1'
+    $nestedArtifactsPath = Join-Path $Destination 'artifacts'
+    # GitLab artifacts keep the repository-relative artifacts/ path from the generated
+    # pipeline. Flatten that single build directory so callers see the same root layout
+    # as the other platforms, while still accepting archives that already start at root.
+    if (-not (Test-Path -LiteralPath $artifactConfigPath -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $nestedArtifactsPath 'alm-config.psd1') -PathType Leaf)) {
+        foreach ($artifactItem in @(Get-ChildItem -LiteralPath $nestedArtifactsPath -Force)) {
+            Move-Item -LiteralPath $artifactItem.FullName -Destination (Join-Path $Destination $artifactItem.Name) -Force
+        }
+        Remove-Item -LiteralPath $nestedArtifactsPath -Recurse -Force
+    }
+    if (-not (Test-Path -LiteralPath $artifactConfigPath -PathType Leaf)) {
         throw "BUILD job '$JobId' artifacts do not contain alm-config.psd1."
     }
 }

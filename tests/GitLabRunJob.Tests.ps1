@@ -165,6 +165,20 @@ Describe 'GitLab job helpers' {
         Test-Path -LiteralPath (Join-Path $destination 'alm-config.psd1') | Should -BeTrue
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*/projects/acme%2Fapp/jobs/55/artifacts' -and $Headers['Authorization'] -eq 'Bearer token' }
 
+        $nestedSource = Join-Path $TestDrive ("zip-nested-" + [guid]::NewGuid().ToString('n'))
+        $nestedArtifacts = Join-Path $nestedSource 'artifacts'
+        $null = New-Item -ItemType Directory -Path (Join-Path $nestedArtifacts 'alm/pipelines/scripts') -Force
+        Set-Content -LiteralPath (Join-Path $nestedArtifacts 'alm-config.psd1') -Value '@{ provider = ''GitLab'' }'
+        Set-Content -LiteralPath (Join-Path $nestedArtifacts 'alm/pipelines/scripts/deploy.ps1') -Value '# deploy'
+        Set-Content -LiteralPath (Join-Path $nestedSource 'alm4dataverse-summary.md') -Value '# Summary'
+        $script:zipSource = $nestedSource
+        Mock Invoke-WebRequest { Compress-Archive -Path (Join-Path $script:zipSource '*') -DestinationPath $OutFile -Force }
+        $nestedDestination = Join-Path $TestDrive ("zip-nested-dst-" + [guid]::NewGuid().ToString('n'))
+        Expand-GitLabArtifactZip -JobId '57' -Destination $nestedDestination
+        Test-Path -LiteralPath (Join-Path $nestedDestination 'alm-config.psd1') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $nestedDestination 'alm/pipelines/scripts/deploy.ps1') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $nestedDestination 'artifacts') | Should -BeFalse
+
         $emptySource = Join-Path $TestDrive ("zip-empty-" + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $emptySource -Force
         Set-Content -LiteralPath (Join-Path $emptySource 'other.txt') -Value 'x'
