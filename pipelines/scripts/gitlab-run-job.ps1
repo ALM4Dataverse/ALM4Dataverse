@@ -567,6 +567,12 @@ function Invoke-GitLabJobOperation {
     # repository, so configure push authentication and suppress the runner's
     # credential-store warning before any operation script runs.
     Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
+    # GitLab-hosted Windows runners do not include Azure CLI. Connected operations
+    # (and Key Vault environment values) use connect-az.ps1, so install the
+    # configured infrastructure CLIs before any environment resolution runs.
+    if (-not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+        Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'installdependencies.ps1') -Arguments @{ InfrastructureOnly = $true }
+    }
     $operationStatus = 'Failed'
     try {
         switch ($Operation) {
@@ -624,10 +630,9 @@ function Invoke-GitLabJobOperation {
                 })
         }
         'Build' {
+            if ([string]::IsNullOrWhiteSpace($EnvironmentName)) { $EnvironmentName = "Dev-$BranchName" }
             $null = Initialize-AlmGitLabFederatedTokenFile
-            if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
-                Resolve-AlmEnvironmentValues -ConfigRoot $SourceDirectory -RepositoryRoot $SourceDirectory -EnvironmentName $EnvironmentName | Out-Null
-            }
+            Resolve-AlmEnvironmentValues -ConfigRoot $SourceDirectory -RepositoryRoot $SourceDirectory -EnvironmentName $EnvironmentName | Out-Null
             Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'installdependencies.ps1') -Arguments @{ ForBuild = $true; ForPlaywrightTests = $true }
             if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
                 Connect-GitLabJobEnvironment -ConfigRoot $SourceDirectory -Environment $EnvironmentName -SourceDirectory $SourceDirectory
