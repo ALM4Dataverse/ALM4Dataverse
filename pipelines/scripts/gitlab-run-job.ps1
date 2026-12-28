@@ -160,6 +160,18 @@ function Set-GitLabJobGitAuthentication {
     else {
         $content = [regex]::Replace($content, '(?ms)(' + [regex]::Escape($header) + '\r?\n)(?:[ \t]*extraheader\s*=\s*AUTHORIZATION:\s*basic\s*[^\r\n]*\r?\n)?', "`$1`textraheader = AUTHORIZATION: basic $basic`n")
     }
+    if (-not [string]::IsNullOrWhiteSpace($env:CI_PROJECT_PATH)) {
+        $originUrl = "$base/$($env:CI_PROJECT_PATH.Trim().Trim('/')).git"
+        $content = [regex]::Replace($content, '(?ms)(^\[remote "origin"\]\r?\n(?:(?!^\[).)*?^[ \t]*url[ \t]*=\s*)[^\r\n]*', "`$1$originUrl")
+    }
+    # The runner image enables Git Credential Manager, whose Windows store cannot
+    # persist CI credentials and writes fatal stderr noise that looks like command
+    # output to callers capturing combined git streams. Clear inherited helpers for
+    # this job checkout; the temporary authorization header above handles pushes.
+    $content = [regex]::Replace($content, '(?m)^([ \t]*helper[ \t]*=)[^\r\n]*', '$1')
+    if ($content -notmatch '(?m)^[ \t]*helper[ \t]*=\s*$') {
+        $content = $content.TrimEnd() + "`n[credential]`n`thelper =`n"
+    }
     [System.IO.File]::WriteAllText($configPath, $content, [System.Text.UTF8Encoding]::new($false))
 }
 
@@ -566,7 +578,10 @@ function Invoke-GitLabJobOperation {
             $exportTemp = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-export-temp-$([guid]::NewGuid().ToString('n'))"
             $null = New-Item -ItemType Directory -Path $exportStaging -Force
             $null = New-Item -ItemType Directory -Path $exportTemp -Force
-                Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'export.ps1') -Arguments @{
+            # Export reserves solution version tags before staging commits, so the
+            # repository must use the job token header before export.ps1 starts.
+            Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
+            Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'export.ps1') -Arguments @{
                 SourceDirectory = $SourceDirectory
                 ArtifactStagingDirectory = $exportStaging
                 TempDirectory = $exportTemp
@@ -580,7 +595,6 @@ function Invoke-GitLabJobOperation {
                 if (Test-Path -LiteralPath $targetLogs) { Remove-Item -LiteralPath $targetLogs -Recurse -Force }
                 Copy-Item -LiteralPath $exportLogs -Destination $targetLogs -Recurse -Force
             }
-            Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
             $null = & git -C $SourceDirectory config user.email 'alm4dataverse@users.noreply.gitlab.com'
             $null = & git -C $SourceDirectory config user.name 'ALM4Dataverse export'
             $null = & git -C $SourceDirectory add -A -- . ':(exclude)playwright-report' ':(exclude)playwright-results' ':(exclude)export-logs' ':(exclude)alm4dataverse-summary.md'

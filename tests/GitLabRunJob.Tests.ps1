@@ -130,13 +130,18 @@ Describe 'GitLab job helpers' {
     It 'sets and replaces the host credential header in a job checkout' {
         $repo = Join-Path $TestDrive ("gitconfig-" + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path (Join-Path $repo '.git') -Force
-        Set-Content -LiteralPath (Join-Path $repo '.git/config') -Value "[core]`n`trepositoryformatversion = 0"
+        Set-Content -LiteralPath (Join-Path $repo '.git/config') -Value "[core]`n`trepositoryformatversion = 0`n[remote `"origin`"]`n`turl = https://gitlab-ci-token:job-token@gitlab.example.com/acme/app.git`n[credential]`n`thelper = manager"
         $env:CI_SERVER_URL = 'https://gitlab.example.com'
+        $env:CI_PROJECT_PATH = 'acme/app'
         $env:GITLAB_TOKEN = 'token-1'
         Set-GitLabJobGitAuthentication -RepositoryPath $repo
         $content = Get-Content -LiteralPath (Join-Path $repo '.git/config') -Raw
         $content | Should -Match '\[http "https://gitlab\.example\.com/"\]'
         $content | Should -Match 'extraheader = AUTHORIZATION: basic'
+        $content | Should -Match 'url = https://gitlab\.example\.com/acme/app\.git'
+        $content | Should -Not -Match 'gitlab-ci-token'
+        $content | Should -Match '(?m)^[ \t]*helper[ \t]*=\s*$'
+        $content | Should -Not -Match 'helper = manager'
         $env:GITLAB_TOKEN = 'token-2'
         Set-GitLabJobGitAuthentication -RepositoryPath $repo
         $content = Get-Content -LiteralPath (Join-Path $repo '.git/config') -Raw
