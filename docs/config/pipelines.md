@@ -338,8 +338,9 @@ validation environment must be `Build-<branch>`. Setup writes these names and re
 other names. Export, import, test and non-validation build jobs attach
 `Dev-$CI_COMMIT_REF_NAME`; BUILD validation jobs attach `Build-$CI_COMMIT_REF_NAME`.
 Deployment and comparison jobs attach their literal configured deployment environment.
-Attaching an environment exposes its environment-scoped project variables to the job
-and scopes the GitLab OIDC subject to that environment.
+Attaching an environment exposes its environment-scoped project variables to the job and
+adds environment claims to the GitLab ID token. The token subject remains branch-scoped
+for every job on that branch.
 
 The generated pipeline declares these variables:
 
@@ -368,9 +369,10 @@ create or update the annotated `deployed/<environment>` tag after success.
 The generated pipeline defines `id_tokens` for `ALM_OIDC_TOKEN` with audience
 `api://AzureADTokenExchange` in the shared `.alm-base` job. The shared scripts materialize
 the token into `AZURE_FEDERATED_TOKEN_FILE` for Azure CLI, Az PowerShell, PAC CLI,
-Fabric CLI and PnP.PowerShell. For a federated credential subject, use the environment
-claimed by the job, for example `project_path:<group/project>:environment:TEST`; jobs
-without an environment use the branch-scoped subject.
+Fabric CLI and PnP.PowerShell. For a federated credential subject, use the branch that
+runs the job, for example `project_path:<group/project>:ref_type:branch:ref:main`.
+GitLab keeps the subject branch-scoped even when the job attaches an environment;
+environment-scoped variables select the application for each environment.
 
 For BUILD validation, `baselineRelease` accepts a numeric GitLab BUILD pipeline ID, an
 existing release tag, or `@<environment>` to follow the `deployed/<environment>` tag. A

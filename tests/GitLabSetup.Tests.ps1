@@ -464,12 +464,16 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
         Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
         Mock Add-EntraIdFederatedCredential { }
         Mock Get-GitLabBaseUrl { 'https://gitlab.example.com' }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $true
-        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -like 'project_path:acme/app:environment:TEST' }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $true
+        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'alm4d-TEST-main' }
+        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $true -WarningVariable branchWarning -WarningAction SilentlyContinue
+        ($branchWarning -join ' ') | Should -BeLike '*branch name is required*'
 
         $script:variableCalls.Clear()
+        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
         Mock Select-FromMenu { 0 }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $false
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $false
         @($script:variableCalls | Where-Object { $_.Name -eq 'POWER_PLATFORM_ENVIRONMENT_ID' -and $_.Value -eq 'env-id' }).Count | Should -Be 1
         @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSE_URL' }).Count | Should -Be 0
 
@@ -554,8 +558,9 @@ Describe 'GitLab setup common integration' {
         $nestedDefinitions = Get-SetupConfigurationOwnershipNestedDefinition
         $nestedDefinitions['runner'] | Should -Contain 'GitLab'
         Get-SetupLauncherPrerequisite -Provider gitlab | Should -Not -BeNullOrEmpty
-        $guidance = @(Get-SetupEntraIdApplicationCreationGuidance -ProviderName GitLab -WorkloadIdentityFederationSubject 'project_path:acme/app:environment:TEST')
+        $guidance = @(Get-SetupEntraIdApplicationCreationGuidance -ProviderName GitLab -WorkloadIdentityFederationSubject 'project_path:acme/app:ref_type:branch:ref:main')
         $guidance -join ' ' | Should -Match 'Other issuer'
+        $guidance -join ' ' | Should -Match 'project_path:acme/app:ref_type:branch:ref:main'
         Get-AlmConfigKeyCapability -Key 'GitLabDeploymentPromotionMode' | Should -Be 'gitlab'
         Get-AlmConfigKeyCapability -Key 'GitLabUseProtectedEnvironments' | Should -Be 'gitlab'
         (Get-AlmVersionProfileFeatureLabel -Capability 'gitlab') | Should -Be 'GitLab CI'

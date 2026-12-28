@@ -44,12 +44,13 @@ Choose one authentication method; WIF/OIDC is recommended because it avoids clie
 secrets:
 
 - **WIF/OIDC:** in **Certificates & secrets** > **Federated credentials**, add an
-  **Other issuer** credential with issuer equal to your GitLab instance URL (for example
-  `https://gitlab.com`), audience `api://AzureADTokenExchange`, and the exact subject for
-  this project and environment. GitLab environment-scoped tokens use
-  `project_path:<group/project>:environment:<environment>`; branch-scoped tokens use
-  `project_path:<group/project>:ref_type:branch:ref:<branch>`. Add one credential for
-  each environment. No client secret is needed.
+  **Other issuer** credential to each environment's application with issuer equal to
+  your GitLab instance URL (for example `https://gitlab.com`), audience
+  `api://AzureADTokenExchange`, and subject
+  `project_path:<group/project>:ref_type:branch:ref:<branch>` for each branch that runs
+  jobs in that environment. GitLab ID tokens keep the branch in their subject even when
+  a job attaches an environment; environment-scoped variables select the application.
+  No client secret is needed.
 - **Client secret:** create a secret and store its value in GitLab CI/CD variables, not
   source control. Track its expiry and rotation process.
 
@@ -90,7 +91,8 @@ workstation. APPLY-CONFIG writes `.gitlab-ci.yml` with one shared `export`, `bui
 matching the shared pipelines used for GitHub Actions and Azure DevOps. The unattended
 `-Commit` path pushes directly to the repository default branch; with a protected default
 branch, allow the credential to push or publish through a merge request instead. Each job
-attaches its GitLab environment so environment-scoped variables and OIDC subjects apply.
+attaches its GitLab environment so environment-scoped variables apply; GitLab ID token
+subjects remain branch-scoped.
 
 Do not copy the GitHub workflow or Azure DevOps pipeline files unless you also configure
 those platforms. Keep `AGENTS.md` and ask an AI agent to read it before changing Dataverse

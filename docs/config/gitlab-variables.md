@@ -35,17 +35,18 @@ The generated `.gitlab-ci.yml` defines an `id_tokens` entry for `ALM_OIDC_TOKEN`
 audience `api://AzureADTokenExchange`. Runtime jobs attach the convention development
 environment `Dev-<branch>`, the convention BUILD validation environment `Build-<branch>`,
 or the configured deployment environment (for example `TEST`). Attaching the environment
-scopes both environment variables and the OIDC subject to that environment. The shared scripts
-materialize it into `AZURE_FEDERATED_TOKEN_FILE` for Azure CLI, Az PowerShell, PAC CLI,
-Fabric CLI and PnP.PowerShell.
+exposes its environment-scoped project variables to the job. GitLab ID tokens include the
+environment as a claim, but their subject claim stays branch-scoped, so every job on a
+branch uses the same subject: `project_path:<group/project>:ref_type:branch:ref:<branch>`.
+The shared scripts materialize the token into `AZURE_FEDERATED_TOKEN_FILE` for Azure CLI,
+Az PowerShell, PAC CLI, Fabric CLI and PnP.PowerShell.
 
-Add an Entra federated credential with:
+Add an Entra federated credential to each environment's application with:
 
 - Issuer: your GitLab instance URL, for example `https://gitlab.com`.
 - Audience: `api://AzureADTokenExchange`.
-- Subject: `project_path:<group/project>:environment:<environment>` for
-  environment-scoped tokens, or
-  `project_path:<group/project>:ref_type:branch:ref:<branch>` for branch-scoped tokens.
+- Subject: `project_path:<group/project>:ref_type:branch:ref:<branch>` for each branch
+  that runs jobs in that environment.
 
 Set `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` as environment-scoped GitLab variables. Do not
 set `AZURE_CLIENT_SECRET`.

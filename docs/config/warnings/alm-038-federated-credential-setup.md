@@ -10,7 +10,7 @@ Workload identity federation sign-in fails for the deployment identity, so deplo
 
 ## Solution
 
-In guided setup, open **Choose branches and environments** and verify the Entra ID application object ID. Add the federated credential using the issuer and subject for the repository environment or service connection, or ask a Microsoft Entra administrator to add it. Alternatively configure the federated credential directly in Microsoft Entra ID.
+In guided setup, open **Choose branches and environments** and verify the Entra ID application object ID. Add the federated credential using the issuer and subject for the repository branch, environment or service connection, or ask a Microsoft Entra administrator to add it. Alternatively configure the federated credential directly in Microsoft Entra ID.
 
 **Why BUILD cannot assess this offline:** adding or verifying the credential requires live Microsoft Graph access to the application object and live GitHub or Azure DevOps service connection properties for the issuer and subject. None of those live identities are stored in the repository, so BUILD marks the rule unassessed.
 

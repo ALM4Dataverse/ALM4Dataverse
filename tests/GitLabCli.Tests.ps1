@@ -194,11 +194,16 @@ Describe 'alm4d GitLab CLI helpers' {
             Mock Invoke-Alm4dProcess { [pscustomobject]@{ ExitCode = 0; StdOut = 'tenant-1'; StdErr = ''; Available = $true } }
             $env:ALM_GITLAB_URL = 'https://gitlab.example.com'
             $plan = @{ id = 'pln_test'; target = @{ provider = 'GitLab'; repository = 'acme/sub/app'; owner = 'acme/sub'; repoName = 'app'; branch = 'main'; defaultBranch = 'main'; mode = 'GitLab' } }
-            $target = @{ Provider = 'GitLab'; Repository = 'acme/sub/app'; Config = @{ repository = 'acme/sub/shared'; ref = 'main' }; Path = '' }
+            $target = @{ Provider = 'GitLab'; Repository = 'acme/sub/app'; Config = @{ repository = 'acme/sub/shared'; ref = 'main'; branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') }; release = @{ developmentEnvironment = 'Dev-release'; deploymentEnvironments = @('PROD') } } }; Path = '' }
             $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $bound.AppId | Should -Be 'app-new'
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'POST' -and $Body.key -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and $Body.value -eq 'Contoso' -and $Body.environment_scope -eq 'TEST' }
-            Should -Invoke Invoke-Alm4dGraphApi -ParameterFilter { $Method -eq 'POST' -and $Body.issuer -eq 'https://gitlab.example.com' -and $Body.subject -eq 'project_path:acme/sub/app:environment:TEST' }
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.issuer -eq 'https://gitlab.example.com' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:main' -and $Body.name -eq 'alm4d-TEST-main' }
+            $null = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'Dev-release'; serviceAccount = 'svc@example.com' } -Target $target
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'alm4d-Dev-release-release' }
+            $releasePlan = @{ target = @{ provider = 'GitLab'; repository = 'acme/sub/app'; owner = 'acme/sub'; repoName = 'app'; branch = 'main'; defaultBranch = 'main'; mode = 'GitLab' } }
+            $null = Invoke-Alm4dIdentityBind -Plan $releasePlan -Payload @{ name = 'deploy-new'; environment = 'PROD'; serviceAccount = 'svc@example.com' } -Target $target
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'alm4d-PROD-release' }
 
             $script:envCalls = [System.Collections.Generic.List[object]]::new()
             Mock Invoke-Alm4dGitLabApi {

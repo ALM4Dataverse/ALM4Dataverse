@@ -4465,30 +4465,26 @@ function Initialize-AlmGitLabFederatedTokenFile {
 function Get-AlmGitLabFederatedSubject {
     <#
     .SYNOPSIS
-        Builds the GitLab OIDC subject claim for a project branch or environment.
+        Builds the branch-scoped GitLab OIDC subject claim for a project branch.
     .DESCRIPTION
-        GitLab's sub claim uses project_path:<group/project>:environment:<name> for
-        environment-scoped tokens and project_path:<group/project>:ref_type:branch:ref:<branch>
-        for branch-scoped tokens. Pass EnvironmentName for environment-scoped
-        credentials; otherwise BranchName is required.
+        GitLab ID tokens always use project_path:<group/project>:ref_type:branch:ref:<branch>
+        as the default sub claim, even when the job specifies an environment. The
+        environment is a separate token claim, so federated credentials must match the
+        branch subject while environment-scoped project variables select the identity.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$ProjectPath,
-        [Parameter()][AllowEmptyString()][string]$EnvironmentName = '',
-        [Parameter()][AllowEmptyString()][string]$BranchName = ''
+        [Parameter(Mandatory)][AllowEmptyString()][string]$BranchName
     )
 
     $project = $ProjectPath.Trim().Trim('/')
     if ([string]::IsNullOrWhiteSpace($project)) {
         throw 'A GitLab project path is required to build a federated identity subject.'
     }
-    if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
-        return "project_path:${project}:environment:$($EnvironmentName.Trim())"
-    }
     if ([string]::IsNullOrWhiteSpace($BranchName)) {
-        throw 'A GitLab environment name or branch name is required to build a federated identity subject.'
+        throw 'A GitLab branch name is required to build a federated identity subject.'
     }
     return "project_path:${project}:ref_type:branch:ref:$($BranchName.Trim())"
 }

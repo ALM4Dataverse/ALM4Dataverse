@@ -237,11 +237,11 @@ Describe 'GitLab OIDC and build helpers' {
         Initialize-AlmGitLabFederatedTokenFile | Should -Be ''
     }
 
-    It 'builds GitLab federated subjects for environments and branches' {
-        Get-AlmGitLabFederatedSubject -ProjectPath '/acme/app/' -EnvironmentName 'TEST' | Should -Be 'project_path:acme/app:environment:TEST'
+    It 'builds branch-scoped GitLab federated subjects' {
+        Get-AlmGitLabFederatedSubject -ProjectPath '/acme/app/' -BranchName 'main' | Should -Be 'project_path:acme/app:ref_type:branch:ref:main'
         Get-AlmGitLabFederatedSubject -ProjectPath 'acme/app' -BranchName 'feature/x' | Should -Be 'project_path:acme/app:ref_type:branch:ref:feature/x'
-        { Get-AlmGitLabFederatedSubject -ProjectPath '' -EnvironmentName 'TEST' } | Should -Throw '*project path is required*'
-        { Get-AlmGitLabFederatedSubject -ProjectPath 'acme/app' } | Should -Throw '*environment name or branch name*'
+        { Get-AlmGitLabFederatedSubject -ProjectPath '' -BranchName 'main' } | Should -Throw '*project path is required*'
+        { Get-AlmGitLabFederatedSubject -ProjectPath 'acme/app' -BranchName '' } | Should -Throw '*branch name is required*'
     }
 
     It 'resolves merge-request branches and GitLab build versions' {

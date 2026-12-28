@@ -56,7 +56,7 @@ For each one, setup asks for:
 
 - **Credentials.** Let setup create an app registration, or enter the one you were given. Keep
   **Workload Identity Federation**, so there's no password to store. GitLab proves the deployment
-  identity with a short-lived OIDC token and a federated credential for the project and environment.
+  identity with a short-lived OIDC token and a federated credential for the project and branch.
 - **Service account.** Enter the licensed account that will own your flows.
 
 If you're asked about BUILD validation, leave it off for now.

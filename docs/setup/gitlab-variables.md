@@ -23,11 +23,14 @@ deployment environment names are unrestricted. Add these project variables with
 | `DataverseEnvVar_<schema_name>` | No | Value for each non-sensitive environment variable. |
 | `ALM_TEST_<slot>_USERNAME` and related values | Mixed | Playwright UI test account values when UI tests are enabled. |
 
-For workload identity federation, add an Entra federated credential with issuer equal to
-your GitLab instance URL (for example `https://gitlab.com`), audience
-`api://AzureADTokenExchange`, and subject
-`project_path:<group/project>:environment:<environment>`. The generated pipeline requests
-an `id_token` for audience `api://AzureADTokenExchange` and exposes it as
+For workload identity federation, add an Entra federated credential to each
+environment's application with issuer equal to your GitLab instance URL (for example
+`https://gitlab.com`), audience `api://AzureADTokenExchange`, and subject
+`project_path:<group/project>:ref_type:branch:ref:<branch>` for each branch that runs
+jobs in that environment. GitLab ID tokens keep the branch in their subject even when a
+job attaches an environment; the environment-scoped `AZURE_CLIENT_ID` and
+`AZURE_TENANT_ID` variables select the application. The generated pipeline requests an
+`id_token` for audience `api://AzureADTokenExchange` and exposes it as
 `ALM_OIDC_TOKEN`.
 
 ## Repository-Wide Values

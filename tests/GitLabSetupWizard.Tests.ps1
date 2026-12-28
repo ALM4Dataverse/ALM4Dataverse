@@ -64,7 +64,7 @@ Describe 'GitLab guided setup wizard' {
             throw "Unexpected yes/no prompt '$Prompt'."
         }
         Mock Set-GitLabEnvironmentCredentials {
-            $script:credentialCalls.Add([pscustomobject]@{ EnvironmentName = $EnvironmentName; Protect = [bool]$ProtectEnvironment; RequiresDataverse = [bool]$RequiresDataverse })
+            $script:credentialCalls.Add([pscustomobject]@{ EnvironmentName = $EnvironmentName; BranchName = $BranchName; Protect = [bool]$ProtectEnvironment; RequiresDataverse = [bool]$RequiresDataverse })
         }
         Mock Invoke-SetupRunnerConfigurationEditor {
             Get-SetupRunnerConfiguration -Configuration @{ runner = @{ GitLab = @{ default = @{ tags = @('windows') } } } }
@@ -137,6 +137,7 @@ Describe 'GitLab guided setup wizard' {
 
         $script:credentialCalls.Count | Should -Be 4
         $script:credentialCalls[0].EnvironmentName | Should -Be 'Dev-main'
+        $script:credentialCalls[0].BranchName | Should -Be 'main'
         $script:credentialCalls[0].Protect | Should -BeTrue
         $script:credentialCalls[0].RequiresDataverse | Should -BeTrue
         $script:generationCalls.Count | Should -Be 1

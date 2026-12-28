@@ -1408,7 +1408,7 @@ function Test-EntraIdApplicationRegistration {
                     'Update the credential subject to match the service connection.'
                 }
                 elseif ($ProviderName -eq 'GitLab') {
-                    'Update the credential subject to match the GitLab project and environment or branch.'
+                    'Update the credential subject to match the GitLab project and branch.'
                 }
                 else {
                     'Update the credential subject to match the expected value.'
@@ -1588,9 +1588,9 @@ function Get-SetupEntraIdApplicationCreationGuidance {
             "subject $WorkloadIdentityFederationSubject"
         }
         else {
-            'the exact subject shown by setup for this GitLab project and environment or branch'
+            'the exact branch-scoped subject shown by setup for this GitLab project and branch'
         }
-        $lines += "For WIF, open Certificates & secrets > Federated credentials > Add credential > Other issuer. Use the GitLab instance URL as the issuer (for example https://gitlab.com), audience api://AzureADTokenExchange, and $subjectInstruction. Add one credential per environment, including BUILD validation."
+        $lines += "For WIF, open Certificates & secrets > Federated credentials > Add credential > Other issuer. Use the GitLab instance URL as the issuer (for example https://gitlab.com), audience api://AzureADTokenExchange, and $subjectInstruction. Add the matching credential to each environment's application for every branch that runs jobs in that environment, including BUILD validation."
     }
     else {
         $lines += 'For WIF, create the Power Platform service connection with WIF, then open it and copy the exact issuer and subject it displays. In Certificates & secrets > Federated credentials > Add credential > Other issuer, enter those values with audience api://AzureADTokenExchange; do not substitute an example.'

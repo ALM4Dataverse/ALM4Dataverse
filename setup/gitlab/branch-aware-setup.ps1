@@ -152,8 +152,12 @@ function Set-GitLabEnvironmentCredentials {
     .DESCRIPTION
         Prompts for the Dataverse URL, Entra application and tenant IDs, service account
         UPN and authentication method. Writes environment-scoped GitLab project
-        variables and, for workload identity federation, adds the matching Entra
-        federated credential when the application object ID is available.
+        variables and, for workload identity federation, adds the branch-scoped Entra
+        federated credential for BranchName when the application object ID is available.
+    .PARAMETER BranchName
+        Application branch that runs jobs in this environment. Required when adding a
+        workload identity federation credential because GitLab ID tokens are scoped to
+        the branch in their subject claim.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The guided setup caller obtains explicit confirmation before calling this environment credential helper.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Configures the complete set of environment-scoped credential and service-account variables.')]
@@ -161,6 +165,7 @@ function Set-GitLabEnvironmentCredentials {
     param(
         [Parameter(Mandatory)][string]$ProjectPath,
         [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter()][AllowEmptyString()][string]$BranchName = '',
         [Parameter()][string]$TenantId = '',
         [Parameter()][bool]$RequiresDataverse = $true,
         [Parameter()][switch]$ProtectEnvironment
@@ -206,8 +211,12 @@ function Set-GitLabEnvironmentCredentials {
         try {
             $app = Resolve-EntraIdApplicationByAppId -ApplicationId $clientId -TenantId $tenant
             if ($app -and $app.ApplicationObjectId) {
-                $subject = Get-AlmGitLabFederatedSubject -ProjectPath $ProjectPath -EnvironmentName $EnvironmentName
-                $null = Add-EntraIdFederatedCredential -ApplicationObjectId ([string]$app.ApplicationObjectId) -TenantId $tenant -Subject $subject -CredentialName "alm4d-$EnvironmentName".Replace('/', '-').Replace(' ', '-') -Issuer (Get-GitLabBaseUrl) -Provider GitLab
+                if ([string]::IsNullOrWhiteSpace($BranchName)) {
+                    throw "A branch name is required to add the GitLab federated credential for environment '$EnvironmentName'."
+                }
+                $subject = Get-AlmGitLabFederatedSubject -ProjectPath $ProjectPath -BranchName $BranchName
+                $credentialName = "alm4d-$EnvironmentName-$BranchName".Replace('/', '-').Replace(' ', '-')
+                $null = Add-EntraIdFederatedCredential -ApplicationObjectId ([string]$app.ApplicationObjectId) -TenantId $tenant -Subject $subject -CredentialName $credentialName -Issuer (Get-GitLabBaseUrl) -Provider GitLab
             }
         }
         catch {
@@ -416,7 +425,7 @@ function Invoke-GitLabGuidedSetup {
                         $environmentNames += $deployNames
                         if ($buildName) { $environmentNames += $buildName }
                         foreach ($environmentName in @($environmentNames | Select-Object -Unique)) {
-                            Set-GitLabEnvironmentCredentials -ProjectPath $ProjectPath -EnvironmentName $environmentName -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -ProtectEnvironment:($state.UseProtectedEnvironments)
+                            Set-GitLabEnvironmentCredentials -ProjectPath $ProjectPath -EnvironmentName $environmentName -BranchName $branchName -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -ProtectEnvironment:($state.UseProtectedEnvironments)
                         }
                     }
                 }

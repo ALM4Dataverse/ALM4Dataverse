@@ -910,11 +910,43 @@ function Invoke-Alm4dIdentityBind {
     }
     if ($p.Provider -eq 'GitLab' -and $graph.ObjectId) {
         $issuer = Get-Alm4dGitLabBaseUrl
-        $subject = Get-AlmGitLabFederatedSubject -ProjectPath $p.Repository -EnvironmentName $environment
-        $credentialName = "alm4d-$environment".Replace('/', '-').Replace(' ', '-')
+        # GitLab ID token subjects name the branch, not the environment. Bind every
+        # configured branch that runs jobs in this environment and fall back to the
+        # convention environment prefix or repository branch when configuration is sparse.
+        $branches = [System.Collections.Generic.List[string]]::new()
+        $configuredBranches = if ($p.Config -is [System.Collections.IDictionary] -and $p.Config.Contains('branches')) { $p.Config['branches'] } else { $null }
+        if ($configuredBranches -is [System.Collections.IDictionary]) {
+            foreach ($branchKey in @($configuredBranches.Keys)) {
+                $branchEntry = $configuredBranches[$branchKey]
+                if ($branchEntry -isnot [System.Collections.IDictionary]) { continue }
+                $matchesEnvironment = [string]$branchEntry['developmentEnvironment'] -ieq $environment
+                $buildValidation = $branchEntry['buildValidation']
+                if ($buildValidation -is [System.Collections.IDictionary] -and [string]$buildValidation['environmentName'] -ieq $environment) {
+                    $matchesEnvironment = $true
+                }
+                foreach ($deploymentEnvironment in @($branchEntry['deploymentEnvironments'])) {
+                    if ([string]$deploymentEnvironment -ieq $environment) { $matchesEnvironment = $true }
+                }
+                if ($matchesEnvironment) { $branches.Add([string]$branchKey) }
+            }
+        }
+        if ($branches.Count -eq 0 -and $environment -match '^(?:Dev|Build)-(?<branch>.+)$') {
+            $branches.Add([string]$Matches['branch'])
+        }
+        if ($branches.Count -eq 0) {
+            $fallbackBranch = if ($p.DefaultBranch) { $p.DefaultBranch } elseif ($p.Branch) { $p.Branch } else { '' }
+            if ($fallbackBranch) { $branches.Add([string]$fallbackBranch) }
+        }
+        if ($branches.Count -eq 0) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message "Cannot determine the GitLab branch for environment '$environment'. Add the branch to alm-config.psd1 or bind a branch-specific environment such as Dev-main."
+        }
         $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
-        if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
-            $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
+        foreach ($branch in $branches) {
+            $subject = Get-AlmGitLabFederatedSubject -ProjectPath $p.Repository -BranchName $branch
+            $credentialName = "alm4d-$environment-$branch".Replace('/', '-').Replace(' ', '-')
+            if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
+                $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
+            }
         }
     }
     return [pscustomobject]@{ Summary = "Bound identity '$name' to environment '$environment'."; AppId = $graph.AppId; Environment = $environment; ServiceAccount = $serviceAccount; ServiceAccountBusinessUnit = $serviceAccountBusinessUnit }
