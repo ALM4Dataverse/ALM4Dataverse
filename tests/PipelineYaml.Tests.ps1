@@ -63,6 +63,18 @@ public static class AlmAzureConditionTestEvaluator
 }
 
 Describe 'Workflow and pipeline YAML validation' {
+    It 'never puts a pull-request variable inside an inline script' {
+        # These variables are undefined outside pull-request runs. Azure DevOps then leaves
+        # the macro text in the script and PowerShell runs it as a command.
+        $lines = foreach ($file in @($script:yamlFiles | Where-Object { $_.FullName -match '[\\/]pipelines[\\/]' })) {
+            Select-String -LiteralPath $file.FullName -Pattern '\$\(System\.PullRequest\.' |
+                Where-Object { $_.Line -notmatch '^\s*[A-Z][A-Z0-9_]*: \$\(System\.PullRequest\.[A-Za-z]+\)\s*$' } |
+                ForEach-Object { "$($file.Name):$($_.LineNumber): $($_.Line.Trim())" }
+        }
+
+        $lines | Should -BeNullOrEmpty
+    }
+
     It 'publishes only a completed pre-validation BUILD snapshot on both providers' {
         $azdo = $script:buildJobTemplate
         $github = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw

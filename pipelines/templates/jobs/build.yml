@@ -101,9 +101,11 @@ jobs:
         . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
         # A pull-request validation run checks out a merge ref, so its version
         # and branch settings come from the pull request's target branch.
+        # Other runs leave the macro unexpanded, which PowerShell would execute as a
+        # subexpression in a double-quoted string, so it is passed through env.
         $branchName = Resolve-AlmBuildBranch `
           -SourceBranch "$(Build.SourceBranch)" `
-          -TargetBranch "$(System.PullRequest.TargetBranch)"
+          -TargetBranch $env:ALM_BUILD_TARGET_BRANCH
         $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion `
           -Config $config `
@@ -115,6 +117,8 @@ jobs:
         Write-Host "##vso[task.setvariable variable=BuildSemVerTag]$($version.TagName)"
         Write-Host "Resolved BUILD version $($version.Version)"
       displayName: 'Resolve BUILD SemVer and set run name'
+      env:
+        ALM_BUILD_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
 
     - ${{ if eq(parameters.requiresDataverse, true) }}:
       - task: PowerPlatformToolInstaller@2
@@ -283,7 +287,7 @@ jobs:
         # Keep metadata aligned with the version resolved for this run.
         $branchName = Resolve-AlmBuildBranch `
           -SourceBranch "$(Build.SourceBranch)" `
-          -TargetBranch "$(System.PullRequest.TargetBranch)"
+          -TargetBranch $env:ALM_BUILD_TARGET_BRANCH
         $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion `
           -Config $config `
@@ -296,6 +300,8 @@ jobs:
           -RunId "$(Build.BuildId)" `
           -SourceCommit "$(Build.SourceVersion)"
       displayName: 'Record BUILD version metadata'
+      env:
+        ALM_BUILD_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
 
     # Capture even a failed partial build, but never publish an incomplete copy.
     # The validation deployment below uses the original staging tree instead.
