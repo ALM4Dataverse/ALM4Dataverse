@@ -8,7 +8,7 @@ your own automation around them or investigating a problem on your computer.
 > for authentication, artifacts, tagging, and promotion. Direct scripts do **not** create
 > CI runs, GitHub Releases, deployment gates, or source commits.
 
-Use PowerShell 7 with Git and a .NET SDK compatible with the selected PAC tool, access to the PowerShell Gallery/NuGet feeds, and trusted scripts. The installer uses the current directory for configuration and any lock file. Authenticate non-interactively before connected operations; `connect.ps1` uses `DefaultAzureCredential`, confirms access with `WhoAmI`, and initializes PAC authentication.
+Use PowerShell 7 with Git and a .NET SDK compatible with the selected PAC tool (dependency installation installs .NET 10 under `~/.alm4dataverse/tools/dotnet-10` when it is missing), access to the PowerShell Gallery/NuGet feeds, and trusted scripts. The installer uses the current directory for configuration and any lock file. Authenticate non-interactively before connected operations; `connect.ps1` uses `DefaultAzureCredential`, confirms access with `WhoAmI`, and initializes PAC authentication.
 
 To run a read-only environment comparison, first connect to the target, then provide
 the last deployed BUILD artifact (when available) and the proposed BUILD artifact:

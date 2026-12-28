@@ -31,8 +31,11 @@
     When scriptDependencies.lock.json is present, its pacCliVersion and fabricCliVersion
     values take precedence and pin the exact versions recorded by BUILD.
     On Windows, usePackageDeployer = $true installs PAC CLI with the Power Platform CLI
-    MSI launcher so pac package deploy is available. Other Windows repositories keep
-    the .NET tool installation, including prerelease selectors.
+    MSI launcher so pac package deploy is available. Other repositories keep the .NET
+    tool installation, including prerelease selectors. Before the .NET tool install,
+    the script reuses an installed .NET 10 SDK or installs one under
+    HOME/.alm4dataverse/tools/dotnet-10; pinned PAC CLI packages target .NET 10, and
+    older SDKs fail the tool install with a misleading package error.
 .PARAMETER SkipPacInstall
     Skips PAC CLI installation because the caller already provides PAC, such as the
     Package Deployer host running inside pac package deploy. Other dependencies still
@@ -138,6 +141,153 @@ function Add-ToolDirectoryToPath {
     $env:PATH = (@($Directory) + $remainingPaths) -join $pathSeparator
 
     Add-AlmCiPath -Directory $Directory
+}
+
+function Get-DotNetCommandPath {
+    <#
+    .SYNOPSIS
+        Returns the dotnet command in a private tools directory, or an empty string.
+    .DESCRIPTION
+        The dependency installer places its own .NET SDK under HOME/.alm4dataverse/tools.
+        Windows accepts executable or command-wrapper names so a restored cache or
+        wrapper can be validated the same way as a native dotnet.exe.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Directory
+    )
+
+    $candidateNames = if ($IsWindows) { @('dotnet.exe', 'dotnet.cmd', 'dotnet.bat') } else { @('dotnet') }
+    foreach ($candidateName in $candidateNames) {
+        $candidatePath = Join-Path $Directory $candidateName
+        if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
+            return $candidatePath
+        }
+    }
+    return ''
+}
+
+function Get-DotNetSdkMajorVersion {
+    <#
+    .SYNOPSIS
+        Returns the installed .NET SDK major versions reported by a dotnet command.
+    .DESCRIPTION
+        A missing, failing or unreadable command returns an empty collection. Callers
+        use the collection to decide whether the host supports the .NET target of the
+        pinned PAC CLI tool package instead of relying on a version error message.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all installed .NET SDK major versions as one collection.')]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DotNetPath
+    )
+
+    try {
+        $listOutput = @(& $DotNetPath --list-sdks 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            return @()
+        }
+    }
+    catch {
+        return @()
+    }
+
+    $majorVersions = @()
+    foreach ($line in $listOutput) {
+        if ([string]$line -match '^(?<major>\d+)\.') {
+            $majorVersions += [int]$Matches['major']
+        }
+    }
+    return @($majorVersions)
+}
+
+function Install-RequiredDotNetSdk {
+    <#
+    .SYNOPSIS
+        Ensures a .NET SDK major version is available to dotnet tool commands.
+    .DESCRIPTION
+        Uses an existing dotnet command when it reports the required major version (or
+        newer). Otherwise reuses or downloads the official dotnet-install script into
+        HOME/.alm4dataverse/tools/dotnet-<major> and adds that directory to PATH and
+        DOTNET_ROOT for the current process and later CI steps. PAC CLI packages
+        target a .NET major version; without its runtime dotnet tool install reports
+        a misleading missing DotnetToolSettings.xml error.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [int]$RequiredMajorVersion
+    )
+
+    $existingDotNet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($existingDotNet) {
+        $existingDotNetPath = if ($existingDotNet.Source) { $existingDotNet.Source } else { $existingDotNet.Path }
+        if (-not [string]::IsNullOrWhiteSpace($existingDotNetPath) -and
+            @(Get-DotNetSdkMajorVersion -DotNetPath $existingDotNetPath | Where-Object { $_ -ge $RequiredMajorVersion }).Count -gt 0) {
+            Write-Host "Using existing .NET SDK (major $RequiredMajorVersion or newer) at $existingDotNetPath"
+            return
+        }
+    }
+
+    $toolsRoot = Join-Path $HOME '.alm4dataverse/tools'
+    $dotNetDirectory = Join-Path $toolsRoot "dotnet-$RequiredMajorVersion"
+    $cachedDotNetPath = Get-DotNetCommandPath -Directory $dotNetDirectory
+    $hasUsableCache = -not [string]::IsNullOrWhiteSpace($cachedDotNetPath) -and
+        @(Get-DotNetSdkMajorVersion -DotNetPath $cachedDotNetPath | Where-Object { $_ -ge $RequiredMajorVersion }).Count -gt 0
+    if (-not $hasUsableCache) {
+        if (Test-Path -LiteralPath $dotNetDirectory) {
+            Remove-Item -LiteralPath $dotNetDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        New-Item -ItemType Directory -Path $toolsRoot -Force | Out-Null
+        $temporaryDirectory = Join-Path $toolsRoot "dotnet-$RequiredMajorVersion-$([guid]::NewGuid().ToString('N'))"
+        $installerRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-dotnet-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $installerRoot -Force | Out-Null
+        try {
+            try {
+                if ($IsWindows) {
+                    $installerPath = Join-Path $installerRoot 'dotnet-install.ps1'
+                    Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installerPath -TimeoutSec 120
+                    & $installerPath -Channel "$RequiredMajorVersion.0" -InstallDir $temporaryDirectory -NoPath
+                }
+                else {
+                    $installerPath = Join-Path $installerRoot 'dotnet-install.sh'
+                    Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.sh' -OutFile $installerPath -TimeoutSec 120
+                    $bash = Get-Command bash -ErrorAction SilentlyContinue
+                    if (-not $bash) {
+                        throw 'bash is required to install the .NET SDK.'
+                    }
+                    & $bash.Source $installerPath '--channel' "$RequiredMajorVersion.0" '--install-dir' $temporaryDirectory '--no-path'
+                }
+                if ($LASTEXITCODE -ne 0) {
+                    throw "The dotnet-install script exited with code $LASTEXITCODE."
+                }
+            }
+            catch {
+                throw "Failed to install .NET $RequiredMajorVersion SDK: $_"
+            }
+
+            $installedDotNetPath = Get-DotNetCommandPath -Directory $temporaryDirectory
+            if ([string]::IsNullOrWhiteSpace($installedDotNetPath) -or
+                @(Get-DotNetSdkMajorVersion -DotNetPath $installedDotNetPath | Where-Object { $_ -ge $RequiredMajorVersion }).Count -eq 0) {
+                throw "The .NET $RequiredMajorVersion SDK installation did not produce a usable dotnet command."
+            }
+            Move-Item -LiteralPath $temporaryDirectory -Destination $dotNetDirectory
+        }
+        finally {
+            Remove-Item -LiteralPath $installerRoot -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $temporaryDirectory) {
+                Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        $cachedDotNetPath = Get-DotNetCommandPath -Directory $dotNetDirectory
+        if ([string]::IsNullOrWhiteSpace($cachedDotNetPath)) {
+            throw "The .NET $RequiredMajorVersion SDK installation did not create a dotnet command under '$dotNetDirectory'."
+        }
+    }
+
+    Add-ToolDirectoryToPath -Directory $dotNetDirectory
+    Set-AlmCiVariable -Name 'DOTNET_ROOT' -Value $dotNetDirectory
+    Write-Host "Using .NET SDK major $RequiredMajorVersion from $dotNetDirectory"
 }
 
 function Get-ExternalToolVersion {
@@ -1050,9 +1200,10 @@ else {
 
     Write-Host "Installing PAC CLI with version specifier: '$pacCliVersion'"
 
+    Install-RequiredDotNetSdk -RequiredMajorVersion 10
     $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
     if (-not $dotnet) {
-        throw "dotnet command not found in PATH. dotnet is required to install PAC CLI."
+        throw "dotnet command not found in PATH. The .NET 10 SDK is required to install PAC CLI."
     }
 
     $pacExecutableName = if ($isWindowsOS) { 'pac.exe' } else { 'pac' }

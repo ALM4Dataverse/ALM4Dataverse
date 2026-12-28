@@ -4,8 +4,8 @@
 .DESCRIPTION
     Detects GitHub Actions, Azure Pipelines, GitLab CI or a local host from the
     process environment and emits the matching logging syntax. Dot-source this file
-    before calling the Write-AlmCi*, Start-AlmCiGroup, Stop-AlmCiGroup, Add-AlmCiPath
-    and Set-AlmCiSecret helpers.
+    before calling the Write-AlmCi*, Start-AlmCiGroup, Stop-AlmCiGroup, Add-AlmCiPath,
+    Set-AlmCiVariable and Set-AlmCiSecret helpers.
 #>
 
 function Get-AlmCiProvider {
@@ -350,6 +350,39 @@ function Add-AlmCiPath {
     if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase) -and
         -not [string]::IsNullOrWhiteSpace($env:GITLAB_ENV)) {
         Add-Content -LiteralPath $env:GITLAB_ENV -Value "PATH=$Directory$([System.IO.Path]::PathSeparator)$([Environment]::GetEnvironmentVariable('PATH'))" -Encoding utf8
+    }
+}
+
+function Set-AlmCiVariable {
+    <#
+    .SYNOPSIS
+        Sets one non-secret environment variable for the current and later job steps.
+    .DESCRIPTION
+        Updates the current process and persists the value for later steps through
+        GitHub Actions (GITHUB_ENV), Azure Pipelines task variables or a GitLab dotenv
+        file named by GITLAB_ENV. Values must be single-line so every channel can carry
+        them without escaping differences.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates process environment variables and the CI job environment file for the current job only.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Value
+    )
+
+    if ($Value -match '[\r\n]') {
+        throw "CI environment variable '$Name' must be a single-line value."
+    }
+    [System.Environment]::SetEnvironmentVariable($Name, $Value)
+    if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "$Name=$Value" -Encoding utf8
+    }
+    if ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "##vso[task.setvariable variable=$Name]$(ConvertTo-AlmCiAzureEscapedData -Text $Value)"
+    }
+    if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase) -and
+        -not [string]::IsNullOrWhiteSpace($env:GITLAB_ENV)) {
+        Add-Content -LiteralPath $env:GITLAB_ENV -Value "$Name=$Value" -Encoding utf8
     }
 }
 

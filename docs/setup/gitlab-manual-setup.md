@@ -13,7 +13,10 @@ covers the resource creation only. For GitHub Actions, use
   environments and protected environments. A self-hosted instance is supported by
   setting `ALM_GITLAB_URL` (or `GITLAB_URL`) to its base URL.
 - A GitLab runner available to the project. The generated pipeline defaults to runner
-  tag `windows`; set `runner.GitLab` in `alm-config.psd1` to match your runners.
+  tag `windows`; set `runner.GitLab` in `alm-config.psd1` to match your runners. Jobs
+  need PowerShell 7 on `PATH`. If the runner has no .NET 10 SDK, dependency installation
+  downloads it into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds
+  it to `PATH` and `DOTNET_ROOT`, so allow outbound access to `dot.net` on first use.
 - Development and deployment Dataverse environments, with permission to create and manage
   application users.
 - An Entra app registration for each target, or permission to create one.

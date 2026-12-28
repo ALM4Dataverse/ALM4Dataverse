@@ -48,6 +48,102 @@ public static class AlmDependencyImportCapture
             Version = [version]$Matches[1]
         }
     }
+    function New-TestDotNetScript {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an isolated test executable under Pester TestDrive.')]
+        param(
+            [Parameter(Mandatory)][string]$Path,
+            [Parameter(Mandatory)][string]$SdkMajor,
+            [string]$PacVersion = '2.16.1'
+        )
+
+        New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+        if ($IsWindows) {
+            $content = @'
+@echo off
+if "%1"=="--list-sdks" (
+  echo __SDK__.0.404 [C:\fake\sdk]
+  exit /b 0
+)
+if "%1"=="tool" if "%2"=="list" (
+  echo microsoft.powerapps.cli.tool __PAC__ pac
+  exit /b 0
+)
+exit /b 0
+'@
+            $content = $content.Replace('__SDK__', $SdkMajor).Replace('__PAC__', $PacVersion)
+            [System.IO.File]::WriteAllText($Path, $content)
+            return
+        }
+
+        $content = @'
+#!/bin/sh
+if [ "$1" = "--list-sdks" ]; then
+  echo "__SDK__.0.404 [/fake/sdk]"
+  exit 0
+fi
+if [ "$1" = "tool" ] && [ "$2" = "list" ]; then
+  echo "microsoft.powerapps.cli.tool __PAC__ pac"
+  exit 0
+fi
+exit 0
+'@
+        $content = ($content.Replace('__SDK__', $SdkMajor).Replace('__PAC__', $PacVersion)) + "`n"
+        [System.IO.File]::WriteAllText($Path, $content)
+        [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+    }
+    function New-TestDotNetInstallScript {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an isolated test installer script under Pester TestDrive.')]
+        param([Parameter(Mandatory)][string]$Path)
+
+        if ($IsWindows) {
+            $content = @'
+param([string]$Channel, [string]$InstallDir, [switch]$NoPath)
+$global:LASTEXITCODE = 0
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+$dotnetScript = @"
+@echo off
+if "%1"=="--list-sdks" (
+  echo 10.0.404 [C:\fake\sdk]
+  exit /b 0
+)
+if "%1"=="tool" if "%2"=="list" (
+  echo microsoft.powerapps.cli.tool 2.17.1 pac
+  exit /b 0
+)
+exit /b 0
+"@
+Set-Content -LiteralPath (Join-Path $InstallDir 'dotnet.cmd') -Value $dotnetScript -Encoding ascii
+'@
+            [System.IO.File]::WriteAllText($Path, $content)
+            return
+        }
+
+        $content = @'
+#!/bin/sh
+install_dir=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --install-dir) install_dir="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$install_dir"
+cat > "$install_dir/dotnet" <<'EOF'
+#!/bin/sh
+if [ "$1" = "--list-sdks" ]; then
+  echo "10.0.404 [/fake/sdk]"
+  exit 0
+fi
+if [ "$1" = "tool" ] && [ "$2" = "list" ]; then
+  echo "microsoft.powerapps.cli.tool 2.17.1 pac"
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$install_dir/dotnet"
+'@
+        [System.IO.File]::WriteAllText($Path, $content + "`n")
+    }
 }
 
 Describe 'Dependency installation' {
@@ -57,6 +153,10 @@ Describe 'Dependency installation' {
         $script:savedEnvironment = @{
             PATH = $env:PATH
             GITHUB_PATH = $env:GITHUB_PATH
+            GITHUB_ENV = $env:GITHUB_ENV
+            GITLAB_ENV = $env:GITLAB_ENV
+            GITLAB_CI = $env:GITLAB_CI
+            DOTNET_ROOT = $env:DOTNET_ROOT
             TF_BUILD = $env:TF_BUILD
             PSModulePath = $env:PSModulePath
             ALM4DATAVERSE_NUGET_CACHE = $env:ALM4DATAVERSE_NUGET_CACHE
@@ -66,6 +166,7 @@ Describe 'Dependency installation' {
             'ProgramFiles(x86)' = ${env:ProgramFiles(x86)}
             PAC_TEST_ARGS = $env:PAC_TEST_ARGS
             TEST_PAC_BAD_VERSION = $env:TEST_PAC_BAD_VERSION
+            ALM_TEST_DOTNET_SOURCE = $env:ALM_TEST_DOTNET_SOURCE
         }
         $script:savedHome = $HOME
         $script:savedExitCode = $global:LASTEXITCODE
@@ -80,6 +181,12 @@ Describe 'Dependency installation' {
         $script:dependencyDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:dependencyDirectory -Force | Out-Null
         $env:GITHUB_PATH = Join-Path $script:dependencyDirectory 'github-path.txt'
+        $env:GITHUB_ENV = Join-Path $script:dependencyDirectory 'github-env.txt'
+        $env:GITLAB_ENV = $null
+        $env:GITLAB_CI = $null
+        $env:DOTNET_ROOT = $null
+        Set-Content -LiteralPath $env:GITHUB_ENV -Value ''
+        $env:ALM_TEST_DOTNET_SOURCE = 'dotnet'
         $env:TF_BUILD = 'True'
         Mock Install-Module {
             $version = switch ($Name) {
@@ -104,12 +211,12 @@ Describe 'Dependency installation' {
             $prerelease = if ($Name -eq 'Rnwood.Dataverse.Data.PowerShell') { 'preview.1' } else { '' }
             [pscustomobject]@{ Version = $version; Prerelease = $prerelease }
         } -ParameterFilter { $Name -in @('PnP.PowerShell', 'Az.Accounts', 'Az.Resources', 'Rnwood.Dataverse.Data.PowerShell') }
-        Mock Get-Command { [pscustomobject]@{ Source = 'dotnet' } } -ParameterFilter { $Name -eq 'dotnet' }
+        Mock Get-Command { [pscustomobject]@{ Source = $env:ALM_TEST_DOTNET_SOURCE } } -ParameterFilter { $Name -eq 'dotnet' }
         Mock Get-Command { Invoke-PesterRealCommand -Name Get-Command -Parameters $PesterBoundParameters }
         Mock Test-Path {
             param($Path, $LiteralPath)
             $testPath = if ($Path) { $Path } else { $LiteralPath }
-            if ($testPath -match '[\\/]\.alm4dataverse[\\/]tools') {
+            if ($testPath -match '[\\/]\.alm4dataverse[\\/]tools' -and $testPath -notmatch '[\\/]dotnet-\d+') {
                 return $true
             }
             $fullPath = if ([System.IO.Path]::IsPathRooted($testPath)) {
@@ -120,7 +227,11 @@ Describe 'Dependency installation' {
             }
             [System.IO.File]::Exists($fullPath) -or [System.IO.Directory]::Exists($fullPath)
         }
-        Mock dotnet { $global:LASTEXITCODE = 0; 'microsoft.powerapps.cli.tool 2.16.1 pac' }
+        Mock dotnet {
+            $global:LASTEXITCODE = 0
+            if ($Verb -eq '--list-sdks') { return '10.0.404 [C:\fake\sdk]' }
+            'microsoft.powerapps.cli.tool 2.16.1 pac'
+        }
         Push-Location $script:dependencyDirectory
     }
 
@@ -522,14 +633,62 @@ exit 0
         Should -Invoke dotnet -Times 0 -Exactly
     }
 
-    It 'fails when dotnet is unavailable' {
-        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'dotnet' }
+    It 'installs the .NET 10 SDK when the existing dotnet only reports an older SDK' {
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        $oldDotNetPath = Join-Path $script:dependencyDirectory $(if ($IsWindows) { 'old-dotnet.cmd' } else { 'old-dotnet' })
+        New-TestDotNetScript -Path $oldDotNetPath -SdkMajor 9
+        $env:ALM_TEST_DOTNET_SOURCE = $oldDotNetPath
+        Mock Invoke-WebRequest {
+            param($Uri, $OutFile)
+            $null = $Uri
+            New-TestDotNetInstallScript -Path $OutFile
+        }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
-        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*dotnet command not found*'
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+
+        $cacheDirectory = Join-Path $HOME '.alm4dataverse/tools/dotnet-10'
+        $cachedDotNetPath = Join-Path $cacheDirectory $(if ($IsWindows) { 'dotnet.cmd' } else { 'dotnet' })
+        [System.IO.File]::Exists($cachedDotNetPath) | Should -BeTrue
+        ($env:PATH -split [regex]::Escape([string][System.IO.Path]::PathSeparator)) | Should -Contain $cacheDirectory
+        [Environment]::GetEnvironmentVariable('DOTNET_ROOT') | Should -Be $cacheDirectory
+        (Get-Content -LiteralPath $env:GITHUB_ENV -Raw) | Should -Match ([regex]::Escape("DOTNET_ROOT=$cacheDirectory"))
+        $expectedInstallerUri = if ($IsWindows) { 'https://dot.net/v1/dotnet-install.ps1' } else { 'https://dot.net/v1/dotnet-install.sh' }
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq $expectedInstallerUri }
+    }
+
+    It 'reuses a cached .NET 10 SDK when the existing dotnet only reports an older SDK' {
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        $oldDotNetPath = Join-Path $script:dependencyDirectory $(if ($IsWindows) { 'old-dotnet.cmd' } else { 'old-dotnet' })
+        New-TestDotNetScript -Path $oldDotNetPath -SdkMajor 9
+        $env:ALM_TEST_DOTNET_SOURCE = $oldDotNetPath
+        $cacheDirectory = Join-Path $HOME '.alm4dataverse/tools/dotnet-10'
+        $cachedDotNetPath = Join-Path $cacheDirectory $(if ($IsWindows) { 'dotnet.cmd' } else { 'dotnet' })
+        New-TestDotNetScript -Path $cachedDotNetPath -SdkMajor 10 -PacVersion '2.17.1'
+        Mock Invoke-WebRequest { throw 'The cached SDK should not download an installer.' }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
+
+        ($env:PATH -split [regex]::Escape([string][System.IO.Path]::PathSeparator)) | Should -Contain $cacheDirectory
+        [Environment]::GetEnvironmentVariable('DOTNET_ROOT') | Should -Be $cacheDirectory
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'fails when dotnet is unavailable and the .NET 10 SDK cannot be installed' {
+        Set-Variable -Name HOME -Value $script:dependencyDirectory -Scope Global -Force
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'dotnet' }
+        Mock Invoke-WebRequest { throw 'network offline' }
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*Failed to install .NET 10 SDK*network offline*'
     }
 
     It 'fails when the installed CLI version cannot be resolved' {
-        Mock dotnet { $global:LASTEXITCODE = 0; 'No matching package' }
+        Mock dotnet {
+            if ($Verb -eq '--list-sdks') { $global:LASTEXITCODE = 0; return '10.0.404 [C:\fake\sdk]' }
+            $global:LASTEXITCODE = 0
+            'No matching package'
+        }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed package version could not be resolved*'
     }
