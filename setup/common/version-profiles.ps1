@@ -11,7 +11,7 @@ function Get-AlmLatestReleaseVersion {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    return '1.58.1'
+    return '1.58.2'
 }
 
 function Get-AlmVersionProfileCatalog {

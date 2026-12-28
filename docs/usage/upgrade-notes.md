@@ -7,6 +7,19 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.58.2
+
+### Azure DevOps BUILD Fails Outside Pull Requests
+
+**You'll see:** in v1.54.0 to v1.58.1, every Azure DevOps BUILD started by a branch push or by hand fails at
+**Resolve BUILD SemVer and set run name** with
+`The term 'System.PullRequest.TargetBranch' is not recognized`. Pull request builds and GitHub Actions
+aren't affected.
+
+**Do this:** update your shared repository to v1.58.2 and push its release tag. If your application follows a
+branch, the next BUILD uses the fix. If it's pinned to a release, upgrade it with guided setup or
+`setup --upgrade-to v1.58.2`, then run BUILD again.
+
 ## v1.58.1
 
 ### Check SharePoint Sets Added From The CLI
