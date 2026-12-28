@@ -382,7 +382,10 @@ GitLab runner tags and optional job images come from `runner.GitLab` in
 `alm-config.psd1` and apply to each job scope. The default tag is `windows`. Jobs need
 PowerShell 7 on `PATH`. If a runner has no .NET 10 SDK, dependency installation downloads
 one into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds it to
-`PATH` and `DOTNET_ROOT`, which requires outbound access to `dot.net` on first use. See
+`PATH` and `DOTNET_ROOT`, which requires outbound access to `dot.net` on first use. When
+Azure identity variables are present, dependency installation also provisions the
+configured infrastructure command-line tools, including Azure CLI, into the runner
+user's `~/.alm4dataverse/tools` cache. See
 [GitLab variables and secrets](gitlab-variables.md) and
 [GitLab manual setup](../setup/gitlab-manual-setup.md).
 
