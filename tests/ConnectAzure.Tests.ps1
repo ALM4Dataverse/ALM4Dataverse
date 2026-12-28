@@ -76,6 +76,13 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
             $Arguments -contains 'none' -and
             $Arguments -contains '--password=client-secret'
         }
+        if ($IsWindows) {
+            Should -Invoke az -Times 1 -Exactly -ParameterFilter {
+                $Arguments -contains 'config' -and $Arguments -contains 'set' -and
+                $Arguments -contains 'core.encrypt_token_cache=false' -and
+                $Arguments -contains '--output' -and $Arguments -contains 'none'
+            }
+        }
     }
 
     It 'selects the configured sovereign cloud' {

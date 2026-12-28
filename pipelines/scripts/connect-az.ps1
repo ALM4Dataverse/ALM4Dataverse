@@ -94,6 +94,14 @@ $azCommand = Get-Command -Name 'az' -ErrorAction Stop
 if ($LASTEXITCODE -ne 0) {
     throw "Azure CLI could not select cloud '$($cloud.AzureEnvironment)' (exit code $LASTEXITCODE)."
 }
+if ($IsWindows) {
+    # Some Windows CI profiles cannot use DPAPI token-cache encryption; the job
+    # signs in again each run, so disable encrypted persistence before login.
+    & $azCommand config set core.encrypt_token_cache=false --output none
+    if ($LASTEXITCODE -ne 0) {
+        throw "Azure CLI could not disable token cache encryption (exit code $LASTEXITCODE)."
+    }
+}
 & $azCommand @azLoginArguments
 if ($LASTEXITCODE -ne 0) {
     throw "Azure CLI login failed with exit code $LASTEXITCODE."
