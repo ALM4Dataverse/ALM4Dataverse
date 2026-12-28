@@ -551,6 +551,10 @@ function Invoke-GitLabJobOperation {
         }
     }
 
+    # Export and BUILD reserve Git tags or content claims in the checked-out
+    # repository, so configure push authentication and suppress the runner's
+    # credential-store warning before any operation script runs.
+    Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
     $operationStatus = 'Failed'
     try {
         switch ($Operation) {
@@ -568,9 +572,6 @@ function Invoke-GitLabJobOperation {
             $exportTemp = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-export-temp-$([guid]::NewGuid().ToString('n'))"
             $null = New-Item -ItemType Directory -Path $exportStaging -Force
             $null = New-Item -ItemType Directory -Path $exportTemp -Force
-            # Export reserves solution version tags before staging commits, so the
-            # repository must use the job token header before export.ps1 starts.
-            Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
             Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'export.ps1') -Arguments @{
                 SourceDirectory = $SourceDirectory
                 ArtifactStagingDirectory = $exportStaging
