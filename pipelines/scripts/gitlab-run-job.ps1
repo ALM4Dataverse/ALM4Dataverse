@@ -567,11 +567,26 @@ function Invoke-GitLabJobOperation {
     # repository, so configure push authentication and suppress the runner's
     # credential-store warning before any operation script runs.
     Set-GitLabJobGitAuthentication -RepositoryPath $SourceDirectory
-    # GitLab-hosted Windows runners do not include Azure CLI. Connected operations
-    # (and Key Vault environment values) use connect-az.ps1, so install the
+    # GitLab-hosted Windows runners do not include Azure CLI. Deployment, import,
+    # comparison, test and validation jobs use connect-az.ps1, so install the
     # configured infrastructure CLIs before any environment resolution runs.
-    if (-not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+    $connectsToAzure = $Operation -in @('Deploy', 'Compare', 'Import', 'Test') -or
+        ($Operation -eq 'Build' -and -not [string]::IsNullOrWhiteSpace($EnvironmentName))
+    if ($connectsToAzure -and
+        -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and
+        -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
         Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'installdependencies.ps1') -Arguments @{ InfrastructureOnly = $true }
+        if ([string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase) -and $IsWindows) {
+            # Deploy can invoke an older artifact's connect-az.ps1; set the no-encryption
+            # cache preference at job scope so both shared and artifact scripts sign in.
+            $azCliCommand = Get-Command -Name 'az' -ErrorAction SilentlyContinue
+            if ($azCliCommand) {
+                & $azCliCommand.Source config set core.encrypt_token_cache=false --output none
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Azure CLI could not disable token cache encryption (exit code $LASTEXITCODE)."
+                }
+            }
+        }
     }
     $operationStatus = 'Failed'
     try {
@@ -630,9 +645,10 @@ function Invoke-GitLabJobOperation {
                 })
         }
         'Build' {
-            if ([string]::IsNullOrWhiteSpace($EnvironmentName)) { $EnvironmentName = "Dev-$BranchName" }
             $null = Initialize-AlmGitLabFederatedTokenFile
-            Resolve-AlmEnvironmentValues -ConfigRoot $SourceDirectory -RepositoryRoot $SourceDirectory -EnvironmentName $EnvironmentName | Out-Null
+            if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
+                Resolve-AlmEnvironmentValues -ConfigRoot $SourceDirectory -RepositoryRoot $SourceDirectory -EnvironmentName $EnvironmentName | Out-Null
+            }
             Invoke-GitLabScriptFile -Path (Join-Path $PSScriptRoot 'installdependencies.ps1') -Arguments @{ ForBuild = $true; ForPlaywrightTests = $true }
             if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) {
                 Connect-GitLabJobEnvironment -ConfigRoot $SourceDirectory -Environment $EnvironmentName -SourceDirectory $SourceDirectory

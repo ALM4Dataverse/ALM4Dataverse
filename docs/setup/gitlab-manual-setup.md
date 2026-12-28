@@ -17,9 +17,9 @@ covers the resource creation only. For GitHub Actions, use
   need PowerShell 7 on `PATH`. If the runner has no .NET 10 SDK, dependency installation
   downloads it into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds
   it to `PATH` and `DOTNET_ROOT`, so allow outbound access to `dot.net` on first use.
-  When Azure identity variables are present, dependency installation also provisions the
-  configured infrastructure command-line tools, including Azure CLI, into the runner
-  user's `~/.alm4dataverse/tools` cache from their download and package hosts.
+  Deployment, import, comparison and validation jobs with Azure identity variables also
+  provision the configured infrastructure command-line tools, including Azure CLI, into
+  the runner user's `~/.alm4dataverse/tools` cache from their download and package hosts.
 - Development and deployment Dataverse environments, with permission to create and manage
   application users.
 - An Entra app registration for each target, or permission to create one.
