@@ -688,7 +688,10 @@ Describe 'GitLab setup common integration' {
         $gitLabCommitProfile = Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '15' -RequiredCapability 'gitlab'
         $gitLabCommitProfile.Supported | Should -BeTrue
         $gitLabCommitProfile.Capabilities | Should -Contain 'gitlab'
-        @($gitLabCommitProfile.PinOptions).Count | Should -Be 0
+        $releasedGitLabCommitPins = @(Get-AlmSupportedVersionProfiles | Where-Object {
+                [string]$_.TemplateVersion -eq '15' -and (Test-AlmVersionProfileCapability -ProfileId ([string]$_.ProfileId) -Capability 'gitlab')
+            } | Sort-Object ReleaseVersion | Select-Object -First 1 | ForEach-Object { [string]$_.Label })
+        (@($gitLabCommitProfile.PinOptions) -join ',') | Should -Be (@($releasedGitLabCommitPins) -join ',')
         $missingGitLabProfile = Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '99' -RequiredCapability 'gitlab'
         $missingGitLabProfile.Supported | Should -BeFalse
         (Test-AlmSetupFeatureConfigured -Capability 'gitlab' -Configuration @{ provider = 'GitLab' }) | Should -BeTrue
@@ -701,7 +704,9 @@ Describe 'GitLab setup common integration' {
         $oldGitLabState = Resolve-AlmSetupVersionState -Ref 'v1.58.2' -RequiredCapability 'gitlab'
         $oldGitLabState.Supported | Should -BeFalse
         $mainGitLabState = Resolve-AlmSetupVersionState -Ref 'main' -RequiredCapability 'gitlab'
-        @($mainGitLabState.PinOptions).Count | Should -Be 0
+        $latestReleasedProfile = @(Get-AlmSupportedVersionProfiles | Sort-Object ReleaseVersion | Select-Object -Last 1)
+        $expectedMainGitLabPins = @(if ($latestReleasedProfile.Count -gt 0 -and [string]$latestReleasedProfile[-1].TemplateVersion -eq (Get-AlmSharedTemplateVersion) -and (Test-AlmVersionProfileCapability -ProfileId ([string]$latestReleasedProfile[-1].ProfileId) -Capability 'gitlab')) { [string]$latestReleasedProfile[-1].Label })
+        (@($mainGitLabState.PinOptions) -join ',') | Should -Be (@($expectedMainGitLabPins) -join ',')
         $preflight = Invoke-SetupVersionPreflight -Ref 'v1.58.2' -RequiredCapability 'gitlab' -NonInteractive
         $preflight.VersionState.Supported | Should -BeFalse
     }
