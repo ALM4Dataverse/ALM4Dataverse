@@ -4143,6 +4143,17 @@ Describe 'Generated Azure DevOps pipeline files' {
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $reordered | Should -BeFalse
     }
 
+    It 'removes the DEPLOY file when a branch has no deployment environments' {
+        $deployPath = Join-Path $workingRoot 'pipelines/DEPLOY-develop.yml'
+        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch develop -SharedRepositoryName shared -Environments @([pscustomobject]@{ ShortName = 'QA' }) | Should -BeTrue
+        Test-Path -LiteralPath $deployPath | Should -BeTrue
+
+        # A branch can have a DEV environment and no deployment target.
+        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch develop -SharedRepositoryName shared -Environments @() | Should -BeTrue
+        Test-Path -LiteralPath $deployPath | Should -BeFalse
+        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch develop -SharedRepositoryName shared -Environments @() | Should -BeFalse
+    }
+
     It 'preserves an existing BUILD secretVariables block when rewriting the caller' {
         $buildPath = Join-Path $workingRoot 'pipelines/BUILD.yml'
         Update-AzDoBuildPipelineInWorkingTree -RepoRoot $workingRoot -SharedRepositoryName shared -BuildEnvironmentName 'Build' -UseAlm4DataverseExtension $true

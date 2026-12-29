@@ -119,7 +119,7 @@ patching them by hand.
 
 | Symptom | Check |
 | --- | --- |
-| Solution source folder is missing | Run EXPORT first and match `solutions[].name` to the Dataverse unique name, not the display name. |
+| BUILD says "No exported files were found for these configured solutions" | This is expected right after setup, or after you add a solution. Run EXPORT on that branch; BUILD then starts automatically. If you don't want the solution, remove it in the **Configure solutions** step of guided setup, with `alm4d solution remove`, or from `solutions` in `alm-config.psd1`. If you have already exported it, check that `solutions[].name` matches the Dataverse unique name, not the display name. |
 | Asset or deployment hook is missing | Include it in `assets`; a hook path alone does not copy it into the build. Use `$PSScriptRoot` or `Context.BaseDirectory` deliberately. |
 | Module/PAC installation fails | Check access to package feeds, requested versions, runner compatibility, and the artifact's dependency lock. A cache is an optimization, not an offline guarantee. |
 | Checker fails | Read `solution-check-report`, `summary.md`, per-solution logs, and the aggregate JSON. Check authentication, rule/region settings, exclusions, and `failThreshold`. |

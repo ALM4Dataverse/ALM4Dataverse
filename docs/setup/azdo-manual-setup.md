@@ -217,8 +217,8 @@ with the application repository name, as shown, because pipeline completion trig
 resolve the BUILD resource by name. Two application repositories in one project with
 pipelines both named `BUILD` make the DEPLOY resource reference ambiguous and deployment
 triggers stop firing. Do not run DEPLOY until its branch has deployment
-environments configured. A BUILD before the first EXPORT may fail because the configured
-solution folders do not exist yet.
+environments configured. A BUILD before the first EXPORT fails with "No exported files
+were found" because the configured solution folders do not exist yet. Run EXPORT to add them.
 
 ## 9. Pipeline Permissions
 

@@ -96,25 +96,44 @@ function ConvertTo-SetupRuntimeDependencyMap {
     return [pscustomobject]@{ Entries = $entries; ShapeError = '' }
 }
 
+# Shared defaults already read in this setup session, by repository and reference.
+$script:SetupSharedRuntimeDependencyDefaultsCache = @{}
+
 function Get-SetupRuntimeDependencyDefaults {
     <#
     .SYNOPSIS
         Reads the shared runtime versions that an omitted application override inherits.
     .DESCRIPTION
-        Loads alm-config-defaults.psd1 from the ALM4Dataverse checkout. Setup treats a
-        missing key in the application configuration as an inheritance; the defaults
-        keep the effective values and power the reset actions. A missing file is
-        reported through IsAvailable instead of failing the setup menu, so a partial
-        download still lets most of setup run.
+        Parses the supplied text of alm-config-defaults.psd1, or loads the file from Path
+        or the setup checkout. Guided setup supplies the text it read from the selected
+        shared repository, because that version decides what the pipelines inherit. Setup
+        treats a missing key in the application configuration as an inheritance; the
+        defaults keep the effective values and power the reset actions. A missing file is
+        reported through IsAvailable instead of failing the setup menu.
     .PARAMETER Path
-        Explicit defaults file used by tests. Defaults to the checkout's file.
+        Explicit defaults file. Defaults to the setup checkout's file.
+    .PARAMETER Content
+        Text of alm-config-defaults.psd1. It is parsed as data and never executed; text
+        that is not one valid data hashtable throws.
+    .PARAMETER Source
+        Where Content came from, for messages.
+    .OUTPUTS
+        The defaults. IsSourceSelected is always true here; it is false only while guided
+        setup has no shared repository to read from.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName = 'Path')]
     [OutputType([pscustomobject])]
-    param([Parameter()][string]$Path)
+    param(
+        [Parameter(ParameterSetName = 'Path')][string]$Path,
+        [Parameter(Mandatory, ParameterSetName = 'Content')][AllowEmptyString()][string]$Content,
+        [Parameter(ParameterSetName = 'Content')][string]$Source = ''
+    )
 
-    $defaultsPath = if (-not [string]::IsNullOrWhiteSpace($Path)) {
+    $defaultsPath = if ($PSCmdlet.ParameterSetName -eq 'Content') {
+        $Source
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($Path)) {
         $Path
     }
     elseif ($script:SetupRepositoryRoot) {
@@ -127,6 +146,7 @@ function Get-SetupRuntimeDependencyDefaults {
     $defaults = [pscustomobject]@{
         SourcePath        = [string]$defaultsPath
         IsAvailable       = $false
+        IsSourceSelected  = $true
         PacCliVersion     = ''
         NodeVersion       = ''
         AzureCliVersion   = ''
@@ -140,11 +160,24 @@ function Get-SetupRuntimeDependencyDefaults {
         ScriptDependencies = [ordered]@{}
         NuGetDependencies = [ordered]@{}
     }
-    if ([string]::IsNullOrWhiteSpace($defaultsPath) -or -not (Test-Path -LiteralPath $defaultsPath -PathType Leaf)) {
+    if ($PSCmdlet.ParameterSetName -eq 'Content') {
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Content.TrimStart([char]0xFEFF), [ref]$tokens, [ref]$parseErrors)
+        $data = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
+        if (@($parseErrors).Count -gt 0 -or $null -eq $data) {
+            throw 'alm-config-defaults.psd1 is not a valid PowerShell data file.'
+        }
+        # SafeGetValue rejects commands and expressions, so repository text cannot run code here.
+        $config = $data.SafeGetValue()
+    }
+    elseif ([string]::IsNullOrWhiteSpace($defaultsPath) -or -not (Test-Path -LiteralPath $defaultsPath -PathType Leaf)) {
         return $defaults
     }
+    else {
+        $config = Import-PowerShellDataFile -LiteralPath $defaultsPath
+    }
 
-    $config = Import-PowerShellDataFile -LiteralPath $defaultsPath
     if ($config.ContainsKey('pacCliVersion') -and $null -ne $config.pacCliVersion) {
         $defaults.PacCliVersion = [string]$config.pacCliVersion
     }
@@ -184,6 +217,115 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     $defaults.IsAvailable = $true
     return $defaults
+}
+
+function Get-SetupSharedRuntimeDependencyDefaults {
+    <#
+    .SYNOPSIS
+        Reads the shared runtime versions from the selected shared repository and reference.
+    .DESCRIPTION
+        Menus ask for the defaults on every refresh, so a result is kept until CacheKey
+        changes. A failed read is retried after a minute, which lets a corrected
+        permission or reference clear the warning without restarting setup, and does not
+        repeat a failing request for every menu row.
+    .PARAMETER Source
+        Repository and reference shown in the warning. Leave it empty while no shared
+        repository is selected; there is nothing to read yet, so no warning is due.
+    .PARAMETER CacheKey
+        Identifies the repository, reference and anything else that changes the content.
+    .PARAMETER ReadContent
+        Returns the text of alm-config-defaults.psd1. An error or empty result means that
+        the file is unavailable.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Source = '',
+        [Parameter()][AllowEmptyString()][string]$CacheKey = '',
+        [Parameter()][AllowNull()][scriptblock]$ReadContent
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Source)) {
+        $unselected = Get-SetupRuntimeDependencyDefaults -Content '@{}'
+        $unselected.IsAvailable = $false
+        $unselected.IsSourceSelected = $false
+        return $unselected
+    }
+
+    $cached = $script:SetupSharedRuntimeDependencyDefaultsCache[$CacheKey]
+    if ($null -ne $cached -and ($cached.Defaults.IsAvailable -or $cached.ReadAt.AddMinutes(1) -gt [datetime]::UtcNow)) {
+        return $cached.Defaults
+    }
+
+    try {
+        $content = [string](& $ReadContent)
+        if ([string]::IsNullOrWhiteSpace($content)) { throw 'The file was not found or is empty.' }
+        $defaults = Get-SetupRuntimeDependencyDefaults -Content $content -Source $Source
+    }
+    catch {
+        Write-Verbose "Could not read alm-config-defaults.psd1 from ${Source}: $($_.Exception.Message)"
+        $defaults = Get-SetupRuntimeDependencyDefaults -Content '@{}' -Source $Source
+        $defaults.IsAvailable = $false
+    }
+    $script:SetupSharedRuntimeDependencyDefaultsCache[$CacheKey] = [pscustomobject]@{
+        Defaults = $defaults
+        ReadAt   = [datetime]::UtcNow
+    }
+    return $defaults
+}
+
+function Get-SetupTemplateSourceDefaultsContent {
+    <#
+    .SYNOPSIS
+        Reads alm-config-defaults.psd1 from the source that will seed an empty shared repository.
+    .DESCRIPTION
+        An empty shared repository has no files until Apply seeds it. TemplateRoot is the
+        local copy of the seed source. Reference is read from its Git history when it
+        exists there; otherwise the checked-out file is used.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$TemplateRoot,
+        [Parameter()][AllowEmptyString()][string]$Reference = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Reference)) {
+        $name = $Reference -replace '^refs/(heads|tags)/', ''
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            # A ref that is absent makes git write to stderr; the exit code decides what happens.
+            $ErrorActionPreference = 'Continue'
+            foreach ($candidate in @("refs/remotes/origin/$name", "refs/tags/$name", $name)) {
+                $lines = @(& git -C $TemplateRoot show "${candidate}:alm-config-defaults.psd1" 2>$null)
+                if ($LASTEXITCODE -eq 0) { return ($lines -join "`n") }
+            }
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+    }
+    return [System.IO.File]::ReadAllText((Join-Path $TemplateRoot 'alm-config-defaults.psd1'))
+}
+
+function Set-SetupRuntimeDependencyDefaultsReader {
+    <#
+    .SYNOPSIS
+        Makes a wizard state's RuntimeDependencyDefaults follow the selected shared repository.
+    .DESCRIPTION
+        The shared repository and reference can change at any point in the wizard. A computed
+        property means every menu, preview and publication reads the current selection, and no
+        step has to remember to refresh a stored copy. Reader must return without throwing.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the in-memory wizard state.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$WizardState,
+        [Parameter(Mandatory)][scriptblock]$Reader
+    )
+
+    $WizardState | Add-Member -MemberType ScriptProperty -Name 'RuntimeDependencyDefaults' -Value $Reader -Force
 }
 
 function Get-SetupRuntimeDependencyConfiguration {
@@ -406,9 +548,15 @@ function Get-SetupRuntimeDependencyIssue {
         }
     }
 
-    if (-not $defaultsAvailable) {
+    if ($null -ne $Defaults -and (Get-OptionalObjectPropertyValue -InputObject $Defaults -PropertyName 'IsSourceSelected') -eq $false) {
+        # No shared repository is selected yet, so there is nothing to compare or warn about.
+    }
+    elseif (-not $defaultsAvailable) {
         $diagnosticConfiguration = [ordered]@{ warningSuppressions = @($Suppressions) }
-        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{ SharedDefaultsAvailable = $false } |
+        $findings = @(Get-AlmConfigurationDiagnostic -Configuration $diagnosticConfiguration -RepositoryRoot '.' -Facts @{
+                SharedDefaultsAvailable = $false
+                SharedDefaultsSource    = [string](Get-OptionalObjectPropertyValue -InputObject $Defaults -PropertyName 'SourcePath')
+            } |
                 Where-Object { $_.Code -eq 'ALM-039' })
         foreach ($finding in $findings) {
             $issues.Add([pscustomobject]@{

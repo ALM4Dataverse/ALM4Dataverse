@@ -1548,3 +1548,43 @@ function Invoke-GitHubSharedRepositoryCreateOnlySetup {
         )
     return $result
 }
+
+function Get-GitHubSharedRuntimeDependencyDefaults {
+    <#
+    .SYNOPSIS
+        Reads shared runtime defaults from the selected GitHub shared repository and reference.
+    .DESCRIPTION
+        An empty repository uses TemplateRoot, the local copy of the release that Apply
+        will seed it from.
+    .PARAMETER RepositoryState
+        Selected shared repository state. Repository is empty until the user selects one.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TemplateRoot', Justification = 'Used by the nested content reader.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter(Mandatory)][string]$TemplateRoot
+    )
+
+    $repository = [string]$RepositoryState['Repository']
+    $reference = [string]$RepositoryState['Reference']
+    if (
+        [string]::IsNullOrWhiteSpace($repository) -or
+        [string]::IsNullOrWhiteSpace($reference) -or
+        -not [string]::IsNullOrWhiteSpace([string]$RepositoryState['ValidationError'])
+    ) {
+        return Get-SetupSharedRuntimeDependencyDefaults
+    }
+
+    $updateKind = [string]$RepositoryState['UpdateKind']
+    $cacheKey = @('github', $repository, $reference, $updateKind, $RepositoryState['PendingUpdate']) -join '|'
+    return Get-SetupSharedRuntimeDependencyDefaults -Source "'$repository' at '$reference'" -CacheKey $cacheKey -ReadContent {
+        if ($updateKind -eq 'Seed') {
+            return Get-SetupTemplateSourceDefaultsContent -TemplateRoot $TemplateRoot
+        }
+        $file = Invoke-GhApi -Endpoint "repos/$repository/contents/alm-config-defaults.psd1?ref=$([uri]::EscapeDataString($reference))"
+        return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(([string]$file.content -replace '\s', '')))
+    }
+}

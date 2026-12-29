@@ -36,7 +36,9 @@
     Run installdependencies.ps1 first in this process. Requires PowerShell 7 for
     parallel packing/checks. Checker failures write reports before throwing;
     missing assets or unresolved installed dependency versions also fail the build.
-    Invalid data configuration fails before packing starts.
+    Invalid data configuration fails before packing starts. Configured solutions with
+    no exported files fail after the preBuild hook with an instruction to run EXPORT
+    or remove the solution from the configuration.
     Artifact contents include deployment scripts, configuration, exact dependency
     versions and the pinned Fabric CLI version when Fabric workspaces are configured.
     The shared runtime copy excludes `.git` metadata, maintainer-only docs, setup,
@@ -191,6 +193,40 @@ function Get-AlmBuildSetting {
         throw 'build.maxParallel must be an integer between 1 and 8.'
     }
     return $settings
+}
+
+function Assert-AlmSolutionSourceExported {
+    <#
+    .SYNOPSIS
+        Fails when configured solutions have no exported files in the repository.
+    .DESCRIPTION
+        Setup commits alm-config.psd1 before the first EXPORT, and that push starts
+        BUILD. Without this check, packing fails with a tool error that does not say
+        what to do. Reports every solution whose solutions/<name> folder is absent or
+        contains no files. A folder with files is left to the pack step, so this does
+        not assume a particular unpacked layout.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Config,
+        [Parameter(Mandatory)][string]$SourceDirectory
+    )
+
+    $missing = @(
+        foreach ($solution in $Config.solutions) {
+            $solutionPath = Join-Path $SourceDirectory "solutions/$($solution.name)"
+            $hasFiles = (Test-Path -LiteralPath $solutionPath -PathType Container) -and
+                $null -ne (Get-ChildItem -LiteralPath $solutionPath -File -Recurse -Force | Select-Object -First 1)
+            if (-not $hasFiles) { [string]$solution.name }
+        }
+    )
+    if ($missing.Count -eq 0) { return }
+
+    $message = "No exported files were found for these configured solutions: $($missing -join ', '). " +
+        'This is expected if you have just run setup or added a solution. ' +
+        'Run EXPORT on this branch to add the files; BUILD then starts automatically. ' +
+        "If you don't want to include a solution, remove it from 'solutions' in alm-config.psd1 or in the Configure solutions step of guided setup."
+    Write-AlmCiError $message
+    throw $message
 }
 
 function Get-SolutionBuildCommandPlan {
@@ -1903,6 +1939,9 @@ catch {
 finally {
     Stop-AlmCiTimingPhase -Timer $preBuildTiming -Status $preBuildTimingStatus
 }
+
+# A preBuild hook can generate solution source, so check only after it has run.
+Assert-AlmSolutionSourceExported -Config $config -SourceDirectory $SourceDirectory
 
 # Resolve the command first to trigger module autoload before capturing its path
 # for isolated packing runspaces and checking optional MappingFile support.

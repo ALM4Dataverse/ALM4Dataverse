@@ -351,6 +351,8 @@ Describe 'Infrastructure packaging' {
     hooks = @{}
 }
 '@
+        New-Item -ItemType Directory -Path (Join-Path $script:source 'solutions/Example/Other') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:source 'solutions/Example/Other/Solution.xml') -Value '<ImportExportXml />'
         New-Item -ItemType Directory -Path (Join-Path $script:source 'data/records/nested/.terraform') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:source 'data/records/one.json') -Value '{}'
         Set-Content -LiteralPath (Join-Path $script:source 'data/records/nested/terraform.tfstate') -Value 'fixture'

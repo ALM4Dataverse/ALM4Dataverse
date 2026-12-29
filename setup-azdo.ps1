@@ -1192,6 +1192,7 @@ $script:sharedRepositoryState = [ordered]@{
     Name = ''
     Ref = ''
     Reference = ''
+    SourceProvider = $SharedSourceProvider
     CopyRoot = $localCopyRoot
     ClonePath = $null
     UsesLocalCopyRoot = [bool]$localCopyRoot

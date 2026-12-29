@@ -317,6 +317,9 @@ $script:SetupWebUiHtml = @'
     <div id="activity-log" class="activity-log" role="log" aria-live="polite"></div>
   </aside>
 
+  <div id="progress-line" class="progress-line" role="progressbar" aria-label="Setup is working" hidden></div>
+  <div id="progress-layer" class="progress-layer" aria-live="polite"></div>
+
   <div id="toast" class="toast" hidden role="status"></div>
 
   <script src="app.js"></script>
@@ -5750,6 +5753,78 @@ body.device-signin #stage {
   place-items: center;
 }
 
+/* Progress for a wait keeps the answered page on screen. The header, footer and
+   activity drawer stay usable, so only the stage dims. */
+
+.stage {
+  transition: opacity 160ms var(--curve-easy-ease);
+}
+
+.stage.is-dimmed {
+  opacity: 0.4;
+}
+
+.stage.is-entering .stage-inner {
+  animation: stage-enter 120ms var(--curve-easy-ease);
+}
+
+@keyframes stage-enter {
+  from { opacity: 0.5; }
+  to { opacity: 1; }
+}
+
+.stage .is-pending {
+  border-color: var(--brand-stroke-1);
+  box-shadow: inset 0 0 0 1px var(--brand-stroke-1);
+}
+
+.progress-line {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 45;
+  height: 3px;
+  overflow: hidden;
+  background: var(--neutral-background-5);
+}
+
+.progress-line::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--brand-foreground-1);
+  animation: progress-line-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes progress-line-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+.progress-layer:empty,
+body.device-signin .progress-layer {
+  display: none;
+}
+
+.progress-layer {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 40;
+  width: min(560px, calc(100vw - 40px));
+}
+
+.progress-layer .working-card {
+  width: 100%;
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  box-shadow: var(--shadow-64);
+  animation: stage-enter 160ms var(--curve-easy-ease);
+}
+
 .working-card {
   width: min(560px, 100%);
   padding: 32px;
@@ -6136,6 +6211,14 @@ $script:SetupWebUiJavaScript = @'
   var activityClose = document.getElementById('activity-close');
   var themeToggle = document.getElementById('theme-toggle');
   var toast = document.getElementById('toast');
+  var progressLine = document.getElementById('progress-line');
+  var progressLayer = document.getElementById('progress-layer');
+
+  // Short waits show nothing, so quick steps do not flash. A card that does appear
+  // stays long enough to read.
+  var progressLineDelay = 300;
+  var progressCardDelay = 2000;
+  var progressCardMinimum = 400;
 
   var lastVersion = -1;
   var lastInteractiveVersion = 0;
@@ -6147,6 +6230,18 @@ $script:SetupWebUiJavaScript = @'
   var currentPromptId = null;
   var currentRenderSignature = null;
   var promptBusy = false;
+  var progressActive = false;
+  var progressLineTimer = null;
+  var progressCardTimer = null;
+  var progressCardShownAt = 0;
+  var progressPendingElement = null;
+  var lastActivatedElement = null;
+  // Identity of the page in the stage. It outlives a wait so a rejected action can
+  // return to the same page without rebuilding it.
+  var pageRenderSignature = null;
+  var pagePromptId = null;
+  var pageKey = '';
+  var pageContent = '';
   var finished = false;
   var polling = false;
   var pollingTimer = null;
@@ -6391,7 +6486,7 @@ $script:SetupWebUiJavaScript = @'
 
   async function postAction(payload, quiet) {
     var isDashboardAction = payload && payload.action === 'dashboard';
-    if (promptBusy) {
+    if (promptBusy || progressActive) {
       return;
     }
     if (isDashboardAction && dashboardActionPending) {
@@ -6445,6 +6540,9 @@ $script:SetupWebUiJavaScript = @'
         scheduleDashboardRefresh();
       } else if (!quiet) {
         promptBusy = false;
+        // The answered page is still in the stage, with anything the user typed.
+        currentRenderSignature = pageRenderSignature;
+        currentPromptId = pagePromptId;
         if (lastRenderedPayload) {
           render(lastRenderedPayload);
         }
@@ -6479,6 +6577,14 @@ $script:SetupWebUiJavaScript = @'
       var interactiveVersion = state.interactiveVersion || 0;
       setConnection(true);
       updateDeviceCode(payload.deviceCode || '');
+
+      var pageReady = !isWorkingState(state) && (!promptBusy || interactiveVersion !== actionInteractiveVersion);
+      var progressHold = progressCardShownAt ? progressCardShownAt + progressCardMinimum - Date.now() : 0;
+      if (pageReady && progressHold > 0) {
+        polling = false;
+        scheduleTick(progressHold);
+        return;
+      }
 
       if (promptBusy) {
         if (interactiveVersion !== actionInteractiveVersion) {
@@ -6518,6 +6624,10 @@ $script:SetupWebUiJavaScript = @'
     }
   }
 
+  function isWorkingState(state) {
+    return !state.prompt && (!state.wizard || !!state.busy);
+  }
+
   function render(payload) {
     var state = payload.state || {};
     lastRenderedPayload = payload;
@@ -6544,7 +6654,7 @@ $script:SetupWebUiJavaScript = @'
 
     var prompt = state.prompt || null;
     var wizard = state.wizard || null;
-    var isWorking = promptBusy || (!prompt && (!wizard || !!state.busy));
+    var isWorking = promptBusy || isWorkingState(state);
     var signature;
     if (isWorking) {
       signature = getWorkingRenderSignature(state);
@@ -6556,8 +6666,16 @@ $script:SetupWebUiJavaScript = @'
       signature = 'working:' + (state.section || '') + ':' + (state.busy || '');
     }
 
+    // Leave the inert state before rendering, because the new page takes focus.
+    var progressEnded = !isWorking && endProgress();
+
     if (signature !== currentRenderSignature) {
       currentRenderSignature = signature;
+      var previousKey = pageKey;
+      var previousContent = pageContent;
+      var previousScroll = window.scrollY;
+      var previousFilter = stage.querySelector('#choice-filter');
+      var previousFilterText = previousFilter ? previousFilter.value : '';
       if (isWorking) {
         currentPromptId = null;
         renderWorking(state);
@@ -6573,6 +6691,15 @@ $script:SetupWebUiJavaScript = @'
       } else {
         currentPromptId = null;
         renderWorking(state);
+      }
+      if (!isWorking) {
+        pageRenderSignature = currentRenderSignature;
+        pagePromptId = currentPromptId;
+        pageKey = prompt ? prompt.kind + ':' + (prompt.title || '') : 'wizard';
+        pageContent = JSON.stringify(Object.assign({}, prompt || wizard, { id: null }));
+        if (progressEnded) {
+          settlePage(previousKey, previousContent, previousScroll, previousFilterText);
+        }
       }
     }
 
@@ -8567,9 +8694,99 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function renderWorking(state) {
-    var existingOutput = stage.querySelector('.working-output');
-    var outputIsOpen = existingOutput ? existingOutput.open : false;
-    stage.innerHTML = '<div class="stage-inner stage-inner-working"><section class="card hero-card working-card">' +
+    var heading = document.querySelector('.working-card h1');
+    if (heading) {
+      heading.textContent = state.section || 'Preparing setup';
+      updateWorkingStatusLine(state);
+      updateWorkingOutput(state.activity);
+    } else if (pageRenderSignature) {
+      beginProgress();
+    } else {
+      // Startup has no page to keep, so the card fills the stage.
+      stage.innerHTML = '<div class="stage-inner stage-inner-working"></div>';
+      renderWorkingCard(stage.firstElementChild, state);
+    }
+  }
+
+  function beginProgress() {
+    if (progressActive) {
+      return;
+    }
+    progressActive = true;
+    if (dashboardRefreshTimer) {
+      window.clearTimeout(dashboardRefreshTimer);
+      dashboardRefreshTimer = null;
+    }
+    // The page stays visible during the wait, so mask a secret that was revealed.
+    var revealButton = stage.querySelector('[data-reveal]');
+    var secretField = stage.querySelector('#prompt-value');
+    if (revealButton && secretField) {
+      secretField.type = 'password';
+      revealButton.textContent = 'Show';
+    }
+    var active = stage.contains(document.activeElement) ? document.activeElement : lastActivatedElement;
+    progressPendingElement = active && stage.contains(active) ? active : null;
+    if (progressPendingElement) {
+      progressPendingElement.classList.add('is-pending');
+    }
+    stage.inert = true;
+    progressLineTimer = window.setTimeout(function () {
+      progressLine.hidden = false;
+    }, progressLineDelay);
+    progressCardTimer = window.setTimeout(function () {
+      progressCardShownAt = Date.now();
+      progressLine.hidden = true;
+      stage.classList.add('is-dimmed');
+      renderWorkingCard(progressLayer, lastRenderedState || {});
+    }, progressCardDelay);
+  }
+
+  function endProgress() {
+    // Returns whether a wait was in progress. Focus goes back to the control that
+    // started it; rendering a new page then moves focus to that page.
+    if (!progressActive) {
+      return false;
+    }
+    progressActive = false;
+    window.clearTimeout(progressLineTimer);
+    window.clearTimeout(progressCardTimer);
+    progressCardShownAt = 0;
+    progressLine.hidden = true;
+    progressLayer.innerHTML = '';
+    stage.classList.remove('is-dimmed');
+    stage.inert = false;
+    if (progressPendingElement) {
+      progressPendingElement.classList.remove('is-pending');
+      progressPendingElement.focus({ preventScroll: true });
+    }
+    progressPendingElement = null;
+    lastActivatedElement = null;
+    return true;
+  }
+
+  function settlePage(previousKey, previousContent, previousScroll, previousFilterText) {
+    // The same page keeps its place. A search is restored only when nothing on the
+    // page changed, so it cannot hide new choices.
+    if (pageKey === previousKey) {
+      var filterField = stage.querySelector('#choice-filter');
+      if (filterField && previousFilterText && pageContent === previousContent) {
+        filterField.value = previousFilterText;
+        filterField.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      window.scrollTo(0, previousScroll);
+      return;
+    }
+    window.scrollTo(0, 0);
+    stage.classList.remove('is-entering');
+    void stage.offsetWidth;
+    stage.classList.add('is-entering');
+    window.setTimeout(function () {
+      stage.classList.remove('is-entering');
+    }, 160);
+  }
+
+  function renderWorkingCard(container, state) {
+    container.innerHTML = '<section class="card hero-card working-card">' +
       '<p class="eyebrow">' + escapeHtml(state.app || 'ALM4Dataverse setup') + '</p>' +
       '<h1>' + escapeHtml(state.section || 'Preparing setup') + '</h1>' +
       '<div class="thinking working-status" role="status" aria-live="polite">' +
@@ -8577,11 +8794,11 @@ $script:SetupWebUiJavaScript = @'
       '<circle class="busy-spinner-track" cx="24" cy="24" r="19"></circle>' +
       '<circle class="busy-spinner-arc" cx="24" cy="24" r="19"></circle>' +
       '</svg><span class="working-latest-output" id="working-latest-output"></span></div>' +
-      '<details class="working-output"' + (outputIsOpen ? ' open' : '') + '>' +
-      '<summary class="working-output-head"><span>Console output</span><span class="working-output-toggle">' + (outputIsOpen ? 'Hide details' : 'Show details') + '</span></summary>' +
+      '<details class="working-output">' +
+      '<summary class="working-output-head"><span>Console output</span><span class="working-output-toggle">Show details</span></summary>' +
       '<div class="working-output-log" id="working-output-log" role="log" aria-live="polite"></div></details>' +
-      '</section></div>';
-    var outputDetails = stage.querySelector('.working-output');
+      '</section>';
+    var outputDetails = container.querySelector('.working-output');
     outputDetails.addEventListener('toggle', function () {
       var toggle = outputDetails.querySelector('.working-output-toggle');
       if (toggle) {
@@ -8757,6 +8974,7 @@ $script:SetupWebUiJavaScript = @'
       if (!target) {
         return;
       }
+      lastActivatedElement = target;
       if (target.hasAttribute('data-clear-filter')) {
         var filterField = stage.querySelector('#choice-filter');
         if (filterField) {
@@ -9143,6 +9361,10 @@ $script:SetupWebUiJavaScript = @'
     });
 
     document.addEventListener('keydown', function (event) {
+      // Shortcuts call click() directly, which an inert page does not block.
+      if (progressActive) {
+        return;
+      }
       var tag = (event.target && event.target.tagName) || '';
       var isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (event.key === 'Escape' && event.target && event.target.id === 'browse-filter' && event.target.value) {

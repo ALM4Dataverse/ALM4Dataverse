@@ -6,6 +6,10 @@ NuGet packages that jobs install. Leave a value unset to inherit
 Open **Advanced > Runtime dependencies** in guided setup, or use [`alm4d runtime`](../cli/runtime.md). The
 PowerShell blocks on this page show what both routes write to `alm-config.psd1`.
 
+Guided setup shows the shared versions from the shared repository, at the branch, tag or commit you
+selected. If it can't read them, it shows
+[warning ALM-039](../config/warnings/alm-039-shared-dependency-defaults-unavailable.md).
+
 CMR and Fabric tools have their own settings: see [CMR runtime versions](../usage/copilot-managed-runtime-apps.md#cmr-runtime-versions) and
 [Fabric workspaces](../usage/powerbi-fabric.md).
 

@@ -3001,9 +3001,11 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Evaluate      = {
                 param($Context)
                 if ([bool]$Context.Facts['SharedDefaultsAvailable']) { return @() }
+                $source = [string]$Context.Facts['SharedDefaultsSource']
+                $location = if ([string]::IsNullOrWhiteSpace($source)) { 'the shared repository' } else { "shared repository $source" }
                 return @(New-AlmConfigurationDiagnosticFinding -Context $Context -ComponentKind 'Runtime dependency' -ComponentName 'sharedDefaults' `
-                        -Message 'The shared alm-config-defaults.psd1 could not be read, so shared dependency defaults are unavailable.' `
-                        -Fix 'Restore the ALM4Dataverse shared runtime (including alm-config-defaults.psd1) or reinstall it, then reload guided setup. This file ships with the shared runtime and has no alm-config.psd1 setting.' -Source 'Setup')
+                        -Message "alm-config-defaults.psd1 could not be read from $location, so setup can't show or compare the shared dependency versions." `
+                        -Fix 'Check that you can read the shared repository and that the selected branch or tag contains alm-config-defaults.psd1. If it is missing there, update the shared repository or select another version. This file has no alm-config.psd1 setting.' -Source 'Setup')
             }
         }
         [pscustomobject]@{

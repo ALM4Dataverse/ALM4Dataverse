@@ -105,6 +105,10 @@ EXPORT copies your solutions from development into the repository.
    Enter a message such as `Initial export`.
 3. Open the repository's **Code** page. You should see a `solutions` folder containing your app.
 
+> [!NOTE]
+> Setup's own commit can start a BUILD before your first export. That run fails with "No exported files were found",
+> which is expected. Run EXPORT and use the BUILD that follows it.
+
 If EXPORT can't write to `main` because the branch requires pull requests, don't remove the protection. Rerun setup
 and use [main and develop](../usage/branching-strategies.md#main-and-develop).
 

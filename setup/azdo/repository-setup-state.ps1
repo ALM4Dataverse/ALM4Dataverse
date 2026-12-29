@@ -37,6 +37,57 @@ function ConvertTo-AzDoRepositoryCheckoutRef {
     return $resourceRef
 }
 
+function Get-AzDoSharedRuntimeDependencyDefaults {
+    <#
+    .SYNOPSIS
+        Reads shared runtime defaults from the selected Azure Repos repository and reference.
+    .DESCRIPTION
+        Uses the Git Items API because the template source can be a local setup checkout at
+        another version. An empty repository uses the source that Apply will seed it from.
+        A GitHub shared source has no Azure Repos copy, so its checked-out clone is read.
+    .PARAMETER RepositoryState
+        Selected shared repository state, including its current Ref and template CopyRoot.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Used by the nested content reader.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Used by the nested content reader.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$AccessToken
+    )
+
+    $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState['Repository'] -PropertyName 'Id')
+    $ref = [string]$RepositoryState['Ref']
+    $isGitHubSource = [string]$RepositoryState['SourceProvider'] -eq 'GitHub'
+    if ([string]::IsNullOrWhiteSpace($ref) -or (-not $isGitHubSource -and [string]::IsNullOrWhiteSpace($repositoryId))) {
+        return Get-SetupSharedRuntimeDependencyDefaults
+    }
+
+    $updateKind = [string]$RepositoryState['UpdateKind']
+    $copyRoot = [string]$RepositoryState['CopyRoot']
+    $cacheKey = @('azdo', $OrganizationName, $repositoryId, $ref, $updateKind, $RepositoryState['PendingUpdate'], $RepositoryState['Reference'], $copyRoot) -join '|'
+    return Get-SetupSharedRuntimeDependencyDefaults -Source "'$($RepositoryState['Name'])' at '$ref'" -CacheKey $cacheKey -ReadContent {
+        if ($isGitHubSource) {
+            return Get-SetupTemplateSourceDefaultsContent -TemplateRoot (Split-Path -Parent $copyRoot)
+        }
+        if ($updateKind -eq 'Seed') {
+            return Get-SetupTemplateSourceDefaultsContent -TemplateRoot (Split-Path -Parent $copyRoot) -Reference ([string]$RepositoryState['Reference'])
+        }
+
+        $resourceRef = ConvertTo-AzDoRepositoryResourceRef -Ref $ref
+        $versionType = if ($resourceRef -like 'refs/heads/*') { 'branch' } elseif ($resourceRef -like 'refs/tags/*') { 'tag' } else { 'commit' }
+        $version = $resourceRef -replace '^refs/(heads|tags)/', ''
+        $uri = "https://dev.azure.com/$([uri]::EscapeDataString($OrganizationName))/$([uri]::EscapeDataString($ProjectName))/_apis/git/repositories/$([uri]::EscapeDataString($repositoryId))/items" +
+            "?path=/alm-config-defaults.psd1&includeContent=true&`$format=json&versionDescriptor.versionType=$versionType&versionDescriptor.version=$([uri]::EscapeDataString($version))&api-version=7.1"
+        $item = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $AccessToken" }
+        return [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'content')
+    }
+}
+
 function Get-DataverseSolutionsSelection {
     <#
     .SYNOPSIS
