@@ -245,7 +245,7 @@ function Update-DeployPipelineInWorkingTree {
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
-        [Parameter(Mandatory)][array]$Environments,
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$Environments,
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$Branch,
         [Parameter(Mandatory)][string]$SharedRepositoryName,
