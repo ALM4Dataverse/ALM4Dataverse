@@ -865,6 +865,8 @@ Describe 'Shared repository configuration rules' {
         $result = @(Get-AlmConfigurationDiagnosticResult -Configuration $configuration -RepositoryRoot $root -Facts @{ SharedDefaultsAvailable = $false; ApplicationConfiguration = $configuration })
         ($result | Where-Object Code -eq 'ALM-039').Findings.Count | Should -Be 1
         ($result | Where-Object Code -eq 'ALM-039').Findings[0].Message | Should -Match 'alm-config-defaults\.psd1'
+        $named = @(Get-AlmConfigurationDiagnosticResult -Configuration $configuration -RepositoryRoot $root -Facts @{ SharedDefaultsAvailable = $false; SharedDefaultsSource = "'shared' at 'v1.0.0'"; ApplicationConfiguration = $configuration })
+        ($named | Where-Object Code -eq 'ALM-039').Findings[0].Message | Should -Match "'shared' at 'v1\.0\.0'"
         $available = @(Get-AlmConfigurationDiagnosticResult -Configuration $configuration -RepositoryRoot $root -Facts @{ SharedDefaultsAvailable = $true; ApplicationConfiguration = $configuration })
         ($available | Where-Object Code -eq 'ALM-039').Findings.Count | Should -Be 0
     }

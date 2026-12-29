@@ -629,6 +629,49 @@ Describe 'Build artifacts and solution-check helpers' {
             Should -Throw '*usePackageDeployer must be*'
     }
 
+    It 'tells users to run EXPORT or remove every solution that has no exported files' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+solutions = @(@{ name = 'Example' }, @{ name = 'NeverExported' }, @{ name = 'EmptyFolder' })
+assets = @()
+hooks = @{}
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'solutions/EmptyFolder/Other') -Force | Out-Null
+
+        $failure = { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw -PassThru
+
+        $failure.Exception.Message | Should -Match 'configured solutions: NeverExported, EmptyFolder\.'
+        $failure.Exception.Message | Should -Match 'Run EXPORT on this branch'
+        $failure.Exception.Message | Should -Match "remove it from 'solutions' in alm-config\.psd1"
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
+    It 'accepts solution files that a preBuild hook generates' {
+        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'hooks') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'hooks/generate.ps1') -Value @'
+param($Context)
+$target = Join-Path $Context.SourceDirectory 'solutions/Generated/Other'
+New-Item -ItemType Directory -Path $target -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $Context.SourceDirectory 'solutions/Example/Other/Solution.xml') -Destination $target
+'@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+solutions = @(@{ name = 'Generated' })
+assets = @()
+hooks = @{ preBuild = @('hooks/generate.ps1') }
+}
+'@
+
+        # Relative hook paths resolve from the working directory, as in a pipeline job.
+        Push-Location -LiteralPath $script:sourceDirectory
+        try { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory }
+        finally { Pop-Location }
+
+        Join-Path $script:artifactDirectory 'solutions/Generated.zip' | Should -Exist
+    }
+
     It 'builds with an empty solutions array' {
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
@@ -1758,6 +1801,7 @@ Write-Error 'simulated parallel script failure'
 
     It 'checks enabled solutions with configured exclusions, overrides, and threshold' {
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/script.js') -Value 'script'
+        Copy-Item -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example') -Destination (Join-Path $script:sourceDirectory 'solutions/Disabled') -Recurse
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
     solutions = @(@{ name = 'Example'; solutionCheck = @{} }, @{ name = 'Disabled'; solutionCheck = @{ enabled = $false } })
@@ -2130,6 +2174,9 @@ function Compress-DataverseSolutionFile {
 }
 Export-ModuleMember -Function Compress-DataverseSolutionFile
 "@
+        foreach ($name in 'First', 'Second') {
+            Copy-Item -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example') -Destination (Join-Path $script:sourceDirectory "solutions/$name") -Recurse
+        }
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
     solutions = @(@{ name = 'First' }, @{ name = 'Second' })

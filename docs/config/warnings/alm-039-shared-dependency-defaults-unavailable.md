@@ -2,19 +2,23 @@
 
 [Configuration warnings](../configuration-warnings.md) | Reported by guided setup.
 
-The shared `alm-config-defaults.psd1` file could not be read from the ALM4Dataverse checkout or shared runtime artifact. Omitted runtime dependency settings will not inherit their shared defaults, and reset actions in setup remove the application override instead of restoring a value.
+Guided setup reads `alm-config-defaults.psd1` from the shared repository, at the branch, tag or commit you selected. It could not read the file there, so it can't show the shared tool and package versions or compare your own versions with them. The warning names the repository and version it tried. It doesn't appear before you select a shared repository.
 
 ## Potential impact
 
-Tool and package versions that should come from shared defaults are missing or unpinned. Jobs may install different versions or fail to find required modules, and reset actions in guided setup cannot restore the intended shared value.
+Setup shows shared versions as unavailable and can't warn you about a version that conflicts with them. If the file is really missing from the shared repository, BUILD also stops when it loads the configuration.
 
 ## Solution
 
-Restore the ALM4Dataverse shared runtime, including `alm-config-defaults.psd1`, or reinstall the shared files, then reload guided setup. The file ships with the shared runtime and has no `alm-config.psd1` setting. See [runtime dependency defaults](../alm-config.md) for the values it provides.
+1. Check that the account you signed in to setup with can read the shared repository.
+2. Check that the selected branch, tag or commit exists there and has `alm-config-defaults.psd1` in its top folder.
+3. If the file is missing, [update the shared repository](../../usage/shared-repository.md) or select another version.
 
-Guided setup checks whether the shared defaults file can be read locally and keeps the other Advanced editors available. No network connection is needed. BUILD also checks this condition in the shared rule catalogue, but BUILD loads the shared defaults before repository diagnostics run: a missing or unreadable `alm-config-defaults.psd1` stops BUILD at configuration loading as an error before this advisory warning can be printed.
+The file has no `alm-config.psd1` setting. See [runtime dependency defaults](../alm-config.md) for the values it provides.
 
-**Verify the fix.** Check access to the pinned shared repository and reference. Reload setup and confirm the defaults come from that version before accepting dependency changes.
+This check needs a connection to Azure DevOps, GitHub or GitLab. The other Advanced editors stay available. Setup tries again after a minute, or as soon as you select another repository or version. BUILD doesn't print this warning, because it loads the shared defaults first and stops with an error if it can't.
+
+**Verify the fix.** Return to the setup menu after a minute and confirm that the warning has gone. Open **Advanced** and check that the runtime dependency steps show the shared versions.
 
 To hide an accepted warning, add a `warningSuppressions` entry as described in
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings).

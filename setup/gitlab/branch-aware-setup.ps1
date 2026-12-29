@@ -70,6 +70,27 @@ function Get-GitLabBranchStatesFromConfig {
     return @($states.ToArray())
 }
 
+function Get-GitLabSharedRuntimeDependencyDefaults {
+    <#
+    .SYNOPSIS
+        Reads shared runtime defaults from the selected GitLab shared project and reference.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$ProjectPath = '',
+        [Parameter()][AllowEmptyString()][string]$Ref = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ProjectPath) -or [string]::IsNullOrWhiteSpace($Ref)) {
+        return Get-SetupSharedRuntimeDependencyDefaults
+    }
+    return Get-SetupSharedRuntimeDependencyDefaults -Source "'$ProjectPath' at '$Ref'" -CacheKey "gitlab|$ProjectPath|$Ref" -ReadContent {
+        Get-GitLabProjectFile -ProjectPath $ProjectPath -Path 'alm-config-defaults.psd1' -Ref $Ref
+    }
+}
+
 function Get-GitLabSetupState {
     <#
     .SYNOPSIS
@@ -91,7 +112,6 @@ function Get-GitLabSetupState {
     $dataJobSettings = Get-SetupDataJobSettingsFromConfig -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1')
     $classicSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config $configuration)
     $runtimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config $configuration
-    $runtimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
     $buildExportTuning = Get-SetupBuildExportTuningSettings -Config $configuration
     $modules = Get-SetupModuleConfiguration -Config $configuration
     $assurance = Get-SetupDeploymentAssuranceConfiguration -Config $configuration
@@ -112,7 +132,7 @@ function Get-GitLabSetupState {
     if ($promotionMode -notin @('manual', 'environment-approval')) { $promotionMode = 'manual' }
     $useProtected = Get-OptionalObjectPropertyValue -InputObject $configuration -PropertyName 'GitLabUseProtectedEnvironments'
     if ($null -eq $useProtected) { $useProtected = $true }
-    return [pscustomobject]@{
+    $state = [pscustomobject]@{
         Configuration            = $configuration
         BranchStates             = $branchStates
         SolutionResult           = $solutionResult
@@ -128,7 +148,6 @@ function Get-GitLabSetupState {
         Playwright               = $playwright
         PlaywrightChanged        = $false
         RuntimeDependencies      = $runtimeDependencies
-        RuntimeDependencyDefaults = $runtimeDependencyDefaults
         RuntimeDependenciesChanged = $false
         BuildExportTuning        = $buildExportTuning
         BuildExportTuningChanged = $false
@@ -145,6 +164,11 @@ function Get-GitLabSetupState {
         SharedRepository         = [string](Get-OptionalObjectPropertyValue -InputObject $configuration -PropertyName 'repository')
         SharedRef                = [string](Get-OptionalObjectPropertyValue -InputObject $configuration -PropertyName 'ref')
     }
+    $getSharedDefaultsCommand = Get-SetupCommandBinding -Name 'Get-GitLabSharedRuntimeDependencyDefaults'
+    Set-SetupRuntimeDependencyDefaultsReader -WizardState $state -Reader {
+        & $getSharedDefaultsCommand -ProjectPath ([string]$state.SharedRepository) -Ref ([string]$state.SharedRef)
+    }.GetNewClosure()
+    return $state
 }
 
 function Convert-GitLabBranchStateToDefinition {

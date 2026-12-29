@@ -86,7 +86,6 @@ function Get-AzDoBranchAwareSetupContext {
         Assurance = Get-SetupDeploymentAssuranceConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         AssuranceChanged = $false
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
-        RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
         RuntimeDependenciesChanged = $false
         Modules = Get-SetupModuleConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         ModulesChanged = $false
@@ -1526,6 +1525,16 @@ function Invoke-AzDoBranchAwareSetup {
         -BranchStates @($branchStates)
     $existingCloudName = $setupContext.ExistingCloudName
     $wizardState = $setupContext.WizardState
+    $getSharedDefaultsCommand = Get-SetupCommandBinding -Name 'Get-AzDoSharedRuntimeDependencyDefaults'
+    $sharedDefaultsParameters = @{
+        RepositoryState  = $SharedRepositoryState
+        OrganizationName = $OrganizationName
+        ProjectName      = [string]$SelectedProject.Name
+        AccessToken      = $AccessToken
+    }
+    Set-SetupRuntimeDependencyDefaultsReader -WizardState $wizardState -Reader {
+        & $getSharedDefaultsCommand @sharedDefaultsParameters
+    }.GetNewClosure()
     $d365AppConfigurationEditorScript = $setupContext.D365AppConfigurationEditorScript
     # The settings writer leaves unrelated root keys and comments untouched, so a
     # cloud change is written only when the guided selection differs from the

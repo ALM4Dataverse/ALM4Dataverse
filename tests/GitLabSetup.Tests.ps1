@@ -528,6 +528,7 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
     }
 
     It 'previews generated changes and applies committed configuration' {
+        Mock Get-GitLabProjectFile { Get-Content -LiteralPath (Join-Path $script:repoRoot 'alm-config-defaults.psd1') -Raw }
         $repo = New-GitLabTestConfig
         & git -C $repo init --quiet
         & git -C $repo config user.email 'fixture@example.invalid'
@@ -554,6 +555,7 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
     }
 
     It 'reviews ApplyConfig changes and publishes the selected merge request plan' {
+        Mock Get-GitLabProjectFile { Get-Content -LiteralPath (Join-Path $script:repoRoot 'alm-config-defaults.psd1') -Raw }
         $repo = New-GitLabTestConfig
         & git -C $repo init --quiet
         & git -C $repo config user.email 'fixture@example.invalid'

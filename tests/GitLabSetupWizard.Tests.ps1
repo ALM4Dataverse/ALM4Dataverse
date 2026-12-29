@@ -6,6 +6,11 @@ BeforeAll {
 }
 
 Describe 'GitLab guided setup wizard' {
+    BeforeEach {
+        # Setup reads the shared versions from the selected shared project.
+        Mock Get-GitLabProjectFile { Get-Content -LiteralPath (Join-Path $script:repoRoot 'alm-config-defaults.psd1') -Raw }
+    }
+
     It 'walks branches, solutions, deployment strategy, runners, advanced editors, preview and apply' {
         $repo = Join-Path $TestDrive ("gitlab-wizard-" + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $repo -Force

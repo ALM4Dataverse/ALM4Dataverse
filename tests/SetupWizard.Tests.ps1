@@ -283,6 +283,19 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:runtimeDependencyEdit = $false
         $script:buildExportTuningEdit = $false
         Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            # SharedRuntimeDefaults.Tests.ps1 covers reading the selected shared repository.
+            'Get-AzDoSharedRuntimeDependencyDefaults' = {
+                param($RepositoryState, $OrganizationName, $ProjectName, $AccessToken)
+                $null = @($OrganizationName, $ProjectName, $AccessToken)
+                $script:sharedDefaultsReads += [string]$RepositoryState['Name']
+                Get-SetupRuntimeDependencyDefaults
+            }
+            'Get-GitHubSharedRuntimeDependencyDefaults' = {
+                param($RepositoryState, $TemplateRoot)
+                $null = $TemplateRoot
+                $script:sharedDefaultsReads += [string]$RepositoryState['Repository']
+                Get-SetupRuntimeDependencyDefaults
+            }
             'Invoke-SetupModuleEditor' = {
                 [CmdletBinding()]
                 param($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
@@ -450,6 +463,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:classicSitesRemoved = $false
         $script:previewRuntimeDependencies = '<not called>'
         $script:previewRuntimeDependencyDefaults = '<not called>'
+        $script:sharedDefaultsReads = @()
         $script:publishedRuntimeDependencies = '<not called>'
         $script:publishedRuntimeDependencyDefaults = '<not called>'
         $script:previewBuildExportTuning = '<not called>'
@@ -1361,6 +1375,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:publishedRuntimeDependencies | Should -BeNullOrEmpty
         $script:previewRuntimeDependencyDefaults.IsAvailable | Should -BeTrue
         $script:publishedRuntimeDependencyDefaults.IsAvailable | Should -BeTrue
+        $expectedRepository = if ($Provider -eq 'GitHub') { 'owner/shared' } else { 'shared' }
+        $script:sharedDefaultsReads | Should -Contain $expectedRepository
     }
 
     It 'passes edited runtime dependencies through preview and apply' {

@@ -83,7 +83,20 @@ async function clickText(page, text) {
   throw new Error(`Could not find '${text}' to click.`);
 }
 
+async function waitForIdleStage(page) {
+  // The answered page stays visible but inert until the next one is ready. Continue
+  // after the timeout so a scene can still capture a long wait.
+  await page.waitForFunction(
+    () => !document.querySelector('#stage[inert]'),
+    undefined,
+    { timeout: 20000 }
+  ).catch(() => {});
+}
+
 async function runStep(page, step) {
+  if (!step.waitForPrompt && !step.waitMs) {
+    await waitForIdleStage(page);
+  }
   if (step.waitText) {
     await waitForText(page, step.waitText, step.timeoutMs);
     return;

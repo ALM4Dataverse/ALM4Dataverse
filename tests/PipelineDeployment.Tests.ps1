@@ -904,7 +904,8 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
 
     It 'imports source by building artifacts and deploying unmanaged packages without upgrades' {
         Write-DeploymentConfig -VersionCollisionGuard $true -UsePackageDeployer $true
-        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example/Other'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'solutions/Example/Other/Solution.xml') -Value '<ImportExportXml />'
         # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
         # capture it and delegate through the capture.
         $null = Get-PesterRealCommand -Name Test-Path
@@ -950,7 +951,8 @@ $Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4D
 
     It 'reports a deployment failure after import builds artifacts' {
         Write-DeploymentConfig -VersionCollisionGuard $true
-        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example/Other'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'solutions/Example/Other/Solution.xml') -Value '<ImportExportXml />'
         $null = Get-PesterRealCommand -Name Test-Path
         Mock Compress-DataverseSolutionFile {
             if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }

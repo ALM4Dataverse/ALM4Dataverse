@@ -86,7 +86,7 @@ review it. A suppression hides a finding; it doesn't repair the target.
 | ALM-036 | A deployment service principal uses a client secret instead of WIF. | Guided setup (live) | [Deployment service principal uses a client secret](warnings/alm-036-environment-identity-client-secret.md) |
 | ALM-037 | The service account eligibility was not confirmed. | Guided setup (live) | [Service account eligibility was not confirmed](warnings/alm-037-service-account-validation.md) |
 | ALM-038 | A federated credential could not be added or verified. | Guided setup (live) | [Federated credential could not be added or verified](warnings/alm-038-federated-credential-setup.md) |
-| ALM-039 | The shared `alm-config-defaults.psd1` file could not be read. | Guided setup | [Shared dependency defaults are unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
+| ALM-039 | `alm-config-defaults.psd1` could not be read from the selected shared repository version. | Guided setup | [Shared dependency defaults are unavailable](warnings/alm-039-shared-dependency-defaults-unavailable.md) |
 | ALM-040 | A JavaScript web resource in a solution has no mapped source code. | BUILD and setup | [JavaScript web resource has no mapped source code](warnings/alm-040-unmapped-javascript-web-resource.md) |
 | ALM-041 | An HTML web resource in a solution has no mapped source code. | BUILD and setup | [HTML web resource has no mapped source code](warnings/alm-041-unmapped-html-web-resource.md) |
 | ALM-042 | An environment variable has no input or validation settings. | BUILD and setup | [Environment variable has no input or validation settings](warnings/alm-042-environment-variable-definition-metadata-missing.md) |

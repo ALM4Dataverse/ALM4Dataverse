@@ -367,6 +367,7 @@ for configuration examples, settings, authentication behavior, and reports.
 
 ### What Happens During BUILD
 
+- BUILD stops before packing if a configured solution has no exported files. Run EXPORT to add them, or remove the solution from the configuration.
 - Solutions are packed from `solutions/<unique-name>` into both managed and unmanaged packages through the Dataverse PowerShell module/PAC tooling.
 - The optional PAC Solution Checker and Dataverse deployment validation run as described in [BUILD validation](#build-validation).
 - If you've configured any hook extensions in `alm-config.psd1`, these will be executed and can add to the build steps and the assets.
