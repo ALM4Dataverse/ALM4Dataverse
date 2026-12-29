@@ -461,6 +461,14 @@ function Get-CaptureScene {
             WebWaitText = 'Select the GitLab project for this application'
         },
         [pscustomobject]@{
+            Name = 'gitlab-project-create-confirmation'
+            Provider = 'gitlab'
+            ExpectedText = "Create GitLab project 'example-group/sample-app' now?"
+            Rows = 32
+            Interactions = @()
+            WebWaitText = "Create GitLab project 'example-group/sample-app' now?"
+        },
+        [pscustomobject]@{
             Name = 'gitlab-branch-remove-confirmation'
             Provider = 'gitlab'
             ExpectedText = "Remove branch 'main'?"
@@ -4167,13 +4175,11 @@ switch ($scene) {
             BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main'; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
             BuildValidationBaselineRelease = '@TEST'
         }
-        Read-GitLabBranchForm -BranchState $gitlabBranchState -DefaultBranch 'main' -ProjectPath 'example-group/sample-app' -HelpRef $script:ALM4DataverseRef | Out-Null
+        Read-GitLabBranchForm -BranchState $gitlabBranchState -DefaultBranch 'main' -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'gitlab-environment-credentials' {
-        Set-GitLabEnvironmentCredentials `
-            -ProjectPath 'example-group/sample-app' `
+        Read-GitLabEnvironmentCredential `
             -EnvironmentName 'TEST' `
-            -BranchName 'main' `
             -TenantId 'example.invalid' `
             -RequiresDataverse $true `
             -InitialValues @{
@@ -4183,7 +4189,12 @@ switch ($scene) {
                 TenantId = 'example.invalid'
                 Authentication = 'wif'
             } `
-            -HelpRef $script:ALM4DataverseRef
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-project-create-confirmation' {
+        Confirm-GitLabProjectCreation -ProjectPath 'example-group/sample-app' -Visibility 'private' -HelpRef $script:ALM4DataverseRef -DetailLines @(
+            'The project is created immediately, before preview. If setup is later stopped, the project remains.'
+        )
     }
     'gitlab-deployment-strategy' {
         Invoke-GitLabDeploymentStrategyEditor -PromotionMode 'manual' -UseProtectedEnvironments $true -HelpRef $script:ALM4DataverseRef | Out-Null

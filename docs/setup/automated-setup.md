@@ -17,7 +17,10 @@ In application setup, creating a project, repository (including a new shared rep
 and its seed), Entra app, service principal or secret can happen **during selection**.
 Installing a missing Azure DevOps extension or enabling GitHub Actions to create and
 approve pull requests can also happen then. These prompts default to No. Canceling
-later won't undo confirmed work. Preview identifies it as **Already applied**.
+later won't undo confirmed work. On GitHub and Azure DevOps, Preview identifies it as **Already applied**.
+
+On GitLab, only creating a project happens during selection. The variables, environments and
+federated credentials you enter are listed in Preview and written when you apply.
 
 Updating an existing shared repository, including seeding an empty one, waits for
 Apply. The separate shared-only create and update routes also defer their writes to

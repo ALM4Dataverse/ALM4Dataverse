@@ -1,4 +1,6 @@
 BeforeAll {
+    # setup-gitlab.ps1 runs in strict mode, so these helpers must too.
+    Set-StrictMode -Version Latest
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
@@ -281,7 +283,7 @@ Describe 'GitLab guided setup wizard' {
             BuildValidationEnabled = $false
             BuildValidationBaselineRelease = ''
         }
-        $updatedBranch = Read-GitLabBranchForm -BranchState $branchState -DefaultBranch 'main' -ProjectPath 'acme/app' -HelpRef 'main'
+        $updatedBranch = Read-GitLabBranchForm -BranchState $branchState -DefaultBranch 'main' -HelpRef 'main'
         $updatedBranch.BranchName | Should -Be 'develop'
         $updatedBranch.DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-develop'
         $updatedBranch.DeploymentEnvironments[0].ShortName | Should -Be 'TEST'
@@ -318,21 +320,85 @@ Describe 'GitLab guided setup wizard' {
         }
         Mock Read-YesNo { $true }
         $script:credentialCalls = [System.Collections.Generic.List[object]]::new()
-        Mock Set-GitLabEnvironmentCredentials {
-            $script:credentialCalls.Add([pscustomobject]@{ EnvironmentName = $EnvironmentName; BranchName = $BranchName })
+        Mock Read-GitLabEnvironmentCredential {
+            $script:credentialCalls.Add([pscustomobject]@{ EnvironmentName = $EnvironmentName; InitialClientId = $InitialValues['ClientId'] })
+            [pscustomobject]@{ EnvironmentName = $EnvironmentName; Authentication = 'wif'; ClientId = "app-$EnvironmentName" }
         }
+        Mock Set-GitLabEnvironmentCredentials { throw 'Credentials must not be written before Apply.' }
         $branchState = [pscustomobject]@{
             BranchName = 'main'
             DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $false })
             BuildValidationEnabled = $false
             BuildValidationBaselineRelease = '@TEST'
         }
-        $updated = Read-GitLabBranchForm -BranchState $branchState -DefaultBranch 'main' -ProjectPath 'acme/app' -HelpRef 'main'
+        $updated = Read-GitLabBranchForm -BranchState $branchState -DefaultBranch 'main' -HelpRef 'main'
         $updated.BranchName | Should -Be 'release'
         $updated.BuildValidationEnabled | Should -BeTrue
         $updated.BuildValidationEnvironmentName | Should -Be 'Build-release'
         $updated.BuildValidationBaselineRelease | Should -Be '@TEST'
         @($script:credentialCalls | ForEach-Object { $_.EnvironmentName }) | Should -Be @('Dev-release', 'TEST', 'Build-release')
+        @($updated.PendingCredentials.EnvironmentName) | Should -Be @('Dev-release', 'TEST', 'Build-release')
+        (Convert-GitLabBranchStateToDefinition -BranchState $updated).PSObject.Properties.Name | Should -Not -Contain 'PendingCredentials'
+        Should -Invoke Set-GitLabEnvironmentCredentials -Times 0 -Exactly
+
+        # Reopening prefills the saved values, and renaming the branch renames its
+        # convention environments. A removed deployment environment drops its credentials.
+        foreach ($value in @(0, 5, 6)) { $script:branchMenus.Enqueue($value) }
+        Mock Read-TextWithDefault { 'hotfix' }
+        $script:credentialCalls.Clear()
+        $updated.DeploymentEnvironments = @()
+        $renamed = Read-GitLabBranchForm -BranchState $updated -DefaultBranch 'main' -HelpRef 'main'
+        @($script:credentialCalls.InitialClientId) | Should -Be @('app-Dev-release', 'app-Build-release')
+        @($renamed.PendingCredentials.EnvironmentName) | Should -Be @('Dev-hotfix', 'Build-hotfix')
+
+        # Choosing to skip credentials discards the earlier plan.
+        foreach ($value in @(5, 6)) { $script:branchMenus.Enqueue($value) }
+        Mock Read-GitLabEnvironmentCredential { [pscustomobject]@{ EnvironmentName = $EnvironmentName; Authentication = 'skip' } }
+        @((Read-GitLabBranchForm -BranchState $renamed -DefaultBranch 'main' -HelpRef 'main').PendingCredentials).Count | Should -Be 0
+    }
+
+    It 'writes saved credentials only after confirmation and before publishing' {
+        $repo = Join-Path $TestDrive ("gitlab-deferred-" + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $repo -Force
+        Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Value "@{ provider = 'GitLab'; repository = 'acme/shared'; ref = 'main'; branches = @{}; solutions = @() }"
+        $script:deferredQueue = [System.Collections.Generic.Queue[hashtable]]::new()
+        foreach ($kind in @('AddBranch', 'Preview', 'Apply', 'Exit')) { $script:deferredQueue.Enqueue(@{ Kind = $kind }) }
+        Mock Read-GitLabSetupMainMenu { $script:deferredQueue.Dequeue() }
+        Mock Read-GitLabBranchForm {
+            [pscustomobject]@{
+                BranchName = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main' }
+                DeploymentEnvironments = @()
+                BuildValidationEnabled = $false
+                PendingCredentials = @([pscustomobject]@{
+                        EnvironmentName = 'Dev-main'; Authentication = 'wif'; DataverseUrl = 'https://dev.example.invalid'; PowerPlatformEnvironmentId = ''
+                        ServiceAccountUPN = ''; ServiceAccountBusinessUnit = ''; ClientId = 'app-id'; TenantId = 'tenant-id'; ClientSecret = $null
+                    })
+            }
+        }
+        Mock Get-GitLabSetupArtifactsPreview { @() }
+        Mock Invoke-GitLabSetupArtifactGeneration { }
+        Mock Get-GitLabApplyConfigFileChange { @() }
+        Mock Get-SetupSingleBranchPublishPlan {
+            [pscustomobject]@{ Mode = 'Direct'; BranchName = 'main'; TargetBranch = 'main'; CommitMessage = 'Configure'; PullRequestTitle = ''; PullRequestDescription = '' }
+        }
+        $script:applyOrder = [System.Collections.Generic.List[string]]::new()
+        Mock Set-GitLabEnvironmentCredentials { $script:applyOrder.Add("credentials $BranchName/$($EnvironmentPlan.EnvironmentName)"); $false }
+        Mock Publish-GitLabRepoChange { $script:applyOrder.Add('publish'); [pscustomobject]@{ Message = 'Published.' } }
+        $script:output = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $script:output.Add([string]$Object) }
+
+        Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $false } }
+        Invoke-GitLabGuidedSetup -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot $repo -DefaultBranch 'main'
+        $script:applyOrder.Count | Should -Be 0
+        ($script:output -join "`n") | Should -Match "Set variable 'DATAVERSE_URL'"
+        Should -Invoke Confirm-SetupApplyPlan -Times 1 -Exactly -ParameterFilter { @($ResourceChanges | Where-Object Resource -EQ 'Entra federated identity credential').Count -eq 1 }
+
+        foreach ($kind in @('AddBranch', 'Apply')) { $script:deferredQueue.Enqueue(@{ Kind = $kind }) }
+        Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $true } }
+        Invoke-GitLabGuidedSetup -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot $repo -DefaultBranch 'main'
+        @($script:applyOrder) | Should -Be @('credentials main/Dev-main', 'publish')
+        ($script:output -join "`n") | Should -Match "Setup isn't finished: add the federated credential for Dev-main"
     }
 
     It 'adds and removes branches and edits, adds and removes solutions' {
@@ -346,7 +412,7 @@ Describe 'GitLab guided setup wizard' {
         }
         Mock Read-YesNo { $true }
         $branch = [pscustomobject]@{ BranchName = 'main'; DeploymentEnvironments = @(); BuildValidationEnabled = $false }
-        @(Invoke-GitLabBranchCollectionEditor -BranchStates @($branch) -DefaultBranch 'main' -ProjectPath 'acme/app' -HelpRef 'main').Count | Should -Be 0
+        @(Invoke-GitLabBranchCollectionEditor -BranchStates @($branch) -DefaultBranch 'main' -HelpRef 'main').Count | Should -Be 0
 
         $script:branchMenus = [System.Collections.Generic.Queue[object]]::new()
         $script:branchMenus.Enqueue(1)
@@ -354,7 +420,7 @@ Describe 'GitLab guided setup wizard' {
         Mock Read-GitLabBranchForm {
             [pscustomobject]@{ BranchName = 'develop'; DeploymentEnvironments = @(); BuildValidationEnabled = $false; BuildValidationBaselineRelease = '' }
         }
-        $addedBranches = @(Invoke-GitLabBranchCollectionEditor -BranchStates @($branch) -DefaultBranch 'main' -ProjectPath 'acme/app' -HelpRef 'main')
+        $addedBranches = @(Invoke-GitLabBranchCollectionEditor -BranchStates @($branch) -DefaultBranch 'main' -HelpRef 'main')
         $addedBranches.Count | Should -Be 2
         $addedBranches[1].BranchName | Should -Be 'develop'
 

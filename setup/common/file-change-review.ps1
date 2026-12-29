@@ -910,6 +910,15 @@ function Get-SetupReviewActionParent {
         }
     }
 
+    # GitLab groups can be nested and environment names can contain slashes, so the
+    # target path cannot be split; the details name the environment.
+    if ($Resource -like 'GitLab environment*' -and $Details -match "GitLab environment '(?<name>[^']+)'") {
+        return [pscustomobject]@{
+            Name = "GitLab environment $($Matches.name)"
+            Icon = 'environment'
+        }
+    }
+
     if ($Resource -like 'GitHub environment*') {
         $targetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         $environmentName = if ($targetParts.Count -ge 3) {
@@ -1040,6 +1049,8 @@ function Get-SetupReviewActionOperationName {
         'GitHub environment secret' { 'secret' }
         'GitHub repository variable' { 'repository variable' }
         'GitHub repository secret' { 'repository secret' }
+        'GitLab environment variable' { 'variable' }
+        'GitLab environment secret' { 'secret' }
         'Azure DevOps variable group' { 'variable group' }
         'Azure DevOps variable group variable' { 'variable' }
         'Azure DevOps variable group secret' { 'secret' }
@@ -1047,7 +1058,7 @@ function Get-SetupReviewActionOperationName {
         'Dataverse application user' { 'application user' }
         'Dataverse service-account user' { 'service-account user' }
         'Dataverse System Administrator role' { 'System Administrator role' }
-        default { $Resource -replace '^(GitHub|Azure DevOps|Dataverse)\s+', '' }
+        default { $Resource -replace '^(GitHub|GitLab|Azure DevOps|Dataverse)\s+', '' }
     }
     if ([string]::IsNullOrWhiteSpace($operationType)) {
         return $Action
@@ -1086,6 +1097,13 @@ function Get-SetupReviewActionContext {
         return [pscustomobject]@{
             Name = "Dataverse environment: $environmentContext"
             Icon = 'data'
+        }
+    }
+
+    if ($Resource -like 'GitLab*') {
+        return [pscustomobject]@{
+            Name = "GitLab project: $(if ([string]::IsNullOrWhiteSpace($repositoryName)) { $Target } else { $repositoryName })"
+            Icon = 'repo'
         }
     }
 
