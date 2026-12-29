@@ -59,6 +59,12 @@ The `IMPORT` pipeline for each repo is used:
 3) If you're using multiple branches, select the correct branch. Otherwise it defaults to `main`.
 4) Click **Run workflow**. Select the running workflow run to follow its progress. Wait until it is shown as successful (green checkmark).
 
+**GitLab CI:**
+
+1) Open **Build > Pipelines** in your GitLab project and choose **Run pipeline** on the branch.
+2) Add `ALM_OPERATION=import` and, when the environment is not `Dev-<branch>`, `ALM_ENVIRONMENT=<environment>`, then run the pipeline.
+3) Open the `import` job and wait until it succeeds.
+
 ## What Happens
 
 IMPORT connects to the development target, runs the normal build process, then
@@ -97,9 +103,11 @@ pinned Fabric CLI and the development target's configured workspace GUID.
 Configure [guided setup](../setup/automated-setup.md) or the solution's **Advanced
 settings** to choose `Remove` (default) or `Delete` for a solution.
 
-Target settings come from the [Azure DevOps development variable group](../config/azdo-environment-variable-group.md)
-or [GitHub environment/prefixed configuration](../setup/github-variables.md). Secrets
-must be explicitly mapped into the pipeline or workflow environment.
+Target settings come from the [Azure DevOps development variable group](../config/azdo-environment-variable-group.md),
+[GitHub environment/prefixed configuration](../setup/github-variables.md) or environment-scoped
+[GitLab project variables](../setup/gitlab-variables.md). Secrets
+must be explicitly mapped into the pipeline or workflow environment (or stored as environment-scoped
+masked variables on GitLab).
 
 IMPORT does not create a BUILD Release, change source versions, commit changes, or update
 the successful deployment pointer used for baseline validation. It does publish

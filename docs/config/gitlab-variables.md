@@ -11,21 +11,27 @@ the `TEST` GitLab environment. Use `*` for repository-wide values.
 
 > [!IMPORTANT]
 > GitLab masks a variable only when its value meets GitLab masking rules. Setup marks a
-> secret as masked when possible; otherwise it stores the value as a protected variable
-> and warns that maintainers can read it. Never put secrets in `alm-config.psd1`.
+> secret as masked when possible; otherwise it stores the value without masking and
+> warns that maintainers can read it. Setup does not mark environment variables as
+> protected by default because protected GitLab variables are unavailable on
+> non-protected branches. Never put secrets in `alm-config.psd1`.
 
 ## Setup behavior (`setup-gitlab.ps1`)
 
 `setup-gitlab.ps1` creates or updates GitLab environments and environment-scoped project
-variables for each configured environment. It can create or reuse an Entra application,
-add a GitLab federated identity credential, and store a client secret when you choose
-client-secret authentication. It writes `provider = 'GitLab'`, the shared project path,
-the shared ref, branches, runner settings and GitLab deployment options to
-`alm-config.psd1`, then generates `.gitlab-ci.yml`.
+variables for each configured environment. It uses an existing Entra application for each
+environment, adds a GitLab federated identity credential when an Azure CLI session can
+see the application, and stores a client secret when you choose client-secret
+authentication. It does not create Entra applications, Dataverse application users or
+Dataverse roles; create those first as described in
+[GitLab CI manual setup](../setup/gitlab-manual-setup.md#1-prepare-application-identities).
+It writes `provider = 'GitLab'`, the shared project path, the shared ref, branches,
+runner settings and GitLab deployment options to `alm-config.psd1`, then generates
+`.gitlab-ci.yml`.
 
-Change deployment behavior with the guided **Configure GitLab deployment strategy** step,
-or by setting `GitLabDeploymentPromotionMode` and `GitLabUseProtectedEnvironments` in
-`alm-config.psd1`, committing them, and re-running setup or APPLY-CONFIG.
+Change deployment behavior with the guided **Setup options** form, or by setting
+`GitLabDeploymentPromotionMode` and `GitLabUseProtectedEnvironments` in `alm-config.psd1`,
+committing them, and re-running setup or APPLY-CONFIG.
 
 ## Authentication
 
@@ -54,7 +60,8 @@ set `AZURE_CLIENT_SECRET`.
 ### Client secret
 
 Set `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` as environment-scoped
-GitLab variables. Mark `AZURE_CLIENT_SECRET` as masked and protected.
+GitLab variables. Mark `AZURE_CLIENT_SECRET` as masked. Mark it as protected as well only
+when every branch that needs this environment is a protected branch.
 
 ## Environment variables
 
@@ -71,7 +78,7 @@ GitLab variables. Mark `AZURE_CLIENT_SECRET` as masked and protected.
 | `DataverseConnRef_<schema_name>` | Environment | No | Connection ID for one connection reference. |
 | `DataverseEnvVar_<schema_name>` | Environment | No | Value for one Dataverse environment variable. |
 | `GITLAB_PUSH_TOKEN` | Repository | Yes | Optional token used to push exported commits, tags and deployment pointers when the job token cannot. A repository-wide `GITLAB_TOKEN` also works for job API, clone and push calls. |
-| `GITLAB_SHARED_TOKEN` | Repository | Yes | Optional token used to clone a private shared ALM4Dataverse project. Without it, `GITLAB_TOKEN` or a CI job token allowed to clone the shared project is used. |
+| `GITLAB_SHARED_TOKEN` | Repository | Yes | Optional token used to clone a private shared ALM4Dataverse project. Without it, `GITLAB_TOKEN`, `GL_TOKEN`, `GITLAB_PAT` or a CI job token allowed to clone the shared project is used. |
 | `GITLAB_TOKEN` | Repository | Yes | Optional personal or OAuth token used for shared project clone, job API calls, exported commits and deployment tags. Administer it as a masked project variable and rotate it; prefer a short-lived token where your GitLab plan supports it. |
 | `ALM_TEST_<slot>_USERNAME` | Environment | No | Playwright account username. |
 | `ALM_TEST_<slot>_PASSWORD` | Environment | Yes | Playwright account password. |
@@ -88,16 +95,19 @@ through the GitLab API:
 | --- | --- |
 | `ALM_OPERATION` | `export`, `build`, `deploy`, `import`, `compare`, `test` or `apply-config`. |
 | `ALM_ENVIRONMENT` | Target environment for `deploy` or `compare`. |
-| `ALM_BRANCH` | Source branch for `deploy` or `compare`. Defaults to the pipeline ref. |
+| `ALM_BRANCH` | Source branch for `deploy` or `compare`; overrides the pipeline ref when set. |
 | `ALM_BUILD_ID` | Optional BUILD pipeline ID for `deploy` or `compare`. |
 | `ALM_COMMIT_MESSAGE` | Commit message for `export`. |
 
 ## Deployment pointers
 
 After a successful deployment, the `deploy` job creates or updates an annotated Git tag
-named `deployed/<environment>` on the deployed source commit. The tag message records the
-build version, branch, source commit, BUILD pipeline ID and release tag. Environment
-Analysis reads this tag to find the last deployed build.
+named `deployed/<environment>` on the deployed source commit. GitLab tag names cannot
+contain spaces or several punctuation characters, so runs of characters outside letters,
+digits, `.`, `_` and `-` become one hyphen (for example `Test Env` becomes
+`deployed/Test-Env`). The tag message records the build version, branch, source commit,
+BUILD pipeline ID and release tag. Environment Analysis reads this tag to find the last
+deployed build.
 
 ## Related Pages
 

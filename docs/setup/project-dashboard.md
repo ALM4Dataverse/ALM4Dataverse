@@ -20,7 +20,8 @@ Dashboard** tool is waiting for marketplace approval. Until it is approved, you 
 You can also open the dashboard from guided setup after signing in and selecting an
 application repository: choose **PREVIEW: Show project dashboard** from the setup menu.
 To open it directly, run the platform setup script with `-Dashboard`, for example
-`.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard`. The dashboard uses the
+`.\setup-github.ps1 -Dashboard`, `.\setup-azdo.ps1 -Dashboard` or
+`.\setup-gitlab.ps1 -Dashboard`. The dashboard uses the
 browser setup by default; add `-Console` to use the terminal view.
 
 The dashboard reads the configured branches in the repository's `alm-config.psd1` and
@@ -100,7 +101,7 @@ current board visible and show progress in a stable status line rather than cove
 shifting the page. Choose **Refresh dashboard** to reload platform state or **Return to
 setup** to continue.
 
-Opening the Azure DevOps dashboard directly reads an existing repository without
+Opening the Azure DevOps or GitLab dashboard directly reads an existing repository without
 installing extensions or updating the shared workflow repository.
 
 For a disconnected preview, run `.\setup-github.ps1 -DashboardDemo`; it shows a realistic

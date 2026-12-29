@@ -138,14 +138,13 @@ function Add-EntraIdFederatedCredential {
         Adds or reuses a federated identity credential on an Entra ID application.
     .DESCRIPTION
         Reconciles a federated identity credential through Graph beta using the
-        AzureADTokenExchange audience. GitHub (the default) uses GitHub's OIDC issuer
-        and reconciles its named credential: a same-name record is returned if current
-        or patched if issuer, subject or audience differ, and an empty PATCH response is
-        re-read. Azure DevOps uses the supplied Issuer and reuses the first issuer/subject
-        match regardless of credential name. Both providers reuse an existing
-        issuer/subject match when no named GitHub record is matched, warn when listing
-        fails but still permit creation, and propagate write failures after Write-Error.
-        No ShouldProcess guard is provided.
+        AzureADTokenExchange audience. GitHub (the default) and GitLab reconcile a named
+        credential: a same-name record is returned if current or patched if issuer,
+        subject or audience differ, and an empty PATCH response is re-read. Azure DevOps
+        uses the supplied Issuer and reuses the first issuer/subject match regardless of
+        credential name. All providers reuse an existing issuer/subject match when no
+        named record is matched, warn when listing fails but still permit creation, and
+        propagate write failures after Write-Error. No ShouldProcess guard is provided.
     .PARAMETER ApplicationObjectId
         App registration object ID, not the client ID or enterprise application ID.
     .PARAMETER Subject
@@ -228,7 +227,7 @@ function Add-EntraIdFederatedCredential {
         @()
     }
 
-    if ($Provider -eq 'GitHub') {
+    if ($Provider -in @('GitHub', 'GitLab')) {
         $match = @($existingCredentials | Where-Object { $_.name -eq $CredentialName }) | Select-Object -First 1
         if ($match) {
             $existingAudiences = @($match.audiences | ForEach-Object { [string]$_ })

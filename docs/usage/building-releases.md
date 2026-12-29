@@ -4,7 +4,7 @@
 flowchart LR
     A[Repository Branch<br/>&lt;branchname&gt;] --> B[BUILD Pipeline]
     B --> C[Deployment artifacts]
-    B --> D[GitHub only: Release assets]
+    B --> D[GitHub and GitLab: Release assets]
     B -. Optional deployment validation .-> E[Dataverse validation environment]
 
     style A fill:#e1f5fe
@@ -63,6 +63,7 @@ Before you build:
 | --- | --- | --- |
 | Azure DevOps | Pipeline artifact `artifacts`, optional `solution-check-report`, SemVer prerelease source tag, and `build-version.json` | The `build` pipeline resource, selected automatically or through **Run pipeline > Resources** |
 | GitHub Actions | Actions artifacts, successful BUILD prerelease assets, SemVer source tag, and `build-version.json` | Exact Release tag, BUILD name, or numeric BUILD run ID; latest-successful selection is also available |
+| GitLab CI | BUILD job artifact `artifacts/`, optional `solution-check-report`, SemVer source tag and GitLab release, and `build-version.json` | Exact GitLab BUILD pipeline ID or successful BUILD pipeline on the branch; latest successful BUILD with artifacts is selected when no ID is supplied |
 
 > [!NOTE]
 > The build/run identity is not the same as a solution version. Multiple solutions in one
@@ -77,11 +78,15 @@ deployment archives as both Actions artifacts and GitHub prerelease assets:
 - `solution-check-report.zip` — published when a solution-check report exists.
 
 The prerelease assets and Actions artifacts contain the same deployment package.
-Both retain the branch-suffixed BUILD tag and version.
+Both retain the branch-suffixed BUILD tag and version. On GitLab CI, the successful
+`build` job stores the deployment artifacts under `artifacts/` as a job artifact, and
+BUILD creates the branch-suffixed tag and a GitLab release with the build metadata and
+summary. DEPLOY downloads the top BUILD job artifact through the GitLab API and flattens
+`artifacts/` to the deployment root.
 
-The generated `BUILD` job handles pushes on configured branches. Azure DevOps sees the EXPORT commit as a push. On GitHub, [EXPORT explicitly dispatches BUILD](exporting-changes.md) with the exported branch and commit. The dispatch workflow must exist on the default branch. An unchanged export doesn't start a build. [Require validation before merge](branching-strategies.md#build-validation-and-pull-requests) separately.
+The generated `BUILD` job handles pushes on configured branches. Azure DevOps sees the EXPORT commit as a push. On GitHub, [EXPORT explicitly dispatches BUILD](exporting-changes.md) with the exported branch and commit. The dispatch workflow must exist on the default branch. On GitLab, EXPORT pushes the commit and the push starts the generated `build` or `build-validation` job. An unchanged export doesn't start a build. [Require validation before merge](branching-strategies.md#build-validation-and-pull-requests) separately.
 
-To build manually, select BUILD in **Actions > Run workflow** on GitHub or **Pipelines > BUILD > Run pipeline** in Azure DevOps, then select the intended branch.
+To build manually, select BUILD in **Actions > Run workflow** on GitHub, **Pipelines > BUILD > Run pipeline** in Azure DevOps, or run a GitLab pipeline on the branch with `ALM_OPERATION=build` (or start the generated `build` / `build-validation` manual job in a web pipeline).
 
 ### Artifact Layout
 
@@ -131,7 +136,7 @@ BUILD snapshots the shared repository into the artifact's `alm/` directory, excl
 `.agents`, `.devcontainer`, `.github`, `.gitleaks.toml`, `.gitignore`, `AGENTS.md`,
 `cli`, `CONTRIBUTING.md`, `README.md`, `SECURITY.md`, `copy-to-your-repo`, `docs`,
 `icon.png`, `logo.png`, `logo.svg`, `prepare-release.ps1`, `scripts`, `setup`,
-`setup-azdo.ps1`, `setup-github.ps1`, `tests` and `tools`. It also omits the nested
+`setup-azdo.ps1`, `setup-github.ps1`, `setup-gitlab.ps1`, `tests` and `tools`. It also omits the nested
 maintainer-only `pipelines/maintenance` folder, which holds upstream release tracking
 automation rather than deployment content. Linked or reparse paths fail instead of
 being followed. `LICENSE`, `alm-config-defaults.psd1`, `pipelines` and other shared
@@ -182,8 +187,8 @@ BUILD as errors; see
 ### What to retain for a release
 
 Keep the package, its source commit, the release tag or pipeline run ID, and the validation
-reports. If you used an earlier build as the baseline, retain it too. GitHub and Azure DevOps
-delete these at different times, so check
+reports. If you used an earlier build as the baseline, retain it too. GitHub, Azure DevOps and
+GitLab delete these at different times, so check
 [which evidence outlives the run](../concepts/builds-and-supply-chain.md#evidence-that-outlives-the-run)
 before you need it.
 
@@ -201,7 +206,8 @@ separate from validation.
 ### Dataverse validation environment
 
 This is a configured Dataverse environment that BUILD connects to using its
-configured service connection or GitHub environment credentials. BUILD first
+configured service connection, GitHub environment credentials or GitLab
+environment-scoped project variables. BUILD first
 authenticates and calls `WhoAmI` to confirm access. After generating the
 deployment artifacts, it runs the normal deployment script from those
 artifacts against the validation environment. This imports the packaged
@@ -258,10 +264,14 @@ environment into BUILD. If you maintain the platform by hand, set
 `branches.<branch>.buildValidation.environmentName` in `alm-config.psd1` to a matching Power Platform service connection and
 `Environment-<name>` variable group, then run `setup-azdo.ps1 -ApplyConfig`. GitHub
 Actions uses the same name for the BUILD job's GitHub `environment` and the action's
-`environment-name` input.
+`environment-name` input. GitLab uses the convention `Build-<branch>` as the BUILD job's
+GitLab environment and writes `buildValidation.environmentName`; setup rejects other
+validation environment names for GitLab. On GitLab merge-request pipelines or refs under
+`refs/merge-requests/`, BUILD uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` as the effective
+branch for versioning and validation settings.
 The credentials and deployment settings must be available to that job. See
-[Azure DevOps setup](../setup/azdo-manual-setup.md) and
-[GitHub setup](../setup/automated-setup.md).
+[Azure DevOps setup](../setup/azdo-manual-setup.md),
+[GitHub setup](../setup/automated-setup.md) and [GitLab CI manual setup](../setup/gitlab-manual-setup.md).
 
 ### Optional baseline release
 
@@ -285,9 +295,10 @@ a repository that predates the `branches` map:
 - Use `@<environment-name>` to resolve the most recently successfully
   deployed BUILD run recorded for that deployment environment.
 - Use a fixed build identifier: an Azure DevOps BUILD run ID or build number;
-  or a GitHub BUILD run ID or GitHub Release tag. GitHub resolves a run ID to
-  its Release and downloads the durable `artifacts.zip` asset, not the
-  expiring Actions artifact.
+  a GitLab BUILD pipeline ID or release tag; or a GitHub BUILD run ID or GitHub Release tag.
+  GitHub resolves a run ID to its Release and downloads the durable `artifacts.zip` asset,
+  not the expiring Actions artifact. GitLab resolves a numeric pipeline ID (including
+  from a release description) or the deployed pointer tag and downloads the BUILD job artifact.
 
 Setup asks for a baseline source deployment environment separately
 from the Dataverse validation target. It also offers a no-baseline choice and a typed
@@ -309,9 +320,10 @@ GitHub release cleanup keeps Releases referenced by active deployment pointers,
 so their packaged baseline assets remain available. A fixed GitHub baseline
 Release must also be retained (cleanup may remove an old Release that is no
 longer an active deployment). Azure DevOps baseline artifacts must be retained
-by the project’s pipeline retention policy. If the referenced Release or
-pipeline artifact has been removed, BUILD fails with a resolution/download
-error; choose a retained baseline or adjust retention.
+by the project’s pipeline retention policy. GitLab baseline artifacts must be retained
+by the project's job artifact and release settings. If the referenced Release,
+pipeline artifact or GitLab job artifact has been removed, BUILD fails with a
+resolution/download error; choose a retained baseline or adjust retention.
 
 ### PAC Solution Checker
 
@@ -345,6 +357,13 @@ for configuration examples, settings, authentication behavior, and reports.
 2) Select the **BUILD** workflow from the left panel.
 3) Select the running workflow run. Wait until it is shown as successful (green checkmark).
 4) Open the repository's **Releases** page and find the Release for the build tag.
+
+#### GitLab CI
+
+1) In your GitLab project, open **Build > Pipelines** and select the pipeline for the branch.
+2) Open the `build` or `build-validation` job and wait until it succeeds.
+3) Open **Deploy > Releases** and find the release for the build tag, or download the BUILD
+   job's `artifacts/` artifact. The pipeline ID is the build identity used by DEPLOY.
 
 ### What Happens During BUILD
 
@@ -396,6 +415,7 @@ The BUILD result is useful as a merge gate: a failed build or enabled solution c
 
 - **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline. The policy's pull-request runs use the target branch's version line and validation mapping, and BUILD deploys validation for the mapped target branch when the mapping includes it.
 - **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The generated BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately. A BUILD that EXPORT starts can leave the required check pending; if it does, run BUILD manually on the source branch. See [validating a pull request](branching-strategies.md#build-validation-and-pull-requests).
+- **GitLab**: require the `build` or `build-validation` job to pass with merge request approval rules or protected branches. The generated GitLab pipeline runs `build-validation` on pushes to configured branches, and merge-request refs use `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` for branch settings.
 
 ### Solution Check Report Outputs
 
@@ -410,7 +430,7 @@ If checks fail, the logs clearly state which solution breached the configured th
 ### What To Do Next
 
 - Check the run result, enabled validation results, and reports before promoting.
-- GitHub DEPLOY prefers Release assets with Actions-artifact fallback; Azure DevOps DEPLOY uses the selected pipeline artifact. See [Deploying](deploying.md).
+- GitHub DEPLOY prefers Release assets with Actions-artifact fallback; Azure DevOps DEPLOY uses the selected pipeline artifact; GitLab DEPLOY downloads the selected BUILD job artifact. See [Deploying](deploying.md).
 - Failed builds may publish partial artifacts for diagnosis. Do not use them as successful release packages.
 
 ## Solution version collision guard
@@ -437,7 +457,8 @@ the solution version. The check is enabled by default and can be disabled with
 >
 > The guard requires the BUILD identity to fetch from `origin` and create tags.
 > GitHub BUILD already requests `contents: write`; Azure DevOps needs repository
-> tag-creation permission for its build identity. Do not delete or force-update
+> tag-creation permission for its build identity; GitLab needs a token that can push tags
+> (`GITLAB_PUSH_TOKEN` or `GITLAB_TOKEN` when the job token cannot). Do not delete or force-update
 > content-claim tags. A claim is created after solution checks and before
 > artifact publication; a later failure may leave a claim behind, which
 > intentionally favors a version gap over allowing the same version to identify
@@ -492,5 +513,8 @@ a positive `max-releases-per-branch`.
 > deleted asset files.
 
 Azure DevOps retention is controlled by project/pipeline policy, not this GitHub workflow.
-Retain deployed and baseline builds explicitly where needed. On GitHub, Actions artifacts
-request 90-day retention subject to platform policy; Release cleanup is a separate policy.
+GitLab job artifact and release retention are controlled by project CI/CD settings and
+edition limits. Retain deployed and baseline builds explicitly where needed. On GitHub,
+Actions artifacts request 90-day retention subject to platform policy; Release cleanup is a
+separate policy. On GitLab, generated jobs request 90-day BUILD artifacts and 30-day
+deployment or comparison artifacts, subject to project retention.

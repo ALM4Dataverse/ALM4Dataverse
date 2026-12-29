@@ -767,7 +767,7 @@ function Set-Alm4dGitAuthentication {
     elseif ($Provider -eq 'GitLab') {
         $token = Get-Alm4dGitLabToken -Optional
         $urlPrefix = "$(Get-Alm4dGitLabBaseUrl)/"
-        $userName = 'oauth2'
+        $userName = if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) { 'gitlab-ci-token' } else { 'oauth2' }
     }
     if (-not $token) { return }
     $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$token"))

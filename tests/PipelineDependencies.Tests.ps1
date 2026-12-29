@@ -643,6 +643,8 @@ exit 0
             $null = $Uri
             New-TestDotNetInstallScript -Path $OutFile
         }
+        $expectedInstallerHash = if ($IsWindows) { '3BB07BC8025211836C1E4F9D3F6A044E55B1FB6EEC518A6C78851D04E210442B' } else { '082F7685E156738A1B2E2ED8381A621870D4CE8E8C59278034556F05C186EB2E' }
+        Mock Get-FileHash { [pscustomobject]@{ Hash = $expectedInstallerHash } } -ParameterFilter { $LiteralPath -like '*dotnet-install.*' }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'
 
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Not -Throw
@@ -653,7 +655,7 @@ exit 0
         ($env:PATH -split [regex]::Escape([string][System.IO.Path]::PathSeparator)) | Should -Contain $cacheDirectory
         [Environment]::GetEnvironmentVariable('DOTNET_ROOT') | Should -Be $cacheDirectory
         (Get-Content -LiteralPath $env:GITHUB_ENV -Raw) | Should -Match ([regex]::Escape("DOTNET_ROOT=$cacheDirectory"))
-        $expectedInstallerUri = if ($IsWindows) { 'https://dot.net/v1/dotnet-install.ps1' } else { 'https://dot.net/v1/dotnet-install.sh' }
+        $expectedInstallerUri = if ($IsWindows) { 'https://raw.githubusercontent.com/dotnet/install-scripts/ee83f9c42135205be4e0503bd472b6f99c9b7d51/src/dotnet-install.ps1' } else { 'https://raw.githubusercontent.com/dotnet/install-scripts/ee83f9c42135205be4e0503bd472b6f99c9b7d51/src/dotnet-install.sh' }
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq $expectedInstallerUri }
     }
 

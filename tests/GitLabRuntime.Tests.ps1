@@ -6,6 +6,7 @@ BeforeAll {
     . (Join-Path $script:repoRoot 'pipelines/scripts/deployment-assurance.ps1')
     . (Join-Path $script:repoRoot 'pipelines/scripts/configuration-diagnostics.ps1')
     . (Join-Path $script:repoRoot 'pipelines/scripts/static-analysis.ps1')
+    . (Join-Path $script:repoRoot 'setup/common/version-profiles.ps1')
 
     function Connect-PnPOnline {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -229,8 +230,12 @@ Describe 'GitLab OIDC and build helpers' {
         $materialized | Should -Not -BeNullOrEmpty
         (Get-Content -LiteralPath $materialized -Raw) | Should -Be 'oidc-token'
         $env:AZURE_FEDERATED_TOKEN_FILE | Should -Be $materialized
-        Remove-Item -LiteralPath $materialized -Force
-        $env:AZURE_FEDERATED_TOKEN_FILE = $null
+        if ($IsLinux) {
+            (& stat -c '%a' -- $materialized).Trim() | Should -Be '600'
+        }
+        Clear-AlmGitLabFederatedTokenFile
+        Test-Path -LiteralPath $materialized | Should -BeFalse
+        $env:AZURE_FEDERATED_TOKEN_FILE | Should -BeNullOrEmpty
         $env:ALM_OIDC_TOKEN = $null
         $env:CI_JOB_JWT_V2 = $null
         $env:CI_JOB_JWT = $null
@@ -276,7 +281,8 @@ Describe 'GitLab OIDC and build helpers' {
 
         $root = Join-Path $TestDrive ("diagnostics-" + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $root -Force
-        Set-Content -LiteralPath (Join-Path $root '.gitlab-ci.yml') -Value 'stages: [build]'
+        Set-Content -LiteralPath (Join-Path $root '.gitlab-ci.yml') -Value "stages: [build]`nvariables:`n  ALM_SHARED_TEMPLATE_VERSION: '15'"
+        Get-AlmCallerTemplateVersion -RepositoryRoot $root | Should -Be '15'
         $config = @{ provider = 'GitLab'; usePackageDeployer = $true; solutions = @(@{ name = 'Core' }); runner = @{ GitLab = @{ default = @{ tags = @('ubuntu') } } } }
         $findings = @(Get-AlmConfigurationDiagnostic -Configuration $config -RepositoryRoot $root -Facts @{ ApplicationConfiguration = $config })
         $runnerFindings = @($findings | Where-Object { $_.Code -eq 'ALM-118' })

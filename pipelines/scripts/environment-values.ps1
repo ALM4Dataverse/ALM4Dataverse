@@ -587,9 +587,12 @@ function Get-AlmEnvironmentVariablesFileContent {
             else {
                 $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_TOKEN')
                 if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GL_TOKEN') }
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_PAT') }
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_PUSH_TOKEN') }
+                $gitLabUserName = if (-not [string]::IsNullOrWhiteSpace($gitLabToken)) { 'oauth2' } else { 'gitlab-ci-token' }
                 if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN') }
                 if (-not [string]::IsNullOrWhiteSpace($gitLabToken)) {
-                    $gitLabBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("oauth2:$gitLabToken"))
+                    $gitLabBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${gitLabUserName}:$gitLabToken"))
                     $extraHeader = @('-c', "http.extraheader=AUTHORIZATION: basic $gitLabBasic")
                 }
             }
@@ -803,7 +806,10 @@ function Assert-AlmEnvironmentValueNameAllowed {
 function Set-AlmEnvironmentValue {
     <#
     .SYNOPSIS
-        Applies one resolved value to the process and to the GitHub or GitLab job environment file.
+        Applies one resolved value to the process, to GITHUB_ENV on GitHub and, when a
+        caller sets GITLAB_ENV, to that GitLab dotenv file. The generated GitLab job
+        runs later scripts in the same PowerShell process, so the process value alone
+        is enough for those jobs.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates process environment variables and the CI job environment file for the current job only.')]
     [CmdletBinding()]

@@ -3,7 +3,7 @@
 Take one app from development to test with GitHub Actions. You'll use a guided wizard in XrmToolBox, so you don't
 write any workflows yourself. Allow about an hour once [everything you need is ready](prepare.md).
 
-Using Azure DevOps instead? Follow the [Azure DevOps quickstart](quickstart-azdo.md).
+Using Azure DevOps or GitLab CI instead? Follow the [Azure DevOps quickstart](quickstart-azdo.md) or [GitLab CI quickstart](quickstart-gitlab.md).
 
 > [!IMPORTANT]
 > Use development and test only. Setup can create accounts and give them administrator roles in the environments

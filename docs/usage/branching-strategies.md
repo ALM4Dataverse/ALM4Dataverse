@@ -46,16 +46,17 @@ before production: it's a different package, even if the source is identical.
 
 ## Branch And Environment Names
 
-| Branch | GitHub development environment | Azure DevOps development service connection/group suffix |
+| Branch | GitHub and GitLab development environment | Azure DevOps development service connection/group suffix |
 | --- | --- | --- |
 | `main` | `Dev-main` | `Dev-main` |
 | `develop` | `Dev-develop` | `Dev-develop` |
 | `feature/customer-import` | `Dev-feature/customer-import` | `Dev-customer-import` |
 
-GitHub uses the full branch name for its environment names, while Azure DevOps
+GitHub and GitLab use the full branch name for their environment names, while Azure DevOps
 pipelines use only the final path component. Avoid duplicate leaf names across Azure
 DevOps branches. Names in the examples below use the GitHub full-branch convention;
-apply the table when configuring Azure DevOps.
+apply the table when configuring Azure DevOps. GitLab requires the exact `Dev-<branch>`
+and `Build-<branch>` convention because generated jobs attach those names dynamically.
 
 For every development branch, configure credentials, target settings, and any workload
 identity federation (WIF) subject before using EXPORT/IMPORT. Feature environments are not created automatically
@@ -79,6 +80,9 @@ entry when a branch begins a distinct release line; see the
 > must be present on the default branch. For a new deployment branch, update its dispatch
 > token, `trigger-branch`, job conditions, credentials, and target list together. Azure
 > DevOps deployment pipelines instead filter their BUILD pipeline resource by branch.
+> GitLab uses shared jobs with rules matching `CI_COMMIT_REF_NAME` (or
+> `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` for merge-request refs) against the configured
+> branches; regenerate `.gitlab-ci.yml` with APPLY-CONFIG after changing branches.
 > See the [pipeline reference](../config/pipelines.md).
 
 ## Build validation and pull requests
@@ -95,7 +99,7 @@ import, upgrade and hooks complete. It isn't a functional test, and it changes t
 without resetting it. Each branch can select its own validation environment and baseline. See
 [BUILD validation](building-releases.md#build-validation) for how these work.
 
-The two platforms check different commits:
+The platforms check different commits:
 
 - **Azure DevOps:** a **Build validation** branch policy builds the pull request's proposed merge
   result. BUILD uses the target branch's version line, validation mapping and baseline selector for
@@ -106,6 +110,11 @@ The two platforms check different commits:
   trigger. Require branches to be up to date before merging, so the commit that passed already
   includes `main`. If your policy requires a fresh build of the merge result, add pull-request or
   merge-queue validation yourself.
+- **GitLab:** the generated pipeline uses shared jobs with rules for configured branches and
+  merge-request refs. For `refs/merge-requests/<id>/head` or `/merge`, BUILD reads the target
+  branch from `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` for branch settings and versioning. Add
+  merge request approval rules or require the `build-validation` job in your protected branch
+  or merge request rules if validation must block merging.
 
 > [!NOTE]
 > **GitHub: a required BUILD check can stay pending after EXPORT.** EXPORT starts BUILD with a

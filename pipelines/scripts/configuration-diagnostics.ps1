@@ -2437,7 +2437,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             RequiredFacts = @('ManagedIdentityCatalog', 'ManagedIdentityEnvironmentNames')
             SetupCode     = 'ManagedIdentityEnvironmentVariable'
             LiveOnly      = $true
-            LiveReason    = 'Whether GitHub or Azure DevOps environment variables already contain the required managed identity values is not stored in the repository; setup lists the variables to provide but cannot verify those values offline.'
+            LiveReason    = 'Whether GitHub, Azure DevOps or GitLab environment variables already contain the required managed identity values is not stored in the repository; setup lists the variables to provide but cannot verify those values offline.'
             Evaluate      = {
                 param($Context)
                 $environmentNames = @($Context.Facts['ManagedIdentityEnvironmentNames'] | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
@@ -2639,7 +2639,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Title         = 'UI test environment is missing account values'
             RequiredFacts = @('ApplicationConfiguration', 'PlaywrightEnvironmentAccountState')
             LiveOnly      = $true
-            LiveReason    = 'UI test account values and secrets are stored in GitHub environments or Azure DevOps variable groups, not in the repository; whether each environment already has them cannot be decided offline.'
+            LiveReason    = 'UI test account values and secrets are stored in GitHub environments, Azure DevOps variable groups or GitLab environment-scoped project variables, not in the repository; whether each environment already has them cannot be decided offline.'
             Evaluate      = {
                 param($Context)
                 $raw = Get-AlmDiagnosticPropertyValue -InputObject $Context.Facts['ApplicationConfiguration'] -PropertyName 'playwright'
@@ -2848,7 +2848,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Title         = 'Required environment value is missing'
             RequiredFacts = @('RuntimeValueRequirementState')
             LiveOnly      = $true
-            LiveReason    = 'GitHub or Azure DevOps environment variables, connection reference values and secrets live in platform storage and are not present in the repository, so their presence can only be checked with a live connection.'
+            LiveReason    = 'GitHub, Azure DevOps and GitLab environment variables, connection reference values and secrets live in platform storage and are not present in the repository, so their presence can only be checked with a live connection.'
             Evaluate      = {
                 param($Context)
                 $state = $Context.Facts['RuntimeValueRequirementState']
@@ -2903,7 +2903,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Title         = 'Branch protection blocks direct updates'
             RequiredFacts = @('BranchProtectionState')
             LiveOnly      = $true
-            LiveReason    = 'Whether the repository default branch requires pull requests is a GitHub branch protection or Azure DevOps branch policy setting read through the live platform API, not a repository file.'
+            LiveReason    = 'Whether the repository default branch requires pull requests is a GitHub branch protection or ruleset setting, Azure DevOps branch policy or GitLab protected branch setting read through the live platform API, not a repository file.'
             Evaluate      = {
                 param($Context)
                 $state = $Context.Facts['BranchProtectionState']
@@ -2936,7 +2936,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Title         = 'One deployment identity is shared across environments'
             RequiredFacts = @('EnvironmentDeploymentConfigurations')
             LiveOnly      = $true
-            LiveReason    = 'Deployment service principal and service account allocations come from the live GitHub environment or Azure DevOps service connection credentials; the repository does not store which identity each environment uses.'
+            LiveReason    = 'Deployment service principal and service account allocations come from the live GitHub environment, Azure DevOps service connection or GitLab project variables; the repository does not store which identity each environment uses.'
             Evaluate      = {
                 param($Context)
                 return @(Get-AlmEnvironmentIdentityReuseFinding -EnvironmentConfigurations @($Context.Facts['EnvironmentDeploymentConfigurations']) |
@@ -2980,7 +2980,7 @@ function Get-AlmConfigurationDiagnosticRuleDefinition {
             Title         = 'Federated credential could not be added or verified'
             RequiredFacts = @('FederatedCredentialSetupIssues')
             LiveOnly      = $true
-            LiveReason    = 'Adding or verifying the Entra ID federated credential requires live Microsoft Graph access to the application object and live GitHub or Azure DevOps service connection issuer and subject properties.'
+            LiveReason    = 'Adding or verifying the Entra ID federated credential requires live Microsoft Graph access to the application object and live GitHub, Azure DevOps or GitLab issuer and subject properties.'
             Evaluate      = {
                 param($Context)
                 $findings = [System.Collections.Generic.List[object]]::new()

@@ -16,7 +16,7 @@
 .PARAMETER EnvironmentName
     Target environment name for deployment, import, comparison or tests.
 .PARAMETER BranchName
-    Source branch name. Defaults to CI_COMMIT_REF_NAME.
+    Source branch name. Defaults to ALM_BRANCH, then CI_COMMIT_REF_NAME.
 .PARAMETER DefaultBranchName
     Repository default branch. Defaults to CI_DEFAULT_BRANCH.
 .PARAMETER BuildId
@@ -100,6 +100,43 @@ function Get-GitLabJobToken {
     return ''
 }
 
+function Get-GitLabJobGitUserName {
+    <#
+    .SYNOPSIS
+        Returns the Basic auth username matching the selected GitLab job token.
+    .DESCRIPTION
+        Personal, OAuth and project access tokens authenticate as oauth2, while the
+        built-in job token requires the gitlab-ci-token username.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    foreach ($name in @('GITLAB_PUSH_TOKEN', 'GITLAB_TOKEN', 'GL_TOKEN', 'GITLAB_PAT')) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { return 'oauth2' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('CI_JOB_TOKEN'))) { return 'gitlab-ci-token' }
+    return 'oauth2'
+}
+
+function Get-GitLabDeploymentPointerTagName {
+    <#
+    .SYNOPSIS
+        Builds a valid GitLab tag name for an environment deployment pointer.
+    .DESCRIPTION
+        Git references cannot contain spaces or several punctuation characters. The
+        documented deployed/<environment> convention is preserved for names already
+        valid in a tag; other runs of disallowed characters become one hyphen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Environment)
+
+    $normalized = ($Environment.Trim() -replace '[^A-Za-z0-9._-]+', '-').Trim('-', '.')
+    if ([string]::IsNullOrWhiteSpace($normalized)) { $normalized = 'environment' }
+    return "deployed/$normalized"
+}
+
 function Invoke-GitLabJobApi {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Returns parsed JSON objects or raw text depending on RawText; the return shape varies with the request.')]
     [CmdletBinding()]
@@ -116,7 +153,8 @@ function Invoke-GitLabJobApi {
     $token = Get-GitLabJobToken
     if ([string]::IsNullOrWhiteSpace($token)) { throw 'A GitLab token is required to call the GitLab API.' }
     $headers = @{ Accept = 'application/json' }
-    if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PUSH_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) {
+    $ciJobToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($ciJobToken) -and $token -ceq $ciJobToken.Trim()) {
         $headers['JOB-TOKEN'] = $token
     }
     else {
@@ -149,7 +187,8 @@ function Set-GitLabJobGitAuthentication {
     $token = Get-GitLabJobToken
     if ([string]::IsNullOrWhiteSpace($token)) { return }
     $base = if (-not [string]::IsNullOrWhiteSpace($env:CI_SERVER_URL)) { $env:CI_SERVER_URL.TrimEnd('/') } else { 'https://gitlab.com' }
-    $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("oauth2:$token"))
+    $userName = Get-GitLabJobGitUserName
+    $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$token"))
     $configPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return }
     $content = [System.IO.File]::ReadAllText($configPath)
@@ -186,7 +225,8 @@ function Expand-GitLabArtifactZip {
     $token = Get-GitLabJobToken
     $uri = "$apiUrl/projects/$([uri]::EscapeDataString($projectId))/jobs/$([uri]::EscapeDataString($JobId))/artifacts"
     $headers = @{ Accept = 'application/octet-stream' }
-    if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PUSH_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) {
+    $ciJobToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($ciJobToken) -and $token -ceq $ciJobToken.Trim()) {
         $headers['JOB-TOKEN'] = $token
     }
     else {
@@ -224,7 +264,7 @@ function Find-GitLabBuildJob {
     param([Parameter(Mandatory)][string]$PipelineId)
     $jobs = @(Invoke-GitLabJobApi -Path "pipelines/$([uri]::EscapeDataString($PipelineId))/jobs?per_page=100&include_retried=true")
     $buildJob = @($jobs | Where-Object {
-            [string](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'name') -ieq 'build' -and
+            [string](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'name') -in @('build', 'build-validation') -and
             [string](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'status') -eq 'success' -and
             $null -ne (Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'artifacts_file')
         }) | Sort-Object { [long](Get-GitLabJobPropertyValue -InputObject $_ -PropertyName 'id') } -Descending | Select-Object -First 1
@@ -277,9 +317,10 @@ function Resolve-GitLabBaselineArtifact {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Environment,
-        [Parameter(Mandatory)][string]$Destination
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Destination,
+        [switch]$MetadataOnly
     )
-    $pointerTag = "deployed/$Environment"
+    $pointerTag = Get-GitLabDeploymentPointerTagName -Environment $Environment
     $tag = Invoke-GitLabJobApi -Path "repository/tags/$([uri]::EscapeDataString($pointerTag))" -AllowNotFound
     if ($null -eq $tag) {
         return [pscustomobject]@{ State = 'NoDeploymentRecorded'; BuildId = ''; JobId = ''; Tag = ''; SourceCommit = '' }
@@ -287,10 +328,18 @@ function Resolve-GitLabBaselineArtifact {
     $message = [string](Get-GitLabJobPropertyValue -InputObject $tag -PropertyName 'message')
     $runMatch = [regex]::Match($message, '(?im)^BUILD run:\s*(?<id>\d+)\s*$')
     $releaseMatch = [regex]::Match($message, '(?im)^Release tag:\s*(?<tag>\S+)\s*$')
+    $commitMatch = [regex]::Match($message, '(?im)^Source commit:\s*(?<commit>[0-9a-fA-F]{40})\s*$')
     $baselineBuildId = if ($runMatch.Success) { $runMatch.Groups['id'].Value } else { '' }
     $releaseTag = if ($releaseMatch.Success) { $releaseMatch.Groups['tag'].Value } else { '' }
     if ([string]::IsNullOrWhiteSpace($baselineBuildId)) {
         throw "Deployment pointer '$pointerTag' exists but has no resolvable BUILD pipeline identity. Deploy again to refresh its metadata."
+    }
+    if ($MetadataOnly) {
+        $sourceCommit = if ($commitMatch.Success) { $commitMatch.Groups['commit'].Value.ToLowerInvariant() } else { '' }
+        return [pscustomobject]@{ State = 'Available'; BuildId = $baselineBuildId; JobId = ''; Tag = $releaseTag; SourceCommit = $sourceCommit }
+    }
+    if ([string]::IsNullOrWhiteSpace($Destination)) {
+        throw "A destination directory is required to download the baseline artifact for '$pointerTag'."
     }
     $resolved = Resolve-GitLabBuildArtifact -Branch ([string](Get-GitLabJobPropertyValue -InputObject $tag -PropertyName 'name')) -PipelineId $baselineBuildId -Destination $Destination
     return [pscustomobject]@{ State = 'Available'; BuildId = $baselineBuildId; JobId = $resolved.JobId; Tag = $releaseTag; SourceCommit = $resolved.SourceCommit }
@@ -543,7 +592,7 @@ function Invoke-GitLabJobOperation {
     }
     if ([string]::IsNullOrWhiteSpace($ArtifactsPath)) { $ArtifactsPath = Join-Path $SourceDirectory 'artifacts' }
     if ([string]::IsNullOrWhiteSpace($BranchName)) {
-        $BranchName = if (-not [string]::IsNullOrWhiteSpace($env:CI_COMMIT_REF_NAME)) { $env:CI_COMMIT_REF_NAME } else { 'main' }
+        $BranchName = if (-not [string]::IsNullOrWhiteSpace($env:ALM_BRANCH)) { $env:ALM_BRANCH } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_COMMIT_REF_NAME)) { $env:CI_COMMIT_REF_NAME } else { 'main' }
     }
     if ([string]::IsNullOrWhiteSpace($DefaultBranchName)) {
         $DefaultBranchName = if (-not [string]::IsNullOrWhiteSpace($env:ALM_DEFAULT_BRANCH)) { $env:ALM_DEFAULT_BRANCH } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_DEFAULT_BRANCH)) { $env:CI_DEFAULT_BRANCH } else { 'main' }
@@ -700,8 +749,16 @@ function Invoke-GitLabJobOperation {
             if ([string]::IsNullOrWhiteSpace($EnvironmentName)) { throw 'DEPLOY requires an environment name.' }
             $candidateDirectory = Join-Path $SourceDirectory 'artifacts'
             $candidate = Resolve-GitLabBuildArtifact -Branch $BranchName -PipelineId $BuildId -Destination $candidateDirectory
-            $baselineDirectory = Join-Path $SourceDirectory 'baseline'
-            $baseline = Resolve-GitLabBaselineArtifact -Environment $EnvironmentName -Destination $baselineDirectory
+            # Deploy records the previous deployment pointer for its summary only and
+            # does not need the old build artifacts; expired artifacts must not block a new deploy.
+            $baseline = [pscustomobject]@{ State = 'NoDeploymentRecorded'; BuildId = ''; JobId = ''; Tag = ''; SourceCommit = '' }
+            try {
+                $baseline = Resolve-GitLabBaselineArtifact -Environment $EnvironmentName -Destination '' -MetadataOnly
+            }
+            catch {
+                Write-AlmCiWarning "Could not read the previous deployment pointer for '$EnvironmentName': $($_.Exception.Message)"
+                $baseline = [pscustomobject]@{ State = 'Unavailable'; BuildId = ''; JobId = ''; Tag = ''; SourceCommit = '' }
+            }
             $artifactScripts = Join-Path $candidateDirectory 'alm/pipelines/scripts'
             if (-not (Test-Path -LiteralPath $artifactScripts -PathType Container)) { throw 'The selected BUILD artifact does not include alm/pipelines/scripts.' }
             Invoke-GitLabScriptFile -Path (Join-Path $artifactScripts 'installdependencies.ps1') -Arguments @{ ForPlaywrightTests = $true }
@@ -731,14 +788,14 @@ function Invoke-GitLabJobOperation {
                 "Release tag: $($candidate.Tag)"
             ) -join "`n"
             $pointerRef = if (-not [string]::IsNullOrWhiteSpace($candidate.SourceCommit)) { $candidate.SourceCommit } elseif (-not [string]::IsNullOrWhiteSpace($env:CI_COMMIT_SHA)) { $env:CI_COMMIT_SHA } else { 'HEAD' }
-            $null = New-GitLabTag -TagName "deployed/$EnvironmentName" -Ref $pointerRef -Message $pointerMessage
+            $null = New-GitLabTag -TagName (Get-GitLabDeploymentPointerTagName -Environment $EnvironmentName) -Ref $pointerRef -Message $pointerMessage
             $operationStatus = 'Succeeded'
             Write-GitLabOperationSummary -OperationName 'DEPLOY' -Status $operationStatus -Fields ([ordered]@{
                     'Environment'  = $EnvironmentName
                     'Branch'       = $BranchName
                     'Build'        = $candidate.Version
                     'BUILD run'    = $candidate.PipelineId
-                    'Baseline'     = if ($baseline.State -eq 'Available') { $baseline.BuildId } else { 'No deployment recorded' }
+                    'Baseline'     = if ($baseline.State -eq 'Available') { $baseline.BuildId } elseif ($baseline.State -eq 'Unavailable') { 'Previous pointer unavailable' } else { 'No deployment recorded' }
                     'Pipeline'     = if ($env:CI_PIPELINE_ID) { "[$($env:CI_PIPELINE_ID)]($($env:CI_PIPELINE_URL))" } else { '' }
                 })
         }
@@ -866,6 +923,9 @@ catch {
             'Error'       = $_.Exception.Message
         })
     throw
+    }
+    finally {
+        Clear-AlmGitLabFederatedTokenFile
     }
 }
 

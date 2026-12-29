@@ -378,7 +378,7 @@ function Get-Alm4dCallerTemplateVersion {
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
-        $match = [regex]::Match($content, '(?im)(?:shared-template-version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
+        $match = [regex]::Match($content, '(?im)(?:shared-template-version|shared_template_version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
         if ($match.Success) { return $match.Groups['version'].Value }
     }
     return ''
@@ -396,7 +396,8 @@ function Get-Alm4dVersionState {
     $ref = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')
     if ([string]::IsNullOrWhiteSpace($ref)) { $ref = [string]$Target.Ref }
     $callerTemplateVersion = Get-Alm4dCallerTemplateVersion -Target $Target
-    $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion
+    $requiredCapability = if ($Target.Provider -eq 'GitLab' -or ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'provider') -ieq 'GitLab')) { 'gitlab' } else { '' }
+    $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion -RequiredCapability $requiredCapability
     # Offer only releases whose workflows and pipelines this checkout can generate.
     $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $resolvedProfile)
     $compatibleUpgrades = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($upgradeOptions | ForEach-Object { [string]$_.Label }))

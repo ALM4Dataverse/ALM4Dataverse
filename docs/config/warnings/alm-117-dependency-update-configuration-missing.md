@@ -2,7 +2,7 @@
 
 [Configuration warnings](../configuration-warnings.md) | Reported by BUILD and guided setup.
 
-The repository uses npm, NuGet, GitHub Actions, Dev Container, Docker or Terraform files, but its checked-in dependency update configuration does not enable updates for that technology. The check reads Dependabot or Renovate configuration and checks that an active entry covers the detected files.
+The repository uses npm, NuGet, GitHub Actions, GitLab CI, Dev Container, Docker or Terraform files, but its checked-in dependency update configuration does not enable updates for that technology. The check reads Dependabot or Renovate configuration and checks that an active entry covers the detected files. On GitLab, Dependabot configuration is inactive; use Renovate configuration such as `.gitlab/renovate.json` or a root `renovate.json`.
 
 ## Potential impact
 
@@ -27,7 +27,7 @@ updates:
       interval: "weekly"
 ```
 
-On Azure DevOps, Dependabot configuration counts only when a checked-in pipeline invokes the `dependabot` task. For Renovate, use a standard Renovate config file or a `renovate` section in the root `package.json`, and ensure the matching manager is enabled. An entry with `open-pull-requests-limit: 0`, `enabled = false`, an `enabledManagers` list that omits the manager, or `ignorePaths` that excludes the file does not count. Malformed configuration files cannot provide coverage.
+On Azure DevOps, Dependabot configuration counts only when a checked-in pipeline invokes the `dependabot` task. On GitLab, use Renovate or GitLab dependency scanning; a GitHub Dependabot file is not active. For Renovate, use a standard Renovate config file or a `renovate` section in the root `package.json`, and ensure the matching manager is enabled. An entry with `open-pull-requests-limit: 0`, `enabled = false`, an `enabledManagers` list that omits the manager, or `ignorePaths` that excludes the file does not count. Malformed configuration files cannot provide coverage.
 
 This is a repository-file advisory: it does not prove that the Renovate app or a platform setting is enabled, and it does not evaluate every Renovate `extends` or `packageRules` combination.
 

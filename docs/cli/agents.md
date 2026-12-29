@@ -31,7 +31,7 @@ Do not guess flags. Read the command's schema entry or `help` first.
 
 ## Always Pass A Target
 
-Repository commands require exactly one of `--local`, `--github`, `--azdo` or
+Repository commands require exactly one of `--local`, `--github`, `--azdo`, `--gitlab` or
 `--context`. There is no implicit working-directory target. Commands that create a
 repository, project or extension use the selector to name the destination.
 
@@ -196,8 +196,8 @@ from another unless exported with `plan export` and imported with `plan import`.
   copy from upstream after planning and confirmation. Rebase, reset and backup plans
   remain blocked with guidance.
 - `approval approve` submits an Azure DevOps approval as the signed-in user. Don't run an
-  agent in a session that belongs to a deployment approver. On GitHub the command isn't
-  implemented; people approve in the environment's review page.
+  agent in a session that belongs to a deployment approver. On GitHub and GitLab the
+  command isn't implemented; people approve in the platform's environment or review page.
 - `run watch` reports one state snapshot; use `run show` or `run logs` when polling
   from an automation loop.
 - `dashboard` (and `dashboard open`) launches an interactive process for a person.

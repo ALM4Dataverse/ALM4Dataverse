@@ -20,6 +20,11 @@ BeforeAll {
             $sharedUrl = 'https://github.com/example/shared.git'
             $sharedName = 'example/shared'
         }
+        elseif ($Provider -eq 'GitLab') {
+            $appUrl = 'https://gitlab.com/example/sub/app.git'
+            $sharedUrl = 'https://gitlab.com/example/sub/shared.git'
+            $sharedName = 'example/sub/shared'
+        }
         else {
             $appUrl = 'git@ssh.dev.azure.com:v3/example/Example%20Project/App'
             $sharedUrl = 'git@ssh.dev.azure.com:v3/example/Example%20Project/Shared%20Repo'
@@ -100,6 +105,33 @@ Describe 'Application CLI launcher' {
         $result.ConfigText | Should -Not -Match "ref = 'main'"
         $result.Source | Should -Not -Exist
         (Get-Content -LiteralPath $fixture.Config -Raw) | Should -Be $before
+    }
+
+    It 'runs the shared CLI for a GitLab nested-group repository tag and treats --gitlab as an explicit target' {
+        $fixture = Initialize-LauncherFixture -Provider GitLab -Reference 'v1.2.3'
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'tag', 'v1.2.3')
+        Set-Content -LiteralPath (Join-Path $fixture.Shared 'marker.txt') -NoNewline 'newer source'
+        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Newer source')
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'branch', 'v1.2.3')
+        Set-Content -LiteralPath (Join-Path $fixture.Shared '.gitlab-ci.yml') "variables:`n  ALM_SHARED_TEMPLATE_VERSION: '15'"
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'tag', '-f', 'v1.2.3', 'HEAD~1')
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'add', '.gitlab-ci.yml')
+        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'GitLab pipeline')
+
+        $result = & $script:launcher -RepositoryPath $fixture.Application setup --gitlab example/sub/app
+
+        $result.Marker | Should -Be 'configured source'
+        $result.Arguments | Should -Contain '--gitlab'
+        $result.Arguments | Should -Not -Contain '--local'
+        $result.Arguments | Should -Not -Contain '--config-source'
+
+        $script:fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $script:fixtureRoot -Force
+        $fixture2 = Initialize-LauncherFixture -Provider GitLab -Reference 'main'
+        $result2 = & $script:launcher -RepositoryPath $fixture2.Application
+        $result2.Arguments[0] | Should -Be '--local'
+        $result2.ConfigText | Should -Match "provider = 'GitLab'"
+        $result2.ConfigText | Should -Match "repository = 'example/sub/shared'"
     }
 
     It 'runs the shared CLI for an Azure DevOps branch and supplies the local target without arguments' {

@@ -200,6 +200,28 @@ Describe 'GitLab setup repository API' {
         { New-GitLabProject -ProjectPath 'invalid' } | Should -Throw '*group/project format*'
     }
 
+    It 'paginates project variables and validates masking and protected environment failures' {
+        $env:GITLAB_TOKEN = 'token'
+        Mock Invoke-GitLabApi {
+            param($Path, $Method = 'GET', $Body, [switch]$AllowNotFound, [switch]$AllowForbidden, [switch]$RawText)
+            $null = @($Method, $Body, $AllowNotFound, $AllowForbidden, $RawText)
+            if ($Path -like 'projects/acme%2Fapp/variables?per_page=100&page=1') { return @(1..100 | ForEach-Object { @{ key = "K$_"; value = 'v'; environment_scope = '*' } }) }
+            if ($Path -like 'projects/acme%2Fapp/variables?per_page=100&page=2') { return @(@{ key = 'K101'; value = 'v'; environment_scope = '*' }) }
+            if ($Path -like 'projects/acme%2Fapp/environments?*') { return @() }
+            if ($Path -like 'projects/acme%2Fapp/protected_environments/*') { return $null }
+            if ($Path -like 'projects/acme%2Fapp/protected_environments' -and $Method -eq 'POST') {
+                throw 'protected environment creation failed'
+            }
+            return @{ id = 1 }
+        }
+        @(Get-GitLabProjectVariable -ProjectPath 'acme/app').Count | Should -Be 101
+        Test-GitLabMaskableVariableValue -Value 'long-secret' -Name 'SECRET' | Should -BeTrue
+        Test-GitLabMaskableVariableValue -Value 'short' -Name 'SECRET' | Should -BeFalse
+        Test-GitLabMaskableVariableValue -Value 'CI_JOB_TOKEN' -Name 'SECRET' | Should -BeFalse
+        Test-GitLabMaskableVariableValue -Value 'SECRET' -Name 'SECRET' | Should -BeFalse
+        { Initialize-GitLabEnvironment -ProjectPath 'acme/app' -EnvironmentName 'TEST' -Protect } | Should -Throw '*protected environment creation failed*'
+    }
+
     It 'configures clone credentials and clones, fetches and checks out a project' {
         $root = Join-Path $TestDrive ("gitlab-remote-" + [guid]::NewGuid().ToString('n'))
         $bare = Join-Path $root 'acme/app.git'
@@ -324,10 +346,16 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
         $yaml | Should -Match "ALM_SHARED_REPOSITORY: 'acme/shared'"
         $yaml | Should -Match "ALM_SHARED_REF: 'stable'"
         $yaml | Should -Match "ALM_SHARED_TEMPLATE_VERSION: '15'"
-        $yaml | Should -Match "ALM_DEFAULT_BRANCH: 'main'"
-        $yaml | Should -Match "ALM_REQUIRES_DATAVERSE: 'false'"
-        $yaml | Should -Match "ALM_DEPLOYMENT_PROMOTION_MODE: 'environment-approval'"
-        $yaml | Should -Match "ALM_PROTECTED_ENVIRONMENTS: 'false'"
+        $yaml | Should -Match '\$user = if \(\$env:GITLAB_SHARED_TOKEN -or \$env:GITLAB_TOKEN -or \$env:GL_TOKEN -or \$env:GITLAB_PAT\) \{ ''oauth2'' \} else \{ ''gitlab-ci-token'' \}'
+        $yaml | Should -Match '\$basic = \[Convert\]::ToBase64String\(\[Text\.Encoding\]::ASCII\.GetBytes\("\$\(\$user\):\$token"\)\)'
+        $yaml | Should -Match 'ALM_DEFAULT_BRANCH: ''main'''
+        $yaml | Should -Match 'ALM_REQUIRES_DATAVERSE: ''false'''
+        $yaml | Should -Match 'ALM_DEPLOYMENT_PROMOTION_MODE: ''environment-approval'''
+        $yaml | Should -Match 'ALM_PROTECTED_ENVIRONMENTS: ''false'''
+        $yaml | Should -Match "(?ms)^deploy-test:.*?\`$CI_PIPELINE_SOURCE == \`"web\`".*?\n\s+when: on_success"
+        $yaml | Should -Match '\$CI_COMMIT_REF_NAME == "main" \|\| \$ALM_BRANCH == "main"'
+        $manualYaml = Get-GitLabPipelineYaml -SharedRepository 'acme/shared' -SharedRef 'stable' -BranchDefinitions $branches -PromotionMode 'manual' -UseProtectedEnvironments $true -RequiresDataverse $true -Playwright $null -DefaultBranch 'main' -RunnerConfiguration @{} -SharedTemplateVersion '15'
+        $manualYaml | Should -Match "(?ms)^deploy-test:.*?\`$CI_PIPELINE_SOURCE == \`"web\`".*?\n\s+when: manual"
         $yaml | Should -Match 'tags: \[''windows''\]'
         $yaml | Should -Match "image: 'mcr.microsoft.com/powershell:latest'"
         $yaml | Should -Match "tags: \['windows', 'deploy'\]"
@@ -428,58 +456,74 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
         $empty = Get-GitLabSetupState -RepoRoot $repo -Config @{ GitLabDeploymentPromotionMode = 'environment-approval'; GitLabUseProtectedEnvironments = $false }
         $empty.PromotionMode | Should -Be 'environment-approval'
         $empty.UseProtectedEnvironments | Should -BeFalse
+
+        $baselineRepo = Join-Path $TestDrive ("gitlab-baseline-" + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $baselineRepo -Force
+        Set-Content -LiteralPath (Join-Path $baselineRepo 'alm-config.psd1') -Value "@{ provider = 'GitLab'; repository = 'acme/shared'; ref = 'main'; branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST'); buildValidation = @{ environmentName = 'Build-main'; baselineRelease = '@TEST' } } } }"
+        $baselineState = Get-GitLabSetupState -RepoRoot $baselineRepo
+        $baselineState.BranchStates[0].BuildValidationBaselineRelease | Should -Be '@TEST'
+        @(Get-GitLabBranchDefinitionsFromConfig -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $baselineRepo 'alm-config.psd1')))[0].BuildValidationBaselineRelease | Should -Be '@TEST'
     }
 
     It 'configures environment credentials for Dataverse and non-Dataverse targets' {
-        Mock Read-TextWithDefault {
-            param($Prompt)
-            switch -Wildcard ($Prompt) {
-                "Dataverse URL*" { return 'https://test.example.invalid' }
-                "Power Platform environment ID*" { return 'env-id' }
-                "Service account UPN*" { return 'svc@example.invalid' }
-                "Service account business unit*" { return 'BU' }
-                "Entra application*" { return 'app-id' }
-                "Entra tenant ID*" { return 'tenant-id' }
-                default { return '' }
-            }
-        }
         Mock Read-Host {
             $secure = [System.Security.SecureString]::new()
             foreach ($character in 'client-secret'.ToCharArray()) { $secure.AppendChar($character) }
             return $secure
         }
-        Mock Select-FromMenu { 1 }
         Mock Initialize-GitLabEnvironment { }
         $script:variableCalls = [System.Collections.Generic.List[object]]::new()
         Mock Set-GitLabProjectVariable {
-            $script:variableCalls.Add([pscustomobject]@{ Name = $Name; Value = $Value; Secret = [bool]$Secret })
+            $script:variableCalls.Add([pscustomobject]@{ Name = $Name; Value = $Value; Secret = [bool]$Secret; Protected = [bool]$Protected })
         }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -TenantId 'tenant-id' -ProtectEnvironment
-        @($script:variableCalls | Where-Object { $_.Name -eq 'AZURE_CLIENT_SECRET' -and $_.Secret }).Count | Should -Be 1
+        $dataverseInitial = @{
+            DataverseUrl = 'https://test.example.invalid'
+            ServiceAccountUPN = 'svc@example.invalid'
+            ServiceAccountBusinessUnit = 'BU'
+            ClientId = 'app-id'
+            TenantId = 'tenant-id'
+            Authentication = 'secret'
+        }
+        Mock Select-FromMenu { 6 }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -TenantId 'tenant-id' -ProtectEnvironment -InitialValues $dataverseInitial
+        @($script:variableCalls | Where-Object { $_.Name -eq 'AZURE_CLIENT_SECRET' -and $_.Secret -and -not $_.Protected }).Count | Should -Be 1
         @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSE_URL' }).Count | Should -Be 1
         @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSESERVICEACCOUNTUPN' }).Count | Should -Be 1
 
         $script:variableCalls.Clear()
-        Mock Select-FromMenu { 0 }
+        Mock Select-FromMenu { 6 }
         Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
         Mock Add-EntraIdFederatedCredential { }
         Mock Get-GitLabBaseUrl { 'https://gitlab.example.com' }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $true
+        $wifInitial = @{
+            DataverseUrl = 'https://test.example.invalid'
+            ServiceAccountUPN = 'svc@example.invalid'
+            ClientId = 'app-id'
+            TenantId = 'tenant-id'
+            Authentication = 'wif'
+        }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $true -InitialValues $wifInitial
         Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'alm4d-TEST-main' }
         Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $true -WarningVariable branchWarning -WarningAction SilentlyContinue
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $true -InitialValues $wifInitial -WarningVariable branchWarning -WarningAction SilentlyContinue
         ($branchWarning -join ' ') | Should -BeLike '*branch name is required*'
 
         $script:variableCalls.Clear()
         Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
-        Mock Select-FromMenu { 0 }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $false
+        Mock Select-FromMenu { 4 }
+        $nonDataverseInitial = @{
+            PowerPlatformEnvironmentId = 'env-id'
+            ClientId = 'app-id'
+            TenantId = 'tenant-id'
+            Authentication = 'wif'
+        }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $false -InitialValues $nonDataverseInitial
         @($script:variableCalls | Where-Object { $_.Name -eq 'POWER_PLATFORM_ENVIRONMENT_ID' -and $_.Value -eq 'env-id' }).Count | Should -Be 1
         @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSE_URL' }).Count | Should -Be 0
 
         $script:variableCalls.Clear()
-        Mock Select-FromMenu { 2 }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST'
+        Mock Select-FromMenu { 7 }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -InitialValues $dataverseInitial
         $script:variableCalls.Count | Should -Be 0
     }
 
@@ -502,11 +546,85 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
         $preview.Published | Should -BeFalse
         $committed = Invoke-GitLabApplyConfig -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot (Join-Path $script:repoRoot 'copy-to-your-repo') -Commit
         $committed.Published | Should -BeTrue
-        Should -Invoke Publish-GitLabRepoChange -Times 1 -Exactly -ParameterFilter { $Mode -eq 'Direct' -and $TargetBranch -eq 'main' }
+        Should -Invoke Publish-GitLabRepoChange -Times 1 -Exactly -ParameterFilter { $Mode -eq 'PullRequest' -and $TargetBranch -eq 'main' -and $BranchName -like '*apply-config-*' }
 
         $missing = Join-Path $TestDrive ("gitlab-missing-" + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $missing -Force
         { Invoke-GitLabApplyConfig -ProjectPath 'acme/app' -CloneRoot $missing -CopyRoot (Join-Path $script:repoRoot 'copy-to-your-repo') } | Should -Throw '*alm-config.psd1 was not found*'
+    }
+
+    It 'reviews ApplyConfig changes and publishes the selected merge request plan' {
+        $repo = New-GitLabTestConfig
+        & git -C $repo init --quiet
+        & git -C $repo config user.email 'fixture@example.invalid'
+        & git -C $repo config user.name 'Fixture'
+        & git -C $repo add alm-config.psd1
+        & git -C $repo commit --quiet -m 'Base'
+        Mock Show-SetupChangeReview { }
+        Mock Get-SetupSingleBranchPublishPlan {
+            [pscustomobject]@{
+                Mode = 'PullRequest'; BranchName = 'feature/apply-config'; TargetBranch = 'main'
+                CommitMessage = 'Apply'; PullRequestTitle = 'Apply'; PullRequestDescription = 'Generated changes'
+            }
+        }
+        Mock Get-SetupReviewPublicationTarget { [pscustomobject]@{ Mode = 'PullRequest' } }
+        Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $true; ActionCount = 2 } }
+        Mock Publish-GitLabRepoChange {
+            [pscustomobject]@{ Published = $true; Mode = $Mode; Branch = $BranchName; Commit = 'abc'; PullRequestUrl = 'https://gitlab.com/acme/app/-/merge_requests/1'; Message = 'Published.' }
+        }
+        $result = Invoke-GitLabApplyConfig -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot (Join-Path $script:repoRoot 'copy-to-your-repo')
+        $result.Published | Should -BeTrue
+        Should -Invoke Show-SetupChangeReview -Times 1 -Exactly
+        Should -Invoke Confirm-SetupApplyPlan -Times 1 -Exactly
+        Should -Invoke Publish-GitLabRepoChange -Times 1 -Exactly -ParameterFilter { $Mode -eq 'PullRequest' -and $BranchName -eq 'feature/apply-config' -and $TargetBranch -eq 'main' }
+    }
+
+    It 'does not publish ApplyConfig changes when confirmation is declined' {
+        $repo = New-GitLabTestConfig
+        & git -C $repo init --quiet
+        & git -C $repo config user.email 'fixture@example.invalid'
+        & git -C $repo config user.name 'Fixture'
+        & git -C $repo add alm-config.psd1
+        & git -C $repo commit --quiet -m 'Base'
+        Mock Show-SetupChangeReview { }
+        Mock Get-SetupSingleBranchPublishPlan {
+            [pscustomobject]@{ Mode = 'Direct'; BranchName = 'main'; TargetBranch = 'main'; CommitMessage = 'Apply'; PullRequestTitle = ''; PullRequestDescription = '' }
+        }
+        Mock Get-SetupReviewPublicationTarget { [pscustomobject]@{ Mode = 'Direct' } }
+        Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $false; ActionCount = 2 } }
+        Mock Publish-GitLabRepoChange { throw 'Publish should not run when confirmation is declined.' }
+        $result = Invoke-GitLabApplyConfig -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot (Join-Path $script:repoRoot 'copy-to-your-repo')
+        $result.Published | Should -BeFalse
+        $result.Mode | Should -Be 'Cancelled'
+        Should -Invoke Publish-GitLabRepoChange -Times 0 -Exactly
+    }
+
+    It 'preserves committed solution check and baseline settings when applying configuration' {
+        $repo = Join-Path $TestDrive ("gitlab-apply-preserve-" + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $repo -Force
+        Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Value "@{ provider = 'GitLab'; repository = 'acme/shared'; ref = 'main'; solutionCheck = @{ enabled = `$true }; branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST'); buildValidation = @{ environmentName = 'Build-main'; baselineRelease = '@TEST' } } } }"
+        & git -C $repo init --quiet
+        & git -C $repo config user.email 'fixture@example.invalid'
+        & git -C $repo config user.name 'Fixture'
+        & git -C $repo add alm-config.psd1
+        & git -C $repo commit --quiet -m 'Base'
+        Mock Publish-GitLabRepoChange {
+            [pscustomobject]@{ Published = $true; Mode = $Mode; Branch = $BranchName; Commit = 'abc'; PullRequestUrl = ''; Message = 'Published.' }
+        }
+        $committed = Invoke-GitLabApplyConfig -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot (Join-Path $script:repoRoot 'copy-to-your-repo') -Commit
+        $committed.Published | Should -BeTrue
+        $configText = Get-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Raw
+        $configText | Should -Match 'enabled = \$true'
+        $configText | Should -Match "'baselineRelease'\s*=\s*'@TEST'"
+        Test-Path -LiteralPath (Join-Path $repo '.gitlab-ci.yml') | Should -BeTrue
+    }
+
+    It 'declares TargetRef and validates GitLab target selection parameters' {
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'setup-gitlab.ps1'), [ref]$tokens, [ref]$parseErrors)
+        @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Contain 'TargetRef'
+        @($parseErrors).Count | Should -Be 0
     }
 
     It 'builds the GitLab project dashboard snapshot and reports API failures as issues' {
@@ -566,8 +684,25 @@ Describe 'GitLab setup common integration' {
         (Get-AlmVersionProfileFeatureLabel -Capability 'gitlab') | Should -Be 'GitLab CI'
         (Test-AlmVersionProfileCapability -ProfileId 'current' -Capability 'gitlab') | Should -BeTrue
         (Test-AlmVersionProfileCapability -ProfileId 'v1.58.2' -Capability 'gitlab') | Should -BeFalse
+        (Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '15').Capabilities | Should -Not -Contain 'gitlab'
+        $gitLabCommitProfile = Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '15' -RequiredCapability 'gitlab'
+        $gitLabCommitProfile.Supported | Should -BeTrue
+        $gitLabCommitProfile.Capabilities | Should -Contain 'gitlab'
+        @($gitLabCommitProfile.PinOptions).Count | Should -Be 0
+        $missingGitLabProfile = Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '99' -RequiredCapability 'gitlab'
+        $missingGitLabProfile.Supported | Should -BeFalse
         (Test-AlmSetupFeatureConfigured -Capability 'gitlab' -Configuration @{ provider = 'GitLab' }) | Should -BeTrue
         (Test-AlmSetupFeatureConfigured -Capability 'gitlab' -Configuration @{ provider = 'GitHub' }) | Should -BeFalse
         @(Get-AlmUnsupportedConfigKey -Config @{ provider = 'GitLab' } -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.58.2')).Key | Should -Contain 'provider'
+        $templateConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $script:repoRoot 'copy-to-your-repo/alm-config.psd1')
+        @(Get-AlmUnsupportedConfigKey -Config $templateConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.58.2')).Count | Should -Be 0
+        $oldGitLabProfile = Resolve-AlmVersionProfile -Ref 'v1.58.2' -RequiredCapability 'gitlab'
+        $oldGitLabProfile.Supported | Should -BeFalse
+        $oldGitLabState = Resolve-AlmSetupVersionState -Ref 'v1.58.2' -RequiredCapability 'gitlab'
+        $oldGitLabState.Supported | Should -BeFalse
+        $mainGitLabState = Resolve-AlmSetupVersionState -Ref 'main' -RequiredCapability 'gitlab'
+        @($mainGitLabState.PinOptions).Count | Should -Be 0
+        $preflight = Invoke-SetupVersionPreflight -Ref 'v1.58.2' -RequiredCapability 'gitlab' -NonInteractive
+        $preflight.VersionState.Supported | Should -BeFalse
     }
 }

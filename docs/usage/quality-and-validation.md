@@ -116,7 +116,8 @@ deliberately failing test and confirm that BUILD fails.
 
 - **.NET Framework tests need a Windows job.** Test projects that setup scaffolds target `net48`, and
   GitHub jobs run on Ubuntu by default. Set the `build` and `import` jobs to a Windows
-  [runner](../setup/advanced-settings.md#job-runners).
+  [runner](../setup/advanced-settings.md#job-runners). GitLab jobs run only on runners matching
+  their configured tags or image; the default `windows` tag selects a Windows runner.
 - **IMPORT runs `preBuild` hooks too**, so a failing test also stops an IMPORT.
 - **Node.js comes from the runner** unless BUILD already installs it for Code Apps, code sites or
   Playwright tests.

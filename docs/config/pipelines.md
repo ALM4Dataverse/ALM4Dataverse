@@ -315,7 +315,7 @@ downloads and all CMR API calls). Idempotent GET and HEAD requests, including CM
 GET calls, retry transient network, timeout, 408, 425, 429 and selected 5xx failures up
 to three total attempts; token endpoint POST requests explicitly opt into the same small
 bounded retry. Other mutations are attempted once and are never replayed implicitly. This
-retry policy does not wrap interactive `alm4d` CLI calls to GitHub or Azure DevOps, setup authentication
+retry policy does not wrap interactive `alm4d` CLI calls to GitHub, Azure DevOps or GitLab, setup authentication
 helpers or the upstream-release fork automation, which rely on their command or platform
 timeouts.
 
@@ -330,7 +330,8 @@ Azure DevOps pipelines, jobs are shared across branches: `apply-config`, `export
 `build`, `import`, `test` when Playwright UI tests are enabled, and one
 `deploy-<environment>` and `compare-<environment>` job per unique deployment environment
 used by the configured branches. Rules compare `CI_COMMIT_REF_NAME` against the configured
-branch list, so only matching branch jobs run.
+branch list, so only matching branch jobs run. Deployment and comparison rules also match
+an explicit `ALM_BRANCH` override.
 
 GitLab environment names follow fixed conventions so one job can run for many branches.
 The development environment for a branch must be `Dev-<branch>`, and a branch's BUILD
@@ -351,7 +352,7 @@ The generated pipeline declares these variables:
 | `ALM_SHARED_TEMPLATE_VERSION` | Shared template version the pipeline was generated for; a mismatch stops the job with a regeneration instruction. |
 | `ALM_OPERATION` | Optional operation selector: `export`, `build`, `deploy`, `import`, `compare`, `test` or `apply-config`. |
 | `ALM_ENVIRONMENT` | Target environment for `deploy` or `compare`. |
-| `ALM_BRANCH` | Source branch for `deploy` or `compare`. |
+| `ALM_BRANCH` | Source branch for `deploy` or `compare`; overrides the pipeline ref when set. |
 | `ALM_BUILD_ID` | Optional BUILD pipeline ID for `deploy` or `compare`. |
 | `ALM_COMMIT_MESSAGE` | Commit message for `export`. |
 | `ALM_DEFAULT_BRANCH` | Repository default branch passed to the job scripts. |
@@ -363,8 +364,21 @@ The `build` or `build-validation` job runs automatically on pushes to configured
 and can be run manually or through the API. Other jobs are manual in web pipelines and run
 automatically when the matching `ALM_OPERATION` variable is supplied and
 `CI_COMMIT_REF_NAME` is a configured branch. Deploy and compare jobs also match
-`ALM_ENVIRONMENT`, so run them from a branch that owns the environment. Deployment jobs
-create or update the annotated `deployed/<environment>` tag after success.
+`ALM_ENVIRONMENT`, so run them from a branch that owns the environment. `ALM_BRANCH`
+overrides the source branch recorded and used by deploy and compare jobs; when
+omitting it, the pipeline ref (`CI_COMMIT_REF_NAME`) is used.
+
+Deployment job rules depend on `GitLabDeploymentPromotionMode`. In `manual` mode each
+`deploy-<environment>` job is `when: manual` in a matching web pipeline and runs
+automatically for an API-triggered `ALM_OPERATION=deploy` pipeline. In
+`environment-approval` mode a matching web pipeline that supplies `ALM_ENVIRONMENT`
+starts the deployment job without a manual gate, so GitLab protected-environment
+approval rules pause it. `GitLabUseProtectedEnvironments` controls whether setup and
+environment provisioning protect deployment environments; approval rules themselves are
+configured in GitLab. Deployment jobs create or update the annotated
+`deployed/<environment>` tag after success, normalizing characters that are invalid in a
+Git tag to hyphens. DEPLOY reads only the pointer metadata for its summary and does not
+require the previous build's artifacts to remain available.
 
 The generated pipeline defines `id_tokens` for `ALM_OIDC_TOKEN` with audience
 `api://AzureADTokenExchange` in the shared `.alm-base` job. The shared scripts materialize
@@ -381,11 +395,14 @@ missing environment pointer warns and validates the candidate only.
 GitLab runner tags and optional job images come from `runner.GitLab` in
 `alm-config.psd1` and apply to each job scope. The default tag is `windows`. Jobs need
 PowerShell 7 on `PATH`. If a runner has no .NET 10 SDK, dependency installation downloads
-one into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds it to
-`PATH` and `DOTNET_ROOT`, which requires outbound access to `dot.net` on first use.
+the pinned official `dotnet-install` script from GitHub, verifies its SHA-256 checksum,
+installs the SDK into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds
+it to `PATH` and `DOTNET_ROOT`, which requires outbound access to GitHub on first use.
 Deployment, import, comparison and validation jobs with Azure identity variables also
 provision the configured infrastructure command-line tools, including Azure CLI, into the
-runner user's `~/.alm4dataverse/tools` cache. See
+runner user's `~/.alm4dataverse/tools` cache. Each job runs its operation scripts in one
+PowerShell process, so resolved environment values persist directly in that process;
+`ALM_CI_DEBUG=true` enables debug output. See
 [GitLab variables and secrets](gitlab-variables.md) and
 [GitLab manual setup](../setup/gitlab-manual-setup.md).
 

@@ -22,7 +22,7 @@ change to production, fix the permissions before you ask people to concentrate h
 
 Check these before you rely on that table:
 
-- **Existing sign-ins count.** An agent in your terminal can use your GitHub, Azure and Power
+- **Existing sign-ins count.** An agent in your terminal can use your GitHub, Azure, GitLab and Power
   Platform sign-ins. On Azure DevOps, `alm4d approval approve` submits an approval as the signed-in
   user. If you're an approver, don't run an agent in that session. Use a separate workspace and
   account.

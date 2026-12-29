@@ -183,7 +183,8 @@ function Resolve-AlmVersionProfile {
     [OutputType([hashtable])]
     param(
         [Parameter()][AllowEmptyString()][string]$Ref = '',
-        [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = ''
+        [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = '',
+        [Parameter()][AllowEmptyString()][string]$RequiredCapability = ''
     )
 
     $catalog = Get-AlmVersionProfileCatalog
@@ -194,10 +195,19 @@ function Resolve-AlmVersionProfile {
         $profileId = Find-AlmVersionProfileId -Version $releaseVersion
         if ($profileId) {
             $versionProfile = $catalog[$profileId]
+            $supportsRequiredCapability = [string]::IsNullOrWhiteSpace($RequiredCapability) -or
+                (Test-AlmVersionProfileCapability -ProfileId $profileId -Capability $RequiredCapability)
+            if ($supportsRequiredCapability) {
+                return @{
+                    Supported = $true; ProfileId = $profileId; Label = $normalized; ReleaseVersion = [string]$releaseVersion
+                    TemplateVersion = [string]$versionProfile.TemplateVersion
+                    Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($normalized)
+                }
+            }
             return @{
-                Supported = $true; ProfileId = $profileId; Label = $normalized; ReleaseVersion = [string]$releaseVersion
+                Supported = $false; ProfileId = ''; Label = ''; ReleaseVersion = [string]$releaseVersion
                 TemplateVersion = [string]$versionProfile.TemplateVersion
-                Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($normalized)
+                Capabilities = @(); Floating = $false; Ref = $Ref; PinOptions = @()
             }
         }
     }
@@ -205,6 +215,15 @@ function Resolve-AlmVersionProfile {
     foreach ($profileId in @($catalog.Keys)) {
         $versionProfile = $catalog[$profileId]
         if ($versionProfile.ContainsKey('Aliases') -and @($versionProfile.Aliases) -contains $normalized) {
+            $supportsRequiredCapability = [string]::IsNullOrWhiteSpace($RequiredCapability) -or
+                (Test-AlmVersionProfileCapability -ProfileId $profileId -Capability $RequiredCapability)
+            if (-not $supportsRequiredCapability) {
+                return @{
+                    Supported = $false; ProfileId = ''; Label = ''; ReleaseVersion = [string]$versionProfile.ReleaseVersion
+                    TemplateVersion = [string]$versionProfile.TemplateVersion
+                    Capabilities = @(); Floating = $true; Ref = $Ref; PinOptions = @()
+                }
+            }
             return @{
                 Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
                 ReleaseVersion = [string]$versionProfile.ReleaseVersion
@@ -216,16 +235,28 @@ function Resolve-AlmVersionProfile {
     # intrinsically fixed. Never infer a profile for an arbitrary tag or branch name:
     # an unrecognized ref must fail closed so setup asks the user to upgrade or pin.
     # Several profiles can share a template version. Use the oldest, because its
-    # capabilities are the only ones that every commit with that template has.
+    # capabilities are the only ones that every commit with that template has. When the
+    # caller asks for a platform-specific capability such as GitLab CI, select the
+    # oldest profile with that template version that also supports the capability.
     if ($normalized -match '^[a-fA-F0-9]{40}$' -and -not [string]::IsNullOrWhiteSpace($CallerTemplateVersion)) {
         foreach ($profileId in @($catalog.Keys)) {
             $versionProfile = $catalog[$profileId]
-            if ([string]$versionProfile.TemplateVersion -eq $CallerTemplateVersion) {
-                return @{
+            if ([string]$versionProfile.TemplateVersion -ne $CallerTemplateVersion) { continue }
+            if (-not [string]::IsNullOrWhiteSpace($RequiredCapability) -and
+                -not (Test-AlmVersionProfileCapability -ProfileId $profileId -Capability $RequiredCapability)) { continue }
+            $pinOptions = @()
+            $labelVersion = ConvertTo-AlmReleaseVersion -Ref ([string]$versionProfile.Label)
+            if ($null -ne $labelVersion) {
+                $labelProfileId = Find-AlmVersionProfileId -Version $labelVersion
+                if ($labelProfileId -and ([string]::IsNullOrWhiteSpace($RequiredCapability) -or
+                        (Test-AlmVersionProfileCapability -ProfileId $labelProfileId -Capability $RequiredCapability))) {
+                    $pinOptions = @([string]$versionProfile.Label)
+                }
+            }
+            return @{
                     Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
                     ReleaseVersion = [string]$versionProfile.ReleaseVersion
-                    Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($versionProfile.Label)
-                }
+                Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($pinOptions)
             }
         }
     }
@@ -425,10 +456,14 @@ function Get-AlmVersionProfileUpgradeOptions {
     [OutputType([object[]])]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all optional upgrade target profiles for a version profile.')]
     param(
-        [Parameter(Mandatory)][hashtable]$VersionProfile
+        [Parameter(Mandatory)][hashtable]$VersionProfile,
+        [Parameter()][AllowEmptyString()][string]$RequiredCapability = ''
     )
 
     $supportedProfiles = @(Get-AlmSupportedVersionProfiles)
+    if (-not [string]::IsNullOrWhiteSpace($RequiredCapability)) {
+        $supportedProfiles = @($supportedProfiles | Where-Object { Test-AlmVersionProfileCapability -ProfileId ([string]$_.ProfileId) -Capability $RequiredCapability })
+    }
     if ($VersionProfile.Supported -and $VersionProfile.Floating) { return @() }
     $currentVersion = if ($VersionProfile.ContainsKey('ReleaseVersion') -and $VersionProfile.ReleaseVersion) { [version][string]$VersionProfile.ReleaseVersion }
     elseif ($VersionProfile.ContainsKey('Ref')) { ConvertTo-AlmReleaseVersion -Ref ([string]$VersionProfile.Ref) }
@@ -457,8 +492,9 @@ function Get-AlmCallerTemplateVersion {
     .SYNOPSIS
         Reads the shared template version embedded in an application checkout.
     .DESCRIPTION
-        Inspects generated GitHub workflows and Azure DevOps pipelines without
-        executing setup code. Returns an empty string when no caller version is found.
+        Inspects generated GitHub workflows, Azure DevOps pipelines and the GitLab
+        pipeline without executing setup code. Returns an empty string when no caller
+        version is found.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -476,7 +512,7 @@ function Get-AlmCallerTemplateVersion {
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
-        $match = [regex]::Match($content, '(?im)(?:shared-template-version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
+        $match = [regex]::Match($content, '(?im)(?:shared-template-version|shared_template_version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
         if ($match.Success) { return [string]$match.Groups['version'].Value }
     }
     return ''
@@ -944,12 +980,21 @@ function Resolve-AlmSetupVersionState {
     param(
         [Parameter()][AllowEmptyString()][string]$Ref = '',
         [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = '',
-        [Parameter()][AllowEmptyString()][string]$TemplateVersion = ''
+        [Parameter()][AllowEmptyString()][string]$TemplateVersion = '',
+        [Parameter()][AllowEmptyString()][string]$RequiredCapability = ''
     )
 
-    $versionProfile = Resolve-AlmVersionProfile -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion
-    $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $versionProfile)
+    $versionProfile = Resolve-AlmVersionProfile -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion -RequiredCapability $RequiredCapability
+    $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $versionProfile -RequiredCapability $RequiredCapability)
     $pinOptions = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($versionProfile.PinOptions) -TemplateVersion $TemplateVersion)
+    if (-not [string]::IsNullOrWhiteSpace($RequiredCapability)) {
+        $pinOptions = @($pinOptions | Where-Object {
+                $pinVersion = ConvertTo-AlmReleaseVersion -Ref ([string]$_)
+                if ($null -eq $pinVersion) { return $false }
+                $pinProfileId = Find-AlmVersionProfileId -Version $pinVersion
+                return ($pinProfileId -and (Test-AlmVersionProfileCapability -ProfileId $pinProfileId -Capability $RequiredCapability))
+            })
+    }
     $warnings = @()
     if ($versionProfile.Supported -and $versionProfile.Floating) {
         $pinTarget = if ($upgradeOptions.Count -gt 0) { [string]$upgradeOptions[-1].Label } elseif ($pinOptions.Count -gt 0) { [string]$pinOptions[0] } else { '' }
@@ -1113,11 +1158,12 @@ function Invoke-SetupVersionPreflight {
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Ref,
         [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = '',
+        [Parameter()][AllowEmptyString()][string]$RequiredCapability = '',
         [Parameter()][switch]$SkipPrompt,
         [Parameter()][switch]$NonInteractive
     )
 
-    $versionState = Resolve-AlmSetupVersionState -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion
+    $versionState = Resolve-AlmSetupVersionState -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion -RequiredCapability $RequiredCapability
     $resolved = @{
         Ref                    = $Ref
         Changed                = $false
@@ -1132,7 +1178,7 @@ function Invoke-SetupVersionPreflight {
         # A repository without an existing configuration has no configured version yet.
         # Use the default shared branch so setup can continue to shared repository
         # selection instead of asking the user to upgrade an empty value.
-        $unconfiguredState = Resolve-AlmSetupVersionState -Ref 'main' -CallerTemplateVersion $CallerTemplateVersion
+        $unconfiguredState = Resolve-AlmSetupVersionState -Ref 'main' -CallerTemplateVersion $CallerTemplateVersion -RequiredCapability $RequiredCapability
         $unconfiguredState.Warnings = @()
         return @{
             Ref                   = 'main'
@@ -1202,7 +1248,7 @@ function Invoke-SetupVersionPreflight {
     if ($resolved.Action -in @('Upgrade', 'UpgradeRequired', 'Pin')) {
         $resolved.Ref = [string]$selectedChoice.Ref
         $resolved.Changed = $resolved.Ref -cne $Ref
-        $resolved.VersionState = Resolve-AlmSetupVersionState -Ref $resolved.Ref -CallerTemplateVersion $CallerTemplateVersion
+        $resolved.VersionState = Resolve-AlmSetupVersionState -Ref $resolved.Ref -CallerTemplateVersion $CallerTemplateVersion -RequiredCapability $RequiredCapability
     }
     return $resolved
 }
@@ -1244,14 +1290,15 @@ function Get-AlmUnsupportedConfigKey {
     )
     if ($null -eq $Config -or -not $VersionProfile.Supported) { return @() }
     $unsupported = @()
+    $providerIsGitLab = $Config.Contains('provider') -and ([string]$Config['provider']) -ieq 'GitLab'
     foreach ($key in @($Config.Keys)) {
         $capability = Get-AlmConfigKeyCapability -Key ([string]$key)
+        if ($capability -eq 'gitlab' -and -not $providerIsGitLab) { continue }
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $unsupported += [pscustomobject]@{ Key = [string]$key; Capability = $capability; Profile = [string]$VersionProfile.ProfileId }
         }
     }
-    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability 'gitlab') -and
-        $Config.Contains('provider') -and ([string]$Config['provider']) -ieq 'GitLab') {
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability 'gitlab') -and $providerIsGitLab) {
         $unsupported += [pscustomobject]@{ Key = 'provider'; Capability = 'gitlab'; Profile = [string]$VersionProfile.ProfileId }
     }
     $managedIdentitiesCapability = Get-AlmConfigKeyCapability -Key 'solutions.managedIdentities'

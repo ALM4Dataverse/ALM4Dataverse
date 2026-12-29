@@ -50,15 +50,15 @@ manually or through the GitLab API:
 | --- | --- |
 | `ALM_OPERATION` | `export`, `build`, `deploy`, `import`, `compare`, `test` or `apply-config`. |
 | `ALM_ENVIRONMENT` | Target environment for `deploy` or `compare`. |
-| `ALM_BRANCH` | Source branch for `deploy` or `compare`. Defaults to the pipeline ref. |
+| `ALM_BRANCH` | Source branch for `deploy` or `compare`; overrides the pipeline ref when set. |
 | `ALM_BUILD_ID` | Optional BUILD pipeline ID for `deploy` or `compare`. |
 | `ALM_COMMIT_MESSAGE` | Commit message for `export`. |
 
 ## Runner Tags
 
 The generated pipeline uses runner tag `windows` by default. Set `runner.GitLab` in
-`alm-config.psd1` or use the guided setup runner step to match your GitLab runners, for
-example:
+`alm-config.psd1` or use **Setup options > Job runners** in guided setup to match your
+GitLab runners, for example:
 
 ```powershell
 runner = @{

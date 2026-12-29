@@ -97,8 +97,9 @@ the module default applies; a present empty value is passed through and must
 still match the parameter type. Bicep string values are passed literally; for
 other types, supply JSON such as `true`, `42`, `[1,2]`, or `{"name":"example"}`.
 See [Bicep parameter types](#bicep-parameter-types). Configure
-target-specific values as CI variables or secrets. See [GitHub secrets](../config/github-secrets.md)
-and [Azure DevOps variable groups](../config/azdo-environment-variable-group.md#secret-values).
+target-specific values as CI variables or secrets. See [GitHub secrets](../config/github-secrets.md),
+[Azure DevOps variable groups](../config/azdo-environment-variable-group.md#secret-values) or
+[GitLab variables and secrets](../config/gitlab-variables.md).
 
 The shared dependency installer manages Azure CLI, Bicep CLI and Terraform for
 configured modules, and BUILD records the resolved versions in the artifact lock
@@ -167,10 +168,12 @@ locking and approval policy before enabling production deployments.
 
 The same artifact is promoted through environments. The deployment identity
 needs the Azure Resource Manager permissions required by the configured scope
-in addition to its Dataverse permissions. For GitHub Actions, the federated
+in addition to its Dataverse permissions. For GitHub Actions and GitLab CI, the federated
 application used by OIDC must be able to see the target subscription in its
 Azure CLI context and have a suitable role, such as Contributor, at the
-subscription or resource-group scope. Environment variables must be available
+subscription or resource-group scope. GitLab jobs materialize the job's `ALM_OIDC_TOKEN`
+into `AZURE_FEDERATED_TOKEN_FILE`; configure the federated credential for the project
+branch. Environment variables must be available
 to BUILD and each deployment target; hooks cannot provide missing values after
 validation.
 

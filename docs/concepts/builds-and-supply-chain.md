@@ -61,14 +61,15 @@ Months later, someone may ask what was deployed, who approved it and whether it 
 runs and their artifacts expire, and tags aren't packages: `deployed/PROD` still tells you which
 build was deployed after the files are gone.
 
-| Evidence | GitHub | Azure DevOps |
-| --- | --- | --- |
-| Package and Solution Checker report | Release assets until cleanup; Actions artifacts for 90 days | Pipeline artifacts, for as long as retention keeps the run |
-| Deployment receipt and UI test report | Actions artifacts for 30 days | Pipeline artifacts, for as long as retention keeps the run |
-| Approval and run logs | Kept under your GitHub retention settings | Kept under your Azure DevOps retention settings |
-| Build and deployment identity | Git tags, until someone deletes them | Git tags, until someone deletes them |
+| Evidence | GitHub | Azure DevOps | GitLab |
+| --- | --- | --- | --- |
+| Package and Solution Checker report | Release assets until cleanup; Actions artifacts for 90 days | Pipeline artifacts, for as long as retention keeps the run | BUILD job artifacts and release assets, kept according to job artifact retention |
+| Deployment receipt and UI test report | Actions artifacts for 30 days | Pipeline artifacts, for as long as retention keeps the run | Job artifacts for 30 days |
+| Approval and run logs | Kept under your GitHub retention settings | Kept under your Azure DevOps retention settings | Kept under your GitLab project retention settings |
+| Build and deployment identity | Git tags, until someone deletes them | Git tags, until someone deletes them | Git tags, releases and the `deployed/<environment>` pointer, until someone deletes them |
 
 The GitHub periods are what the workflows request; your organization's policy can shorten them.
+GitLab job artifacts and releases expire or are removed according to project retention settings.
 
 > [!WARNING]
 > **The previous production build isn't protected on GitHub.** Release cleanup keeps the newest ten
@@ -76,6 +77,8 @@ The GitHub periods are what the workflows request; your organization's policy ca
 > build is deployed, the one it replaced can be deleted as soon as ten newer builds exist on its
 > branch. If you'd need it for recovery or as a fixed baseline, raise the limit or copy the package
 > somewhere else first. See [Release cleanup](../usage/building-releases.md#github-release-cleanup).
+> GitLab retained BUILD artifacts expire by project retention, and DEPLOY reads only the
+> `deployed/<environment>` tag metadata so an expired previous artifact does not block a new deploy.
 
 Decide how long you must be able to answer those questions, then set retention or copy the evidence
 to match. For each production release, keep:
@@ -116,6 +119,7 @@ version, and update on a schedule.**
 | .NET SDK and NuGet packages for plug-ins | `global.json` and a NuGet lock file | Up to your projects. |
 | GitHub actions | A full commit SHA, because tags can move | Third-party actions inside the shared actions are pinned. Pin any you add. |
 | Azure DevOps tasks | Major version in YAML | The shared templates do this. Minor updates still arrive. |
+| GitLab job images | A digest or explicit tag where your runner policy allows it | Setup pins none; validate the image supplies the tools a job needs. |
 
 BUILD records the versions it resolved in the package's
 [dependency lock](../setup/runtime-dependencies.md#the-dependency-lock), and DEPLOY installs those.
@@ -161,10 +165,11 @@ possible.
   production. This is the control that matters most; see
   [identities and access](identities-and-access.md).
 - **Prefer workload identity federation to client secrets.** The job gets a short-lived token instead
-  of a password someone can copy. The trust is tied to a particular GitHub environment or Azure DevOps
-  service connection, so review it when you rename or add one.
+  of a password someone can copy. The trust is tied to a particular GitHub environment, Azure DevOps
+  service connection or GitLab project and branch, so review it when you rename or add one.
 - **Pass only the secrets a job needs.** GitHub jobs receive only the secrets named in `secrets-json`,
-  and Azure DevOps jobs only those listed in `secretVariables`. Keep both lists short.
+  Azure DevOps jobs only those listed in `secretVariables`, and GitLab jobs only environment-scoped
+  project variables and variables visible to that job. Keep those lists short.
 - **On Azure DevOps, authorize pipelines one at a time.** Don't open a production
   [service connection](../config/azdo-environment-service-connection.md#pipeline-access) or
   [variable group](../config/azdo-environment-variable-group.md#permissions-and-checks) to every
@@ -175,6 +180,10 @@ possible.
   alone doesn't separate a feature branch from `main`. Check that
   [your GitHub plan](../setup/github-manual-setup.md#github-licence-limitations) supports environment
   branch rules.
+- **On GitLab, limit who can run pipelines and change `.gitlab-ci.yml`.** Protect deployment branches
+  and environments. Environment-scoped variables and protected environments keep production values
+  away from ordinary branches; project member roles control who can edit CI configuration, variables
+  and merge requests.
 
 ## Protect Code That Has Deployment Rights
 
@@ -189,8 +198,8 @@ the deployment identity. Give these the same protection as production access:
 pipelines, but it doesn't add branch protection or required reviewers. At a minimum:
 
 1. Require a pull request with at least one other reviewer on every branch that deploys.
-2. Add those paths to `CODEOWNERS` on GitHub, or to a path-filtered required reviewer policy on Azure
-   DevOps, so that someone who understands them has to look.
+2. Add those paths to `CODEOWNERS` on GitHub, to a path-filtered required reviewer policy on Azure
+   DevOps, or to GitLab merge request approval rules, so that someone who understands them has to look.
 3. Limit who can move or delete `deployed/*`, `alm4dv/*` and version tags, and who can delete Releases
    or pipeline runs. BUILD and DEPLOY identities still need to write their tags.
 4. Keep the right to approve a deployment separate from the right to change what the deployment runs.
@@ -215,6 +224,8 @@ builds. If you need one:
 
 > [!CAUTION]
 > Never run code from an untrusted pull request on a runner, or in a job, that can reach deployment
-> credentials. The generated GitHub BUILD has no `pull_request` trigger. If you add pull request
-> validation, run it without environment secrets. See GitHub's
+> credentials. The generated GitHub BUILD has no `pull_request` trigger. GitLab pipelines run from
+> pushes or merge-request refs according to the generated branch rules; keep production variables
+> environment-scoped and protected. If you add pull request validation, run it without environment
+> secrets. See GitHub's
 > [secure use reference](https://docs.github.com/en/actions/reference/security/secure-use).

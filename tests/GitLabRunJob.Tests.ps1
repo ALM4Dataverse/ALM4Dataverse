@@ -7,9 +7,9 @@ BeforeAll {
         param()
         $names = @(
             'ALM_GITLAB_JOB_SKIP_MAIN', 'GITLAB_PUSH_TOKEN', 'GITLAB_TOKEN', 'GL_TOKEN', 'GITLAB_PAT',
-            'CI_JOB_TOKEN', 'CI_API_V4_URL', 'CI_PROJECT_ID', 'CI_PROJECT_PATH', 'CI_PROJECT_DIR',
+            'CI_JOB_TOKEN', 'CI_API_V4_URL', 'CI_SERVER_URL', 'CI_PROJECT_ID', 'CI_PROJECT_PATH', 'CI_PROJECT_DIR',
             'CI_PIPELINE_ID', 'CI_PIPELINE_IID', 'CI_PIPELINE_URL', 'CI_COMMIT_REF_NAME', 'CI_COMMIT_SHA',
-            'CI_DEFAULT_BRANCH', 'ALM_DEFAULT_BRANCH', 'ALM_ENVIRONMENT', 'ALM_ENVIRONMENT_NAME',
+            'CI_DEFAULT_BRANCH', 'ALM_DEFAULT_BRANCH', 'ALM_BRANCH', 'ALM_ENVIRONMENT', 'ALM_ENVIRONMENT_NAME',
             'ALM_BUILD_ID', 'ALM_COMMIT_MESSAGE', 'ALM_SHARED_REF', 'ALM_TIMING_SCOPE', 'DATAVERSE_URL',
             'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_CLIENT_SECRET'
         )
@@ -87,6 +87,14 @@ Describe 'GitLab job helpers' {
         Get-GitLabJobToken | Should -Be 'token'
         $env:GITLAB_PUSH_TOKEN = 'push'
         Get-GitLabJobToken | Should -Be 'push'
+        Get-GitLabJobGitUserName | Should -Be 'oauth2'
+        $env:GITLAB_PUSH_TOKEN = $null
+        $env:GITLAB_TOKEN = $null
+        $env:GL_TOKEN = $null
+        $env:GITLAB_PAT = $null
+        Get-GitLabJobGitUserName | Should -Be 'gitlab-ci-token'
+        $env:GITLAB_PAT = 'pat'
+        Get-GitLabJobGitUserName | Should -Be 'oauth2'
     }
 
     It 'calls GitLab job API endpoints and handles not-found responses' {
@@ -121,6 +129,10 @@ Describe 'GitLab job helpers' {
         Mock Invoke-AlmRestMethod { [pscustomobject]@{ ok = $true } }
         $null = Invoke-GitLabJobApi -Path 'user'
         Should -Invoke Invoke-AlmRestMethod -ParameterFilter { $Headers['JOB-TOKEN'] -eq 'job-token' }
+        $env:GITLAB_PUSH_TOKEN = 'push-token'
+        $null = Invoke-GitLabJobApi -Path 'user'
+        Should -Invoke Invoke-AlmRestMethod -ParameterFilter { $Headers['Authorization'] -eq 'Bearer push-token' -and -not $Headers.ContainsKey('JOB-TOKEN') }
+        $env:GITLAB_PUSH_TOKEN = $null
         $env:CI_JOB_TOKEN = $null
         { Invoke-GitLabJobApi -Path 'user' } | Should -Throw '*GitLab token is required*'
         $env:CI_PROJECT_ID = $null
@@ -204,6 +216,9 @@ Describe 'GitLab job helpers' {
                 return @([pscustomobject]@{ id = 120; name = 'build'; status = 'success'; artifacts_file = @{ filename = 'artifacts.zip' } })
             }
             if ($Path -like 'pipelines/12') { return [pscustomobject]@{ id = 12; status = 'failed' } }
+            if ($Path -like 'pipelines/13/jobs*') {
+                return @([pscustomobject]@{ id = 130; name = 'build-validation'; status = 'success'; artifacts_file = @{ filename = 'artifacts.zip' } })
+            }
             if ($Path.StartsWith('pipelines?ref=')) {
                 return @(
                     [pscustomobject]@{ id = 12; status = 'success' }
@@ -218,6 +233,7 @@ Describe 'GitLab job helpers' {
             Set-Content -LiteralPath (Join-Path $Destination 'build-version.json') -Value $metadata
         }
         (Find-GitLabBuildJob -PipelineId '11').id | Should -Be 19360430727
+        (Find-GitLabBuildJob -PipelineId '13').id | Should -Be 130
         $explicit = Resolve-GitLabBuildArtifact -Branch 'main' -PipelineId '11' -Destination (Join-Path $TestDrive 'artifact-explicit')
         $explicit.PipelineId | Should -Be '11'
         $explicit.JobId | Should -Be '19360430727'
@@ -248,6 +264,8 @@ Describe 'GitLab job helpers' {
             $null = New-Item -ItemType Directory -Path $Destination -Force
             return [pscustomobject]@{ PipelineId = $PipelineId; JobId = '110'; Version = '1.0.1-main'; Tag = 'v1.0.1-main'; Branch = 'main'; SourceCommit = ('a' * 40) }
         }
+        Get-GitLabDeploymentPointerTagName -Environment 'Test Env' | Should -Be 'deployed/Test-Env'
+        Get-GitLabDeploymentPointerTagName -Environment 'TEST' | Should -Be 'deployed/TEST'
         $existing = Resolve-GitLabBaselineArtifact -Environment 'TEST' -Destination (Join-Path $TestDrive 'baseline-test')
         $existing.State | Should -Be 'Available'
         $existing.BuildId | Should -Be '11'
@@ -550,6 +568,7 @@ Describe 'GitLab job operations' {
         Invoke-GitLabJobOperation -Operation Deploy -SourceDirectory $source -BranchName 'main' -EnvironmentName 'TEST'
         $script:summaryCalls[-1].Operation | Should -Be 'DEPLOY'
         $script:summaryCalls[-1].Fields.Baseline | Should -Be '10'
+        Should -Invoke Resolve-GitLabBaselineArtifact -ParameterFilter { $MetadataOnly }
         Should -Invoke Invoke-GitLabScriptFile -Times 1 -Exactly -ParameterFilter { $Path -like '*deploy.ps1' -and $Arguments.Operation -eq 'DEPLOY' -and $Arguments.ArtifactsPath -eq $artifacts }
         Should -Invoke Invoke-GitLabScriptFile -Times 1 -Exactly -ParameterFilter { $Path -like '*validate-deployment-inputs.ps1' -and $Arguments.RequireServiceAccount }
         Should -Invoke Invoke-GitLabScriptFile -Times 1 -Exactly -ParameterFilter { $Path -like '*connect-az.ps1' }
@@ -557,11 +576,20 @@ Describe 'GitLab job operations' {
         Should -Invoke New-GitLabTag -Times 1 -Exactly -ParameterFilter {
             $TagName -eq 'deployed/TEST' -and $Ref -eq ('a' * 40) -and $Message -match 'BUILD run: 11' -and $Message -match 'Release tag: v1.0.1-main'
         }
+        Invoke-GitLabJobOperation -Operation Deploy -SourceDirectory $source -BranchName 'main' -EnvironmentName 'Test Env'
+        Should -Invoke New-GitLabTag -Times 1 -Exactly -ParameterFilter { $TagName -eq 'deployed/Test-Env' }
 
         Mock Resolve-GitLabBaselineArtifact { [pscustomobject]@{ State = 'NoDeploymentRecorded'; BuildId = ''; JobId = ''; Tag = ''; SourceCommit = '' } }
         Mock Invoke-GitLabScriptFile { }
         Invoke-GitLabJobOperation -Operation Deploy -SourceDirectory $source -BranchName 'main' -EnvironmentName 'TEST'
         $script:summaryCalls[-1].Fields.Baseline | Should -Be 'No deployment recorded'
+
+        Mock Resolve-GitLabBaselineArtifact { throw 'deployment pointer metadata is unreadable' }
+        Mock Invoke-GitLabScriptFile { }
+        $script:warnings.Clear()
+        Invoke-GitLabJobOperation -Operation Deploy -SourceDirectory $source -BranchName 'main' -EnvironmentName 'TEST'
+        $script:summaryCalls[-1].Fields.Baseline | Should -Be 'Previous pointer unavailable'
+        ($script:warnings -join ' ') | Should -Match 'Could not read the previous deployment pointer'
 
         { Invoke-GitLabJobOperation -Operation Deploy -SourceDirectory $source -BranchName 'main' -EnvironmentName '' } | Should -Throw '*DEPLOY requires an environment name*'
         $script:warnings | Should -Contain 'ERROR: DEPLOY requires an environment name.'
@@ -646,6 +674,7 @@ Describe 'GitLab job operations' {
         }
         $env:DATAVERSE_URL = 'https://env.example.invalid'
         $env:CI_COMMIT_REF_NAME = 'main'
+        $env:ALM_BRANCH = 'release'
         $env:ALM_DEFAULT_BRANCH = 'trunk'
         $env:ALM_ENVIRONMENT = 'QA'
         $env:ALM_BUILD_ID = '33'
@@ -653,7 +682,7 @@ Describe 'GitLab job operations' {
         Invoke-GitLabJobOperation -Operation Test -SourceDirectory $source -TestFilter 'smoke'
         $script:summaryCalls[-1].Operation | Should -Be 'TEST'
         $script:summaryCalls[-1].Fields.Environment | Should -Be 'QA'
-        $script:summaryCalls[-1].Fields.Branch | Should -Be 'main'
+        $script:summaryCalls[-1].Fields.Branch | Should -Be 'release'
         Should -Invoke Invoke-GitLabScriptFile -Times 1 -Exactly -ParameterFilter { $Path -like '*run-playwright-tests.ps1' -and $Arguments.EnvironmentName -eq 'QA' -and $Arguments.TestFilter -eq 'smoke' -and $Arguments.BaseUrl -eq 'https://env.example.invalid' }
 
         $script:summaryCalls.Clear()
@@ -661,6 +690,7 @@ Describe 'GitLab job operations' {
         $env:CI_PROJECT_PATH = 'acme/app'
         $env:ALM_SHARED_REF = 'main'
         $env:GITLAB_TOKEN = 'token'
+        $env:ALM_BRANCH = $null
         $env:ALM_ENVIRONMENT = $null
         Invoke-GitLabJobOperation -Operation Test -SourceDirectory $source
         $script:summaryCalls[-1].Fields.Environment | Should -Be 'Dev-main'

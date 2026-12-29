@@ -31,7 +31,7 @@ function Get-GitLabToken {
     [OutputType([string])]
     param([switch]$Optional)
 
-    foreach ($name in @('GITLAB_TOKEN', 'GL_TOKEN', 'GITLAB_PAT', 'CI_JOB_TOKEN')) {
+    foreach ($name in @('GITLAB_TOKEN', 'GL_TOKEN', 'GITLAB_PAT', 'GITLAB_PUSH_TOKEN', 'CI_JOB_TOKEN')) {
         $value = [Environment]::GetEnvironmentVariable($name)
         if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
     }
@@ -58,6 +58,38 @@ function Get-GitLabToken {
     throw 'A GitLab access token is required. Set GITLAB_TOKEN (or GL_TOKEN), run glab auth login, or pass -AccessToken.'
 }
 
+function ConvertTo-GitLabApiData {
+    <#
+    .SYNOPSIS
+        Converts parsed JSON objects into ordered hashtables recursively.
+    .DESCRIPTION
+        Windows PowerShell 5.1 lacks ConvertFrom-Json -AsHashtable, which ALM4Dataverse
+        setup supports. Converting PowerShell objects after parsing keeps GitLab setup
+        compatible with both Windows PowerShell and PowerShell 7.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Returns ordered hashtables, arrays or scalar values recursively depending on the JSON shape.')]
+    param([Parameter()][AllowNull()]$Value)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $map = [ordered]@{}
+        foreach ($key in @($Value.Keys)) { $map[[string]$key] = ConvertTo-GitLabApiData -Value $Value[$key] }
+        return $map
+    }
+    if ($Value -is [pscustomobject]) {
+        $map = [ordered]@{}
+        foreach ($property in $Value.PSObject.Properties) { $map[[string]$property.Name] = ConvertTo-GitLabApiData -Value $property.Value }
+        return $map
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $items.Add((ConvertTo-GitLabApiData -Value $item)) }
+        return @($items.ToArray())
+    }
+    return $Value
+}
+
 function Invoke-GitLabApi {
     <#
     .SYNOPSIS
@@ -80,7 +112,8 @@ function Invoke-GitLabApi {
 
     $token = Get-GitLabToken
     $headers = @{ Accept = 'application/json' }
-    if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) {
+    $ciJobToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($ciJobToken) -and $token -ceq $ciJobToken.Trim()) {
         $headers['JOB-TOKEN'] = $token
     }
     else {
@@ -96,7 +129,7 @@ function Invoke-GitLabApi {
         $response = Invoke-RestMethod @parameters
         if ($RawText) { return [string]$response }
         if ($null -eq $response) { return $null }
-        return (ConvertTo-Json -InputObject $response -Depth 60 | ConvertFrom-Json -AsHashtable -Depth 60)
+        return (ConvertTo-GitLabApiData -Value $response)
     }
     catch {
         $statusCode = 0
@@ -191,6 +224,86 @@ function New-GitLabProject {
     return Invoke-GitLabApi -Path 'projects' -Method 'POST' -Body $body
 }
 
+function Read-GitLabProjectSelection {
+    <#
+    .SYNOPSIS
+        Selects one accessible GitLab project from a table menu.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Projects,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][switch]$IncludeCreateNew,
+        [Parameter()][string]$HelpRef = ''
+    )
+
+    $items = [System.Collections.Generic.List[string]]::new()
+    $rows = [System.Collections.Generic.List[object]]::new()
+    for ($index = 0; $index -lt @($Projects).Count; $index++) {
+        $project = @($Projects)[$index]
+        $path = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'pathWithNamespace')
+        if ([string]::IsNullOrWhiteSpace($path)) { $path = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'path_with_namespace') }
+        $defaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'defaultBranch')
+        if ([string]::IsNullOrWhiteSpace($defaultBranch)) { $defaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'default_branch') }
+        if ([string]::IsNullOrWhiteSpace($defaultBranch)) { $defaultBranch = 'main' }
+        $visibility = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'visibility')
+        if ([string]::IsNullOrWhiteSpace($visibility)) { $visibility = 'private' }
+        $items.Add($path)
+        $rows.Add([pscustomobject]@{ Cells = @($path, $defaultBranch, $visibility) })
+    }
+    $sections = [System.Collections.Generic.List[object]]::new()
+    if ($rows.Count -gt 0) {
+        $sections.Add([pscustomobject]@{
+                Title      = 'GitLab projects'
+                StartIndex = 0
+                ItemCount  = $rows.Count
+                Columns    = @('Project', 'Default branch', 'Visibility')
+                Rows       = $rows.ToArray()
+            })
+    }
+    if ($IncludeCreateNew) {
+        $items.Add('Create a new GitLab project')
+        $sections.Add([pscustomobject]@{ Title = 'Actions'; StartIndex = $rows.Count; ItemCount = 1; IsAction = $true })
+    }
+    $selection = Select-FromMenu `
+        -Title $Title `
+        -Items $items.ToArray() `
+        -MenuSections $sections.ToArray() `
+        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+        -PromptGuidanceRef $HelpRef
+    if ($null -eq $selection) { return $null }
+    return [int]$selection
+}
+
+function Read-GitLabVisibilitySelection {
+    <#
+    .SYNOPSIS
+        Selects a GitLab project visibility from a table menu.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter()][string]$HelpRef = ''
+    )
+
+    $options = @(
+        [pscustomobject]@{ Label = 'Private'; Description = 'Only project members can see the project.' }
+        [pscustomobject]@{ Label = 'Internal'; Description = 'Any signed-in GitLab user can see the project.' }
+        [pscustomobject]@{ Label = 'Public'; Description = 'Anyone can see the project.' }
+    )
+    $rows = @($options | ForEach-Object { [pscustomobject]@{ Cells = @($_.Label, $_.Description) } })
+    $sections = @([pscustomobject]@{ Title = 'Project visibility'; StartIndex = 0; ItemCount = $rows.Count; Columns = @('Visibility', 'Access'); Rows = $rows })
+    $selection = Select-FromMenu `
+        -Title 'Project visibility' `
+        -Items @($options | ForEach-Object { $_.Label }) `
+        -MenuSections $sections `
+        -PromptGuidanceDocRelativePath 'docs/setup/gitlab-manual-setup.md' `
+        -PromptGuidanceRef $HelpRef
+    if ($null -eq $selection) { return $null }
+    return [int]$selection
+}
+
 function Get-GitLabRepositoryRef {
     <#
     .SYNOPSIS
@@ -223,7 +336,41 @@ function Get-GitLabProjectVariable {
     param([Parameter(Mandatory)][string]$ProjectPath)
 
     $encoded = [uri]::EscapeDataString($ProjectPath.Trim().Trim('/'))
-    return @(Invoke-GitLabApi -Path "projects/$encoded/variables?per_page=100")
+    $variables = [System.Collections.Generic.List[object]]::new()
+    for ($page = 1; $page -le 100; $page++) {
+        $response = @(Invoke-GitLabApi -Path "projects/$encoded/variables?per_page=100&page=$page")
+        foreach ($variable in $response) { $variables.Add($variable) }
+        if ($response.Count -lt 100) { break }
+    }
+    return @($variables.ToArray())
+}
+
+function Test-GitLabMaskableVariableValue {
+    <#
+    .SYNOPSIS
+        Reports whether a value meets GitLab project variable masking rules.
+    .DESCRIPTION
+        GitLab only masks single-line values of at least eight characters with no
+        whitespace, and rejects values that match the variable's own key or an
+        existing project variable name.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Value = '',
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter()][AllowEmptyCollection()][string[]]$ExistingNames = @()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    if ($Value -notmatch '^[^\s]{8,}$') { return $false }
+    if ($Value -cmatch '[\x00-\x1F\x7F]') { return $false }
+    if ($Value -ceq $Name) { return $false }
+    foreach ($existingName in @($ExistingNames)) {
+        if (-not [string]::IsNullOrWhiteSpace($existingName) -and $Value -ceq $existingName) { return $false }
+    }
+    if ($Value -cmatch '^(CI|GITLAB)(_[A-Z0-9]+)+$') { return $false }
+    return $true
 }
 
 function Set-GitLabProjectVariable {
@@ -232,8 +379,9 @@ function Set-GitLabProjectVariable {
         Creates or updates one environment-scoped GitLab project variable.
     .DESCRIPTION
         GitLab masks a variable only when its value meets masking rules. Secrets that
-        cannot be masked are still stored as protected variables and a warning is
-        written so the operator knows the value is visible to maintainers.
+        cannot be masked are stored without masking and a warning is written so the
+        operator knows the value is visible to maintainers. Protected is opt-in because
+        GitLab protected variables are unavailable on non-protected branches.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -242,6 +390,7 @@ function Set-GitLabProjectVariable {
         [Parameter(Mandatory)][string]$Name,
         [Parameter()][AllowEmptyString()][string]$Value = '',
         [switch]$Secret,
+        [switch]$Protected,
         [switch]$Remove
     )
 
@@ -250,7 +399,8 @@ function Set-GitLabProjectVariable {
     if (-not $PSCmdlet.ShouldProcess($target, $(if ($Remove) { 'Remove GitLab variable' } else { 'Set GitLab variable' }))) { return }
 
     $encoded = [uri]::EscapeDataString($ProjectPath.Trim().Trim('/'))
-    $existing = @(Get-GitLabProjectVariable -ProjectPath $ProjectPath | Where-Object {
+    $allVariables = @(Get-GitLabProjectVariable -ProjectPath $ProjectPath)
+    $existing = @($allVariables | Where-Object {
             $variableScope = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'environment_scope')
             if ([string]::IsNullOrWhiteSpace($variableScope)) { $variableScope = '*' }
             [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'key') -ieq $Name -and
@@ -264,11 +414,12 @@ function Set-GitLabProjectVariable {
         }
         return
     }
-    $canMask = $Secret -and $Value -match '^[^\s]{8,}$'
+    $existingNames = @($allVariables | ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'key') } | Where-Object { $_ })
+    $canMask = $Secret -and (Test-GitLabMaskableVariableValue -Value $Value -Name $Name -ExistingNames $existingNames)
     if ($Secret -and -not $canMask) {
-        Write-Warning "GitLab cannot mask variable '$Name' because its value does not meet GitLab masking rules; it is stored as a protected variable."
+        Write-Warning "GitLab cannot mask variable '$Name' because its value does not meet GitLab masking rules; it is stored without masking."
     }
-    $body = @{ key = $Name; value = $Value; environment_scope = $scope; masked = [bool]$canMask; protected = [bool]$Secret; raw = $true }
+    $body = @{ key = $Name; value = $Value; environment_scope = $scope; masked = [bool]$canMask; protected = [bool]$Protected; raw = $true }
     if ($null -ne $existing) {
         $body.Remove('key')
         $null = Invoke-GitLabApi -Path "projects/$encoded/variables/${escapedName}?filter%5Benvironment_scope%5D=$escapedScope" -Method 'PUT' -Body $body
@@ -301,7 +452,7 @@ function Initialize-GitLabEnvironment {
     if ($Protect) {
         $protected = Invoke-GitLabApi -Path "projects/$encoded/protected_environments/$([uri]::EscapeDataString($EnvironmentName))" -AllowNotFound
         if ($null -eq $protected) {
-            $null = Invoke-GitLabApi -Path "projects/$encoded/protected_environments" -Method 'POST' -Body @{ name = $EnvironmentName; deploy_access_levels = @(@{ access_level = 40 }) } -AllowNotFound
+            $null = Invoke-GitLabApi -Path "projects/$encoded/protected_environments" -Method 'POST' -Body @{ name = $EnvironmentName; deploy_access_levels = @(@{ access_level = 40 }) }
         }
     }
 }
@@ -357,7 +508,9 @@ function Set-GitLabCloneCredential {
     if ([string]::IsNullOrWhiteSpace($Token)) { $Token = Get-GitLabToken -Optional }
     if ([string]::IsNullOrWhiteSpace($Token)) { return }
     $baseUrl = Get-GitLabBaseUrl
-    $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("oauth2:$Token"))
+    $ciJobToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+    $userName = if (-not [string]::IsNullOrWhiteSpace($ciJobToken) -and $Token -ceq $ciJobToken.Trim()) { 'gitlab-ci-token' } else { 'oauth2' }
+    $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$Token"))
     $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
     $parent = Split-Path -Parent $gitConfigPath
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) { $null = New-Item -ItemType Directory -Path $parent -Force }

@@ -14,7 +14,7 @@ a setting during import and tighten it afterwards.
 | `postDeployPowerPlatformSettings` | Power Platform environment-management settings | After the `postDeploy` hook, as the last deployment work. |
 
 Setup and the CLI store each choice under the matching key in `alm-config.psd1`. Do not put secrets
-there; use the platform's variables or secrets.
+there; use the platform's variables, secrets or GitLab environment-scoped project variables.
 
 ## At A Glance
 

@@ -46,17 +46,21 @@ request give you less protection than one who does.
 ## What Each Platform Enforces
 
 ALM4Dataverse orders the stages and deploys the build you select. The approval itself is enforced by
-Azure DevOps or GitHub, so check the rule on the real production target.
+Azure DevOps, GitHub or GitLab, so check the rule on the real production target.
 
 | Setup | What stops an unapproved deployment | What to check |
 | --- | --- | --- |
 | Azure DevOps | An approval check on the `Environment-<name>` variable group. It applies to any pipeline that uses the group. | Automated setup creates an approvers team containing only you. Any one member can approve, including the person who started the run. |
 | GitHub, `environment-approval` | Required reviewers on the GitHub environment | They're available for public repositories. For private ones you need GitHub Enterprise. Free, Pro and Team don't include them. |
 | GitHub, `manual-gate-tag` | Nothing requires a second person. Someone starts each stage by hand, and DEPLOY checks that the same build succeeded in the previous environment. | Who can run DEPLOY, change workflows or create tags. Any of them can get past this gate. |
+| GitLab, `environment-approval` | Protected-environment approval rules on the GitLab deployment environment | Approval rules depend on your GitLab edition or plan. Without rules, the deployment job starts without an independent approval gate. |
+| GitLab, `manual` | Nothing requires a second person; each deployment job is started by hand in a web pipeline or by an API dispatch. | Who can run pipelines, change `.gitlab-ci.yml` or configure protected environments. Any of them can get past this gate. |
 
 > [!WARNING]
 > `environment-approval` doesn't create an approval. If the GitHub environments have no protection
 > rules, every successful BUILD on that branch deploys through all stages, including production.
+> On GitLab, protected-environment rules must also be configured in GitLab; without them an
+> environment-approval deployment job starts without an approval gate.
 
 Then make the rule fit your policy:
 
@@ -68,6 +72,9 @@ Then make the rule fit your policy:
   for order, and record the decision elsewhere. If your policy needs an enforced independent
   approval, use a plan that has it or choose Azure DevOps. See
   [platform limitations](../setup/platform-limitations.md).
+- **GitLab:** configure protected environments and approval rules in **Settings > CI/CD > Protected
+  environments**, and choose `environment-approval` promotion. Rules depend on your GitLab plan. See
+  [GitLab manual setup](../setup/gitlab-manual-setup.md).
 
 Before you rely on any of these, reject a deployment to a test target and confirm that nothing ran.
 
@@ -120,7 +127,8 @@ because platform changes reach your environments whether or not you release.
 
 ALM4Dataverse doesn't run a release calendar. In `environment-approval` mode and on Azure DevOps, a
 successful BUILD starts DEPLOY, and only a configured approval or check holds a stage until you're
-ready.
+ready. On GitLab, the deployment job starts from the pipeline and GitLab protected-environment rules
+hold it until approval.
 
 ### Release Trains
 
@@ -149,6 +157,8 @@ platform refuse:
   only adds a delay; it isn't a release window.
 - **GitHub without them:** restrict who can run DEPLOY, or disable the DEPLOY workflow until the freeze
   ends.
+- **GitLab:** require protected-environment approval for the deployment job, remove deploy access from
+  protected environments, or use a runner tag that cannot run during the freeze.
 
 Test the freeze by trying every route into the environment: an automatic deployment, a manual run,
 another branch, another repository and a direct import by an administrator. The least restricted one
@@ -184,6 +194,10 @@ Generated deployments to the same target wait for each other, but only within ce
 - **GitHub:** the lock covers one repository. Two repositories can deploy to the same Dataverse
   environment at the same time. While one run is in progress, GitHub keeps only the newest waiting run
   and drops older ones, so check that the build you meant to release actually ran.
+- **GitLab:** GitLab serializes jobs per runner, but two pipelines targeting the same environment can
+  still run concurrently when another runner or project is involved. Protected environments, protected
+  branches and environment-scoped variables limit who can deploy; coordinate outside GitLab when
+  different projects target one Dataverse environment.
 - **Azure DevOps:** the lock is an **Exclusive lock** check on the `Environment-<name>` variable group.
   Repositories in the same project that use the same group wait their turn. Pipelines in another
   project, or using a differently named group, don't.
@@ -212,7 +226,7 @@ but it can deploy the setting your components read.
 
 | Flag | Good for | Watch for |
 | --- | --- | --- |
-| [Dataverse environment variable](../setup/dataverse-runtime-values.md) | One on/off value for the whole environment | Changing the value on Azure DevOps or GitHub does nothing until the next DEPLOY. If you change it in Dataverse instead, the next DEPLOY puts the configured value back. |
+| [Dataverse environment variable](../setup/dataverse-runtime-values.md) | One on/off value for the whole environment | Changing the value on GitHub, Azure DevOps or GitLab does nothing until the next DEPLOY. If you change it in Dataverse instead, the next DEPLOY puts the configured value back. |
 | [Row in a configuration table](../usage/versioning-configuration-data.md) | Switching by team, role or region without a deployment | You build the table, its security and the checks that read it. DEPLOY can overwrite the switch. |
 | External service, such as [Azure App Configuration](https://learn.microsoft.com/en-us/azure/azure-app-configuration/concept-feature-management) | Flags shared with applications outside Power Platform | Another dependency to connect, pay for and handle when it's unavailable. |
 

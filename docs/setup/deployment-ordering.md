@@ -275,7 +275,7 @@ The setup map shows an amber warning when the committed ordering is invalid. The
 Applying changes only the configured values you edited and preserves unrelated settings
 and comments outside the edited values. Because a changed section is rewritten as a
 whole, comments or custom formatting inside that changed value may not be preserved.
-Azure DevOps and GitHub use the same
+Azure DevOps, GitHub and GitLab use the same
 editor, console and browser flows, and `-ApplyConfig` validates the committed
 configuration without opening the editor.
 

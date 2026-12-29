@@ -18,7 +18,13 @@ Actions artifact as fallback.
 On GitHub Actions with `environment-approval`, BUILD dispatches the deployment
 workflow with the exact Release/build identity. In `manual-gate-tag` mode, an
 operator starts deployment from Actions. Azure DevOps continues to use its
-selected pipeline resource artifact.
+selected pipeline resource artifact. On GitLab CI, a deployment pipeline is started
+with `ALM_OPERATION=deploy`, `ALM_ENVIRONMENT=<environment>`, optionally
+`ALM_BUILD_ID=<numeric BUILD pipeline ID>` and `ALM_BRANCH=<branch>`; without a BUILD ID it
+selects the latest successful BUILD pipeline on the branch and downloads its build job
+artifact. `GitLabDeploymentPromotionMode` controls whether a web pipeline exposes manual
+deployment jobs or starts them for protected-environment approval; API dispatch runs the
+matching deployment job automatically.
 
 Before promoting a build, see [Quality And Validation](quality-and-validation.md) for
 the checks that happen in setup, BUILD, before deployment, and after deployment.
@@ -50,7 +56,8 @@ The diagram shows a release policy, not a promise that your platform enforces it
 > settings remain external and can change the effect of redeploying the same package.
 
 For a read-only comparison of an environment with the last deployed build and a
-proposed build, run `COMPARE` in GitHub Actions or Azure Pipelines. Scheduled analysis
+proposed build, run `COMPARE` in GitHub Actions, Azure Pipelines or a GitLab pipeline
+(`ALM_OPERATION=compare`, `ALM_ENVIRONMENT=<environment>`). Scheduled analysis
 is off by default; when enabled during setup, `COMPARE` runs daily only for the
 branch/environment pairs opted in. It can also be started manually for any configured
 branch and environment. The proposed build is the latest successful build for the
@@ -67,7 +74,7 @@ configured items that are not run by Environment Analysis.
 
 ### Review the Environment Analysis Report
 
-Open the `COMPARE` run in GitHub Actions or Azure Pipelines, or start a manual run for
+Open the `COMPARE` run in GitHub Actions, Azure Pipelines or GitLab CI, or start a manual run for
 a specific branch and environment. The report compares the proposed build with the build
 last deployed there, if one is recorded, and separates **Environment drift** from
 **Deployment impact**. Neither section simulates deployment, and areas the report cannot
@@ -89,6 +96,15 @@ Select the branch and enter `build-run-name` as a Release tag, exact BUILD name,
 BUILD run ID. Blank selects the latest successful build, which may change between manual
 promotions. Use an explicit identity when promoting or redeploying.
 
+**GitLab CI:** open **Build > Pipelines** and choose **Run pipeline** on the branch that
+owns the target environment. Add `ALM_OPERATION=deploy`, `ALM_ENVIRONMENT=<environment>`,
+and `ALM_BUILD_ID=<numeric BUILD pipeline ID>`; optionally set `ALM_BRANCH` when it differs
+from the pipeline ref. Run the pipeline. In `manual` mode you can instead supply only
+`ALM_ENVIRONMENT` and start the generated manual `deploy-<environment>` job. In
+`environment-approval` mode the matching job starts and waits for protected-environment
+approval rules. Leave `ALM_BUILD_ID` blank to use the latest successful BUILD pipeline on
+the branch; use an explicit ID when promoting or redeploying.
+
 | GitHub mode | First stage | Later stages | Manual selection |
 | --- | --- | --- | --- |
 | `environment-approval` | Automatic build dispatch | Chain after success and configured environment protection checks | Empty `target-environment` starts from stage one; a named target selects that stage. |
@@ -97,13 +113,17 @@ promotions. Use an explicit identity when promoting or redeploying.
 Approval mode does not itself create an approval rule. Without configured protection,
 stages run automatically. Gate-tag mode records prior success; it does not require an
 independent reviewer. Configure [GitHub deployment modes](../setup/github-manual-setup.md#deployment-configuration)
-and [platform plan restrictions](../setup/github-manual-setup.md#github-licence-limitations) deliberately.
+and [platform plan restrictions](../setup/platform-limitations.md) deliberately. On GitLab,
+`GitLabDeploymentPromotionMode = 'manual'` makes deployment jobs manual in web pipelines and
+`environment-approval` starts them for protected-environment rules; `GitLabUseProtectedEnvironments`
+controls whether setup and environment provisioners protect deployment environments.
+Configure approval rules in GitLab's protected environments settings.
 
 ### Change the target list
 
 In guided setup, edit **Choose branches and environments**. Add targets in promotion order to the relevant branch. If editing `alm-config.psd1` directly, change `branches.<branch>.deploymentEnvironments`. Don't edit the generated stage list: regeneration can replace it.
 
-1. Provision identities, connections, permissions and target values. On Azure DevOps, verify the [service connection](../config/azdo-environment-service-connection.md), [variable group](../config/azdo-environment-variable-group.md), approval and exclusive lock. On GitHub, check [variables, secrets and protection](../setup/github-variables.md), including explicit secret mappings.
+1. Provision identities, connections, permissions and target values. On Azure DevOps, verify the [service connection](../config/azdo-environment-service-connection.md), [variable group](../config/azdo-environment-variable-group.md), approval and exclusive lock. On GitHub, check [variables, secrets and protection](../setup/github-variables.md), including explicit secret mappings. On GitLab, check [environment-scoped project variables](../setup/gitlab-variables.md), protected environments and approval rules.
 2. Preview and apply through setup. For a committed configuration change, [regenerate with APPLY-CONFIG](../setup/apply-committed-config.md). This doesn't provision resources. On GitHub, follow the workflow replacement instructions if the built-in token couldn't write the files.
 3. Review and merge the generated changes. Compare the deployed branch, stages and external checks with the agreed order. Rehearse a refused approval. An exclusive lock serializes competing runs; it doesn't approve them or stop other writers.
 
@@ -126,9 +146,19 @@ In guided setup, edit **Choose branches and environments**. Add targets in promo
 4) If an environment has required reviewers configured, a review request is shown. Approvers must approve before the stage runs.
 5) Select a job to follow its progress and check it completes successfully.
 
+**GitLab CI:**
+
+1) Open **Build > Pipelines** for the project and select the deployment pipeline.
+2) Open the `deploy-<environment>` job. If its protected environment requires approval, GitLab
+   shows the job as waiting for approval; an authorized approver must approve it.
+3) Follow the job log until it succeeds. DEPLOY creates or updates the annotated
+   `deployed/<environment>` pointer tag after success.
+
 In Azure DevOps and GitHub approval mode, a successful stage allows the next configured
 stage to start, subject to checks. In GitHub manual gate-tag mode, start the next stage
-separately with the same build identity.
+separately with the same build identity. On GitLab, manual promotion requires starting
+each deployment job or dispatch separately; environment promotion starts the matching job
+and relies on protected-environment approval rules.
 
 > [!WARNING]
 > Before retrying a failed stage, inspect its logs and Dataverse solution history. A
@@ -169,22 +199,28 @@ the default sequence and advanced overrides, and
 [configure deployment order in guided setup](../setup/deployment-ordering.md).
 
 1. **Wait for configured controls.** The workflow or pipeline waits for configured checks
-   and approvals, such as the Azure DevOps exclusive lock and approval, or GitHub
-   environment protection. Generated GitHub DEPLOY and BUILD validation jobs set a
-   concurrency group per target environment with `cancel-in-progress: false`; generated
-   Azure DevOps BUILD, EXPORT, IMPORT and DEPLOY stages declare `lockBehavior: sequential`
-   and rely on the Exclusive lock check setup adds to each `Environment-<name>` variable
-   group. Approval and concurrency remain separate controls.
+   and approvals, such as the Azure DevOps exclusive lock and approval, GitHub
+   environment protection, or GitLab protected-environment approval rules. Generated
+   GitHub DEPLOY and BUILD validation jobs set a concurrency group per target environment
+   with `cancel-in-progress: false`; generated Azure DevOps BUILD, EXPORT, IMPORT and DEPLOY
+   stages declare `lockBehavior: sequential` and rely on the Exclusive lock check setup adds
+   to each `Environment-<name>` variable group; generated GitLab deployment jobs run on
+   runners selected by tags or image and rely on GitLab environments and protection rules.
+   Approval and concurrency remain separate controls.
 2. **Resolve deployment assets.** GitHub Actions tries the matching Release's
    `artifacts.zip` first, then falls back to the selected BUILD Actions artifact. Azure
-   DevOps downloads the selected BUILD pipeline artifact.
+   DevOps downloads the selected BUILD pipeline artifact. GitLab CI downloads the selected
+   BUILD job's artifact archive through the GitLab API and flattens its `artifacts/`
+   directory to the deployment root. GitLab DEPLOY records the previous deployment pointer
+   for its summary from tag metadata only, so expired old artifacts do not block a new deploy.
 3. **Use the selected build's identity.** The deployment job name matches the release
    or build identity.
 4. **Read environment settings.** Settings come from the configuration associated with
-   the environment: the Azure DevOps variable group, GitHub environment values, or GitHub
-   repository variables with optional environment prefixes. Secrets are selected
-   explicitly in `secrets-json` or `secretVariables` and matched to the values each
-   solution requires. Authentication inputs, configured service-account UPNs and
+   the environment: the Azure DevOps variable group, GitHub environment values or GitHub
+   repository variables with optional environment prefixes, or environment-scoped GitLab
+   project variables. Secrets are selected explicitly in `secrets-json` or `secretVariables`,
+   or are masked GitLab variables, and matched to the values each solution requires.
+   Authentication inputs, configured service-account UPNs and
    runtime-value maps are validated before connecting or staging; missing or malformed
    values stop with no target change even when full preflight is disabled.
 5. **Check Dynamics 365 app requirements and apply pre-deployment settings.** Configured
@@ -251,7 +287,8 @@ the default sequence and advanced overrides, and
 13. **Record deployment success.** The workflow or pipeline records success only after
     these steps complete. Azure DevOps updates the environment pointer; GitHub updates
     the environment pointer in both promotion modes and writes a per-build success gate
-    only in `manual-gate-tag` mode.
+    only in `manual-gate-tag` mode. GitLab creates or updates the annotated
+    `deployed/<environment>` Git tag through the GitLab API.
 
 > [!IMPORTANT]
 > **Advanced: single-solution migrations.** A single solution uses `Auto` import mode,
@@ -303,10 +340,12 @@ which workflows create or update them.
 | `deployed/<environment>` | Movable annotated pointer to the last successfully deployed source commit and BUILD run; GitHub also records the Release tag and updates this pointer in both promotion modes. |
 | `alm4dataverse/metadata/<release-tag>` | GitHub cleanup's durable identity record for a removed Release, not an asset backup. |
 
-On both platforms the pointer tag is moved after deployment succeeds. GitHub creates the
+On all platforms the pointer tag is moved after deployment succeeds. GitHub creates the
 annotated tag object once and then force-updates the existing ref in a single atomic API
 call; a first deployment creates the ref when no pointer exists yet. Azure DevOps updates
-the annotated tag locally and force-pushes the ref. Earlier changes to the pointer may
+the annotated tag locally and force-pushes the ref. GitLab deletes an existing pointer tag
+through the API and creates the updated annotated tag with the build, branch, source commit,
+BUILD pipeline ID and release tag metadata. Earlier changes to the pointer may
 remain in the target alongside the new pointer, so inspect the target before retrying a
 failed deployment.
 
@@ -318,7 +357,8 @@ failed deployment.
 
 `environment-approval` does not create or check per-build gate tags. Its environment
 pointers are still needed for `@environment` BUILD validation baselines and to protect
-currently deployed Releases from cleanup.
+currently deployed Releases from cleanup. GitLab environment promotion behaves the same
+way; its deployment pointer tag supports baseline selection and environment history.
 
 When upgrading from the old `<build-name>/deployed/<environment>` gate naming,
 existing gates do not satisfy the new manual promotion checks. Rerun deployment of
@@ -337,9 +377,10 @@ Keep the exact run ID, check [solution history and active operations](troublesho
 [Choose a recovery route](../concepts/recovery-and-operations.md#choose-a-recovery-route) to decide between retry, forward fix and restore.
 
 To retry, confirm the previous Dataverse operation has finished, resolve any pending
-upgrade/conflict, and rerun the failed Azure DevOps stage or GitHub job/workflow with
-the same build. If replaying a GitHub workflow manually, specify the target and exact
-build rather than relying on the latest-successful default.
+upgrade/conflict, and rerun the failed Azure DevOps stage, GitHub job/workflow or GitLab
+deployment job/pipeline with the same build. If replaying a GitHub workflow manually,
+specify the target and exact build rather than relying on the latest-successful default;
+on GitLab, supply the same numeric `ALM_BUILD_ID`.
 
 To redeploy a known build, select its retained artifact/Release through the same DEPLOY
 process. Same-version solution imports may be skipped, but surrounding hooks, activation,

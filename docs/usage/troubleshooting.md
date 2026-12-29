@@ -17,6 +17,7 @@ fixes, and suppression rules, see
 | Observation | Next decision |
 | --- | --- |
 | No GitHub deployment appeared | Check the [promotion mode](deploying.md#choose-a-build-and-target). Manual gate-tag mode waits for an operator even at the first stage. |
+| No GitLab deployment ran | Check that the pipeline ref is a configured branch owning the environment, `ALM_ENVIRONMENT` matches the job's environment, and `ALM_OPERATION=deploy` for automatic dispatch. In manual promotion start the `deploy-<environment>` job; in environment promotion supply `ALM_ENVIRONMENT` in a web pipeline. Check that the runner tags or image match an available runner. |
 | A release timed out | Hold further writes. Check the run summary and Dataverse solution history. A canceled job doesn't cancel a server-side import. |
 | A deployment failed verification | Read the [receipt](deployment-assurance.md#receipts-and-recovery) if available. The target may already have changed. Check hook effects and downstream records. |
 | COMPARE failed | Check whether the report identifies confirmed drift or whether the run itself failed. Environment Analysis is **PREVIEW**: results may be incomplete or incorrect. Don't infer that DEPLOY ran. |
@@ -39,9 +40,11 @@ succeeded while work stopped, see
 | Azure DevOps DEPLOY cannot resolve BUILD | Set the `build` resource `source` to the full BUILD pipeline name including its folder. Confirm branch filters and artifact read access. |
 | A hosted job will not start or expires early | Check purchased/granted runner capacity and the platform's job limit. An import timeout cannot extend the hosted job limit. |
 | GitHub environment unavailable or approval absent | Check repository visibility and plan support. Manual promotion does not remove the supplied jobs' dependence on GitHub environments. |
+| GitLab job waits or is refused | Check protected-environment approval rules and whether the branch is protected for protected variables. If a hidden job is missing, check `rules` branch names and `rules:when` for the pipeline source. |
 
 References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-permissions),
-[GitHub prerequisites](../setup/automated-setup.md), and [import timeouts](../setup/build-export-tuning.md#import-timeout).
+[GitHub prerequisites](../setup/automated-setup.md), [GitLab CI manual setup](../setup/gitlab-manual-setup.md),
+and [import timeouts](../setup/build-export-tuning.md#import-timeout).
 
 ## Authentication And Target Settings
 
@@ -61,10 +64,16 @@ References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-
 > template's `secretVariables` parameter for that pipeline or stage. The runner normalizes
 > nonsecret names; deployment resolves its supported settings case-insensitively through
 > uppercase names.
+>
+> On GitLab, environment-scoped project variables reach only jobs that attach that
+> GitLab environment. Masked or protected secret variables must meet the project's
+> protection rules; jobs load repository variables files through the GitLab repository
+> files API when needed.
 
 References: [GitHub mapping and OIDC](../config/github-secrets.md),
-[Azure DevOps authentication](../config/azdo-environment-service-connection.md), and
-[target variables](../config/azdo-environment-variable-group.md).
+[Azure DevOps authentication](../config/azdo-environment-service-connection.md),
+[target variables](../config/azdo-environment-variable-group.md), and
+[GitLab variables and secrets](../config/gitlab-variables.md).
 
 ## EXPORT Or IMPORT Uses The Wrong Development Target
 
@@ -92,6 +101,19 @@ and [IMPORT](importing-changes.md).
 Check job permissions against the [action reference](../config/pipelines.md). Regenerate
 stale or customized workflows by re-running setup from `alm-config.psd1` instead of
 patching them by hand.
+
+## GitLab BUILD Or DEPLOY Did Not Trigger
+
+- Check that the pipeline runs on a configured branch and that rules match
+  `CI_COMMIT_REF_NAME`. In a web pipeline, `ALM_OPERATION` is empty unless you set it;
+  start the generated `build` / `export` / `import` manual job or supply the operation.
+- A push triggers `build` or `build-validation` on configured branches when
+  `ALM_OPERATION` is empty. Check that runner tags or the job image match an available
+  runner.
+- Deployment jobs require `ALM_ENVIRONMENT` and a branch that owns that environment.
+  `ALM_BRANCH` selects the source branch when it differs from the pipeline ref.
+- If `.gitlab-ci.yml` reports `ALM4D_OUTDATED_WORKFLOW`, run the `apply-config` job or
+  `setup-gitlab.ps1 -ApplyConfig` with the current shared tooling.
 
 ## Packaging, Hooks, Or Checker Failure
 
@@ -143,17 +165,22 @@ See [Security assignments](security-assignments.md).
 
 Use the exact successful BUILD identity and correct branch. GitHub DEPLOY prefers
 Release assets and can fall back to a retained Actions artifact. Azure DevOps uses the
-selected pipeline artifact. An identity tag alone is not a downloadable package.
+selected pipeline artifact. GitLab selects the BUILD job artifact from the numeric BUILD
+pipeline ID or the latest successful BUILD on the branch. An identity tag alone is not a
+downloadable package.
 
 > [!NOTE]
 > **Advanced: baseline pointers.** For a branch with `buildValidation.baselineRelease = '@PROD'`, inspect
 > the annotated `deployed/PROD` pointer. No pointer means candidate-only validation with
 > a warning. A pointer to an unavailable/invalid build is a different failure: restore
 > the required artifact/Release or intentionally update the baseline configuration.
+> On GitLab, DEPLOY reads only pointer metadata for its summary, so an expired previous
+> artifact does not block a new deployment; COMPARE and BUILD validation still need the
+> baseline artifact to exist.
 
 GitHub cleanup protects active annotated deployment Release pointers, but fixed old
 baselines can age out. GitHub baseline validation needs the Release asset, not just its
-metadata tag. Azure DevOps retention is separate. Review [retention](building-releases.md#github-release-cleanup)
+metadata tag. Azure DevOps and GitLab retention are separate. Review [retention](building-releases.md#github-release-cleanup)
 before changing or deleting deployment pointers.
 
 ## Reporting A Reproducible Problem

@@ -33,7 +33,9 @@ The build writes the exact loaded module versions, installed PAC version and, wh
 > feeds. The lock does not freeze the hosted runner image or all external services/tools.
 > GitHub actions cache modules and the tools directory (PAC and NuGet libraries) by
 > operating system and version specifications; cache hits are an optimization, not a
-> substitute for the lock or installation step.
+> substitute for the lock or installation step. GitLab jobs install missing tools into
+> the runner user's `~/.alm4dataverse/tools` cache on first use, including the .NET 10
+> SDK and infrastructure CLIs.
 
 ## PAC CLI version
 

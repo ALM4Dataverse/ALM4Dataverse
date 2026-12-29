@@ -1,26 +1,32 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Interactively configures ALM4Dataverse GitLab CI projects and identities.
+    Interactively configures ALM4Dataverse GitLab CI projects and environments.
 .DESCRIPTION
-    Normal setup requires Git and access to manage the selected GitLab project,
-    Entra app registrations and Dataverse users/roles. ApplyConfig skips Azure sign-in
-    but still requires Git and GitLab project access. Downloads missing setup
-    dependencies and portable Git on Windows when necessary. Prompts for GitLab
-    authentication, shared project source, branch/environment mappings, validation
-    and publication plans.
-    Can create projects, environments, variables, federated trusts and administrator
-    users, then commit/push pipeline changes directly or through merge requests.
-    ApplyConfig reads the selected existing project's committed alm-config.psd1,
-    reviews generated changes and publishes them without Azure sign-in, editing settings
-    or provisioning GitLab environments, variables or other provider resources.
-    Individual helpers support ShouldProcess, but the full wizard is not a dry run
-    and changes across services are not rolled back together.
+    Guided setup requires Git and access to manage the selected GitLab project.
+    It can create or select an application project, edit the shared project path and
+    ref, branches, deployment environments, solutions, deployment strategy, job
+    runners and advanced settings, then preview and publish the generated files and
+    .gitlab-ci.yml. When you choose to configure environment credentials, it prompts
+    for an existing Entra application (client ID and tenant ID), the Dataverse
+    environment URL (or Power Platform environment ID) and licensed service account
+    for each target, writes environment-scoped GitLab project variables, and can add a
+    GitLab federated identity credential when an Azure CLI session can see the
+    application. It does not create Entra applications, Dataverse application users or
+    Dataverse roles. Changes across GitLab, Entra ID and Dataverse are not rolled back
+    together.
+    ApplyConfig skips Azure sign-in and requires Git and GitLab project access. It
+    reads the selected existing project's committed alm-config.psd1, shows the
+    generated file changes for review, and lets you choose a direct commit or a merge
+    request, or publish a merge request without prompts when Commit is also specified.
+    ApplyConfig does not edit settings or provision GitLab environments, variables or
+    other resources.
     Interactive setup opens the guided wizard in a local browser window unless
     NoBrowser is specified. Console forces the console menu, and environments that
     cannot show the browser page fall back to it automatically.
 .PARAMETER TenantId
-    Azure tenant identifier for provider setup. Ignored when ApplyConfig is specified.
+    Azure tenant identifier used as the default when configuring existing Entra
+    applications. Ignored when ApplyConfig is specified.
 .PARAMETER UseDeviceAuthentication
     Selects device-code sign-in instead of opening a separate sign-in browser when
     setup needs an interactive sign-in.
@@ -40,9 +46,16 @@
     changes and publish them without Azure sign-in or running the configuration editors.
 .PARAMETER PreviewOnly
     With ApplyConfig, display the generated change summary without publishing.
+.PARAMETER Commit
+    With ApplyConfig and RepositoryFullName, publish the generated changes as a
+    timestamped merge request without interactive prompts. Requires a token that can
+    push branches and open merge requests.
 .PARAMETER ConfiguredSharedRepository
     Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
     Keeps the shared source fixed during guided setup and checks it against committed configuration.
+.PARAMETER TargetRef
+    Supplied by the CLI with ConfiguredSharedRepository for setup --upgrade-to or --pin-to.
+    Guided setup writes this shared ref with the generated files at Apply. Not used with ApplyConfig.
 .PARAMETER SharedRepository
     Optional group/project path to preselect as the shared source in guided setup.
 .PARAMETER SharedRepositoryRef
@@ -92,10 +105,13 @@
     Starts interactive setup using the specified tenant and template ref.
 .EXAMPLE
     .\setup-gitlab.ps1 -ApplyConfig
-    Applies the selected existing project's committed alm-config.psd1 to its pipeline.
+    Reviews and publishes the selected existing project's committed alm-config.psd1 changes.
 .EXAMPLE
     .\setup-gitlab.ps1 -ApplyConfig -PreviewOnly
     Previews the changes produced by the selected existing project's committed alm-config.psd1.
+.EXAMPLE
+    .\setup-gitlab.ps1 -ApplyConfig -RepositoryFullName 'group/project' -Commit
+    Publishes the generated changes as a merge request without prompts.
 .NOTES
     Development loads helper fragments from setup/. Release preparation embeds those
     fragments so the downloaded installer can run without a repository checkout.
@@ -123,6 +139,7 @@ param(
     [Parameter()][string]$RepositoryFullName,
     [Parameter()][switch]$NewRepository,
     [Parameter()][string]$ConfiguredSharedRepository,
+    [Parameter()][string]$TargetRef,
     [Parameter()][string]$SharedRepository,
     [Parameter()][string]$SharedRepositoryRef,
     [Parameter()][string]$UpstreamRepository,
@@ -139,6 +156,19 @@ if ($usePreferredSharedSource -and $SharedRepository -notmatch '^[A-Za-z0-9_.-]+
 }
 if ($useConfiguredSource -and (-not $RepositoryFullName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires RepositoryFullName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and (-not $useConfiguredSource -or $ApplyConfig)) {
+    throw 'TargetRef requires ConfiguredSharedRepository and cannot be used with ApplyConfig.'
+}
+if (-not [string]::IsNullOrWhiteSpace($TargetRef) -and (
+        $TargetRef.Length -gt 200 -or
+        $TargetRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/+-]*$' -or
+        $TargetRef.Contains('..') -or
+        $TargetRef.Contains('@{') -or
+        $TargetRef.EndsWith('/') -or
+        $TargetRef.EndsWith('.')
+    )) {
+    throw 'TargetRef must be a valid branch, tag or commit.'
 }
 if ($usePreferredSharedSource -and $useConfiguredSource) {
     throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
@@ -390,8 +420,8 @@ try {
         if ([string]::IsNullOrWhiteSpace($projectPath)) {
             $projects = @(Get-GitLabAccessibleRepository)
             if ($projects.Count -eq 0) { throw 'No accessible GitLab projects were found.' }
-            $selection = Select-FromMenu -Title 'Select the GitLab project to apply configuration to' -Items @($projects | ForEach-Object { $_.pathWithNamespace })
-            if ($null -eq $selection) { throw 'No GitLab project selected.' }
+            $selection = Read-GitLabProjectSelection -Projects $projects -Title 'Select the GitLab project to apply configuration to' -HelpRef $ALM4DataverseRef
+            if ($null -eq $selection -or $selection -ge $projects.Count) { throw 'No GitLab project selected.' }
             $projectPath = $projects[$selection].pathWithNamespace
         }
         $project = Get-GitLabProject -ProjectPath $projectPath
@@ -414,8 +444,8 @@ try {
         if ([string]::IsNullOrWhiteSpace($projectPath)) {
             $projects = @(Get-GitLabAccessibleRepository)
             if ($projects.Count -eq 0) { throw 'No accessible GitLab projects were found.' }
-            $selection = Select-FromMenu -Title 'Select the GitLab project to inspect' -Items @($projects | ForEach-Object { $_.pathWithNamespace })
-            if ($null -eq $selection) { throw 'No GitLab project selected.' }
+            $selection = Read-GitLabProjectSelection -Projects $projects -Title 'Select the GitLab project to inspect' -HelpRef $ALM4DataverseRef
+            if ($null -eq $selection -or $selection -ge $projects.Count) { throw 'No GitLab project selected.' }
             $projectPath = $projects[$selection].pathWithNamespace
         }
         $project = Get-GitLabProject -ProjectPath $projectPath
@@ -469,10 +499,9 @@ try {
     $createNewProject = [bool]$NewRepository
     if (-not $createNewProject -and [string]::IsNullOrWhiteSpace($projectPath)) {
         $projects = @(Get-GitLabAccessibleRepository)
-        $menuItems = @($projects | ForEach-Object { $_.pathWithNamespace }) + @('Create a new GitLab project')
-        $selection = Select-FromMenu -Title 'Select the GitLab project for this application' -Items $menuItems
+        $selection = Read-GitLabProjectSelection -Projects $projects -Title 'Select the GitLab project for this application' -IncludeCreateNew -HelpRef $ALM4DataverseRef
         if ($null -eq $selection) { throw 'No GitLab project selected.' }
-        if ($selection -eq $menuItems.Count - 1) {
+        if ($selection -ge $projects.Count) {
             $createNewProject = $true
         }
         else {
@@ -481,7 +510,7 @@ try {
     }
     if ($createNewProject) {
         $projectPath = Read-TextWithDefault -Prompt 'New GitLab project path (group/project)' -DefaultValue ''
-        $visibilityIndex = Select-FromMenu -Title 'Project visibility' -Items @('Private', 'Internal', 'Public')
+        $visibilityIndex = Read-GitLabVisibilitySelection -HelpRef $ALM4DataverseRef
         $visibility = if ($visibilityIndex -eq 2) { 'public' } elseif ($visibilityIndex -eq 1) { 'internal' } else { 'private' }
         $null = New-GitLabProject -ProjectPath $projectPath -Visibility $visibility -InitializeWithReadme
     }
@@ -502,8 +531,45 @@ try {
             $null = & git -C $cloneRoot symbolic-ref HEAD "refs/heads/$defaultBranch" 2>&1
         }
         $sharedRepo = if ($ConfiguredSharedRepository) { $ConfiguredSharedRepository } elseif ($SharedRepository) { $SharedRepository } else { 'ALM4Dataverse/ALM4Dataverse' }
-        $sharedRef = if ($SharedRepositoryRef) { $SharedRepositoryRef } else { $ALM4DataverseRef }
-        Invoke-GitLabGuidedSetup -ProjectPath $projectPath -CloneRoot $cloneRoot -CopyRoot $copyRoot -DefaultBranch $defaultBranch -TenantId $TenantId -SharedRepository $sharedRepo -SharedRef $sharedRef -PreviewOnly:$PreviewOnly -Commit:$Commit
+        $sharedRef = if (-not [string]::IsNullOrWhiteSpace($TargetRef)) { $TargetRef } elseif ($SharedRepositoryRef) { $SharedRepositoryRef } else { $ALM4DataverseRef }
+        $setupCallerTemplateVersion = Get-AlmCallerTemplateVersion -RepositoryRoot $cloneRoot
+        if (-not [string]::IsNullOrWhiteSpace($TargetRef)) {
+            $targetVersionState = Resolve-AlmSetupVersionState -Ref $TargetRef -CallerTemplateVersion $setupCallerTemplateVersion -RequiredCapability 'gitlab'
+            if (-not $targetVersionState.Supported) {
+                throw "ALM4Dataverse '$TargetRef' cannot generate GitLab CI pipelines. Use a supported GitLab-capable release or the moving shared branch, then retry setup."
+            }
+            if ($TargetRef -match '^[a-fA-F0-9]{40}$') {
+                $targetVersionState.Warnings = @($targetVersionState.Warnings) + "Setup can't check the template version of commit '$TargetRef'. Files are generated with template version $(Get-AlmSharedTemplateVersion), so use setup from the same commit or release."
+            }
+            $targetTemplateMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $targetVersionState
+            if ($targetTemplateMismatch) { throw $targetTemplateMismatch }
+        }
+        elseif (-not $useConfiguredSource) {
+            $versionPreflight = Invoke-SetupVersionPreflight `
+                -Ref $sharedRef `
+                -CallerTemplateVersion $setupCallerTemplateVersion `
+                -RequiredCapability 'gitlab' `
+                -NonInteractive:([bool]$headlessMode)
+            if (-not $versionPreflight.VersionState.Supported -and $versionPreflight.Action -eq 'Keep') {
+                throw "ALM4Dataverse '$sharedRef' cannot generate GitLab CI pipelines. $(Get-AlmUnsupportedVersionMessage -Ref $sharedRef)"
+            }
+            if ($versionPreflight.Changed) {
+                $sharedRef = [string]$versionPreflight.Ref
+                Write-Host "Selected shared GitLab reference: $sharedRef (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
+            }
+            $preflightTemplateMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $versionPreflight.VersionState
+            if ($preflightTemplateMismatch) { throw $preflightTemplateMismatch }
+        }
+        else {
+            $versionState = Resolve-AlmSetupVersionState -Ref $sharedRef -CallerTemplateVersion $setupCallerTemplateVersion -RequiredCapability 'gitlab'
+            if (-not $versionState.Supported) {
+                throw "ALM4Dataverse '$sharedRef' cannot generate GitLab CI pipelines. Use a supported GitLab-capable release or the moving shared branch, then retry setup."
+            }
+            $versionTemplateMismatch = Get-AlmSetupTemplateVersionMismatchMessage -VersionState $versionState
+            if ($versionTemplateMismatch) { throw $versionTemplateMismatch }
+        }
+        $overrideSharedSource = $useConfiguredSource -or $usePreferredSharedSource -or -not [string]::IsNullOrWhiteSpace($TargetRef)
+        Invoke-GitLabGuidedSetup -ProjectPath $projectPath -CloneRoot $cloneRoot -CopyRoot $copyRoot -DefaultBranch $defaultBranch -TenantId $TenantId -SharedRepository $sharedRepo -SharedRef $sharedRef -PreviewOnly:$PreviewOnly -OverrideSharedSource:$overrideSharedSource
     }
     finally {
         if (Test-Path -LiteralPath $cloneRoot) { Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction SilentlyContinue }

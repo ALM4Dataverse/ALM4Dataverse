@@ -136,7 +136,8 @@ downloaded files are committed with the other exported changes.
 BUILD copies each site folder into the artifact, including
 `deployment-profiles` and `.portalconfig/manifest.yml`, but without the per-environment
 `.portalconfig/*-manifest.yml` file. GitHub BUILD keeps the deletion manifest and PAC's language
-metadata in both its workflow artifact and release archive without including other hidden files. DEPLOY runs
+metadata in both its workflow artifact and release archive without including other hidden files;
+GitLab BUILD publishes the same files in its job artifact. DEPLOY runs
 `pac pages upload` against the target environment
 after solutions are imported and published, and before configuration data and the
 `postDeploy` hook. Deployment does not pass `--forceUploadAll`: without an environment

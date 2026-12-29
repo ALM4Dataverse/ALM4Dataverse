@@ -335,8 +335,10 @@ function Add-AlmCiPath {
         Adds a directory to the current job's PATH through GitHub, Azure or GitLab channels.
     .DESCRIPTION
         The caller is responsible for updating the current process PATH. This helper
-        persists the directory for later steps in GitHub Actions, Azure Pipelines or a
-        GitLab dotenv file named by GITLAB_ENV.
+        persists the directory for later steps in GitHub Actions or Azure Pipelines.
+        When a caller sets GITLAB_ENV, it also records PATH in that GitLab dotenv file;
+        the generated GitLab job runs all operation scripts in one PowerShell process,
+        so its own PATH change already applies to every later script in that job.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Directory)
@@ -359,9 +361,10 @@ function Set-AlmCiVariable {
         Sets one non-secret environment variable for the current and later job steps.
     .DESCRIPTION
         Updates the current process and persists the value for later steps through
-        GitHub Actions (GITHUB_ENV), Azure Pipelines task variables or a GitLab dotenv
-        file named by GITLAB_ENV. Values must be single-line so every channel can carry
-        them without escaping differences.
+        GitHub Actions (GITHUB_ENV) or Azure Pipelines task variables. When a caller
+        sets GITLAB_ENV it also writes that GitLab dotenv file; the generated GitLab
+        job keeps the value in its single PowerShell process. Values must be
+        single-line so every channel can carry them without escaping differences.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates process environment variables and the CI job environment file for the current job only.')]
     [CmdletBinding()]

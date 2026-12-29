@@ -18,8 +18,8 @@ Two choices control how your applications receive shared updates:
 
 - **Where the shared automation lives** determines who can change it and how an update
   reaches that copy. It can be the public ALM4Dataverse GitHub repository, a GitHub fork
-  or private copy your organization controls, or an Azure Repos shared repository in your
-  project.
+  or private copy your organization controls, an Azure Repos shared repository in your
+  project, or a GitLab shared project path such as `group/ALM4Dataverse`.
 - **Which version each application uses** determines when that application starts using
   an update. Most applications should pin a released version tag or commit ID. A branch
   or moving tag follows new commits automatically.
@@ -53,13 +53,16 @@ For an application created or updated by setup, `alm-config.psd1` records the sh
 source:
 
 - `repository` is the shared repository. On GitHub it is `owner/repository`; on Azure
-  DevOps it is the shared repository name.
+  DevOps it is the shared repository name; on GitLab it is a `group/project` path, including
+  nested groups.
 - `ref` selects the shared branch, tag, or commit. On GitHub, a tag or commit ID is the
   value after `@` in generated `uses:` lines such as
   `contoso/ALM4Dataverse/.github/actions/build@v1.2.3`. On Azure DevOps, generated
   pipelines declare the shared repository resource with the alias `ALM4Dataverse` and
   write the selected version as `refs/heads/<branch>`, `refs/tags/<tag>`, or a full
-  40-character commit ID.
+  40-character commit ID. On GitLab, `.gitlab-ci.yml` stores the shared project path and
+  ref in `ALM_SHARED_REPOSITORY` and `ALM_SHARED_REF`; each job clones that ref into `alm`.
+  Setup and the CLI accept branch, tag or full commit ID for GitLab.
 
 A bare name in the Azure DevOps setting is treated as a branch. For example, `v1.2.3`
 becomes `refs/heads/v1.2.3`. To use a tag on Azure DevOps, write
@@ -172,12 +175,12 @@ behavior.
 
 This is the controlled upgrade path for most applications.
 
-1. Choose the release tag or full commit ID to adopt. If you use a fork or Azure Repos
-   shared copy, first bring that shared copy up to the release by fast-forwarding,
-   merging the tracking pull request, or merging upstream changes manually. Confirm that
-   the chosen tag or commit exists in that shared repository. This shared-copy update
-   does not change the application while the application remains pinned.
-2. Download `setup-github.ps1` or `setup-azdo.ps1` from the
+1. Choose the release tag or full commit ID to adopt. If you use a fork, Azure Repos
+   shared copy or GitLab shared project, first bring that shared copy up to the release by
+   fast-forwarding, merging the tracking pull request, or merging upstream changes manually.
+   Confirm that the chosen tag or commit exists in that shared repository. This shared-copy
+   update does not change the application while the application remains pinned.
+2. Download `setup-github.ps1`, `setup-azdo.ps1` or `setup-gitlab.ps1` from the
    [release](https://github.com/ALM4Dataverse/ALM4Dataverse/releases) you are moving to and run it. Choose
    that version, make any configuration changes the upgrade notes ask for, and apply through your normal
    review process. Setup updates `ref` and regenerates workflows and pipelines together. To choose the
@@ -304,6 +307,17 @@ extension mode, variable-group declarations, and explicitly mapped secrets may r
 coordinated updates. Existing pipeline and resource permissions are not replaced by
 updating Git files.
 
+#### GitLab CI
+
+Update the shared GitLab project copy, then regenerate `.gitlab-ci.yml` with setup or
+APPLY-CONFIG. `alm-config.psd1` stores the shared project path in `repository` (including
+nested groups) and the selected branch, tag or commit in `ref`. The generated pipeline
+clones that project into `alm` in each job and records both values in
+`ALM_SHARED_REPOSITORY` and `ALM_SHARED_REF`. Its `ALM_SHARED_TEMPLATE_VERSION` stops stale
+pipelines with a regeneration instruction. GitLab project variables, protected
+environments, runner tags or image, and the environment-scoped `AZURE_*` and Dataverse
+values remain platform resources and are not replaced by updating Git files.
+
 ## Re-Run Setup Carefully
 
 Re-running setup and moving to a newer shared version are different actions.
@@ -334,10 +348,12 @@ settings:
 - On GitHub: `secrets-json` mappings in every workflow.
 - On Azure DevOps: `secretVariables` lists in BUILD, EXPORT and IMPORT, and extra stage
   parameters for DEPLOY environments that remain selected.
+- On GitLab: generated `.gitlab-ci.yml` content is replaced from `alm-config.psd1`, while
+  project variables and protected environments stay in GitLab.
 
 Other scaffold files that differ from the release are replaced. That includes BUILD,
-EXPORT and IMPORT, which setup regenerates from `alm-config.psd1` on both platforms, and
-every `DEPLOY-<branch>` workflow or pipeline. To regenerate these files without the guided
+EXPORT and IMPORT, which setup regenerates from `alm-config.psd1` on all platforms, and
+every DEPLOY workflow or pipeline. To regenerate these files without the guided
 editors, see [Apply a committed configuration](../setup/apply-committed-config.md) for
 workstation and hosted instructions.
 
@@ -366,11 +382,13 @@ workstation and hosted instructions.
 
 ## Rotate Credentials And Review Access
 
-Rotate client secrets before expiry and update the appropriate platform secret or service
-connection. Verify a non-production run before removing the old credential. Workload
-identity federation (WIF) removes the client secret but still requires correct trust,
-application-user roles, and periodic access review. Branch or environment renames may
-require updated OpenID Connect (OIDC) subjects and workflows or pipelines.
+Rotate client secrets before expiry and update the appropriate platform secret, service
+connection or GitLab environment-scoped variable. Verify a non-production run before
+removing the old credential. Workload identity federation (WIF) removes the client secret
+but still requires correct trust, application-user roles, and periodic access review.
+Branch or environment renames may require updated OpenID Connect (OIDC) subjects and
+workflows or pipelines; on GitLab, add a federated credential for every branch that runs
+jobs in each environment.
 
 Do not rebuild solely to rotate a runtime credential, and never add that credential to
 the artifact. Review process-owner accounts, connection access, approvals, tag-write

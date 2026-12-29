@@ -1,8 +1,8 @@
 # Build, Export And Deployment Tuning
 
 The guided setup **Advanced** step edits the build, export and deployment settings that
-control reliability, concurrency and solution versioning. Both GitHub Actions and Azure
-DevOps offer the same editors alongside the shared
+control reliability, concurrency and solution versioning. GitHub Actions, Azure DevOps and
+GitLab offer the same editors alongside the shared
 [runtime and dependency versions](runtime-dependencies.md); GitHub adds the
 repository-wide [OIDC subject choice](../config/github-secrets.md) to the same step.
 
@@ -77,7 +77,7 @@ fail at the first export.
 > the non-additive upgrade counter used by DEPLOY.
 >
 > `build-version.json` in each artifact records its version, branch, platform,
-> source commit, and exact CI run ID. Azure DevOps and GitHub keep the original
+> source commit, and exact CI run ID. Azure DevOps, GitHub and GitLab keep the original
 > branch-suffixed build identity for deployment and baseline selection.
 
 ## Export concurrency

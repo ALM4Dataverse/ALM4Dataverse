@@ -243,14 +243,27 @@ function Install-RequiredDotNetSdk {
         New-Item -ItemType Directory -Path $installerRoot -Force | Out-Null
         try {
             try {
+                # Pin the official install scripts to an immutable commit and verify
+                # their SHA-256 before executing them on any CI platform.
+                $installerSource = 'https://raw.githubusercontent.com/dotnet/install-scripts/ee83f9c42135205be4e0503bd472b6f99c9b7d51/src'
                 if ($IsWindows) {
                     $installerPath = Join-Path $installerRoot 'dotnet-install.ps1'
-                    Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installerPath -TimeoutSec 120
-                    & $installerPath -Channel "$RequiredMajorVersion.0" -InstallDir $temporaryDirectory -NoPath
+                    $expectedInstallerHash = '3BB07BC8025211836C1E4F9D3F6A044E55B1FB6EEC518A6C78851D04E210442B'
+                    Invoke-WebRequest -Uri "$installerSource/dotnet-install.ps1" -OutFile $installerPath -TimeoutSec 120
                 }
                 else {
                     $installerPath = Join-Path $installerRoot 'dotnet-install.sh'
-                    Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.sh' -OutFile $installerPath -TimeoutSec 120
+                    $expectedInstallerHash = '082F7685E156738A1B2E2ED8381A621870D4CE8E8C59278034556F05C186EB2E'
+                    Invoke-WebRequest -Uri "$installerSource/dotnet-install.sh" -OutFile $installerPath -TimeoutSec 120
+                }
+                $actualInstallerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToUpperInvariant()
+                if ($actualInstallerHash -ne $expectedInstallerHash) {
+                    throw "The dotnet-install script SHA-256 '$actualInstallerHash' did not match the pinned checksum '$expectedInstallerHash'."
+                }
+                if ($IsWindows) {
+                    & $installerPath -Channel "$RequiredMajorVersion.0" -InstallDir $temporaryDirectory -NoPath
+                }
+                else {
                     $bash = Get-Command bash -ErrorAction SilentlyContinue
                     if (-not $bash) {
                         throw 'bash is required to install the .NET SDK.'

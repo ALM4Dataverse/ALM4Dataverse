@@ -44,6 +44,48 @@ function Get-Alm4dGitLabToken {
     Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'A GitLab token is required.' -Hint 'Run alm4d auth login --provider gitlab, or set GITLAB_TOKEN or GL_TOKEN.'
 }
 
+function Get-Alm4dGitLabProjectVariableList {
+    <#
+    .SYNOPSIS
+        Lists every variable in one GitLab project across API pages.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][string]$ProjectEndpoint)
+
+    $variables = [System.Collections.Generic.List[object]]::new()
+    for ($page = 1; $page -le 100; $page++) {
+        $response = @(Invoke-Alm4dGitLabApi -Path "$ProjectEndpoint/variables?per_page=100&page=$page")
+        foreach ($variable in $response) { $variables.Add($variable) }
+        if ($response.Count -lt 100) { break }
+    }
+    return @($variables.ToArray())
+}
+
+function Test-Alm4dGitLabVariableMaskable {
+    <#
+    .SYNOPSIS
+        Reports whether a GitLab project variable value meets masking rules.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Value = '',
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter()][AllowEmptyCollection()][string[]]$ExistingNames = @()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    if ($Value -notmatch '^[^\s]{8,}$') { return $false }
+    if ($Value -cmatch '[\x00-\x1F\x7F]') { return $false }
+    if ($Value -ceq $Name) { return $false }
+    foreach ($existingName in @($ExistingNames)) {
+        if (-not [string]::IsNullOrWhiteSpace($existingName) -and $Value -ceq $existingName) { return $false }
+    }
+    if ($Value -cmatch '^(CI|GITLAB)(_[A-Z0-9]+)+$') { return $false }
+    return $true
+}
+
 function Invoke-Alm4dGitLabApi {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Returns parsed JSON objects or raw text depending on RawText; the return shape varies with the request.')]
     [CmdletBinding()]
@@ -56,7 +98,8 @@ function Invoke-Alm4dGitLabApi {
     )
     $token = Get-Alm4dGitLabToken
     $headers = @{ Accept = 'application/json' }
-    if ([string]::IsNullOrWhiteSpace($env:GITLAB_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GL_TOKEN) -and [string]::IsNullOrWhiteSpace($env:GITLAB_PAT) -and -not [string]::IsNullOrWhiteSpace($env:CI_JOB_TOKEN)) {
+    $ciJobToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($ciJobToken) -and $token -ceq $ciJobToken.Trim()) {
         $headers['JOB-TOKEN'] = $token
     }
     else {
@@ -355,7 +398,7 @@ function Invoke-Alm4dProviderQuery {
         }
         if ($Target.Provider -eq 'GitLab') {
             $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $Target
-            $variables = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables?per_page=100"
+            $variables = @(Get-Alm4dGitLabProjectVariableList -ProjectEndpoint $projectEndpoint)
             $rows = @()
             foreach ($variable in @($variables)) {
                 $scope = [string](Get-Alm4dMapValue -Map $variable -Key 'environment_scope' -Default '*')
@@ -474,7 +517,7 @@ function Set-Alm4dProviderValue {
     if ($Target.Provider -eq 'GitLab') {
         $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target $Target
         $scope = if ([string]::IsNullOrWhiteSpace($Environment)) { '*' } else { $Environment }
-        $variables = @(Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables?per_page=100")
+        $variables = @(Get-Alm4dGitLabProjectVariableList -ProjectEndpoint $projectEndpoint)
         $existing = @($variables | Where-Object {
                 [string](Get-Alm4dMapValue -Map $_ -Key 'key') -ieq $Name -and
                 [string](Get-Alm4dMapValue -Map $_ -Key 'environment_scope' -Default '*') -ieq $scope
@@ -487,8 +530,9 @@ function Set-Alm4dProviderValue {
             }
             return
         }
-        $masked = $Secret -and $Value -match '^[^\s]{8,}$'
-        $body = @{ key = $Name; value = $Value; environment_scope = $scope; masked = $masked; protected = [bool]$Secret; raw = $true }
+        $existingNames = @($variables | ForEach-Object { [string](Get-Alm4dMapValue -Map $_ -Key 'key' -Default '') } | Where-Object { $_ })
+        $masked = $Secret -and (Test-Alm4dGitLabVariableMaskable -Value $Value -Name $Name -ExistingNames $existingNames)
+        $body = @{ key = $Name; value = $Value; environment_scope = $scope; masked = $masked; protected = $false; raw = $true }
         if ($null -ne $existing) {
             $body.Remove('key')
             $null = Invoke-Alm4dGitLabApi -Path "$projectEndpoint/variables/${escapedName}?filter%5Benvironment_scope%5D=$escapedScope" -Method 'PUT' -Body $body
@@ -830,6 +874,9 @@ function Invoke-Alm4dPipelineDispatch {
         return [pscustomobject]@{ Summary = "Queued $($operation.ToUpperInvariant()) as Azure DevOps build $($run.id)."; RunId = [string]$run.id; Definition = $definitionName }
     }
     if ($p.Provider -eq 'GitLab') {
+        if ($operation -eq 'deploy' -and -not [string]::IsNullOrWhiteSpace([string]$Payload['buildId']) -and ([string]$Payload['buildId']) -notmatch '^\d+$') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'GitLab deploy request requires --build with a numeric BUILD pipeline ID.' -Hint 'Use the BUILD pipeline ID from alm4d run list.'
+        }
         $projectEndpoint = Get-Alm4dGitLabProjectEndpoint -Target @{ Repository = $p.Repository; Owner = $p.Owner; RepoName = $p.RepoName; Config = $p.Config }
         $variables = @(
             @{ key = 'ALM_OPERATION'; value = $operation }
@@ -1588,7 +1635,11 @@ function Invoke-Alm4dSetupCommand {
     # Setup can't generate files for a release with an older template version, so stop
     # before it starts. A commit has no known template version, so it isn't checked.
     $effectiveRef = if ($pinRef) { $pinRef } else { [string]$versionState.Ref }
-    $effectiveProfile = Resolve-AlmVersionProfile -Ref $effectiveRef
+    $effectiveRequiredCapability = if ([string]$target.Provider -eq 'GitLab') { 'gitlab' } else { '' }
+    $effectiveProfile = Resolve-AlmVersionProfile -Ref $effectiveRef -RequiredCapability $effectiveRequiredCapability
+    if (-not $effectiveProfile.Supported -and $effectiveRequiredCapability -and $pinRef) {
+        Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "ALM4Dataverse '$effectiveRef' cannot generate GitLab CI pipelines." -Hint 'Choose a supported GitLab-capable release or keep the moving shared branch. alm4d version status lists compatible versions.'
+    }
     if ($effectiveProfile.Supported -and -not $effectiveProfile.Floating -and [int]$effectiveProfile.TemplateVersion -lt [int](Get-AlmSharedTemplateVersion)) {
         Stop-Alm4d -ExitCode 4 -Code 'version_template_mismatch' -Message "$(Get-AlmSetupTemplateVersionMismatchMessage -VersionState $effectiveProfile) Nothing was changed." -Hint 'Use --upgrade-to with a version that this setup can generate. alm4d version status lists the available upgrades.'
     }

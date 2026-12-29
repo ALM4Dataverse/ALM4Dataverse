@@ -127,7 +127,7 @@ Describe 'alm4d GitLab CLI helpers' {
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'DATAVERSE_URL' -Value 'https://new.example.invalid'
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'PUT' -and $Body.value -eq 'https://new.example.invalid' }
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'DATAVERSE_URL' -Value 'secret value' -Secret $true
-            Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'PUT' -and $Body.masked -eq $false -and $Body.protected -eq $true }
+            Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'PUT' -and $Body.masked -eq $false -and $Body.protected -eq $false }
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'DATAVERSE_URL' -Remove
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'DELETE' -and $Path -like '*variables/DATAVERSE_URL*' }
         }
@@ -155,6 +155,7 @@ Describe 'alm4d GitLab CLI helpers' {
             $target = @{ Provider = 'GitLab'; Repository = 'acme/app'; Config = @{} }
             $dispatch = Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'deploy'; branch = 'main'; environment = 'TEST'; buildId = '11' } -Target $target
             $dispatch.RunId | Should -Be '42'
+            { Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'deploy'; branch = 'main'; environment = 'TEST'; buildId = 'latest' } -Target $target } | Should -Throw '*numeric BUILD pipeline ID*'
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'POST' -and $Body.variables.Count -eq 4 -and ($Body.variables | Where-Object { $_.key -eq 'ALM_BUILD_ID' -and $_.value -eq '11' }) }
             $null = Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'export'; branch = 'main' } -Target $target
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Body.variables | Where-Object { $_.key -eq 'ALM_COMMIT_MESSAGE' -and $_.value -like '*main*' } }

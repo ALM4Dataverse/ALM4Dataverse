@@ -8,8 +8,10 @@ Start with three Dataverse environments: development, test and production. Add a
 can name the problem it solves.
 
 ALM4Dataverse deploys to environments you already have. It never creates, copies, resets, licenses or
-deletes one. A GitHub environment, or an Azure DevOps service connection and variable group, holds
-the settings and controls for a target. Creating one of those doesn't give you a Dataverse environment.
+deletes one. A GitHub environment or GitLab environment, or an Azure DevOps service connection and
+variable group, holds the settings and controls for a target. Creating one of those doesn't give you
+a Dataverse environment. GitLab environments use environment-scoped project variables and optional
+protected-environment approval rules.
 
 ## Give Each Environment One Job
 
@@ -89,8 +91,9 @@ Agree these before the first shared release:
 - Who may reset, copy over or restore it, and who has to be asked first.
 - Which application owns each shared table and environment-wide setting. If both repositories set
   the same organization setting, the last deployment wins.
-- How deployments take turns. Generated controls queue runs within one repository or Azure DevOps
-  project. They can't see somebody importing by hand or a pipeline elsewhere.
+- How deployments take turns. Generated controls queue runs within one repository, GitHub or Azure
+  DevOps project. GitLab uses runners and protected environments; they can't see somebody importing
+  by hand or a pipeline elsewhere.
 - Who retests the other application. Its package may be unchanged, but its behavior might not be. See
   [solution layers](solution-layers.md).
 

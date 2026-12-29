@@ -71,7 +71,7 @@ instance, pass `-GitLabUrl https://gitlab.example.com` or set `ALM_GITLAB_URL`.
 
 Then follow the [GitHub](../getting-started/quickstart-github.md#2-answer-the-main-questions),
 [Azure DevOps](../getting-started/quickstart-azdo.md#2-answer-the-main-questions) or
-[GitLab CI](../getting-started/quickstart-gitlab.md#2-answer-the-main-questions) quickstart from step 2.
+[GitLab CI](../getting-started/quickstart-gitlab.md#2-configure-the-setup-overview) quickstart from step 2.
 
 ## Run In Azure Cloud Shell
 

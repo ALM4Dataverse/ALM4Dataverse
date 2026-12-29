@@ -1,6 +1,6 @@
 # ALM Configuration (alm-config.psd1)
 
-The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Keep credentials out of this file. Reference [target value sources](../usage/environment-value-sources.md) for each environment.
+The `alm-config.psd1` file in your application repository configures Azure DevOps, GitHub Actions and GitLab CI. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Keep credentials out of this file. Reference [target value sources](../usage/environment-value-sources.md) for each environment.
 
 > [!TIP]
 > **Edit with setup, not by hand.** The easiest way to change this file is to run
@@ -21,7 +21,7 @@ Start with the editor for the task. The setting link takes you to its behavior, 
 | --- | --- | --- | --- |
 | [Shared repository](../usage/updating.md) | [`repository`, `ref`](#setup-metadata-and-branch-environments) | [shared](../cli/shared.md), [version](../cli/version.md) | Verify the application pin after updating a copy. |
 | [Choose branches and environments](../setup/automated-setup.md#2-configure-branches-and-environments) | [`branches`](#setup-metadata-and-branch-environments) | [branch](../cli/branch.md), [environment](../cli/environment.md) | Confirm where EXPORT writes and DEPLOY promotes. See ALM-034. |
-| [Deployment strategy](github-secrets.md#approach-comparison) | [`GitHubDeploymentPromotionMode`](#settings-at-a-glance) | [deployment](../cli/deployment.md) | Check actual reviewers separately from stage ordering. |
+| [Deployment strategy](github-secrets.md#approach-comparison) | [`GitHubDeploymentPromotionMode`](#settings-at-a-glance) and [`GitLabDeploymentPromotionMode`](#settings-at-a-glance) | [deployment](../cli/deployment.md) | Check actual reviewers separately from stage ordering. |
 | [Authentication](../setup/authentication-options.md) | [Target credentials and roles](../concepts/responsibilities.md#access-and-approval) | [identity](../cli/identity.md) | Validate deployment and process-owner access separately. See ALM-035 to ALM-038. |
 | [Environment values](../setup/dataverse-runtime-values.md) | [Target variables or secrets](../usage/environment-value-sources.md) | [value](../cli/value.md), [value-source](../cli/value-source.md) | Resolve connection IDs and environment variables before import. See ALM-030 to ALM-033. |
 | [Organization settings](../setup/configuration-settings.md) | [`organizationSettings` and related maps](../setup/configuration-settings.md) | [setting](../cli/setting.md) | Check whether the change runs before or after deployment. |
@@ -263,7 +263,7 @@ least one branch unless you review and save the guided Solution Checker step.
 
 Setup classifies every key present in `alm-config.psd1` before preview and Apply:
 
-- **Setup-managed**: a guided editor writes the value, including the GitHub
+- **Setup-managed**: a guided editor writes the value, including the GitHub and GitLab
   deployment strategy, branches, solutions (with `codeApps` and `codeSites`),
   `classicPowerPagesSites`, data, assets, hooks, settings maps, static analysis
   checks and runtime tuning.
@@ -278,7 +278,9 @@ preserved and unsupported entry, and the setup-map summary warns when unsupporte
 keys exist. Setup reports the status but never executes scriptblocks or rewrites a
 preserved value. Unknown properties on an existing branch entry and inside its
 `buildValidation` block are copied into the regenerated branches block, so a later
-setup edit cannot silently drop them.
+setup edit cannot silently drop them. GitLab APPLY-CONFIG preserves committed
+`solutionCheck.enabled` and branch `buildValidation.baselineRelease` values while
+regenerating `.gitlab-ci.yml` and configuration metadata.
 
 <a id="organization-settings"></a>
 

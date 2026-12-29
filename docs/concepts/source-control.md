@@ -99,15 +99,16 @@ zips from the same source. Don't commit either zip.
 A branch that feeds production needs rules on the Git platform. Setup generates the workflows and
 pipelines, but it doesn't create branch policies or rulesets. You have to add them.
 
-| Protection | GitHub | Azure DevOps |
-| --- | --- | --- |
-| Require a pull request, a reviewer and a passing build | [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) or branch protection | [Branch policies](https://learn.microsoft.com/en-us/azure/devops/repos/git/branch-policies?view=azure-devops) with **Build validation** |
-| Require a specialist for certain paths | `CODEOWNERS`, with code owner review required | Automatically included reviewers with a path filter |
-| Limit who can use deployment credentials | Environment secrets, with protection rules | Checks and permissions on the `Environment-<name>` variable group and service connection |
+| Protection | GitHub | Azure DevOps | GitLab |
+| --- | --- | --- | --- |
+| Require a pull request, a reviewer and a passing build | [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) or branch protection | [Branch policies](https://learn.microsoft.com/en-us/azure/devops/repos/git/branch-policies?view=azure-devops) with **Build validation** | [Protected branches](https://docs.gitlab.com/user/project/repository/branches/protected/) and merge request approval rules |
+| Require a specialist for certain paths | `CODEOWNERS`, with code owner review required | Automatically included reviewers with a path filter | Merge request approval rules with eligible approvers and path-specific rules where your edition supports them |
+| Limit who can use deployment credentials | Environment secrets, with protection rules | Checks and permissions on the `Environment-<name>` variable group and service connection | Protected environments and environment-scoped variables |
 
 Private repositories on GitHub Free have no branch protection, rulesets or environments. Private
-repositories on Pro and Team have environments but not required reviewers for deployments. Check
-[the plan limits](../setup/github-manual-setup.md#github-licence-limitations) before you promise a control.
+repositories on Pro and Team have environments but not required reviewers for deployments. On
+GitLab.com, protected-environment approval rules depend on the edition or plan. Check
+[the plan limits](../setup/platform-limitations.md) before you promise a control.
 
 EXPORT and BUILD must keep working under the rules you add. EXPORT pushes straight to its branch, so
 send routine exports to a development branch instead of a protected `main`. EXPORT, BUILD and DEPLOY
@@ -121,24 +122,27 @@ pass, or did the change stop them running?
 Anyone who can change workflow or pipeline files, hooks or `alm-config.psd1` on a deployment branch
 can change what runs with your deployment credentials. So:
 
-- Require a second reviewer for `.github/workflows/`, `pipelines/`, `alm-config.psd1`, hook scripts
-  and the files that assign reviewers.
+- Require a second reviewer for `.github/workflows/`, `pipelines/`, `.gitlab-ci.yml`, `alm-config.psd1`,
+  hook scripts and the files that assign reviewers.
 - Restrict the shared repository the same way. If you follow a branch or moving tag there, a change
   to it runs in your application without a pull request in yours.
 - When a check's definition changes, confirm that the expected test really ran against this commit.
 - Dismiss earlier approvals when new commits arrive.
-- Keep the production approval outside the repository. An approval on a GitHub environment or an
-  Azure DevOps variable group can't be removed by editing a file. GitHub manual gate tags don't have
-  that property. See [approvals and releases](approvals-and-releases.md#what-each-platform-enforces).
+- Keep the production approval outside the repository. An approval on a GitHub environment, an
+  Azure DevOps variable group or a GitLab protected environment can't be removed by editing a file.
+  GitHub manual gate tags and GitLab manual promotion don't have that property. See
+  [approvals and releases](approvals-and-releases.md#what-each-platform-enforces).
 
 ## Keep Secrets Out
 
 - **Don't have one to leak.** Prefer [workload identity federation](../setup/authentication-options.md),
   which signs in without a stored client secret.
 - **Store what remains on the platform.** Use [GitHub secrets](../config/github-secrets.md),
-  [secret variables](../config/azdo-environment-variable-group.md) or
+  [secret variables](../config/azdo-environment-variable-group.md),
+  [GitLab variables and secrets](../config/gitlab-variables.md) or
   [Azure Key Vault](../usage/environment-value-sources.md), separately for each environment. On GitHub,
-  prefer environment secrets: a workflow on any branch can read a repository secret.
+  prefer environment secrets: a workflow on any branch can read a repository secret. On GitLab, use
+  environment-scoped variables and masked/protected secret variables where the plan supports them.
 - **Read what EXPORT commits.** Configuration records, flow definitions and solution environment
   variables can all carry a value someone typed in. BUILD warns when solution source includes a
   [current environment-variable value](../config/warnings/alm-043-environment-variable-current-value-included.md).

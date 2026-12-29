@@ -86,7 +86,8 @@ For a private upstream, set `UPSTREAM_READ_TOKEN` to a token with read access to
 repository. The fork uses the normal GitHub, Azure DevOps or GitLab login; the upstream read
 token is sent only to the upstream remote. Without `UPSTREAM_READ_TOKEN`, the normal
 GitHub token is used for both remotes. GitLab reads `GITLAB_TOKEN`, `GL_TOKEN` or
-`GITLAB_PAT`; for a private shared project, `GITLAB_SHARED_TOKEN` can hold the clone token.
+`GITLAB_PAT` for CLI Git and API operations. Generated GitLab jobs can also use
+`GITLAB_SHARED_TOKEN` (for the shared project clone) and `GITLAB_PUSH_TOKEN` (for push).
 
 ## Related Pages
 

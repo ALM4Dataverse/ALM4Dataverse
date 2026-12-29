@@ -4442,9 +4442,11 @@ function Initialize-AlmGitLabFederatedTokenFile {
     .DESCRIPTION
         Azure CLI, Az PowerShell, PAC CLI, Fabric CLI and PnP.PowerShell read a
         federated token from AZURE_FEDERATED_TOKEN_FILE. GitLab exposes the token as
-        an environment variable, so this helper writes it to a temporary file and
-        sets AZURE_FEDERATED_TOKEN_FILE when no existing token file is configured.
-        Returns the token file path, or an empty string when no GitLab token exists.
+        an environment variable, so this helper writes it to a temporary file readable
+        only by the current user, sets AZURE_FEDERATED_TOKEN_FILE when no existing
+        token file is configured and returns the token file path, or an empty string
+        when no GitLab token exists. Clear-AlmGitLabFederatedTokenFile removes the
+        materialized token when the job finishes.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -4458,8 +4460,47 @@ function Initialize-AlmGitLabFederatedTokenFile {
     if ([string]::IsNullOrWhiteSpace($token)) { return '' }
     $tokenPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-gitlab-oidc-$([guid]::NewGuid().ToString('n')).token"
     [System.IO.File]::WriteAllText($tokenPath, $token, [System.Text.UTF8Encoding]::new($false))
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+        # chmod works with the PowerShell 7.2 /.NET 6 runtime that pipeline jobs may use.
+        $chmod = Get-Command -Name chmod -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $chmod) {
+            Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+            throw 'The chmod command is required to restrict the temporary GitLab federated token file.'
+        }
+        & $chmod.Source 600 $tokenPath
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+            throw "Could not restrict the temporary GitLab federated token file with chmod (exit code $LASTEXITCODE)."
+        }
+    }
     [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
     return $tokenPath
+}
+
+function Clear-AlmGitLabFederatedTokenFile {
+    <#
+    .SYNOPSIS
+        Removes the temporary federated token file materialized for a GitLab job.
+    .DESCRIPTION
+        Deletes AZURE_FEDERATED_TOKEN_FILE only when it points at a file created by
+        Initialize-AlmGitLabFederatedTokenFile in the current temporary directory, so
+        runner-provided token files are left untouched. It also clears the variable.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Removes the current job process temporary credential file and environment variable before the job exits.')]
+    param()
+
+    $current = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+    if ([string]::IsNullOrWhiteSpace($current)) { return }
+    $fileName = [System.IO.Path]::GetFileName($current)
+    if ($fileName -notmatch '^alm4dataverse-gitlab-oidc-[0-9a-f]{32}\.token$') { return }
+    $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    $tokenDirectory = [System.IO.Path]::GetFullPath([System.IO.Path]::GetDirectoryName($current)).TrimEnd('\', '/')
+    if ($tokenDirectory -ine $temporaryRoot) { return }
+    if (Test-Path -LiteralPath $current -PathType Leaf) {
+        Remove-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+    }
+    [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $null)
 }
 
 function Get-AlmGitLabFederatedSubject {

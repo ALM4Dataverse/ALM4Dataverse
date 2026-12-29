@@ -59,7 +59,8 @@ function Update-GitLabAlmConfigInRepoClone {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
-        [Parameter()][AllowNull()][pscustomobject]$Modules
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][switch]$PreserveSolutionCheck
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitLab ALM configuration')) { return $false }
@@ -92,7 +93,9 @@ function Update-GitLabAlmConfigInRepoClone {
     if ($null -ne $Modules) {
         [void](Set-AlmConfigModulesInFile -ConfigPath $configPath -Configuration $Modules -CreateIfMissing -TemplatePath $templatePath)
     }
-    [void](Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath)
+    if (-not $PreserveSolutionCheck) {
+        [void](Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath)
+    }
     if ($null -ne $SolutionCheckerSettings) {
         [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath)
     }
@@ -105,18 +108,27 @@ function Get-GitLabBranchMatchExpression {
         Builds a GitLab CI rules expression that matches the configured branches.
     .DESCRIPTION
         The generated pipeline uses one job per operation instead of duplicate jobs
-        per branch, so rules compare CI_COMMIT_REF_NAME against the configured
-        branch list. Names are escaped for a single-quoted YAML scalar.
+        per branch, so rules compare CI_COMMIT_REF_NAME against the configured branch
+        list. Deployment and comparison rules also match an explicit ALM_BRANCH source
+        branch override. Names are escaped for a single-quoted YAML scalar.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][AllowEmptyCollection()][string[]]$BranchNames = @())
+    param(
+        [Parameter()][AllowEmptyCollection()][string[]]$BranchNames = @(),
+        [switch]$IncludeAlmBranch
+    )
 
     $clauses = [System.Collections.Generic.List[string]]::new()
     foreach ($branchName in @($BranchNames)) {
         if ([string]::IsNullOrWhiteSpace($branchName)) { continue }
         $escaped = ([string]$branchName).Replace("'", "''").Replace('"', '\"')
-        $clauses.Add('$CI_COMMIT_REF_NAME == "' + $escaped + '"')
+        if ($IncludeAlmBranch) {
+            $clauses.Add('($CI_COMMIT_REF_NAME == "' + $escaped + '" || $ALM_BRANCH == "' + $escaped + '")')
+        }
+        else {
+            $clauses.Add('$CI_COMMIT_REF_NAME == "' + $escaped + '"')
+        }
     }
     if ($clauses.Count -eq 0) { return 'false' }
     if ($clauses.Count -eq 1) { return $clauses[0] }
@@ -196,8 +208,9 @@ function Get-GitLabPipelineYaml {
     $lines.Add("        `$base = if (`$env:ALM_GITLAB_URL) { `$env:ALM_GITLAB_URL.TrimEnd('/') } elseif (`$env:CI_SERVER_URL) { `$env:CI_SERVER_URL.TrimEnd('/') } else { 'https://gitlab.com' }")
     $lines.Add('        $url = "$base/$($env:ALM_SHARED_REPOSITORY).git"')
     $lines.Add('        $ref = if ($env:ALM_SHARED_REF) { $env:ALM_SHARED_REF } else { ''HEAD'' }')
-    $lines.Add('        $token = if ($env:GITLAB_SHARED_TOKEN) { $env:GITLAB_SHARED_TOKEN } elseif ($env:GITLAB_TOKEN) { $env:GITLAB_TOKEN } else { $env:CI_JOB_TOKEN }')
-    $lines.Add('        $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("oauth2:$token"))')
+    $lines.Add('        $token = if ($env:GITLAB_SHARED_TOKEN) { $env:GITLAB_SHARED_TOKEN } elseif ($env:GITLAB_TOKEN) { $env:GITLAB_TOKEN } elseif ($env:GL_TOKEN) { $env:GL_TOKEN } elseif ($env:GITLAB_PAT) { $env:GITLAB_PAT } else { $env:CI_JOB_TOKEN }')
+    $lines.Add('        $user = if ($env:GITLAB_SHARED_TOKEN -or $env:GITLAB_TOKEN -or $env:GL_TOKEN -or $env:GITLAB_PAT) { ''oauth2'' } else { ''gitlab-ci-token'' }')
+    $lines.Add('        $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($user):$token"))')
     $lines.Add('        $header = "http.extraheader=AUTHORIZATION: basic $basic"')
     $lines.Add('        if (Test-Path alm) { Remove-Item -Recurse -Force alm }')
     $lines.Add('        git init --quiet alm')
@@ -419,7 +432,7 @@ function Get-GitLabPipelineYaml {
         $entry = $deploymentEnvironments[$environmentName]
         $escapedEnvironment = ([string]$entry.Name).Replace("'", "''")
         $environmentBranches = @($entry.Branches)
-        $environmentBranchExpression = Get-GitLabBranchMatchExpression -BranchNames $environmentBranches
+        $environmentBranchExpression = Get-GitLabBranchMatchExpression -BranchNames $environmentBranches -IncludeAlmBranch
         $baseId = ('deploy-' + (($entry.Name.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')))
         if ([string]::IsNullOrWhiteSpace($baseId) -or $baseId -eq 'deploy-') { $baseId = 'deploy-stage' }
         $jobId = $baseId
@@ -434,8 +447,13 @@ function Get-GitLabPipelineYaml {
         $lines.Add("    - if: '$environmentBranchExpression && `$ALM_OPERATION == `"deploy`" && `$ALM_ENVIRONMENT == `"$escapedEnvironment`"'")
         $lines.Add('      when: on_success')
         $lines.Add("    - if: '$environmentBranchExpression && `$CI_PIPELINE_SOURCE == `"web`" && `$ALM_ENVIRONMENT == `"$escapedEnvironment`"'")
-        $lines.Add('      when: manual')
-        $lines.Add('      allow_failure: true')
+        if ($PromotionMode -eq 'environment-approval') {
+            $lines.Add('      when: on_success')
+        }
+        else {
+            $lines.Add('      when: manual')
+            $lines.Add('      allow_failure: true')
+        }
         $lines.Add("  $deployTags")
         if (-not [string]::IsNullOrWhiteSpace($deployImage)) { $lines.Add("  $deployImage") }
         $lines.Add('  script:')
@@ -551,7 +569,8 @@ function Invoke-GitLabSetupArtifactGeneration {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
-        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
+        [Parameter()][switch]$PreserveSolutionCheck
     )
 
     $script:SetupRunnerConfiguration = if ($RunnerConfiguration) { Get-SetupRunnerConfiguration -Configuration @{ runner = $RunnerConfiguration } } else { @{} }
@@ -569,9 +588,9 @@ function Invoke-GitLabSetupArtifactGeneration {
                 BuildValidationEnabled = $buildValidationEnabled
                 BuildValidationEnvironmentName = $buildValidationEnvironmentName
                 BuildValidationEnvironmentConfiguration = if ($buildValidationEnabled -and $buildValidationEnvironmentName) { [pscustomobject]@{ ShortName = $buildValidationEnvironmentName; Url = ''; Credentials = $null; ServiceAccountUPN = '' } } else { $null }
-                BuildValidationBaselineRelease = ''
+                BuildValidationBaselineRelease = if ($buildValidationEnabled) { [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BuildValidationBaselineRelease') } else { '' }
             }
         })
-    Update-GitLabAlmConfigInRepoClone -RepoRoot $RepoRoot -SharedRepository $SharedRepository -SharedRef $SharedRef -BranchStates $branchStates -ProviderOptions $ProviderOptions -RunnerConfiguration $RunnerConfiguration -ConfigurationSettings $ConfigurationSettings -Solutions $Solutions -Data $Data -DataJobSettings $DataJobSettings -AssetsAndHooks $AssetsAndHooks -ClassicPowerPagesSites $ClassicPowerPagesSites -BuildValidationEnabled $BuildValidationEnabled -SolutionCheckerSettings $SolutionCheckerSettings -RuntimeDependencies $RuntimeDependencies -RuntimeDependencyDefaults $RuntimeDependencyDefaults -BuildExportTuning $BuildExportTuning -Modules $Modules | Out-Null
+    Update-GitLabAlmConfigInRepoClone -RepoRoot $RepoRoot -SharedRepository $SharedRepository -SharedRef $SharedRef -BranchStates $branchStates -ProviderOptions $ProviderOptions -RunnerConfiguration $RunnerConfiguration -ConfigurationSettings $ConfigurationSettings -Solutions $Solutions -Data $Data -DataJobSettings $DataJobSettings -AssetsAndHooks $AssetsAndHooks -ClassicPowerPagesSites $ClassicPowerPagesSites -BuildValidationEnabled $BuildValidationEnabled -SolutionCheckerSettings $SolutionCheckerSettings -RuntimeDependencies $RuntimeDependencies -RuntimeDependencyDefaults $RuntimeDependencyDefaults -BuildExportTuning $BuildExportTuning -Modules $Modules -PreserveSolutionCheck:$PreserveSolutionCheck | Out-Null
     Update-GitLabPipelineInRepoClone -RepoRoot $RepoRoot -SharedRepository $SharedRepository -SharedRef $SharedRef -BranchDefinitions $BranchDefinitions -PromotionMode $PromotionMode -UseProtectedEnvironments $UseProtectedEnvironments -RequiresDataverse $RequiresDataverse -Playwright $Playwright -DefaultBranch $DefaultBranch -RunnerConfiguration $RunnerConfiguration | Out-Null
 }

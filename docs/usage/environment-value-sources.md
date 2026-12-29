@@ -1,6 +1,6 @@
 # Environment Value Sources
 
-GitHub or Azure DevOps variables and secrets are the recommended default for per-environment
+GitHub, Azure DevOps or GitLab variables and secrets are the recommended default for per-environment
 values. You can instead read variables from a repository JSON file and secrets from
 Azure Key Vault, separately, for every environment and with optional per-environment
 overrides. Choose the source in guided setup or with [`alm4d value-source`](../cli/value-source.md).
@@ -13,7 +13,7 @@ before you choose a source.
 
 | Question | Answer |
 | --- | --- |
-| When do you use it? | You want values in a reviewed file, or secrets in Azure Key Vault, instead of GitHub or Azure DevOps. |
+| When do you use it? | You want values in a reviewed file, or secrets in Azure Key Vault, instead of GitHub, Azure DevOps or GitLab. |
 | Where is it in setup? | **Advanced > Configure environment value sources** |
 | Which setting is it? | `environmentValueSources` |
 | Which command? | [`value-source`](../cli/value-source.md) |
@@ -36,7 +36,7 @@ variables: use the convention, pick a secret, type a name or template, or disabl
 
 ## Variables Sources
 
-Choose between GitHub or Azure DevOps variables (default) and a repository JSON file. Guided
+Choose between GitHub, Azure DevOps or GitLab variables (default) and a repository JSON file. Guided
 setup defaults to the repository default branch and recommends storing
 deployment values on a branch separate from the branches that build artifacts; choosing
 the current branch shows warning `ALM-030` because changing values there can invalidate
@@ -69,8 +69,8 @@ environmentValueSources = @{
   prefixed keys take precedence over unprefixed keys. Multiple environments can share one
   file; setup writes environment-prefixed keys for each environment in a shared file.
 - Pipeline credential and control names such as `ALM_*`, `AZURE_*`, `ARM_*`, `GITHUB_*`,
-  `RUNNER_*`, `PATH` or `PSModulePath` are reserved and are rejected from value sources.
-  Example:
+  `RUNNER_*`, `CI_*`, `GITLAB_*`, `KUBERNETES_*`, `PATH` or `PSModulePath` are reserved and
+  are rejected from value sources. Example:
 
 ```json
 {
@@ -81,16 +81,16 @@ environmentValueSources = @{
 
 Setup updates repository variables files during Apply. Changes follow the normal direct
 commit or pull-request publication choice. If a file names a different branch than the
-publication branch, setup warns and leaves that branch untouched and keeps GitHub or Azure
-DevOps values for that environment rather than deleting them. For a pull-request
-publication, GitHub or Azure DevOps variables and secrets remain in place until the pull
+publication branch, setup warns and leaves that branch untouched and keeps GitHub, Azure DevOps
+or GitLab values for that environment rather than deleting them. For a pull-request
+publication, platform variables and secrets remain in place until the pull
 request is merged so the target branch continues to work with its current configuration. When setup opens a pull request, the
 completion action list shows merging it as a **TODO for you** item with a link to the pull
 request.
 
 ## Azure Key Vault Secrets
 
-Choose between GitHub or Azure DevOps secrets (default) and Azure Key Vault, with a secret-name
+Choose between GitHub, Azure DevOps or GitLab secrets (default) and Azure Key Vault, with a secret-name
 convention and optional per-variable mappings. The stored setting looks like this:
 
 ```powershell
@@ -129,15 +129,15 @@ environmentValueSources = @{
   `$false` to exclude it from convention loading. Explicit mappings take precedence over
   convention matches. Placeholders are expanded per variable. Runtime names owned by
   pipeline credentials or control variables are reserved and rejected; a variable marked
-  `$false` keeps any existing GitHub or Azure DevOps secret during setup Apply because no
-  vault secret replaces it. GitHub or Azure DevOps variables and secrets are also kept
+  `$false` keeps any existing GitHub, Azure DevOps or GitLab secret during setup Apply because no
+  vault secret replaces it. Platform variables and secrets are also kept
   when setup publishes through a pull request, until the pull request is merged.
 - Setup writes sensitive Dataverse values it manages using the configured vault name,
   convention template, and explicit mappings; reading or writing a value with the
   convention disabled requires an explicit mapping for that runtime variable.
 - The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
-  access) on the vault. Platform authentication credentials stay in GitHub or Azure DevOps
-  storage so Azure login can run before Key Vault secrets are read. Setup acquires Key Vault
+  access) on the vault. Platform authentication credentials stay in GitHub, Azure DevOps or
+  GitLab storage so Azure login can run before Key Vault secrets are read. Setup acquires Key Vault
   tokens for the cloud's Key Vault resource audience (`https://vault.azure.net` for the public
   cloud) while addressing the configured vault for REST calls. Secret values loaded from
   Key Vault must be single-line so they can be masked safely in build logs.
@@ -186,12 +186,15 @@ Missing values inside an override inherit the global default.
 
 Shared workflows and pipelines load configured values at the start of each job: variables
 files before authentication validation, and Key Vault secrets after Azure login with values
-masked in logs. Environment Analysis uses the same values so its comparison sees the
+masked in logs. GitLab jobs load repository files through the GitLab repository files API
+when the local working tree does not contain the configured branch or file. Environment
+Analysis uses the same values so its comparison sees the
 configured target values without including them in the report.
 
 ## Limitations
 
 - The variables file must live in the application repository (optionally on another
   branch). Reading from a different repository is not currently supported.
-- Platform authentication secrets such as `AZURE_CLIENT_SECRET` continue to use GitHub or
-  Azure DevOps storage so Azure login can run before Key Vault secrets are loaded.
+- Platform authentication secrets such as `AZURE_CLIENT_SECRET` continue to use GitHub, Azure
+  DevOps or GitLab storage so Azure login can run before Key Vault secrets are loaded. On
+  GitLab, store them as environment-scoped protected project variables.

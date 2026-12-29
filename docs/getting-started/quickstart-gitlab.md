@@ -9,8 +9,10 @@ Using GitHub Actions or Azure DevOps instead? Follow the
 [Azure DevOps quickstart](quickstart-azdo.md).
 
 > [!IMPORTANT]
-> Use development and test only. Setup can create accounts and give them administrator roles in the
-> environments you choose, so check each environment name before you confirm it.
+> Use development and test only. Setup can create projects, variables, protected environments
+> and federated credentials in the resources you choose, so check each environment name before
+> you confirm it. Setup does not create Entra applications, Dataverse application users or
+> Dataverse roles; prepare those first.
 
 ## 1. Open Setup
 
@@ -24,75 +26,81 @@ Using GitHub Actions or Azure DevOps instead? Follow the
    GitLab CLI for the token. For a self-hosted GitLab instance, pass `-GitLabUrl` or set
    `ALM_GITLAB_URL`.
 
-![The tool in XrmToolBox, with choices for the platform, repository and version](images/xrmtoolbox-setup-launcher.png)
-
 Not on Windows, or can't use XrmToolBox? [Run the setup script](../setup/run-setup-script.md). It opens
 the same wizard in your browser. If your organization doesn't allow either, use
 [GitLab CI manual setup](../setup/gitlab-manual-setup.md).
 
-## 2. Answer The Main Questions
+## 2. Configure The Setup Overview
 
-Setup shows a map of steps and tells you which is next. For a first deployment, use these answers and
-leave everything marked optional alone, except **Configure solutions**.
+GitLab guided setup opens an overview with tables for configured branches and solutions and a form
+of setup options. Select a row or an action in the table to edit it. For a first deployment, keep
+the default **Shared repository** (`ALM4Dataverse/ALM4Dataverse`) unless your team gave you another
+GitLab project path, and keep the default **Shared ref**, manual promotion and protected
+environments.
 
-| Step | What to choose |
-| --- | --- |
-| **Select cloud** | Keep **Public cloud**, unless your organization uses a government or national cloud. |
-| **Select shared project** | Let setup create a shared GitLab project, or choose an existing project path such as `group/ALM4Dataverse`. The generated jobs clone it into `alm`; your app stays in its own project. |
-| **Configure GitLab deployment strategy** | Keep the suggested manual promotion choices. You'll start each deployment yourself. Available approvals depend on your GitLab plan. |
-| **Configure Dataverse requirement** | Keep **Yes**. |
-| **Choose branches and environments** | Choose **main only**, then add your environments as described next. |
-| **Configure solutions** | Add your solutions. Put a solution above any others that depend on it. |
+![GitLab setup overview with configured branches, solutions and setup options](../setup/screenshots/gitlab-setup-overview.png)
 
-### Add Development And Test
+### Add Main, Development And Test
 
-Under `main`, open **DEV**, turn it on and choose your development environment. Then choose **Add a
-deployment environment**, select your test environment and give it a short name such as `TEST`.
-GitLab development environments use the name `Dev-main`; leave BUILD validation off for now.
+In the **Configured branches** table, choose **Add branch**:
 
-![The steps for the development environment: environment, credentials and service account](../setup/screenshots/github-dev-menu.png)
+1. Enter `main` as the **Branch name**. The development environment is fixed as `Dev-main`.
+2. Choose **Edit deployment environments**, then **Add environment** and enter `TEST`. Keep
+   scheduled analysis off for now and finish the environment editor.
+3. Leave **BUILD validation** disabled for this quickstart.
+4. Choose **Save branch**.
 
-For each one, setup asks for:
+When the branch editor offers **Configure environment variables and credentials**, choose it to
+enter the values for `Dev-main` and `TEST`. For each environment, setup shows a credentials form:
 
-- **Credentials.** Let setup create an app registration, or enter the one you were given. Keep
-  **Workload Identity Federation**, so there's no password to store. GitLab proves the deployment
-  identity with a short-lived OIDC token and a federated credential for the project and branch.
-- **Service account.** Enter the licensed account that will own your flows.
+- Enter the **Dataverse URL** of the environment and the **Service account UPN** that will own your
+  flows. Leave the business unit blank unless your organization uses one.
+- Enter the **Entra application (client) ID** and **Entra tenant ID** of an app registration you
+  created for this environment, or the one you were given. Prepare the app registration, grant the
+  Dataverse `user_impersonation` permission and add a Dataverse application user with the required
+  role before setup; see [Prepare application identities](../setup/gitlab-manual-setup.md#1-prepare-application-identities).
+- Keep **Workload identity federation** as the authentication method, so there's no password to
+  store. GitLab proves the deployment identity with a short-lived OIDC token and a federated
+  credential for the project and branch. When you are signed in to the Azure CLI, setup can add
+  that federated credential; otherwise add it yourself with the issuer, audience and subject shown
+  in the [GitLab variables and secrets reference](../config/gitlab-variables.md#authentication).
+- Select **Apply credentials** in the form.
 
-If you're asked about BUILD validation, leave it off for now.
-
-![Choosing how the deployment signs in, with workload identity federation recommended](../setup/screenshots/github-authentication-type.png)
-
-> [!WARNING]
-> Setup asks before it creates an app registration, project or secret, and creates it as soon as you
-> agree. Canceling setup later doesn't remove it.
+Setup does not create Entra applications, Dataverse application users or Dataverse roles.
 
 ### Add Your Solutions
 
-Open **Configure solutions**, choose **Add a solution** and pick yours from development. Use the arrows
-to put them in order.
+In the **Solutions in deployment order** table, choose **Add solution** and enter the solution
+unique name. Use the table row actions to move a solution above any others that depend on it.
+Repeat for each solution you want to release.
 
-![Two solutions in dependency order, with the shared one first](../setup/screenshots/solutions-configuration.png)
+> [!WARNING]
+> Setup writes GitLab project variables, protected environments and federated credentials as soon
+> as you apply the credentials form. Canceling setup later doesn't remove them.
+
+Use **Setup options** to change the shared project or ref, deployment promotion mode, protected
+environments, Dataverse requirement or job runner tags. **Advanced settings** opens the shared
+editors for runtime dependencies, build and export tuning, configuration settings and the other
+optional features.
 
 ## 3. Enter Test's Connections And Values
 
 Skip this if your app has no connection references or environment variables.
 
-After you choose your solutions, setup finds the connections and values they need. In **Choose branches
-and environments**, open **Environment values** under `TEST`. An amber warning means something is
-missing.
-
-Enter the connection IDs and values you [collected earlier](prepare.md#prepare-connections-for-test).
-
-![Environment values for test, showing which connections and variables are configured or missing](../setup/screenshots/dataverse-runtime-values-editor.png)
-
-You'll see the same item under **DEV**. You need those values before you first run IMPORT, not for this
-exercise.
+After you choose your solutions, setup finds the connections and values they need. GitLab guided
+setup uses GitLab environment-scoped project variables instead of a dedicated values editor. Add
+the connection IDs and values you [collected earlier](prepare.md#prepare-connections-for-test) as
+project variables scoped to the `Dev-main` and `TEST` GitLab environments, or with
+`alm4d value set --environment TEST ...`. Use the
+[GitLab variables checklist](../setup/gitlab-variables.md) for the variable names. You need those
+values before your first run of IMPORT, not for this exercise.
 
 ## 4. Preview And Apply
 
-1. Choose **Preview changes**. Nothing changes yet. Check that every environment address is the one you meant.
-2. Choose **Apply changes** and confirm.
+1. Choose **Preview changes**. Nothing changes yet. Check the list of files and the environments in
+   the setup overview.
+2. Choose **Apply changes**, choose the target branch and whether to commit directly or open a
+   merge request, then confirm.
 3. Read the results. If setup opened a merge request, merge it before you continue.
 
 If Apply stops partway, fix the problem it reports and apply again. It doesn't undo what it already
@@ -135,16 +143,19 @@ A build is one numbered package. Test and production both get this exact package
 ## 7. Deploy To Test
 
 1. In **Build > Pipelines**, run a pipeline on `main` with `ALM_OPERATION=deploy`, `ALM_ENVIRONMENT=TEST`
-   and `ALM_BUILD_ID` set to the BUILD pipeline ID. You can also set only `ALM_ENVIRONMENT=TEST` and
-   start the generated manual `deploy-test` job in a web pipeline.
+   and `ALM_BUILD_ID` set to the BUILD pipeline ID. In manual promotion you can also set only
+   `ALM_ENVIRONMENT=TEST` and start the generated manual `deploy-test` job in a web pipeline.
+   In environment-approval promotion, a web pipeline that supplies `ALM_ENVIRONMENT=TEST` starts
+   `deploy-test` and pauses at the protected environment approval rules.
 2. If setup uses `environment-approval`, GitLab pauses the deployment until an authorized user approves
    it. Otherwise the job runs when you start it.
 3. Wait for the job to finish.
 
 > [!NOTE]
 > If you chose `environment-approval` in setup, configure protected environment approval rules in
-> **Settings > CI/CD > Protected environments**. Without approval rules, manual promotion enforces
-> order only.
+> **Settings > CI/CD > Protected environments**. Without approval rules, environment promotion starts
+> the job without an approval gate. Manual promotion requires you to start the deployment job, and
+> also enforces order only; protected environments can add approval to either mode.
 
 If it fails, read the first step with an error and look it up in
 [troubleshooting](../usage/troubleshooting.md) before you try again.

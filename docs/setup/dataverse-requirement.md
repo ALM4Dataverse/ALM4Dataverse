@@ -62,13 +62,14 @@ environment selections and required values.
   workload identity token acquisition and hooks can use it. PAC CLI, infrastructure
   tools and Power Apps code app Node.js installation remain Dataverse-only.
 - The default Dataverse connection and `DATAVERSE_URL` are skipped. Target environment
-  ID resolution uses `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub environment variable or
-  repository variable, or Azure DevOps variable group variable) instead of WhoAmI.
+  ID resolution uses `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub environment or
+  repository variable, Azure DevOps variable group variable or GitLab environment-scoped
+  project variable) instead of WhoAmI.
 - Repositories with `requiresDataverse = $false` support Dataverse-independent
   features such as `cmrApps` for EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
   without Dataverse. Environment Analysis compares build artifacts and reports
   Dataverse-backed surfaces that it cannot compare without a Dataverse environment.
-  Azure DevOps pipelines for these repositories skip the Power Platform service
+  Azure DevOps pipelines and GitLab jobs for these repositories skip the Power Platform service
   connection and PAC installation; they authenticate from client-secret
   `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET` values stored in the
   environment variable group.

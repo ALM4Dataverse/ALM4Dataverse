@@ -31,12 +31,14 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
             AZURE_TENANT_ID = $env:AZURE_TENANT_ID
             AZURE_CLIENT_SECRET = $env:AZURE_CLIENT_SECRET
             AZURE_FEDERATED_TOKEN_FILE = $env:AZURE_FEDERATED_TOKEN_FILE
+            GITLAB_CI = $env:GITLAB_CI
         }
         $script:savedExitCode = $global:LASTEXITCODE
         $env:AZURE_CLIENT_ID = 'application-id'
         $env:AZURE_TENANT_ID = 'tenant-id'
         $env:AZURE_CLIENT_SECRET = $null
         $env:AZURE_FEDERATED_TOKEN_FILE = $null
+        $env:GITLAB_CI = $null
         Mock Connect-AzAccount {}
         Mock az { $global:LASTEXITCODE = 0 }
     }
@@ -76,11 +78,27 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
             $Arguments -contains 'none' -and
             $Arguments -contains '--password=client-secret'
         }
+        Should -Invoke az -Times 0 -Exactly -ParameterFilter {
+            $Arguments -contains 'core.encrypt_token_cache=false'
+        }
+    }
+
+    It 'disables Azure CLI token cache encryption only for GitLab Windows jobs' {
+        $env:AZURE_CLIENT_SECRET = 'client-secret'
+        $env:GITLAB_CI = 'true'
+
+        & $script:connectAzScript
+
         if ($IsWindows) {
             Should -Invoke az -Times 1 -Exactly -ParameterFilter {
                 $Arguments -contains 'config' -and $Arguments -contains 'set' -and
                 $Arguments -contains 'core.encrypt_token_cache=false' -and
                 $Arguments -contains '--output' -and $Arguments -contains 'none'
+            }
+        }
+        else {
+            Should -Invoke az -Times 0 -Exactly -ParameterFilter {
+                $Arguments -contains 'core.encrypt_token_cache=false'
             }
         }
     }

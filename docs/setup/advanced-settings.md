@@ -17,7 +17,7 @@ The setup map's **Advanced** step lets you configure:
   which it does not manage. Preview shows the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
 - **Environment value sources**: read non-sensitive variables from a repository JSON file
-  and secrets from Azure Key Vault instead of GitHub or Azure DevOps storage. See
+  and secrets from Azure Key Vault instead of GitHub, Azure DevOps or GitLab storage. See
   [environment value sources](../usage/environment-value-sources.md).
 - **Warning suppressions and error-level warnings**, which list configured suppressions
   (requiring a justification when adding or editing one) and warning IDs promoted to

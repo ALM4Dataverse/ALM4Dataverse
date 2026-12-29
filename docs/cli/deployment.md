@@ -17,7 +17,7 @@ resolved phase order and waits.
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d deployment set` | none | `--promotion <manual-gate-tag\|environment-approval>`: GitHub deployment promotion mode. `--use-environments <on\|off>`: whether GitHub uses environments for credential scoping. `--use-repository-variable-prefix <on\|off>`: whether repository variables use environment prefixes. `--immutable-subject <on\|off>`: whether GitHub OIDC subjects use immutable owner and repository IDs. `--use-extension <on\|off>`: whether Azure DevOps uses the ALM4Dataverse extension. `--gitlab-promotion <manual\|environment-approval>`: GitLab deployment promotion mode. `--gitlab-protected-environments <on\|off>`: whether GitLab deployment environments are protected. |
+| `alm4d deployment set` | none | `--promotion <manual-gate-tag\|environment-approval>`: GitHub deployment promotion mode. `--use-environments <on\|off>`: whether GitHub uses environments for credential scoping. `--use-repository-variable-prefix <on\|off>`: whether repository variables use environment prefixes. `--immutable-subject <on\|off>`: whether GitHub OIDC subjects use immutable owner and repository IDs. `--use-extension <on\|off>`: whether Azure DevOps uses the ALM4Dataverse extension. `--gitlab-promotion <manual\|environment-approval>`: GitLab deployment promotion mode; `manual` makes deployment jobs manual in web pipelines and `environment-approval` starts them for protected-environment approval rules. `--gitlab-protected-environments <on\|off>`: whether GitLab deployment environments are protected. |
 | `alm4d deployment show` | none | none |
 
 ## Shared Options And Behavior

@@ -74,6 +74,13 @@ with other makers sharing that environment.
 4) Enter the commit message and click **Run workflow**.
 5) Select the running workflow run to follow its progress. Wait until it is shown as successful (green checkmark).
 
+**GitLab CI:**
+
+1) In your GitLab project, open **Build > Pipelines** and choose **Run pipeline** on the branch.
+2) Add `ALM_OPERATION=export` and, optionally, `ALM_COMMIT_MESSAGE=<message>` as pipeline variables and run the pipeline.
+3) Open the `export` job and wait until it succeeds. GitLab runners select the job by its `runner.GitLab` tags or image; configure them in guided setup or `alm-config.psd1`.
+4) Review the exported commit in the project's **Code** page.
+
 ## What Happens
 
 1. Dependencies are installed and the application identity connects to the development environment.
@@ -81,7 +88,7 @@ with other makers sharing that environment.
 3. Each configured solution is exported to `solutions/<unique-name>`, including unpacked canvas-app content. Existing source is replaced by the export.
 4. Solution changes are compared with the prior source; changed solutions reserve a unique version tag, then have their versions updated in both source and Dataverse.
 5. Configured [`data`](versioning-configuration-data.md) entries are exported, then `postExport` hooks run.
-6. All working-tree changes are committed with the supplied message and pushed. Azure DevOps uses the requesting user's name/email; GitHub uses the triggering actor and a GitHub noreply address.
+6. All working-tree changes are committed with the supplied message and pushed. Azure DevOps uses the requesting user's name/email; GitHub uses the triggering actor and a GitHub noreply address; GitLab uses the `ALM4Dataverse export` committer identity.
 
 No detected changes means no new commit. Data-only changes, from `data` entries or hooks, can create a commit without incrementing any solution version.
 
@@ -90,10 +97,13 @@ integration or an explicit export step; EXPORT validates the `fabric` configurat
 commits any changes produced by hooks or other configured sources.
 
 > [!NOTE]
-> **Advanced: triggering BUILD.** On Azure DevOps the push triggers BUILD. On GitHub,
-> EXPORT explicitly sends a repository-dispatch event after pushing, because a push made
-> with `GITHUB_TOKEN` does not normally trigger another push workflow. BUILD checks out
-> the exact exported commit; the BUILD workflow must exist on the default branch.
+> **Advanced: triggering BUILD.** On Azure DevOps the push triggers BUILD. On GitLab the
+> push to a configured branch triggers the generated `build` or `build-validation` job.
+> On GitHub, EXPORT explicitly sends a repository-dispatch event after pushing, because a
+> push made with `GITHUB_TOKEN` does not normally trigger another push workflow. BUILD
+> checks out the exact exported commit; the GitHub BUILD workflow must exist on the
+> default branch. On GitLab, the pipeline pushes through `GITLAB_PUSH_TOKEN` or
+> `GITLAB_TOKEN` and excludes the shared runtime clone `alm` from the commit.
 
 ### Version Increments
 
@@ -141,7 +151,8 @@ Taking a component out of the solution counts, even if you keep it in developmen
 > They are not removed when a later export step fails; this leaves a gap rather
 > than allowing another branch to reuse the version. Do not delete or
 > force-update these tags. GitHub EXPORT needs `contents: write`; the Azure
-> DevOps build identity needs permission to create repository tags.
+> DevOps build identity needs permission to create repository tags; GitLab needs a token
+> that can push tags (CI job tokens often need `GITLAB_PUSH_TOKEN` or `GITLAB_TOKEN`).
 >
 > When EXPORT runs on a non-default branch without a matching
 > `buildVersion.branches` entry, it warns that `buildVersion.default` is being
@@ -196,8 +207,8 @@ the summary reports only the overall export duration.
 
 Detailed logs, `summary.json`, and parallel package `timings.json` are retained
 under `export-logs` in the artifact staging directory. Azure DevOps publishes
-the `export-logs` artifact, and GitHub Actions uploads it even if export fails.
-Local runs retain the same files.
+the `export-logs` artifact, GitHub Actions uploads it even if export fails, and GitLab
+publishes it as job artifacts. Local runs retain the same files.
 
 For local script options and return values, see
 [Direct PowerShell Usage](../config/direct-powershell.md).
@@ -215,3 +226,8 @@ For local script options and return values, see
 1) Navigate to your repository and select the correct branch.
 2) Click **Commits** (shown above the file list).
 3) Each commit is listed with its message. Click a commit to see the full diff.
+
+**GitLab:**
+
+1) Open your project and choose **Code > Commits** for the branch.
+2) Select a commit to see its full diff.

@@ -15,7 +15,10 @@ each. DEPLOY installs or updates them before it changes anything else.
 
 ## Configure in guided setup
 
-Use the optional **Configure Dynamics 365 apps** step.
+Use the optional **Configure Dynamics 365 apps** step in GitHub or Azure DevOps guided setup.
+GitLab guided setup does not expose this editor; edit `d365Apps` in `alm-config.psd1` or use
+the `alm4d d365-app` commands, then run APPLY-CONFIG. GitLab jobs use the same deployment
+identity and PowerShell 7 runtime for installing and updating apps.
 
 ![Selected Dynamics 365 app packages and their minimum versions](screenshots/d365-apps-configuration.png)
 

@@ -30,14 +30,16 @@ a feature on or off, decide [who owns the flag and when it goes](../concepts/app
 | --- | --- |
 | When do you use it? | A solution has connection references or environment variables, so each environment needs its own values. |
 | Where is it in setup? | **Choose branches and environments**, then **Environment values** under each environment |
-| Which setting is it? | Values are stored in GitHub or Azure DevOps, not in `alm-config.psd1` |
+| Which setting is it? | Values are stored in GitHub or Azure DevOps, or in environment-scoped GitLab project variables, not in `alm-config.psd1` |
 | Which command? | [`value`](../cli/value.md) |
 | What should you know first? | It doesn't create or share connections. Do that first, in each environment. |
 
 ## Find And Edit Values
 
 Open **Choose branches and environments**. Each configured environment has an indented
-**Environment values** item beneath it. The item shows how many required values are
+**Environment values** item beneath it. GitHub and Azure DevOps guided setup includes this
+editor; GitLab guided setup does not expose it, so use `alm4d value set` or GitLab
+environment-scoped project variables for GitLab targets. The item shows how many required values are
 missing. If any are missing, the item shows an amber warning icon and says **action
 needed**. Before applying changes, setup lists each warning and lets you return to
 review it or continue anyway. The warning remains until the required values are saved by
@@ -109,6 +111,11 @@ remains the recommended default. See
   exposes them to the deployment tasks. See the
   [variable-group reference](../config/azdo-environment-variable-group.md) for manual
   configuration.
+- **GitLab CI:** values are saved as project variables scoped to the GitLab environment.
+  Non-sensitive values are normal variables; secrets are masked where the value meets
+  GitLab masking rules and stored without masking otherwise. They are not marked protected
+  by default because protected GitLab variables are unavailable on non-protected branches.
+  See [GitLab variables and secrets](../config/gitlab-variables.md) for names and manual setup.
 
 Sensitive values are entered with masked input. Setup can confirm that a platform secret
 exists, but it cannot display its contents. Choose to keep an existing secret or replace

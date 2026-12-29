@@ -15,8 +15,10 @@ covers the resource creation only. For GitHub Actions, use
 - A GitLab runner available to the project. The generated pipeline defaults to runner
   tag `windows`; set `runner.GitLab` in `alm-config.psd1` to match your runners. Jobs
   need PowerShell 7 on `PATH`. If the runner has no .NET 10 SDK, dependency installation
-  downloads it into the runner user's `~/.alm4dataverse/tools/dotnet-10` folder and adds
-  it to `PATH` and `DOTNET_ROOT`, so allow outbound access to `dot.net` on first use.
+  downloads the pinned official `dotnet-install` script from GitHub, verifies its SHA-256
+  checksum, installs the SDK into the runner user's `~/.alm4dataverse/tools/dotnet-10`
+  folder and adds it to `PATH` and `DOTNET_ROOT`, so allow outbound access to GitHub on
+  first use.
   Deployment, import, comparison and validation jobs with Azure identity variables also
   provision the configured infrastructure command-line tools, including Azure CLI, into
   the runner user's `~/.alm4dataverse/tools` cache from their download and package hosts.
@@ -91,11 +93,11 @@ Run the generated `apply-config` job from **Build > Pipelines > Run pipeline** w
 `ALM_OPERATION` set to `apply-config`, or run `./setup-gitlab.ps1 -ApplyConfig` from a
 workstation. APPLY-CONFIG writes `.gitlab-ci.yml` with one shared `export`, `build` or
 `build-validation`, `import` and `test` job, plus shared deployment and comparison jobs,
-matching the shared pipelines used for GitHub Actions and Azure DevOps. The unattended
-`-Commit` path pushes directly to the repository default branch; with a protected default
-branch, allow the credential to push or publish through a merge request instead. Each job
-attaches its GitLab environment so environment-scoped variables apply; GitLab ID token
-subjects remain branch-scoped.
+matching the shared pipelines used for GitHub Actions and Azure DevOps. Interactive
+`-ApplyConfig` reviews the generated changes and lets you choose a direct commit or a merge
+request; the unattended `-Commit` path opens a merge request from a timestamped branch.
+Each job attaches its GitLab environment so environment-scoped variables apply; GitLab ID
+token subjects remain branch-scoped.
 
 Do not copy the GitHub workflow or Azure DevOps pipeline files unless you also configure
 those platforms. Keep `AGENTS.md` and ask an AI agent to read it before changing Dataverse
@@ -117,9 +119,10 @@ and `*` is the repository-wide scope. Setup writes the convention names to
 `alm-config.psd1`.
 
 The generated pipeline passes repository and environment variables to the shared
-`gitlab-run-job.ps1` script. Secrets are stored as masked and protected GitLab variables
-where the value meets GitLab masking rules; otherwise they are stored as protected
-variables and setup warns that maintainers can read them. See the
+`gitlab-run-job.ps1` script. Secrets are stored as masked GitLab variables where the value
+meets GitLab masking rules; otherwise they are stored without masking and setup warns that
+maintainers can read them. Setup does not mark environment variables as protected by
+default because protected variables are unavailable on non-protected branches. See the
 [GitLab variables reference](../config/gitlab-variables.md) for the complete list.
 
 ## Deployment Configuration
@@ -133,18 +136,21 @@ step.
 
 ### Manual Promotion
 
-Set `GitLabDeploymentPromotionMode = 'manual'`. Each deployment job is available as a
-manual job in a web pipeline and runs automatically when a pipeline is triggered with
-`ALM_OPERATION=deploy`, `ALM_ENVIRONMENT=<environment>` and `ALM_BRANCH=<branch>`.
-Supply `ALM_BUILD_ID` to deploy a specific BUILD pipeline; leave it blank to select the
-latest successful BUILD pipeline on the branch.
+Set `GitLabDeploymentPromotionMode = 'manual'`. Each deployment job is added to a web
+pipeline as a manual job (`when: manual`) and runs automatically when a pipeline is
+triggered with `ALM_OPERATION=deploy`, `ALM_ENVIRONMENT=<environment>` and
+`ALM_BRANCH=<branch>`. Supply `ALM_BUILD_ID` to deploy a specific BUILD pipeline; leave
+it blank to select the latest successful BUILD pipeline on the branch.
 
 ### Environment Approval
 
 Set `GitLabDeploymentPromotionMode = 'environment-approval'` and
-`GitLabUseProtectedEnvironments = $true`. Configure protected environments with approval
-rules in **Settings > CI/CD > Protected environments**. The deployment job pauses until
-an authorized user approves it. Without protection rules, the job runs without an
+`GitLabUseProtectedEnvironments = $true`. Generated deployment jobs start without a
+manual click when a matching branch web pipeline supplies `ALM_ENVIRONMENT`, and the job
+pauses at protected-environment approval rules configured in **Settings > CI/CD >
+Protected environments** until an authorized user approves it. Without protection rules,
+the job runs without an approval gate. Both modes run automatically for an API-triggered
+`ALM_OPERATION=deploy` pipeline; only protected-environment rules provide an independent
 approval gate.
 
 ### Branches And Additional Stages
@@ -153,7 +159,11 @@ For another deployment branch, add an entry to the `branches` map in `alm-config
 with `developmentEnvironment = 'Dev-<branch>'` and its `deploymentEnvironments`, commit
 it, then run APPLY-CONFIG. Add a UAT stage by adding `UAT` to the branch's
 `deploymentEnvironments` in promotion order; the generated jobs update automatically.
-Test manual and API-triggered runs.
+Test manual and API-triggered runs. In manual promotion, a web pipeline exposes each
+`deploy-<environment>` job as a manual job; in environment promotion, a web pipeline that
+supplies `ALM_ENVIRONMENT` starts the matching job subject to protected-environment rules.
+Set `ALM_BRANCH` when a pipeline's ref differs from the source branch to deploy or
+compare.
 
 ## BUILD Validation And Pull Requests
 
@@ -167,6 +177,18 @@ validation disabled.
 > Use a dedicated non-production Dataverse environment for BUILD validation. It is updated
 > in place, not reset. Branches may use separate environments or deliberately share one;
 > serialize builds that could update the same environment.
+
+## Guided Setup Limits
+
+GitLab guided setup edits branches, environments, solutions, runners, deployment
+strategy, build/export tuning, static analysis, warning suppressions, UI tests, deployment
+assurance, environment value sources, configuration settings, deployment order, Dataverse
+requirement, data, assets/hooks and Classic Power Pages sites. It does not expose editors
+for component mappings, SharePoint PnP, Fabric workspaces, managed identities, Dynamics 365
+apps, Solution Checker, build-validation baseline releases, CMR apps or app users/roles.
+Edit those settings in `alm-config.psd1` and run APPLY-CONFIG. Apply preserves committed
+settings that the editor does not own, including `solutionCheck.enabled` and
+`branches.<branch>.buildValidation.baselineRelease`.
 
 ## Next Steps
 

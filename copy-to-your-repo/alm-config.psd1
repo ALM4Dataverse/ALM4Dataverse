@@ -1148,6 +1148,7 @@
         #   warns and deploys only the candidate.
         # - Azure DevOps BUILD run ID or exact build number.
         # - GitHub BUILD run ID or GitHub release tag; a run ID resolves to its tag.
+        # - GitLab BUILD pipeline ID or GitLab release tag; a pipeline ID downloads its build job artifact.
         baselineRelease = ''
     }
 
