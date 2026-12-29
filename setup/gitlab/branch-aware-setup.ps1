@@ -899,7 +899,10 @@ function Set-GitLabEnvironmentCredentials {
         $application = Resolve-EntraIdApplicationByAppId -ApplicationId $clientId -TenantId $tenant
         $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'id')
         if ([string]::IsNullOrWhiteSpace($applicationObjectId)) { throw "Application '$clientId' could not be found in tenant '$tenant'." }
-        $credentialName = "alm4d-$environmentName-$BranchName".Replace('/', '-').Replace(' ', '-')
+        # Include the project: projects can share an application, and setup updates a
+        # credential that has the same name. Entra ID allows 120 characters.
+        $credentialSource = "gitlab-$($ProjectPath.Trim().Trim('/'))-$environmentName-$BranchName"
+        $credentialName = Get-BoundedSetupIdentifier -Value ($credentialSource.Replace('/', '__') -replace '[^A-Za-z0-9_-]', '-') -HashSource $credentialSource -MaxLength 120 -Separator '-'
         $null = Add-EntraIdFederatedCredential -ApplicationObjectId $applicationObjectId -TenantId $tenant -Subject $subject -CredentialName $credentialName -Issuer $issuer -Provider GitLab -Suppressions $Suppressions
         return $true
     }
@@ -1169,7 +1172,7 @@ function Invoke-GitLabBranchCollectionEditor {
 function Get-GitLabSetupArtifactsPreview {
     <#
     .SYNOPSIS
-        Generates setup files in a temporary copy and returns changed file paths.
+        Generates setup files in a temporary copy and returns reviewable file changes.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -1195,7 +1198,13 @@ function Get-GitLabSetupArtifactsPreview {
             $before = if (Test-Path -LiteralPath $original -PathType Leaf) { [System.IO.File]::ReadAllText($original) } else { '' }
             $after = [System.IO.File]::ReadAllText($file.FullName)
             if ($before -cne $after) {
-                $changes.Add([pscustomobject]@{ Path = $relative; Status = if (Test-Path -LiteralPath $original) { 'Modified' } else { 'Added' } })
+                $exists = Test-Path -LiteralPath $original -PathType Leaf
+                $changes.Add([pscustomobject]@{
+                        Path          = $relative
+                        Status        = if ($exists) { 'Modified' } else { 'Added' }
+                        BeforeContent = if ($exists) { $before } else { $null }
+                        AfterContent  = $after
+                    })
             }
         }
         return @($changes.ToArray())
@@ -1440,7 +1449,7 @@ function Read-GitLabSetupMainMenu {
                 Rows       = $rows.ToArray()
             })
     }
-    $solutions = if ($null -ne $State.SolutionResult) { @($State.SolutionResult.Solutions | Where-Object { $null -ne $_ }) } else { @() }
+    $solutions = @(if ($null -ne $State.SolutionResult) { $State.SolutionResult.Solutions | Where-Object { $null -ne $_ } })
     if ($solutions.Count -gt 0) {
         $solutionStart = $items.Count
         $solutionRows = [System.Collections.Generic.List[object]]::new()
@@ -1518,7 +1527,7 @@ function Read-GitLabSetupMainMenu {
         return @{ Kind = ('{0}RowAction' -f $rowEntry.Kind); Index = [int]$rowEntry.Index; Action = [string]$rowAction.Action }
     }
     $selectedAction = $actions[[int]$selection]
-    return @{ Kind = [string]$selectedAction.Kind; Index = [int](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Index' -Default 0); Name = [string](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Name' -Default '') }
+    return @{ Kind = [string]$selectedAction.Kind; Index = [int](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Index'); Name = [string](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Name') }
 }
 
 function Invoke-GitLabGuidedSetup {
@@ -1823,11 +1832,20 @@ function Invoke-GitLabGuidedSetup {
             'Preview' {
                 if (@($state.BranchStates).Count -eq 0) { Write-Host 'Configure at least one branch before previewing.' -ForegroundColor Yellow; continue }
                 $changes = @(Get-GitLabSetupArtifactsPreview -RepoRoot $CloneRoot -CopyRoot $CopyRoot -State $state -DefaultBranch $DefaultBranch)
-                Write-Host "Preview: $($changes.Count) file(s) would change." -ForegroundColor Cyan
-                foreach ($change in $changes) { Write-Host "  $($change.Status): $($change.Path)" }
                 $resourceChanges = @(Get-GitLabSetupResourceChange -ProjectPath $ProjectPath -BranchStates @($state.BranchStates) -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -ProtectEnvironment ([bool]$state.UseProtectedEnvironments))
-                Write-Host "Preview: $($resourceChanges.Count) GitLab and Entra ID change(s) would be made." -ForegroundColor Cyan
-                foreach ($change in $resourceChanges) { Write-Host "  $($change.Details)" }
+                $previewSummary = {
+                    Show-KeyValueSummaryTable -Heading 'GitLab setup preview' -Values ([ordered]@{
+                            'Project'                     = $ProjectPath
+                            'Files to change'             = [string]$changes.Count
+                            'GitLab and Entra ID changes' = [string]$resourceChanges.Count
+                        })
+                }
+                Show-SetupChangeReview `
+                    -FileChanges $changes `
+                    -ResourceChanges $resourceChanges `
+                    -ResourceChangeNote 'Setup changes nothing in GitLab or Entra ID until you apply.' `
+                    -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName $ProjectPath -RepositoryUrl "$(Get-GitLabBaseUrl)/$ProjectPath") `
+                    -SummaryAction $previewSummary
             }
             'Apply' {
                 if (@($state.BranchStates).Count -eq 0) { Write-Host 'Configure at least one branch before applying.' -ForegroundColor Yellow; continue }

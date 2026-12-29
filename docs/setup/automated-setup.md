@@ -137,7 +137,7 @@ environment-scoped variables, and add a federated credential when an existing En
 application is visible through the Azure CLI. It does not create Entra applications,
 Dataverse application users or Dataverse roles, so prepare those before running setup as
 described in [GitLab CI manual setup](gitlab-manual-setup.md#1-prepare-application-identities);
-its Preview lists generated file changes.
+its Preview lists the generated files and the GitLab and Entra ID changes to be made.
 
 Before configuring branches, review **Configure Dataverse requirement** above this step.
 It defaults to **Yes** when every environment includes Dataverse. Choose **No** for a

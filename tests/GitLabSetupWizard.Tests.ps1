@@ -139,6 +139,7 @@ Describe 'GitLab guided setup wizard' {
         Mock Get-SetupSingleBranchPublishPlan {
             [pscustomobject]@{ Mode = 'Direct'; BranchName = 'main'; TargetBranch = 'main'; CommitMessage = 'Configure'; PullRequestTitle = ''; PullRequestDescription = '' }
         }
+        Mock Show-SetupChangeReview { }
         Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $true; ActionCount = 2 } }
         Mock Publish-GitLabRepoChange {
             [pscustomobject]@{ Published = $true; Mode = $Mode; Branch = 'main'; Commit = 'abc'; PullRequestUrl = ''; Message = 'Published setup changes.' }
@@ -230,6 +231,34 @@ Describe 'GitLab guided setup wizard' {
         $formSection.Columns | Should -Be @('Setting', 'Value')
         $formSection.Rows[0].Cells[0] | Should -Be 'Shared repository'
         @($script:capturedMenu.MenuSections | Where-Object { $_.PSObject.Properties['IsAction'] -and $_.IsAction }).Count | Should -Be 1
+    }
+
+    It 'builds branch-scoped GitLab federated subjects' {
+        Get-AlmGitLabFederatedSubject -ProjectPath '/acme/app/' -BranchName 'main' | Should -Be 'project_path:acme/app:ref_type:branch:ref:main'
+        Get-AlmGitLabFederatedSubject -ProjectPath 'acme/app' -BranchName 'feature/x' | Should -Be 'project_path:acme/app:ref_type:branch:ref:feature/x'
+        { Get-AlmGitLabFederatedSubject -ProjectPath '' -BranchName 'main' } | Should -Throw '*project path is required*'
+        { Get-AlmGitLabFederatedSubject -ProjectPath 'acme/app' -BranchName '' } | Should -Throw '*branch name is required*'
+    }
+
+    It 'opens the overview for a project with <Count> solutions and returns the selected action' -ForEach @(
+        @{ Count = 0; SolutionResult = $null }
+        @{ Count = 1; SolutionResult = [pscustomobject]@{ Solutions = @(@{ name = 'Core'; deployUnmanaged = $false }) } }
+    ) {
+        $state = Get-GitLabSetupState -RepoRoot (Join-Path $TestDrive 'project-without-config')
+        $state.SolutionResult = $SolutionResult
+        $script:capturedMenu = $null
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections)
+            $script:capturedMenu = [pscustomobject]@{ Items = @($Items); MenuSections = @($MenuSections) }
+            return [array]::IndexOf(@($Items), 'Add solution')
+        }
+        $selection = Read-GitLabSetupMainMenu -ProjectPath 'acme/app' -State $state -HelpRef 'main'
+        $selection.Kind | Should -Be 'AddSolution'
+        $selection.Index | Should -Be 0
+        $selection.Name | Should -Be ''
+        $solutionRows = @($script:capturedMenu.MenuSections | Where-Object { $_.Title -eq 'Solutions in deployment order' } | ForEach-Object { $_.Rows })
+        $solutionRows.Count | Should -Be $Count
+        if ($Count -eq 1) { $solutionRows[0].Cells[1] | Should -Be 'Core' }
     }
 
     It 'edits deployment environments and solutions with table row actions' {
@@ -376,7 +405,8 @@ Describe 'GitLab guided setup wizard' {
                     })
             }
         }
-        Mock Get-GitLabSetupArtifactsPreview { @() }
+        Mock Get-GitLabSetupArtifactsPreview { @([pscustomobject]@{ Path = '.gitlab-ci.yml'; Status = 'Added'; BeforeContent = $null; AfterContent = 'after' }) }
+        Mock Show-SetupChangeReview { & $SummaryAction }
         Mock Invoke-GitLabSetupArtifactGeneration { }
         Mock Get-GitLabApplyConfigFileChange { @() }
         Mock Get-SetupSingleBranchPublishPlan {
@@ -391,7 +421,9 @@ Describe 'GitLab guided setup wizard' {
         Mock Confirm-SetupApplyPlan { [pscustomobject]@{ Confirmed = $false } }
         Invoke-GitLabGuidedSetup -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot $repo -DefaultBranch 'main'
         $script:applyOrder.Count | Should -Be 0
-        ($script:output -join "`n") | Should -Match "Set variable 'DATAVERSE_URL'"
+        Should -Invoke Show-SetupChangeReview -Times 1 -Exactly -ParameterFilter {
+            $FileChanges[0].AfterContent -eq 'after' -and ($ResourceChanges.Details -join "`n") -match "Set variable 'DATAVERSE_URL'"
+        }
         Should -Invoke Confirm-SetupApplyPlan -Times 1 -Exactly -ParameterFilter { @($ResourceChanges | Where-Object Resource -EQ 'Entra federated identity credential').Count -eq 1 }
 
         foreach ($kind in @('AddBranch', 'Apply')) { $script:deferredQueue.Enqueue(@{ Kind = $kind }) }

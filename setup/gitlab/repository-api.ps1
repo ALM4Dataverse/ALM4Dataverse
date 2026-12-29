@@ -77,15 +77,17 @@ function ConvertTo-GitLabApiData {
         foreach ($key in @($Value.Keys)) { $map[[string]$key] = ConvertTo-GitLabApiData -Value $Value[$key] }
         return $map
     }
-    if ($Value -is [pscustomobject]) {
-        $map = [ordered]@{}
-        foreach ($property in $Value.PSObject.Properties) { $map[[string]$property.Name] = ConvertTo-GitLabApiData -Value $property.Value }
-        return $map
-    }
+    # Check lists before objects: Invoke-RestMethod returns a wrapped array, which also
+    # matches [pscustomobject] and would become a map of the array's own properties.
     if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
         $items = [System.Collections.Generic.List[object]]::new()
         foreach ($item in $Value) { $items.Add((ConvertTo-GitLabApiData -Value $item)) }
         return @($items.ToArray())
+    }
+    if ($Value -is [pscustomobject]) {
+        $map = [ordered]@{}
+        foreach ($property in $Value.PSObject.Properties) { $map[[string]$property.Name] = ConvertTo-GitLabApiData -Value $property.Value }
+        return $map
     }
     return $Value
 }
@@ -212,12 +214,13 @@ function New-GitLabProject {
     $parts = @($normalized.Split('/'))
     if ($parts.Count -lt 2) { throw "GitLab project '$ProjectPath' must use group/project format." }
     $projectName = $parts[-1]
-    $groupPath = ($parts[0..($parts.Count - 2)] -join '/')
-    $group = Invoke-GitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
+    # The namespaces endpoint finds both groups and personal namespaces; groups doesn't.
+    $namespacePath = ($parts[0..($parts.Count - 2)] -join '/')
+    $namespace = Invoke-GitLabApi -Path "namespaces/$([uri]::EscapeDataString($namespacePath))"
     $body = @{
         name                     = $projectName
         path                     = $projectName
-        namespace_id             = [int](Get-OptionalObjectPropertyValue -InputObject $group -PropertyName 'id')
+        namespace_id             = [int](Get-OptionalObjectPropertyValue -InputObject $namespace -PropertyName 'id')
         visibility               = $Visibility
         initialize_with_readme   = [bool]$InitializeWithReadme
     }

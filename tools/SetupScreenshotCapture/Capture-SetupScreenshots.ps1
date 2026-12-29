@@ -469,6 +469,13 @@ function Get-CaptureScene {
             WebWaitText = "Create GitLab project 'example-group/sample-app' now?"
         },
         [pscustomobject]@{
+            Name = 'gitlab-setup-change-review'
+            Provider = 'gitlab'
+            ExpectedText = 'Set variable DATAVERSE_URL'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'gitlab-branch-remove-confirmation'
             Provider = 'gitlab'
             ExpectedText = "Remove branch 'main'?"
@@ -4195,6 +4202,24 @@ switch ($scene) {
         Confirm-GitLabProjectCreation -ProjectPath 'example-group/sample-app' -Visibility 'private' -HelpRef $script:ALM4DataverseRef -DetailLines @(
             'The project is created immediately, before preview. If setup is later stopped, the project remains.'
         )
+    }
+    'gitlab-setup-change-review' {
+        $branchState = [pscustomobject]@{
+            BranchName = 'main'
+            PendingCredentials = @([pscustomobject]@{
+                    EnvironmentName = 'TEST'; Authentication = 'wif'; DataverseUrl = 'https://example-test.crm.dynamics.com'; PowerPlatformEnvironmentId = ''
+                    ServiceAccountUPN = 'svc@example.invalid'; ServiceAccountBusinessUnit = ''; ClientId = 'example-app-id'; TenantId = 'example-tenant-id'; ClientSecret = $null
+                })
+        }
+        Show-SetupChangeReview `
+            -FileChanges @(
+                [pscustomobject]@{ Path = '.gitlab-ci.yml'; Status = 'Added'; BeforeContent = $null; AfterContent = 'stages: [export, build, deploy]' }
+                [pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Added'; BeforeContent = $null; AfterContent = "@{ provider = 'GitLab' }" }
+            ) `
+            -ResourceChanges @(Get-GitLabSetupResourceChange -ProjectPath 'example-group/sample-app' -BranchStates @($branchState) -ProtectEnvironment $true) `
+            -ResourceChangeNote 'Setup changes nothing in GitLab or Entra ID until you apply.' `
+            -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName 'example-group/sample-app' -RepositoryUrl 'https://gitlab.com/example-group/sample-app') `
+            -SummaryAction { }
     }
     'gitlab-deployment-strategy' {
         Invoke-GitLabDeploymentStrategyEditor -PromotionMode 'manual' -UseProtectedEnvironments $true -HelpRef $script:ALM4DataverseRef | Out-Null

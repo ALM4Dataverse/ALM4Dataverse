@@ -99,7 +99,8 @@ values before your first run of IMPORT, not for this exercise.
 ## 4. Preview And Apply
 
 1. Choose **Preview changes**. Nothing changes yet. Check the list of files, and the GitLab
-   variables, environments and federated credentials that setup will write. Secret values aren't shown.
+   variables, environments and federated credentials that setup will write. Select an item to see its
+   details; secret values aren't shown. Then choose **Done reviewing**.
 2. Choose **Apply changes**, choose the target branch and whether to commit directly or open a
    merge request, then confirm.
 3. Read the results. If setup couldn't add a federated credential, it names the environment and gives

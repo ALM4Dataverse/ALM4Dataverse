@@ -169,7 +169,7 @@ Describe 'GitLab setup repository API' {
             param($Path, $Method = 'GET', $Body, [switch]$AllowNotFound, [switch]$AllowForbidden, [switch]$RawText)
             $null = @($AllowNotFound, $AllowForbidden, $RawText)
             $script:apiCalls.Add([pscustomobject]@{ Path = $Path; Method = $Method; Body = $Body })
-            if ($Path -like 'groups/*') { return @{ id = 42 } }
+            if ($Path -like 'namespaces/*') { return @{ id = 42 } }
             if ($Path -eq 'projects' -and $Method -eq 'POST') { return @{ id = 7; path_with_namespace = 'acme/app' } }
             if ($Path -like 'projects/acme%2Fapp/variables?*') { return @() }
             if ($Path -like 'projects/acme%2Fapp/environments?*') { return @() }
@@ -200,6 +200,21 @@ Describe 'GitLab setup repository API' {
         Should -Invoke Invoke-GitLabApi -ParameterFilter { $Path -like 'projects/acme%2Fapp/protected_environments' -and $Method -eq 'POST' -and $Body.name -eq 'TEST' }
 
         { New-GitLabProject -ProjectPath 'invalid' } | Should -Throw '*group/project format*'
+    }
+
+    It 'reads GitLab lists the way Invoke-RestMethod returns them' {
+        # Invoke-RestMethod returns a JSON list as one wrapped array, not as separate items.
+        $env:GITLAB_TOKEN = 'token'
+        $script:listJson = '[]'
+        Mock Invoke-RestMethod { ConvertFrom-Json -InputObject $script:listJson -NoEnumerate }
+        @(Invoke-GitLabApi -Path 'projects/1/environments').Count | Should -Be 0
+        @(Get-GitLabAccessibleRepository).Count | Should -Be 0
+        $script:listJson = '[{"key":"DATAVERSE_URL","environment_scope":"TEST"},{"key":"AZURE_CLIENT_ID","environment_scope":"TEST"}]'
+        $variables = @(Get-GitLabProjectVariable -ProjectPath 'acme/app')
+        $variables.Count | Should -Be 2
+        $variables[1].key | Should -Be 'AZURE_CLIENT_ID'
+        $script:listJson = '{"id":7,"path":"app"}'
+        (Invoke-GitLabApi -Path 'projects/1').id | Should -Be 7
     }
 
     It 'paginates project variables and validates masking and protected environment failures' {
@@ -557,7 +572,7 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
             ServiceAccountUPN = ''; ServiceAccountBusinessUnit = ''; ClientId = 'app-id'; TenantId = 'tenant-id'; ClientSecret = $null
         }
         Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $credential | Should -BeTrue
-        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $ApplicationObjectId -eq 'object-id' -and $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'alm4d-TEST-main' }
+        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $ApplicationObjectId -eq 'object-id' -and $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'gitlab-acme__app-TEST-main' }
 
         Mock Resolve-EntraIdApplicationByAppId { $null }
         Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $credential -WarningVariable missingApplication -WarningAction SilentlyContinue | Should -BeFalse
