@@ -804,7 +804,7 @@ function Initialize-DataverseServiceAccountUser {
     if ($user) {
         $userId = $user.systemuserid
         Write-Host "Found service account user: $($user.fullname) (ID: $userId)"
-        if (-not [string]::Equals([string]$user.businessunitid, [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (-not [string]::Equals((Get-SetupSecurityLookupId $user.businessunitid), [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
             Write-Host "Moving service account '$ServiceAccountUPN' to $($targetBusinessUnit.DisplayName)..."
             Move-SetupDataverseSystemUser -Connection $conn -UserId $userId -BusinessUnitId $targetBusinessUnitId
         }

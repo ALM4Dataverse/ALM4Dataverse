@@ -349,7 +349,7 @@ function Get-SetupDataversePrincipalChanges {
         }
         elseif (
             $principal.IsServiceAccount -and
-            -not [string]::Equals([string]$user.businessunitid, [string]$targetUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)
+            -not [string]::Equals((Get-SetupSecurityLookupId $user.businessunitid), [string]$targetUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)
         ) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Update'

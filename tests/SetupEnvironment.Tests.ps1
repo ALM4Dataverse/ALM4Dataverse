@@ -1035,7 +1035,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
                     }
                     systemuser {
                         if ($script:existingUser) {
-                            [pscustomobject]@{ systemuserid = 'user-id'; fullname = 'Service Account'; businessunitid = $script:existingUserBusinessUnit }
+                            [pscustomobject]@{ systemuserid = 'user-id'; fullname = 'Service Account'; businessunitid = [pscustomobject]@{ TableName = 'businessunit'; Id = $script:existingUserBusinessUnit } }
                         }
                     }
                     systemuserroles { if ($script:existingRole) { [pscustomobject]@{ systemuserroleid = 'association-id' } } }
