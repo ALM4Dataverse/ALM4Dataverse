@@ -248,7 +248,7 @@ Describe 'GitLab guided setup wizard' {
         $state.SolutionResult = $SolutionResult
         $script:capturedMenu = $null
         Mock Select-FromMenu {
-            param($Title, $Items, $MenuSections)
+            param($Items, $MenuSections)
             $script:capturedMenu = [pscustomobject]@{ Items = @($Items); MenuSections = @($MenuSections) }
             return [array]::IndexOf(@($Items), 'Add solution')
         }
