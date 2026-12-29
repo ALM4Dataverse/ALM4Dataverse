@@ -132,6 +132,54 @@ function Initialize-EntraIdServicePrincipal {
     return $sp
 }
 
+function Get-AlmGitLabFederatedSubject {
+    <#
+    .SYNOPSIS
+        Builds the branch-scoped GitLab OIDC subject claim for a project branch.
+    .DESCRIPTION
+        GitLab ID tokens always use project_path:<group/project>:ref_type:branch:ref:<branch>
+        as the default sub claim, even when the job specifies an environment. The
+        environment is a separate token claim, so federated credentials must match the
+        branch subject while environment-scoped project variables select the identity.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$ProjectPath,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$BranchName
+    )
+
+    $project = $ProjectPath.Trim().Trim('/')
+    if ([string]::IsNullOrWhiteSpace($project)) {
+        throw 'A GitLab project path is required to build a federated identity subject.'
+    }
+    if ([string]::IsNullOrWhiteSpace($BranchName)) {
+        throw 'A GitLab branch name is required to build a federated identity subject.'
+    }
+    return "project_path:${project}:ref_type:branch:ref:$($BranchName.Trim())"
+}
+
+function Get-AlmGitLabFederatedCredentialName {
+    <#
+    .SYNOPSIS
+        Names the Entra ID federated credential for one GitLab project, environment and branch.
+    .DESCRIPTION
+        Guided setup and the alm4d CLI share this name so either can recognize a credential
+        the other created. It includes the project because projects can share an application.
+        Entra ID allows 120 characters; longer names are shortened with a hash.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$BranchName
+    )
+
+    $source = "gitlab-$($ProjectPath.Trim().Trim('/'))-$EnvironmentName-$BranchName"
+    return Get-BoundedSetupIdentifier -Value ($source.Replace('/', '__') -replace '[^A-Za-z0-9_-]', '-') -HashSource $source -MaxLength 120 -Separator '-'
+}
+
 function Add-EntraIdFederatedCredential {
     <#
     .SYNOPSIS

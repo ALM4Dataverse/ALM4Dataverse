@@ -64,7 +64,8 @@ enter the values for `Dev-main` and `TEST`. For each environment, setup shows a 
   credential for the project and branch. When you are signed in to the Azure CLI, setup can add
   that federated credential; otherwise add it yourself with the issuer, audience and subject shown
   in the [GitLab variables and secrets reference](../config/gitlab-variables.md#authentication).
-- Select **Apply credentials** in the form.
+- Select **Save credentials** in the form. Nothing is written to GitLab or Entra ID yet; setup does
+  that when you apply your changes. If you exit setup first, you'll need to enter the values again.
 
 Setup does not create Entra applications, Dataverse application users or Dataverse roles.
 
@@ -75,8 +76,8 @@ unique name. Use the table row actions to move a solution above any others that 
 Repeat for each solution you want to release.
 
 > [!WARNING]
-> Setup writes GitLab project variables, protected environments and federated credentials as soon
-> as you apply the credentials form. Canceling setup later doesn't remove them.
+> If you create a new GitLab project in setup, it's created as soon as you confirm. Canceling setup
+> later doesn't remove it. Variables, environments and federated credentials wait until you apply.
 
 Use **Setup options** to change the shared project or ref, deployment promotion mode, protected
 environments, Dataverse requirement or job runner tags. **Advanced settings** opens the shared
@@ -97,14 +98,18 @@ values before your first run of IMPORT, not for this exercise.
 
 ## 4. Preview And Apply
 
-1. Choose **Preview changes**. Nothing changes yet. Check the list of files and the environments in
-   the setup overview.
-2. Choose **Apply changes**, choose the target branch and whether to commit directly or open a
-   merge request, then confirm.
-3. Read the results. If setup opened a merge request, merge it before you continue.
+1. Choose **Preview changes**. If setup asks, choose the target branch, then choose whether to commit
+   directly or open a merge request. Nothing changes yet. Check the list of files, and the GitLab
+   variables, environments and federated credentials that setup will write. Select an item to see its
+   details; secret values aren't shown. Then choose **Done reviewing**.
+2. Choose **Apply changes** and confirm. Setup publishes the way you chose for the preview. To choose
+   differently, run **Preview changes** again.
+3. Read the results. If setup couldn't add a federated credential, it names the environment and gives
+   the values to add yourself. If setup opened a merge request, merge it before you continue.
 
-If Apply stops partway, fix the problem it reports and apply again. It doesn't undo what it already
-finished.
+Setup writes the variables and credentials first, then publishes the files. If a variable can't be
+written, fix the problem it reports and choose **Retry**. If publishing fails, run setup again. Setup
+doesn't undo what it already finished.
 
 Check that `.gitlab-ci.yml` and `alm-config.psd1` reached the intended branch, and confirm the
 generated jobs use a GitLab runner tag available to your project. The default is `windows`.

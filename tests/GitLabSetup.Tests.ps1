@@ -1,4 +1,6 @@
 BeforeAll {
+    # setup-gitlab.ps1 runs in strict mode, so these helpers must too.
+    Set-StrictMode -Version Latest
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $script:repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $script:repoRoot 'setup/setup-common.ps1')
@@ -167,7 +169,7 @@ Describe 'GitLab setup repository API' {
             param($Path, $Method = 'GET', $Body, [switch]$AllowNotFound, [switch]$AllowForbidden, [switch]$RawText)
             $null = @($AllowNotFound, $AllowForbidden, $RawText)
             $script:apiCalls.Add([pscustomobject]@{ Path = $Path; Method = $Method; Body = $Body })
-            if ($Path -like 'groups/*') { return @{ id = 42 } }
+            if ($Path -like 'namespaces/*') { return @{ id = 42 } }
             if ($Path -eq 'projects' -and $Method -eq 'POST') { return @{ id = 7; path_with_namespace = 'acme/app' } }
             if ($Path -like 'projects/acme%2Fapp/variables?*') { return @() }
             if ($Path -like 'projects/acme%2Fapp/environments?*') { return @() }
@@ -198,6 +200,21 @@ Describe 'GitLab setup repository API' {
         Should -Invoke Invoke-GitLabApi -ParameterFilter { $Path -like 'projects/acme%2Fapp/protected_environments' -and $Method -eq 'POST' -and $Body.name -eq 'TEST' }
 
         { New-GitLabProject -ProjectPath 'invalid' } | Should -Throw '*group/project format*'
+    }
+
+    It 'reads GitLab lists the way Invoke-RestMethod returns them' {
+        # Invoke-RestMethod returns a JSON list as one wrapped array, not as separate items.
+        $env:GITLAB_TOKEN = 'token'
+        $script:listJson = '[]'
+        Mock Invoke-RestMethod { ConvertFrom-Json -InputObject $script:listJson -NoEnumerate }
+        @(Invoke-GitLabApi -Path 'projects/1/environments').Count | Should -Be 0
+        @(Get-GitLabAccessibleRepository).Count | Should -Be 0
+        $script:listJson = '[{"key":"DATAVERSE_URL","environment_scope":"TEST"},{"key":"AZURE_CLIENT_ID","environment_scope":"TEST"}]'
+        $variables = @(Get-GitLabProjectVariable -ProjectPath 'acme/app')
+        $variables.Count | Should -Be 2
+        $variables[1].key | Should -Be 'AZURE_CLIENT_ID'
+        $script:listJson = '{"id":7,"path":"app"}'
+        (Invoke-GitLabApi -Path 'projects/1').id | Should -Be 7
     }
 
     It 'paginates project variables and validates masking and protected environment failures' {
@@ -465,66 +482,124 @@ Describe 'GitLab generated pipelines and configuration artifacts' {
         @(Get-GitLabBranchDefinitionsFromConfig -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $baselineRepo 'alm-config.psd1')))[0].BuildValidationBaselineRelease | Should -Be '@TEST'
     }
 
-    It 'configures environment credentials for Dataverse and non-Dataverse targets' {
+    It 'collects credentials without writing to GitLab or Entra ID' {
+        $script:secretText = 'client-secret'
         Mock Read-Host {
             $secure = [System.Security.SecureString]::new()
-            foreach ($character in 'client-secret'.ToCharArray()) { $secure.AppendChar($character) }
+            foreach ($character in $script:secretText.ToCharArray()) { $secure.AppendChar($character) }
             return $secure
         }
+        Mock Write-Host { }
+        Mock Invoke-GitLabApi { throw 'The credentials form must not contact GitLab.' }
+        Mock Resolve-EntraIdApplicationByAppId { throw 'The credentials form must not contact Entra ID.' }
+        Mock Add-EntraIdFederatedCredential { throw 'The credentials form must not contact Entra ID.' }
+        $initial = @{
+            DataverseUrl = 'https://test.example.invalid'; ServiceAccountUPN = 'svc@example.invalid'
+            ClientId = 'app-id'; TenantId = 'tenant-id'; Authentication = 'secret'
+        }
+        $script:capturedMenu = $null
+        Mock Select-FromMenu {
+            param($Items, $MenuSections)
+            $script:capturedMenu = [pscustomobject]@{ Items = @($Items); MenuSections = @($MenuSections) }
+            return 6
+        }
+        $saved = Read-GitLabEnvironmentCredential -EnvironmentName 'TEST' -InitialValues $initial
+        $saved.EnvironmentName | Should -Be 'TEST'
+        $saved.ClientId | Should -Be 'app-id'
+        $saved.ClientSecret | Should -BeOfType [securestring]
+        $script:capturedMenu.Items[6] | Should -Be 'Save credentials'
+        $script:capturedMenu.MenuSections[0].Columns | Should -Be @('Setting', 'Value')
+
+        # A blank secret keeps the one already entered, and only that one.
+        $script:secretText = ''
+        $again = @{}
+        foreach ($property in $saved.PSObject.Properties) { $again[$property.Name] = $property.Value }
+        (Read-GitLabEnvironmentCredential -EnvironmentName 'TEST' -InitialValues $again).ClientSecret | Should -Be $saved.ClientSecret
+        (Read-GitLabEnvironmentCredential -EnvironmentName 'TEST' -InitialValues $initial).ClientSecret | Should -BeNullOrEmpty
+
+        Mock Select-FromMenu { 7 }
+        Read-GitLabEnvironmentCredential -EnvironmentName 'TEST' -InitialValues $initial | Should -BeNullOrEmpty
+        Should -Invoke Invoke-GitLabApi -Times 0 -Exactly
+    }
+
+    It 'lists the planned credential writes without secret values and applies the same set' {
+        $secure = [System.Security.SecureString]::new()
+        foreach ($character in 'client-secret'.ToCharArray()) { $secure.AppendChar($character) }
+        $secretPlan = [pscustomobject]@{
+            EnvironmentName = 'TEST'; Authentication = 'secret'; DataverseUrl = 'https://test.example.invalid'; PowerPlatformEnvironmentId = 'env-id'
+            ServiceAccountUPN = 'svc@example.invalid'; ServiceAccountBusinessUnit = ''; ClientId = 'app-id'; TenantId = 'tenant-id'; ClientSecret = $secure
+        }
+        $wifPlan = $secretPlan.PSObject.Copy()
+        $wifPlan.EnvironmentName = 'Dev-main'; $wifPlan.Authentication = 'wif'; $wifPlan.ClientSecret = $null
+        $branch = [pscustomobject]@{ BranchName = 'main'; PendingCredentials = @($wifPlan, $secretPlan) }
+
+        $changes = @(Get-GitLabSetupResourceChange -ProjectPath 'acme/group/app' -BranchStates @($branch, [pscustomobject]@{ BranchName = 'release' }))
+        ($changes | ConvertTo-Json -Depth 5) | Should -Not -Match 'client-secret'
+        @($changes | Where-Object Resource -EQ 'GitLab environment').Count | Should -Be 2
+        @($changes | Where-Object Resource -EQ 'GitLab environment secret').Count | Should -Be 1
+        $federation = @($changes | Where-Object Resource -EQ 'Entra federated identity credential')
+        $federation.Count | Should -Be 1
+        $federation[0].Details | Should -Match 'project_path:acme/group/app:ref_type:branch:ref:main'
+        $plan = Get-SetupReviewActionPlan -ResourceChanges $changes -PublicationTarget ([pscustomobject]@{ RepositoryName = 'acme/group/app'; RepositoryUrl = 'https://gitlab.com/acme/group/app' })
+        $plan.ActionCount | Should -Be $changes.Count
+        @($plan.Items | Where-Object { $_.OperationName -eq 'Set variable DATAVERSE_URL' -and $_.ParentName -eq 'GitLab environment TEST' -and $_.GroupName -eq 'GitLab project: acme/group/app' }).Count | Should -Be 1
+        @($plan.Items | Where-Object OperationName -EQ 'Set secret AZURE_CLIENT_SECRET').Count | Should -Be 1
+
         Mock Initialize-GitLabEnvironment { }
         $script:variableCalls = [System.Collections.Generic.List[object]]::new()
-        Mock Set-GitLabProjectVariable {
-            $script:variableCalls.Add([pscustomobject]@{ Name = $Name; Value = $Value; Secret = [bool]$Secret; Protected = [bool]$Protected })
-        }
-        $dataverseInitial = @{
-            DataverseUrl = 'https://test.example.invalid'
-            ServiceAccountUPN = 'svc@example.invalid'
-            ServiceAccountBusinessUnit = 'BU'
-            ClientId = 'app-id'
-            TenantId = 'tenant-id'
-            Authentication = 'secret'
-        }
-        Mock Select-FromMenu { 6 }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -TenantId 'tenant-id' -ProtectEnvironment -InitialValues $dataverseInitial
-        @($script:variableCalls | Where-Object { $_.Name -eq 'AZURE_CLIENT_SECRET' -and $_.Secret -and -not $_.Protected }).Count | Should -Be 1
-        @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSE_URL' }).Count | Should -Be 1
-        @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSESERVICEACCOUNTUPN' }).Count | Should -Be 1
+        Mock Set-GitLabProjectVariable { $script:variableCalls.Add([pscustomobject]@{ Name = $Name; Value = $Value; Secret = [bool]$Secret }) }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/group/app' -BranchName 'main' -EnvironmentPlan $secretPlan -ProtectEnvironment | Should -BeTrue
+        Should -Invoke Initialize-GitLabEnvironment -Times 1 -Exactly -ParameterFilter { $EnvironmentName -eq 'TEST' -and $Protect -and $ExternalUrl -eq 'https://test.example.invalid' }
+        $planned = @($changes | Where-Object { $_.Target -like '*/TEST' -and $_.Details -match "^Set (variable|secret) '([^']+)'" } | ForEach-Object { [regex]::Match($_.Details, "'([^']+)'").Groups[1].Value })
+        @($script:variableCalls.Name) | Should -Be $planned
+        @($script:variableCalls | Where-Object { $_.Secret -and $_.Value -eq 'client-secret' }).Count | Should -Be 1
 
         $script:variableCalls.Clear()
-        Mock Select-FromMenu { 6 }
-        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
-        Mock Add-EntraIdFederatedCredential { }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $secretPlan -RequiresDataverse $false | Should -BeTrue
+        @($script:variableCalls.Name) | Should -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        @($script:variableCalls.Name) | Should -Not -Contain 'DATAVERSE_URL'
+    }
+
+    It 'adds the federated credential from the Graph application id and reports a failure' {
+        Mock Initialize-GitLabEnvironment { }
+        Mock Set-GitLabProjectVariable { }
         Mock Get-GitLabBaseUrl { 'https://gitlab.example.com' }
-        $wifInitial = @{
-            DataverseUrl = 'https://test.example.invalid'
-            ServiceAccountUPN = 'svc@example.invalid'
-            ClientId = 'app-id'
-            TenantId = 'tenant-id'
-            Authentication = 'wif'
+        Mock Add-EntraIdFederatedCredential { }
+        # This is the shape Microsoft Graph returns; there is no ApplicationObjectId property.
+        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ id = 'object-id'; appId = 'app-id'; displayName = 'App' } }
+        $credential = [pscustomobject]@{
+            EnvironmentName = 'TEST'; Authentication = 'wif'; DataverseUrl = ''; PowerPlatformEnvironmentId = ''
+            ServiceAccountUPN = ''; ServiceAccountBusinessUnit = ''; ClientId = 'app-id'; TenantId = 'tenant-id'; ClientSecret = $null
         }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $true -InitialValues $wifInitial
-        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'alm4d-TEST-main' }
-        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -RequiresDataverse $true -InitialValues $wifInitial -WarningVariable branchWarning -WarningAction SilentlyContinue
-        ($branchWarning -join ' ') | Should -BeLike '*branch name is required*'
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $credential | Should -BeTrue
+        Should -Invoke Add-EntraIdFederatedCredential -Times 1 -Exactly -ParameterFilter { $ApplicationObjectId -eq 'object-id' -and $Issuer -eq 'https://gitlab.example.com' -and $Provider -eq 'GitLab' -and $Subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and $CredentialName -eq 'gitlab-acme__app-TEST-main' }
 
-        $script:variableCalls.Clear()
-        Mock Resolve-EntraIdApplicationByAppId { [pscustomobject]@{ ApplicationObjectId = 'object-id' } }
-        Mock Select-FromMenu { 4 }
-        $nonDataverseInitial = @{
-            PowerPlatformEnvironmentId = 'env-id'
-            ClientId = 'app-id'
-            TenantId = 'tenant-id'
-            Authentication = 'wif'
-        }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -BranchName 'main' -RequiresDataverse $false -InitialValues $nonDataverseInitial
-        @($script:variableCalls | Where-Object { $_.Name -eq 'POWER_PLATFORM_ENVIRONMENT_ID' -and $_.Value -eq 'env-id' }).Count | Should -Be 1
-        @($script:variableCalls | Where-Object { $_.Name -eq 'DATAVERSE_URL' }).Count | Should -Be 0
+        Mock Resolve-EntraIdApplicationByAppId { $null }
+        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $credential -WarningVariable missingApplication -WarningAction SilentlyContinue | Should -BeFalse
+        ($missingApplication -join ' ') | Should -Match 'ALM-038.*https://gitlab\.example\.com.*project_path:acme/app:ref_type:branch:ref:main'
 
-        $script:variableCalls.Clear()
-        Mock Select-FromMenu { 7 }
-        Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -EnvironmentName 'TEST' -InitialValues $dataverseInitial
-        $script:variableCalls.Count | Should -Be 0
+        Mock Set-GitLabProjectVariable { throw 'GitLab refused the variable.' }
+        { Set-GitLabEnvironmentCredentials -ProjectPath 'acme/app' -BranchName 'main' -EnvironmentPlan $credential } | Should -Throw '*refused the variable*'
+    }
+
+    It 'creates a GitLab project only after a visibility choice and confirmation' {
+        Mock Read-TextWithDefault { ' acme/app/ ' }
+        Mock New-GitLabProject { }
+        Mock Read-GitLabVisibilitySelection { $null }
+        Mock Read-YesNo { $true }
+        { New-GitLabProjectInteractive } | Should -Throw '*visibility*'
+        Mock Read-GitLabVisibilitySelection { 1 }
+        Mock Read-YesNo { $false }
+        { New-GitLabProjectInteractive } | Should -Throw '*was not confirmed*'
+        Should -Invoke New-GitLabProject -Times 0 -Exactly
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $DefaultNo }
+        Mock Read-YesNo { $true }
+        New-GitLabProjectInteractive | Should -Be 'acme/app'
+        Should -Invoke New-GitLabProject -Times 1 -Exactly -ParameterFilter { $ProjectPath -eq 'acme/app' -and $Visibility -eq 'internal' -and $InitializeWithReadme }
+
+        $entrypoint = Get-Content -LiteralPath (Join-Path $script:repoRoot 'setup-gitlab.ps1') -Raw
+        $entrypoint.IndexOf('Confirm-GitLabProjectCreation -ProjectPath $sharedPath') | Should -BeGreaterThan 0
+        $entrypoint.IndexOf('Confirm-GitLabProjectCreation -ProjectPath $sharedPath') | Should -BeLessThan $entrypoint.IndexOf('New-GitLabProject -ProjectPath $sharedPath')
     }
 
     It 'previews generated changes and applies committed configuration' {

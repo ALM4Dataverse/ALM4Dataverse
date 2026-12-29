@@ -77,15 +77,17 @@ function ConvertTo-GitLabApiData {
         foreach ($key in @($Value.Keys)) { $map[[string]$key] = ConvertTo-GitLabApiData -Value $Value[$key] }
         return $map
     }
-    if ($Value -is [pscustomobject]) {
-        $map = [ordered]@{}
-        foreach ($property in $Value.PSObject.Properties) { $map[[string]$property.Name] = ConvertTo-GitLabApiData -Value $property.Value }
-        return $map
-    }
+    # Check lists before objects: Invoke-RestMethod returns a wrapped array, which also
+    # matches [pscustomobject] and would become a map of the array's own properties.
     if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
         $items = [System.Collections.Generic.List[object]]::new()
         foreach ($item in $Value) { $items.Add((ConvertTo-GitLabApiData -Value $item)) }
         return @($items.ToArray())
+    }
+    if ($Value -is [pscustomobject]) {
+        $map = [ordered]@{}
+        foreach ($property in $Value.PSObject.Properties) { $map[[string]$property.Name] = ConvertTo-GitLabApiData -Value $property.Value }
+        return $map
     }
     return $Value
 }
@@ -212,16 +214,69 @@ function New-GitLabProject {
     $parts = @($normalized.Split('/'))
     if ($parts.Count -lt 2) { throw "GitLab project '$ProjectPath' must use group/project format." }
     $projectName = $parts[-1]
-    $groupPath = ($parts[0..($parts.Count - 2)] -join '/')
-    $group = Invoke-GitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
+    # The namespaces endpoint finds both groups and personal namespaces; groups doesn't.
+    $namespacePath = ($parts[0..($parts.Count - 2)] -join '/')
+    $namespace = Invoke-GitLabApi -Path "namespaces/$([uri]::EscapeDataString($namespacePath))"
     $body = @{
         name                     = $projectName
         path                     = $projectName
-        namespace_id             = [int](Get-OptionalObjectPropertyValue -InputObject $group -PropertyName 'id')
+        namespace_id             = [int](Get-OptionalObjectPropertyValue -InputObject $namespace -PropertyName 'id')
         visibility               = $Visibility
         initialize_with_readme   = [bool]$InitializeWithReadme
     }
     return Invoke-GitLabApi -Path 'projects' -Method 'POST' -Body $body
+}
+
+function Confirm-GitLabProjectCreation {
+    <#
+    .SYNOPSIS
+        Asks for default-No confirmation before setup creates a GitLab project.
+    .DESCRIPTION
+        Throws when the user declines, so no code path can carry on and create the
+        project or report success.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$Visibility,
+        [Parameter()][string[]]$DetailLines = @(),
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/automated-setup.md#before-you-start',
+        [Parameter()][string]$HelpRef = ''
+    )
+
+    if (-not (Read-YesNo `
+                -Prompt "Create GitLab project '$ProjectPath' now?" `
+                -PromptGuidanceLines (@("Visibility: $Visibility.") + $DetailLines) `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef `
+                -DefaultNo)) {
+        throw "Creation of GitLab project '$ProjectPath' was not confirmed."
+    }
+}
+
+function New-GitLabProjectInteractive {
+    <#
+    .SYNOPSIS
+        Asks for a project path and visibility, confirms, then creates the project.
+    .DESCRIPTION
+        Returns the new project path. Canceling the visibility menu or declining the
+        confirmation throws before anything is created.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Asks for explicit confirmation before creating the project.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][string]$HelpRef = '')
+
+    $projectPath = ([string](Read-TextWithDefault -Prompt 'New GitLab project path (group/project)' -DefaultValue '')).Trim().Trim('/')
+    if ([string]::IsNullOrWhiteSpace($projectPath)) { throw 'No GitLab project path was entered.' }
+    $visibilityIndex = Read-GitLabVisibilitySelection -HelpRef $HelpRef
+    if ($null -eq $visibilityIndex) { throw 'No GitLab project visibility selected.' }
+    $visibility = @('private', 'internal', 'public')[[int]$visibilityIndex]
+    Confirm-GitLabProjectCreation -ProjectPath $projectPath -Visibility $visibility -HelpRef $HelpRef -DetailLines @(
+        'The project is created immediately, before preview. If setup is later stopped, the project remains.'
+    )
+    $null = New-GitLabProject -ProjectPath $projectPath -Visibility $visibility -InitializeWithReadme
+    return $projectPath
 }
 
 function Read-GitLabProjectSelection {

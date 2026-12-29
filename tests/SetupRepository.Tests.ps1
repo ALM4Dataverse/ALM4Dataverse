@@ -4164,6 +4164,16 @@ Describe '<Provider> scaffold re-sync' -ForEach @(
         Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'README-scaffold.md') -Raw | Should -Be 'scaffold README-scaffold.md'
     }
 
+    It 'copies only its own platform workflow and pipeline files' {
+        Copy-Item -Path (Join-Path $repoRoot 'copy-to-your-repo/*') -Destination $script:scaffoldSource -Recurse -Force
+
+        & $script:invokeScaffoldSync
+
+        Test-Path -LiteralPath (Join-Path $script:scaffoldTarget '.github/workflows/APPLY-CONFIG.yml') | Should -Be ($Provider -eq 'GitHub')
+        Test-Path -LiteralPath (Join-Path $script:scaffoldTarget '.github/workflows/CLEANUP-RELEASES.yml') | Should -Be ($Provider -eq 'GitHub')
+        Test-Path -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/APPLY-CONFIG.yml') | Should -Be ($Provider -eq 'AzDo')
+    }
+
     It 'leaves existing Azure DevOps BUILD and DEPLOY callers for the pipeline updaters' {
         if ($Provider -ne 'AzDo') { Set-ItResult -Skipped -Because 'GitHub callers live under .github/workflows and are covered by workflow generation tests'; return }
         New-Item -ItemType Directory -Path (Join-Path $script:scaffoldTarget 'pipelines') | Out-Null

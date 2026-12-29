@@ -144,6 +144,7 @@ function Get-GitLabSetupState {
         UseProtectedEnvironments = [bool]$useProtected
         SharedRepository         = [string](Get-OptionalObjectPropertyValue -InputObject $configuration -PropertyName 'repository')
         SharedRef                = [string](Get-OptionalObjectPropertyValue -InputObject $configuration -PropertyName 'ref')
+        PublishPlan              = $null
     }
 }
 
@@ -634,31 +635,27 @@ function Select-GitLabAuthenticationMethod {
     return [string]$authOptions[[int]$authSelection].Value
 }
 
-function Set-GitLabEnvironmentCredentials {
+function Read-GitLabEnvironmentCredential {
     <#
     .SYNOPSIS
-        Configures GitLab environment variables and optional Entra federation for one target.
+        Collects the GitLab variables and sign-in settings for one environment.
     .DESCRIPTION
-        Prompts for the Dataverse URL, Entra application and tenant IDs, service account
-        UPN and authentication method. Writes environment-scoped GitLab project
-        variables and, for workload identity federation, adds the branch-scoped Entra
-        federated credential for BranchName when the application object ID is available.
-    .PARAMETER BranchName
-        Application branch that runs jobs in this environment. Required when adding a
-        workload identity federation credential because GitLab ID tokens are scoped to
-        the branch in their subject claim.
+        Only reads input; Set-GitLabEnvironmentCredentials makes the planned writes
+        during Apply. Returns null when the form is skipped, which leaves any earlier
+        plan for the environment in place. A result whose Authentication is 'skip' asks
+        the calling form to discard that earlier plan. ClientSecret stays a SecureString
+        until it is written.
+    .PARAMETER InitialValues
+        Values to prefill. A ClientSecret SecureString from an earlier plan is kept when
+        the secret prompt is left blank.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The guided setup caller obtains explicit confirmation before calling this environment credential helper.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Configures the complete set of environment-scoped credential and service-account variables.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InitialValues', Justification = 'Read by the nested credential field initializer.')]
     [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][string]$ProjectPath,
         [Parameter(Mandatory)][string]$EnvironmentName,
-        [Parameter()][AllowEmptyString()][string]$BranchName = '',
         [Parameter()][string]$TenantId = '',
         [Parameter()][bool]$RequiresDataverse = $true,
-        [Parameter()][switch]$ProtectEnvironment,
         [Parameter()][hashtable]$InitialValues = @{},
         [Parameter()][string]$HelpRef = ''
     )
@@ -712,7 +709,7 @@ function Set-GitLabEnvironmentCredentials {
             $rows.Add([pscustomobject]@{ Cells = @([string]$fields[$key].Label, $display) })
         }
         $actionStart = $items.Count
-        $items.Add('Apply credentials'); $items.Add('Skip credentials')
+        $items.Add('Save credentials'); $items.Add('Skip credentials')
         $sections = @(
             [pscustomobject]@{
                 Title      = "Environment '$EnvironmentName'"
@@ -728,10 +725,10 @@ function Set-GitLabEnvironmentCredentials {
             -Title "GitLab environment credentials for '$EnvironmentName'" `
             -Items $items.ToArray() `
             -MenuSections $sections `
-            -PromptGuidanceLines @('Select a field to edit it, then apply the environment-scoped GitLab variables.') `
+            -PromptGuidanceLines @('Select a field to edit it, then save. Setup writes nothing to GitLab or Entra ID until you apply your changes.') `
             -PromptGuidanceDocRelativePath 'docs/setup/gitlab-variables.md' `
             -PromptGuidanceRef $HelpRef
-        if ($null -eq $selection -or $selection -eq ($actionStart + 1)) { return }
+        if ($null -eq $selection -or $selection -eq ($actionStart + 1)) { return $null }
         if ($selection -eq $actionStart) { break }
         $key = [string]$fieldNames[[int]$selection]
         if ($key -eq 'Authentication') {
@@ -744,48 +741,173 @@ function Set-GitLabEnvironmentCredentials {
         $values[$key] = [string]$value
     }
 
-    $clientSecret = ''
+    $clientSecret = $null
     if ($authChoice -eq 'secret') {
-        $secure = Read-Host "Client secret for '$EnvironmentName'" -AsSecureString
-        $credential = [pscredential]::new('secret', $secure)
-        $clientSecret = $credential.GetNetworkCredential().Password
+        $earlierSecret = $InitialValues['ClientSecret']
+        $hasEarlierSecret = $earlierSecret -is [securestring] -and $earlierSecret.Length -gt 0
+        $secretPrompt = "Client secret for '$EnvironmentName'"
+        if ($hasEarlierSecret) { $secretPrompt += ' (blank to keep the one you entered)' }
+        $enteredSecret = Read-Host $secretPrompt -AsSecureString
+        if ($enteredSecret -is [securestring] -and $enteredSecret.Length -gt 0) { $clientSecret = $enteredSecret }
+        elseif ($hasEarlierSecret) { $clientSecret = $earlierSecret }
+        else { Write-Host "No client secret was entered for '$EnvironmentName'. Any secret already in GitLab stays unchanged." -ForegroundColor Yellow }
     }
-    elseif ($authChoice -eq 'skip') { return }
-    $dataverseUrl = [string]$values.DataverseUrl
-    $powerPlatformEnvironmentId = [string]$values.PowerPlatformEnvironmentId
-    $serviceAccount = [string]$values.ServiceAccountUPN
-    $businessUnit = [string]$values.ServiceAccountBusinessUnit
-    $clientId = [string]$values.ClientId
-    $tenant = [string]$values.TenantId
-    Initialize-GitLabEnvironment -ProjectPath $ProjectPath -EnvironmentName $EnvironmentName -ExternalUrl $(if ($RequiresDataverse) { $dataverseUrl } else { '' }) -Protect:$ProtectEnvironment
+    return [pscustomobject]@{
+        EnvironmentName            = $EnvironmentName
+        Authentication             = $authChoice
+        DataverseUrl               = [string]$values.DataverseUrl
+        PowerPlatformEnvironmentId = [string]$values.PowerPlatformEnvironmentId
+        ServiceAccountUPN          = [string]$values.ServiceAccountUPN
+        ServiceAccountBusinessUnit = [string]$values.ServiceAccountBusinessUnit
+        ClientId                   = [string]$values.ClientId
+        TenantId                   = [string]$values.TenantId
+        ClientSecret               = $clientSecret
+    }
+}
+
+function Get-GitLabCredentialVariableMap {
+    <#
+    .SYNOPSIS
+        Returns the non-secret GitLab variables one credential plan writes.
+    .DESCRIPTION
+        Preview and Apply both use this map so the reviewed names match the writes.
+        Blank values are omitted, which leaves an existing variable unchanged.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentPlan,
+        [Parameter()][bool]$RequiresDataverse = $true
+    )
+
+    $candidates = [ordered]@{}
     if ($RequiresDataverse) {
-        if ($dataverseUrl) { Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'DATAVERSE_URL' -Value $dataverseUrl }
-        if ($serviceAccount) { Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'DATAVERSESERVICEACCOUNTUPN' -Value $serviceAccount }
-        if ($businessUnit) { Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -Value $businessUnit }
+        $candidates['DATAVERSE_URL'] = [string]$EnvironmentPlan.DataverseUrl
+        $candidates['DATAVERSESERVICEACCOUNTUPN'] = [string]$EnvironmentPlan.ServiceAccountUPN
+        $candidates['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = [string]$EnvironmentPlan.ServiceAccountBusinessUnit
     }
-    elseif ($powerPlatformEnvironmentId) {
-        Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'POWER_PLATFORM_ENVIRONMENT_ID' -Value $powerPlatformEnvironmentId
+    else {
+        $candidates['POWER_PLATFORM_ENVIRONMENT_ID'] = [string]$EnvironmentPlan.PowerPlatformEnvironmentId
     }
-    if ($clientId) { Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'AZURE_CLIENT_ID' -Value $clientId }
-    if ($tenant) { Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'AZURE_TENANT_ID' -Value $tenant }
-    if ($clientSecret) {
-        Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $EnvironmentName -Name 'AZURE_CLIENT_SECRET' -Value $clientSecret -Secret
+    $candidates['AZURE_CLIENT_ID'] = [string]$EnvironmentPlan.ClientId
+    $candidates['AZURE_TENANT_ID'] = [string]$EnvironmentPlan.TenantId
+    $variables = [ordered]@{}
+    foreach ($name in $candidates.Keys) {
+        if (-not [string]::IsNullOrWhiteSpace($candidates[$name])) { $variables[$name] = $candidates[$name] }
     }
-    elseif ($authChoice -eq 'wif' -and $clientId -and $tenant) {
-        try {
-            $app = Resolve-EntraIdApplicationByAppId -ApplicationId $clientId -TenantId $tenant
-            if ($app -and $app.ApplicationObjectId) {
-                if ([string]::IsNullOrWhiteSpace($BranchName)) {
-                    throw "A branch name is required to add the GitLab federated credential for environment '$EnvironmentName'."
-                }
-                $subject = Get-AlmGitLabFederatedSubject -ProjectPath $ProjectPath -BranchName $BranchName
-                $credentialName = "alm4d-$EnvironmentName-$BranchName".Replace('/', '-').Replace(' ', '-')
-                $null = Add-EntraIdFederatedCredential -ApplicationObjectId ([string]$app.ApplicationObjectId) -TenantId $tenant -Subject $subject -CredentialName $credentialName -Issuer (Get-GitLabBaseUrl) -Provider GitLab
+    return $variables
+}
+
+function Get-GitLabSetupResourceChange {
+    <#
+    .SYNOPSIS
+        Describes the GitLab and Entra ID writes that Apply makes for saved credentials.
+    .DESCRIPTION
+        Does not contact GitLab or Entra ID, so entries say what Apply sets rather than
+        whether the resource already exists. Secret values are never included.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$BranchStates,
+        [Parameter()][bool]$RequiresDataverse = $true,
+        [Parameter()][bool]$ProtectEnvironment = $true
+    )
+
+    $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($branchState in $BranchStates) {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BranchName')
+        foreach ($credential in @(Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PendingCredentials' | Where-Object { $null -ne $_ })) {
+            $environmentName = [string]$credential.EnvironmentName
+            $target = "$ProjectPath/$environmentName"
+            $protection = if ($ProtectEnvironment) { ' and protect it so Maintainers can deploy, unless it is already protected' } else { '' }
+            $changes.Add([pscustomobject]@{
+                    Action = 'Configure'; Resource = 'GitLab environment'; Target = $target
+                    Details = "Create GitLab environment '$environmentName' if it is missing$protection."
+                })
+            $variables = Get-GitLabCredentialVariableMap -EnvironmentPlan $credential -RequiresDataverse $RequiresDataverse
+            foreach ($name in $variables.Keys) {
+                $changes.Add([pscustomobject]@{
+                        Action = 'Set'; Resource = 'GitLab environment variable'; Target = $target
+                        Details = "Set variable '$name' to $(ConvertTo-Json -InputObject $variables[$name] -Compress) for GitLab environment '$environmentName'."
+                    })
+            }
+            if ($credential.Authentication -eq 'secret' -and $null -ne $credential.ClientSecret) {
+                $changes.Add([pscustomobject]@{
+                        Action = 'Set'; Resource = 'GitLab environment secret'; Target = $target
+                        Details = "Set secret 'AZURE_CLIENT_SECRET' for GitLab environment '$environmentName'. Its value is not shown."
+                    })
+            }
+            elseif ($credential.Authentication -eq 'wif' -and $variables.Contains('AZURE_CLIENT_ID') -and $variables.Contains('AZURE_TENANT_ID')) {
+                $subject = Get-AlmGitLabFederatedSubject -ProjectPath $ProjectPath -BranchName $branchName
+                $changes.Add([pscustomobject]@{
+                        Action = 'Configure'; Resource = 'Entra federated identity credential'; Target = $target
+                        Details = "Let application '$($credential.ClientId)' in tenant '$($credential.TenantId)' trust GitLab jobs with subject '$subject'."
+                    })
             }
         }
-        catch {
-            Write-Warning "Could not add the Entra federated credential automatically: $($_.Exception.Message)"
-        }
+    }
+    return @($changes.ToArray())
+}
+
+function Set-GitLabEnvironmentCredentials {
+    <#
+    .SYNOPSIS
+        Writes one saved credential plan to GitLab and Entra ID during Apply.
+    .DESCRIPTION
+        Creates and optionally protects the environment, writes its scoped variables and,
+        for workload identity federation, adds the branch-scoped Entra federated
+        credential. Safe to repeat after a partial failure. GitLab failures are thrown.
+        A federated credential failure is reported as ALM-038 instead, because somebody
+        with Entra access can add the credential separately.
+    .PARAMETER BranchName
+        Application branch that runs jobs in this environment. GitLab ID tokens are
+        scoped to the branch in their subject claim.
+    .OUTPUTS
+        System.Boolean. False when a required federated credential was not added.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The guided setup caller obtains explicit confirmation before calling this environment credential helper.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Configures the complete set of environment-scoped credential and service-account variables.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$BranchName,
+        [Parameter(Mandatory)][object]$EnvironmentPlan,
+        [Parameter()][bool]$RequiresDataverse = $true,
+        [Parameter()][switch]$ProtectEnvironment,
+        [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
+    )
+
+    $environmentName = [string]$EnvironmentPlan.EnvironmentName
+    $null = Initialize-GitLabEnvironment -ProjectPath $ProjectPath -EnvironmentName $environmentName -ExternalUrl $(if ($RequiresDataverse) { [string]$EnvironmentPlan.DataverseUrl } else { '' }) -Protect:$ProtectEnvironment
+    $variables = Get-GitLabCredentialVariableMap -EnvironmentPlan $EnvironmentPlan -RequiresDataverse $RequiresDataverse
+    foreach ($name in $variables.Keys) {
+        $null = Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $environmentName -Name $name -Value $variables[$name]
+    }
+    if ($EnvironmentPlan.Authentication -eq 'secret' -and $null -ne $EnvironmentPlan.ClientSecret) {
+        $clientSecret = [pscredential]::new('secret', $EnvironmentPlan.ClientSecret).GetNetworkCredential().Password
+        $null = Set-GitLabProjectVariable -ProjectPath $ProjectPath -EnvironmentScope $environmentName -Name 'AZURE_CLIENT_SECRET' -Value $clientSecret -Secret
+    }
+    if ($EnvironmentPlan.Authentication -ne 'wif' -or -not $variables.Contains('AZURE_CLIENT_ID') -or -not $variables.Contains('AZURE_TENANT_ID')) { return $true }
+
+    $clientId = $variables['AZURE_CLIENT_ID']
+    $tenant = $variables['AZURE_TENANT_ID']
+    $subject = Get-AlmGitLabFederatedSubject -ProjectPath $ProjectPath -BranchName $BranchName
+    $issuer = Get-GitLabBaseUrl
+    try {
+        $application = Resolve-EntraIdApplicationByAppId -ApplicationId $clientId -TenantId $tenant
+        $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($applicationObjectId)) { throw "Application '$clientId' could not be found in tenant '$tenant'." }
+        $credentialName = Get-AlmGitLabFederatedCredentialName -ProjectPath $ProjectPath -EnvironmentName $environmentName -BranchName $BranchName
+        $null = Add-EntraIdFederatedCredential -ApplicationObjectId $applicationObjectId -TenantId $tenant -Subject $subject -CredentialName $credentialName -Issuer $issuer -Provider GitLab -Suppressions $Suppressions
+        return $true
+    }
+    catch {
+        $message = "The federated credential for GitLab environment '$environmentName' was not added: $($_.Exception.Message) Add it to application '$clientId' with issuer '$issuer', subject '$subject' and audience 'api://AzureADTokenExchange', or ask an Entra administrator to add it."
+        foreach ($warning in @(Get-SetupFederatedCredentialSetupWarning -Message $message -Suppressions $Suppressions)) { Write-Warning $warning }
+        return $false
     }
 }
 
@@ -797,16 +919,16 @@ function Read-GitLabBranchForm {
         Returns the saved branch state, or null when the user cancels. Development and
         BUILD validation environment names remain restricted to Dev-<branch> and
         Build-<branch> so generated shared jobs can attach them to the branch.
+        Credentials entered here are returned as PendingCredentials for Apply to write;
+        canceling the form discards them.
     #>
     [CmdletBinding()]
     [OutputType([object])]
     param(
         [Parameter(Mandatory)][object]$BranchState,
         [Parameter(Mandatory)][string]$DefaultBranch,
-        [Parameter(Mandatory)][string]$ProjectPath,
         [Parameter()][string]$TenantId = '',
         [Parameter()][bool]$RequiresDataverse = $true,
-        [Parameter()][bool]$UseProtectedEnvironments = $true,
         [Parameter()][string]$HelpRef = '',
         [Parameter()][switch]$IsNew
     )
@@ -822,6 +944,13 @@ function Read-GitLabBranchForm {
         })
     $buildEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $BranchState -PropertyName 'BuildValidationEnabled')
     $buildBaseline = [string](Get-OptionalObjectPropertyValue -InputObject $BranchState -PropertyName 'BuildValidationBaselineRelease')
+    # Key convention environments by role, not name, so renaming the branch keeps their
+    # saved credentials.
+    $pendingCredentials = [ordered]@{}
+    foreach ($credential in @(Get-OptionalObjectPropertyValue -InputObject $BranchState -PropertyName 'PendingCredentials' | Where-Object { $null -ne $_ })) {
+        $credentialKey = if ($credential.EnvironmentName -ieq "Dev-$branchName") { 'role:dev' } elseif ($credential.EnvironmentName -ieq "Build-$branchName") { 'role:build' } else { "name:$($credential.EnvironmentName)" }
+        $pendingCredentials[$credentialKey] = $credential
+    }
     while ($true) {
         $devName = "Dev-$branchName"
         $buildLabel = if ($buildEnabled) { "Build-$branchName" } else { 'Disabled' }
@@ -889,17 +1018,41 @@ function Read-GitLabBranchForm {
             }
             4 { $deployments = @(Invoke-GitLabDeploymentEnvironmentEditor -Environments $deployments -HelpRef $HelpRef) }
             5 {
-                if (Read-YesNo -Prompt "Configure GitLab environment variables and credentials for branch '$branchName' now?" -DefaultNo) {
-                    $environmentNames = @("Dev-$branchName") + @($deployments | ForEach-Object { $_.ShortName })
-                    if ($buildEnabled) { $environmentNames += "Build-$branchName" }
-                    foreach ($environmentName in @($environmentNames | Select-Object -Unique)) {
-                        Set-GitLabEnvironmentCredentials -ProjectPath $ProjectPath -EnvironmentName $environmentName -BranchName $branchName -TenantId $TenantId -RequiresDataverse $RequiresDataverse -ProtectEnvironment:$UseProtectedEnvironments -HelpRef $HelpRef
+                if (Read-YesNo -Prompt "Enter GitLab environment variables and credentials for branch '$branchName' now? Setup writes them when you apply." -DefaultNo) {
+                    $credentialTargets = [ordered]@{ 'role:dev' = "Dev-$branchName" }
+                    foreach ($deployment in $deployments) { $credentialTargets["name:$($deployment.ShortName)"] = [string]$deployment.ShortName }
+                    if ($buildEnabled) { $credentialTargets['role:build'] = "Build-$branchName" }
+                    foreach ($credentialKey in $credentialTargets.Keys) {
+                        $initialValues = @{}
+                        if ($pendingCredentials.Contains($credentialKey)) {
+                            foreach ($property in $pendingCredentials[$credentialKey].PSObject.Properties) { $initialValues[$property.Name] = $property.Value }
+                        }
+                        $credential = Read-GitLabEnvironmentCredential -EnvironmentName $credentialTargets[$credentialKey] -TenantId $TenantId -RequiresDataverse $RequiresDataverse -InitialValues $initialValues -HelpRef $HelpRef
+                        if ($null -eq $credential) { continue }
+                        if ($credential.Authentication -eq 'skip') { $pendingCredentials.Remove($credentialKey) }
+                        else { $pendingCredentials[$credentialKey] = $credential }
                     }
                 }
             }
             6 {
                 if ([string]::IsNullOrWhiteSpace($branchName)) { Write-Host 'A branch name is required before saving.' -ForegroundColor Yellow; continue }
                 $buildName = if ($buildEnabled) { "Build-$branchName" } else { '' }
+                $savedCredentials = [System.Collections.Generic.List[object]]::new()
+                foreach ($credentialKey in $pendingCredentials.Keys) {
+                    $credential = $pendingCredentials[$credentialKey]
+                    $environmentName = switch ($credentialKey) {
+                        'role:dev' { "Dev-$branchName" }
+                        'role:build' { $buildName }
+                        default { [string]($deployments | Where-Object { $_.ShortName -ieq $credential.EnvironmentName } | ForEach-Object { $_.ShortName } | Select-Object -First 1) }
+                    }
+                    if ([string]::IsNullOrWhiteSpace($environmentName)) {
+                        Write-Host "Discarded the unapplied credentials for '$($credential.EnvironmentName)' because the branch no longer uses that environment." -ForegroundColor Yellow
+                        continue
+                    }
+                    $savedCredential = $credential.PSObject.Copy()
+                    $savedCredential.EnvironmentName = $environmentName
+                    $savedCredentials.Add($savedCredential)
+                }
                 return [pscustomobject]@{
                     BranchName = $branchName
                     DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = "Dev-$branchName"; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
@@ -908,6 +1061,7 @@ function Read-GitLabBranchForm {
                     BuildValidationEnvironmentName = $buildName
                     BuildValidationEnvironmentConfiguration = if ($buildEnabled) { [pscustomobject]@{ ShortName = $buildName; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' } } else { $null }
                     BuildValidationBaselineRelease = if ($buildEnabled) { $buildBaseline } else { '' }
+                    PendingCredentials = $savedCredentials.ToArray()
                 }
             }
         }
@@ -924,10 +1078,8 @@ function Invoke-GitLabBranchCollectionEditor {
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter(Mandatory)][string]$DefaultBranch,
-        [Parameter(Mandatory)][string]$ProjectPath,
         [Parameter()][string]$TenantId = '',
         [Parameter()][bool]$RequiresDataverse = $true,
-        [Parameter()][bool]$UseProtectedEnvironments = $true,
         [Parameter()][string]$HelpRef = ''
     )
 
@@ -982,7 +1134,7 @@ function Invoke-GitLabBranchCollectionEditor {
         $action = $actions[[int]$selection]
         switch ($action.Kind) {
             'Branch' {
-                $updated = Read-GitLabBranchForm -BranchState $records[[int]$action.Index] -DefaultBranch $DefaultBranch -ProjectPath $ProjectPath -TenantId $TenantId -RequiresDataverse $RequiresDataverse -UseProtectedEnvironments $UseProtectedEnvironments -HelpRef $HelpRef
+                $updated = Read-GitLabBranchForm -BranchState $records[[int]$action.Index] -DefaultBranch $DefaultBranch -TenantId $TenantId -RequiresDataverse $RequiresDataverse -HelpRef $HelpRef
                 if ($null -ne $updated) {
                     $duplicate = @(for ($index = 0; $index -lt $records.Count; $index++) {
                             if ($index -ne [int]$action.Index -and [string]$records[$index].BranchName -ieq [string]$updated.BranchName) { $records[$index] }
@@ -1001,7 +1153,7 @@ function Invoke-GitLabBranchCollectionEditor {
                     BuildValidationEnvironmentConfiguration = $null
                     BuildValidationBaselineRelease = ''
                 }
-                $updated = Read-GitLabBranchForm -BranchState $newState -DefaultBranch $DefaultBranch -ProjectPath $ProjectPath -TenantId $TenantId -RequiresDataverse $RequiresDataverse -UseProtectedEnvironments $UseProtectedEnvironments -HelpRef $HelpRef -IsNew
+                $updated = Read-GitLabBranchForm -BranchState $newState -DefaultBranch $DefaultBranch -TenantId $TenantId -RequiresDataverse $RequiresDataverse -HelpRef $HelpRef -IsNew
                 if ($null -ne $updated) {
                     if (@($records | Where-Object { [string]$_.BranchName -ieq [string]$updated.BranchName }).Count -gt 0) {
                         Write-Host "Branch '$($updated.BranchName)' is already configured." -ForegroundColor Yellow
@@ -1018,7 +1170,7 @@ function Invoke-GitLabBranchCollectionEditor {
 function Get-GitLabSetupArtifactsPreview {
     <#
     .SYNOPSIS
-        Generates setup files in a temporary copy and returns changed file paths.
+        Generates setup files in a temporary copy and returns reviewable file changes.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -1044,7 +1196,13 @@ function Get-GitLabSetupArtifactsPreview {
             $before = if (Test-Path -LiteralPath $original -PathType Leaf) { [System.IO.File]::ReadAllText($original) } else { '' }
             $after = [System.IO.File]::ReadAllText($file.FullName)
             if ($before -cne $after) {
-                $changes.Add([pscustomobject]@{ Path = $relative; Status = if (Test-Path -LiteralPath $original) { 'Modified' } else { 'Added' } })
+                $exists = Test-Path -LiteralPath $original -PathType Leaf
+                $changes.Add([pscustomobject]@{
+                        Path          = $relative
+                        Status        = if ($exists) { 'Modified' } else { 'Added' }
+                        BeforeContent = if ($exists) { $before } else { $null }
+                        AfterContent  = $after
+                    })
             }
         }
         return @($changes.ToArray())
@@ -1289,7 +1447,7 @@ function Read-GitLabSetupMainMenu {
                 Rows       = $rows.ToArray()
             })
     }
-    $solutions = if ($null -ne $State.SolutionResult) { @($State.SolutionResult.Solutions | Where-Object { $null -ne $_ }) } else { @() }
+    $solutions = @(if ($null -ne $State.SolutionResult) { $State.SolutionResult.Solutions | Where-Object { $null -ne $_ } })
     if ($solutions.Count -gt 0) {
         $solutionStart = $items.Count
         $solutionRows = [System.Collections.Generic.List[object]]::new()
@@ -1367,7 +1525,43 @@ function Read-GitLabSetupMainMenu {
         return @{ Kind = ('{0}RowAction' -f $rowEntry.Kind); Index = [int]$rowEntry.Index; Action = [string]$rowAction.Action }
     }
     $selectedAction = $actions[[int]$selection]
-    return @{ Kind = [string]$selectedAction.Kind; Index = [int](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Index' -Default 0); Name = [string](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Name' -Default '') }
+    return @{ Kind = [string]$selectedAction.Kind; Index = [int](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Index'); Name = [string](Get-OptionalObjectPropertyValue -InputObject $selectedAction -PropertyName 'Name') }
+}
+
+function Read-GitLabPublishPlan {
+    <#
+    .SYNOPSIS
+        Asks which branch receives the setup files and how they are published.
+    .DESCRIPTION
+        Preview always asks, starting from the previous answer. Apply passes ReuseExisting
+        so it publishes what Preview showed, and asks only when there is no answer yet or
+        the chosen target branch is no longer configured.
+    .OUTPUTS
+        The publication plan, or null when the user goes back.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][object]$State,
+        [Parameter()][switch]$ReuseExisting
+    )
+
+    if ($ReuseExisting -and $null -ne $State.PublishPlan) {
+        $availableBranches = @($DefaultBranch) + @($State.BranchStates | ForEach-Object { [string]$_.BranchName })
+        if ([string]$State.PublishPlan.TargetBranch -in $availableBranches) { return $State.PublishPlan }
+    }
+    # Without a wizard context, Esc cancels setup and loses the unsaved settings.
+    Set-SetupWizardContext -Title 'GitLab setup' -StepNames @('Choose publication method') -CurrentStepIndex 0 -HelpDocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply' -HelpRef $State.SharedRef
+    try {
+        return Get-SetupSingleBranchPublishPlan -ProviderName 'GitLab' -RepositoryName $ProjectPath -DefaultBranch $DefaultBranch -BranchStates @($State.BranchStates) -DefaultCommitMessage 'Configure ALM4Dataverse for GitLab CI' -DefaultPullRequestDescription 'Generated by ALM4Dataverse setup.' -ExistingPlan $State.PublishPlan -DocRelativePath 'docs/setup/automated-setup.md#5-preview-and-apply' -Ref $State.SharedRef
+    }
+    catch {
+        if (Test-IsSetupWizardBackException -Exception $_.Exception) { return $null }
+        throw
+    }
+    finally { Clear-SetupWizardContext }
 }
 
 function Invoke-GitLabGuidedSetup {
@@ -1439,7 +1633,7 @@ function Invoke-GitLabGuidedSetup {
             'Branch' {
                 $branchIndex = [int]$menuSelection.Index
                 if ($branchIndex -ge 0 -and $branchIndex -lt @($state.BranchStates).Count) {
-                    $updated = Read-GitLabBranchForm -BranchState $state.BranchStates[$branchIndex] -DefaultBranch $DefaultBranch -ProjectPath $ProjectPath -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -UseProtectedEnvironments ([bool]$state.UseProtectedEnvironments) -HelpRef $helpRef
+                    $updated = Read-GitLabBranchForm -BranchState $state.BranchStates[$branchIndex] -DefaultBranch $DefaultBranch -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -HelpRef $helpRef
                     if ($null -ne $updated) {
                         $duplicate = @(for ($index = 0; $index -lt @($state.BranchStates).Count; $index++) {
                                 if ($index -ne $branchIndex -and [string]$state.BranchStates[$index].BranchName -ieq [string]$updated.BranchName) { $state.BranchStates[$index] }
@@ -1477,7 +1671,7 @@ function Invoke-GitLabGuidedSetup {
                     BuildValidationEnvironmentConfiguration = $null
                     BuildValidationBaselineRelease = ''
                 }
-                $updated = Read-GitLabBranchForm -BranchState $newState -DefaultBranch $DefaultBranch -ProjectPath $ProjectPath -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -UseProtectedEnvironments ([bool]$state.UseProtectedEnvironments) -HelpRef $helpRef -IsNew
+                $updated = Read-GitLabBranchForm -BranchState $newState -DefaultBranch $DefaultBranch -TenantId $TenantId -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -HelpRef $helpRef -IsNew
                 if ($null -ne $updated) {
                     if (@($state.BranchStates | Where-Object { [string]$_.BranchName -ieq [string]$updated.BranchName }).Count -gt 0) {
                         Write-Host "Branch '$($updated.BranchName)' is already configured." -ForegroundColor Yellow
@@ -1671,12 +1865,30 @@ function Invoke-GitLabGuidedSetup {
             }
             'Preview' {
                 if (@($state.BranchStates).Count -eq 0) { Write-Host 'Configure at least one branch before previewing.' -ForegroundColor Yellow; continue }
+                $publishPlan = Read-GitLabPublishPlan -ProjectPath $ProjectPath -DefaultBranch $DefaultBranch -State $state
+                if ($null -eq $publishPlan) { continue }
+                $state.PublishPlan = $publishPlan
                 $changes = @(Get-GitLabSetupArtifactsPreview -RepoRoot $CloneRoot -CopyRoot $CopyRoot -State $state -DefaultBranch $DefaultBranch)
-                Write-Host "Preview: $($changes.Count) file(s) would change." -ForegroundColor Cyan
-                foreach ($change in $changes) { Write-Host "  $($change.Status): $($change.Path)" }
+                $resourceChanges = @(Get-GitLabSetupResourceChange -ProjectPath $ProjectPath -BranchStates @($state.BranchStates) -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -ProtectEnvironment ([bool]$state.UseProtectedEnvironments))
+                $previewSummary = {
+                    Show-KeyValueSummaryTable -Heading 'GitLab setup preview' -Values ([ordered]@{
+                            'Project'                     = $ProjectPath
+                            'Files to change'             = [string]$changes.Count
+                            'GitLab and Entra ID changes' = [string]$resourceChanges.Count
+                        })
+                }
+                Show-SetupChangeReview `
+                    -FileChanges $changes `
+                    -ResourceChanges $resourceChanges `
+                    -ResourceChangeNote 'Setup changes nothing in GitLab or Entra ID until you apply.' `
+                    -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName $ProjectPath -RepositoryUrl "$(Get-GitLabBaseUrl)/$ProjectPath" -PublishPlan $publishPlan) `
+                    -SummaryAction $previewSummary
             }
             'Apply' {
                 if (@($state.BranchStates).Count -eq 0) { Write-Host 'Configure at least one branch before applying.' -ForegroundColor Yellow; continue }
+                $publishPlan = Read-GitLabPublishPlan -ProjectPath $ProjectPath -DefaultBranch $DefaultBranch -State $state -ReuseExisting
+                if ($null -eq $publishPlan) { continue }
+                $state.PublishPlan = $publishPlan
                 $branchDefinitions = @($state.BranchStates | ForEach-Object { Convert-GitLabBranchStateToDefinition -BranchState $_ })
                 $providerOptions = @{ GitLabDeploymentPromotionMode = $state.PromotionMode; GitLabUseProtectedEnvironments = $state.UseProtectedEnvironments }
                 $configurationSettings = [ordered]@{}
@@ -1686,12 +1898,31 @@ function Invoke-GitLabGuidedSetup {
                 if ($state.AssuranceChanged) { $configurationSettings['deploymentAssurance'] = @{ preflight = [bool]$state.Assurance.Preflight; verification = [bool]$state.Assurance.Verification; backup = @{ environments = @($state.Assurance.BackupEnvironments) } } }
                 Invoke-GitLabSetupArtifactGeneration -RepoRoot $CloneRoot -CopyRoot $CopyRoot -SharedRepository $state.SharedRepository -SharedRef $state.SharedRef -BranchDefinitions $branchDefinitions -PromotionMode $state.PromotionMode -UseProtectedEnvironments $state.UseProtectedEnvironments -RequiresDataverse ([bool]$state.DataverseRequirement.RequiresDataverse) -Playwright $state.Playwright -DefaultBranch $DefaultBranch -RunnerConfiguration $state.RunnerConfiguration -Solutions $(if ($state.SolutionsChanged -and $state.SolutionResult) { @($state.SolutionResult.Solutions) } else { $null }) -Data $(if ($state.DataEntriesChanged) { @($state.DataEntries) } else { $null }) -DataJobSettings $(if ($state.DataJobSettingsChanged) { $state.DataJobSettings } else { $null }) -AssetsAndHooks $(if ($state.AssetsAndHooksChanged) { $state.AssetsAndHooks } else { $null }) -ClassicPowerPagesSites $(if ($state.ClassicPowerPagesSitesChanged) { @($state.ClassicPowerPagesSites) } else { $null }) -BuildValidationEnabled (@($state.BranchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0) -RuntimeDependencies $(if ($state.RuntimeDependenciesChanged) { $state.RuntimeDependencies } else { $null }) -RuntimeDependencyDefaults $state.RuntimeDependencyDefaults -BuildExportTuning $(if ($state.BuildExportTuningChanged) { $state.BuildExportTuning } else { $null }) -Modules $(if ($state.ModulesChanged) { $state.Modules } else { $null }) -ProviderOptions $providerOptions -ConfigurationSettings $configurationSettings
                 $fileChanges = @(Get-GitLabApplyConfigFileChange -RepositoryPath $CloneRoot)
-                $publishPlan = Get-SetupSingleBranchPublishPlan -ProviderName 'GitLab' -RepositoryName $ProjectPath -DefaultBranch $DefaultBranch -BranchStates @($state.BranchStates) -DefaultCommitMessage 'Configure ALM4Dataverse for GitLab CI' -DefaultPullRequestDescription 'Generated by ALM4Dataverse setup.' -DocRelativePath 'docs/setup/automated-setup.md' -Ref $state.SharedRef
                 $publicationTarget = Get-SetupReviewPublicationTarget -RepositoryName $ProjectPath -RepositoryUrl "$(Get-GitLabBaseUrl)/$ProjectPath" -PublishPlan $publishPlan
-                $confirmation = Confirm-SetupApplyPlan -ProviderName 'GitLab CI' -TargetName $ProjectPath -FileChanges $fileChanges -ResourceChanges @() -PublicationTarget $publicationTarget
+                $requiresDataverse = [bool]$state.DataverseRequirement.RequiresDataverse
+                $protectEnvironment = [bool]$state.UseProtectedEnvironments
+                $resourceChanges = @(Get-GitLabSetupResourceChange -ProjectPath $ProjectPath -BranchStates @($state.BranchStates) -RequiresDataverse $requiresDataverse -ProtectEnvironment $protectEnvironment)
+                $confirmation = Confirm-SetupApplyPlan -ProviderName 'GitLab CI' -TargetName $ProjectPath -TenantId $TenantId -FileChanges $fileChanges -ResourceChanges $resourceChanges -PublicationTarget $publicationTarget
                 if (-not $confirmation.Confirmed) { continue }
+                $missingFederation = [System.Collections.Generic.List[string]]::new()
+                if (-not $PreviewOnly) {
+                    # Write credentials before publishing: a direct push starts a pipeline
+                    # straight away, and its jobs need these values.
+                    $suppressions = @($state.ConfigurationSettings['warningSuppressions'] | Where-Object { $null -ne $_ })
+                    foreach ($branchState in @($state.BranchStates)) {
+                        foreach ($credential in @(Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PendingCredentials' | Where-Object { $null -ne $_ })) {
+                            $federationReady = Invoke-WithErrorHandling -OperationName "Configuring GitLab environment '$($credential.EnvironmentName)'" -ScriptBlock {
+                                Set-GitLabEnvironmentCredentials -ProjectPath $ProjectPath -BranchName ([string]$branchState.BranchName) -EnvironmentPlan $credential -RequiresDataverse $requiresDataverse -ProtectEnvironment:$protectEnvironment -Suppressions $suppressions
+                            }
+                            if (-not $federationReady) { $missingFederation.Add([string]$credential.EnvironmentName) }
+                        }
+                    }
+                }
                 $result = Publish-GitLabRepoChange -RepositoryPath $CloneRoot -ProjectPath $ProjectPath -BranchName $publishPlan.BranchName -TargetBranch $publishPlan.TargetBranch -CommitMessage $publishPlan.CommitMessage -PullRequestTitle ([string]$publishPlan.PullRequestTitle) -PullRequestDescription ([string]$publishPlan.PullRequestDescription) -Mode $publishPlan.Mode -NoPush:$PreviewOnly
                 Write-Host $result.Message -ForegroundColor Green
+                if ($missingFederation.Count -gt 0) {
+                    Write-Host "Setup isn't finished: add the federated credential for $($missingFederation -join ', ') before you run a pipeline." -ForegroundColor Yellow
+                }
                 if (-not $PreviewOnly) { return }
             }
         }

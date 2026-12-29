@@ -4503,33 +4503,6 @@ function Clear-AlmGitLabFederatedTokenFile {
     [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $null)
 }
 
-function Get-AlmGitLabFederatedSubject {
-    <#
-    .SYNOPSIS
-        Builds the branch-scoped GitLab OIDC subject claim for a project branch.
-    .DESCRIPTION
-        GitLab ID tokens always use project_path:<group/project>:ref_type:branch:ref:<branch>
-        as the default sub claim, even when the job specifies an environment. The
-        environment is a separate token claim, so federated credentials must match the
-        branch subject while environment-scoped project variables select the identity.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$ProjectPath,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$BranchName
-    )
-
-    $project = $ProjectPath.Trim().Trim('/')
-    if ([string]::IsNullOrWhiteSpace($project)) {
-        throw 'A GitLab project path is required to build a federated identity subject.'
-    }
-    if ([string]::IsNullOrWhiteSpace($BranchName)) {
-        throw 'A GitLab branch name is required to build a federated identity subject.'
-    }
-    return "project_path:${project}:ref_type:branch:ref:$($BranchName.Trim())"
-}
-
 function Resolve-AlmBuildBranch {
     <#
     .SYNOPSIS

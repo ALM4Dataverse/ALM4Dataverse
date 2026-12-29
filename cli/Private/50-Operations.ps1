@@ -728,8 +728,10 @@ function Get-Alm4dActionPlan {
         $templateRoot = Join-Path $script:Alm4dRepoRoot 'copy-to-your-repo'
         if (-not (Test-Path -LiteralPath $templateRoot)) { $blockers.Add("Template directory '$templateRoot' is missing.") }
         else {
-            foreach ($file in @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File)) {
+            # -Force includes .github, which counts as hidden on Linux and macOS.
+            foreach ($file in @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File -Force)) {
                 $relative = ([System.IO.Path]::GetRelativePath($templateRoot, $file.FullName)).Replace('\', '/')
+                if (-not (Test-ApplicationScaffoldPathForPlatform -RelativePath $relative -Platform ([string]$Target.Provider))) { continue }
                 $destination = Join-Path $Target.Path $relative
                 if (Test-Path -LiteralPath $destination -PathType Leaf) { continue }
                 $oldText = ''
@@ -919,6 +921,38 @@ function Invoke-Alm4dGraphEnsureIdentity {
     return [pscustomobject]@{ Name = $Name; ObjectId = $objectId; AppId = $resolvedAppId }
 }
 
+function Add-Alm4dFederatedCredential {
+    <#
+    .SYNOPSIS
+        Makes an application trust one issuer and subject, unless it already does.
+    .DESCRIPTION
+        Matches existing credentials by issuer and subject, because that is what Entra ID
+        checks at sign-in. A matching name isn't enough: another repository or project may
+        own that credential. Every Graph failure is thrown, including a name conflict, so a
+        bind never reports success without a working credential.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ApplicationObjectId,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Issuer,
+        [Parameter(Mandatory)][string]$Subject
+    )
+
+    $path = "applications/$ApplicationObjectId/federatedIdentityCredentials"
+    $listPath = "$path`?`$select=id,name,issuer,subject"
+    # A new application can return 404 for a few seconds while Entra ID replicates it.
+    $existing = $null
+    for ($attempt = 0; $attempt -lt 5 -and $null -eq $existing; $attempt++) {
+        if ($attempt -gt 0) { Start-Sleep -Seconds 2 }
+        $existing = Invoke-Alm4dGraphApi -Path $listPath -Optional
+    }
+    if ($null -eq $existing) { $existing = Invoke-Alm4dGraphApi -Path $listPath }
+    $match = @($existing.value | Where-Object { $null -ne $_ -and [string]$_.issuer -ceq $Issuer -and [string]$_.subject -ceq $Subject })
+    if ($match.Count -gt 0) { return }
+    $null = Invoke-Alm4dGraphApi -Path $path -Method 'POST' -Body @{ name = $Name; issuer = $Issuer; subject = $Subject; audiences = @('api://AzureADTokenExchange') }
+}
+
 function Invoke-Alm4dIdentityBind {
     param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
     $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
@@ -949,11 +983,11 @@ function Invoke-Alm4dIdentityBind {
     if ($p.Provider -eq 'GitHub' -and $graph.ObjectId) {
         $issuer = 'https://token.actions.githubusercontent.com'
         $subject = "repo:$($p.Owner)/$($p.RepoName):environment:$environment"
-        $credentialName = "alm4d-$environment".Replace('/', '-').Replace(' ', '-')
-        $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
-        if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
-            $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
-        }
+        # Include the repository: repositories can share an application, and Entra ID
+        # requires unique credential names of at most 120 characters.
+        $credentialSource = "alm4d-$($p.Owner)/$($p.RepoName)-$environment"
+        $credentialName = Get-BoundedSetupIdentifier -Value ($credentialSource.Replace('/', '__') -replace '[^A-Za-z0-9_-]', '-') -HashSource $credentialSource -MaxLength 120 -Separator '-'
+        Add-Alm4dFederatedCredential -ApplicationObjectId $graph.ObjectId -Name $credentialName -Issuer $issuer -Subject $subject
     }
     if ($p.Provider -eq 'GitLab' -and $graph.ObjectId) {
         $issuer = Get-Alm4dGitLabBaseUrl
@@ -987,13 +1021,10 @@ function Invoke-Alm4dIdentityBind {
         if ($branches.Count -eq 0) {
             Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message "Cannot determine the GitLab branch for environment '$environment'. Add the branch to alm-config.psd1 or bind a branch-specific environment such as Dev-main."
         }
-        $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
         foreach ($branch in $branches) {
             $subject = Get-AlmGitLabFederatedSubject -ProjectPath $p.Repository -BranchName $branch
-            $credentialName = "alm4d-$environment-$branch".Replace('/', '-').Replace(' ', '-')
-            if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
-                $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
-            }
+            $credentialName = Get-AlmGitLabFederatedCredentialName -ProjectPath $p.Repository -EnvironmentName $environment -BranchName $branch
+            Add-Alm4dFederatedCredential -ApplicationObjectId $graph.ObjectId -Name $credentialName -Issuer $issuer -Subject $subject
         }
     }
     return [pscustomobject]@{ Summary = "Bound identity '$name' to environment '$environment'."; AppId = $graph.AppId; Environment = $environment; ServiceAccount = $serviceAccount; ServiceAccountBusinessUnit = $serviceAccountBusinessUnit }
@@ -1242,8 +1273,9 @@ function Invoke-Alm4dPlanAction {
                 $groupPath = [string]$payload['owner']
                 $body = @{ name = [string]$payload['repoName']; path = [string]$payload['repoName']; visibility = [string]$payload['visibility']; initialize_with_readme = [bool]$payload['initialize'] }
                 if ($groupPath) {
-                    $group = Invoke-Alm4dGitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
-                    $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $group -Key 'id')
+                    # Namespaces cover both groups and personal namespaces; the groups API returns 404 for a user.
+                    $namespace = Invoke-Alm4dGitLabApi -Path "namespaces/$([uri]::EscapeDataString($groupPath))"
+                    $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $namespace -Key 'id')
                 }
                 $response = Invoke-Alm4dGitLabApi -Path 'projects' -Method 'POST' -Body $body
                 return [pscustomobject]@{ Summary = "Created GitLab project '$($response.path_with_namespace)'."; Repository = [string]$response.path_with_namespace; Url = [string]$response.web_url }
@@ -1255,7 +1287,9 @@ function Invoke-Alm4dPlanAction {
         'repo.initialize' {
             $templateRoot = Join-Path $script:Alm4dRepoRoot 'copy-to-your-repo'
             if (-not (Test-Path -LiteralPath $templateRoot)) { Stop-Alm4d -ExitCode 1 -Code 'template_missing' -Message "Template directory '$templateRoot' was not found." }
-            $files = @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File)
+            $files = @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File -Force | Where-Object {
+                    Test-ApplicationScaffoldPathForPlatform -RelativePath ([System.IO.Path]::GetRelativePath($templateRoot, $_.FullName).Replace('\', '/')) -Platform ([string]$p.Provider)
+                })
             $root = if ($p.Mode -eq 'Local') { $p.Path } else { $Target.Path }
             foreach ($file in $files) {
                 $relative = [System.IO.Path]::GetRelativePath($templateRoot, $file.FullName)

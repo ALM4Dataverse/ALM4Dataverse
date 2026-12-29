@@ -7,6 +7,17 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## v1.59.1
+
+### Bind Shared Applications Again
+
+**You'll see:** nothing until a job fails to sign in to Azure or Dataverse. In earlier versions,
+`alm4d identity bind` reported success but didn't give access when the application already had a credential
+for the same environment name from another GitHub repository or GitLab project.
+
+**Do this:** if you used `alm4d identity bind` to share one application between repositories or projects,
+update and run the command again for each one. Applications set up with guided setup aren't affected.
+
 ## v1.58.2
 
 ### Azure DevOps BUILD Fails Outside Pull Requests

@@ -687,7 +687,7 @@ function Sync-CopyToYourRepoIntoGitRepo {
     Pipeline callers generated from alm-config.psd1 (pipelines/BUILD.yml,
     DEPLOY-{branch}.yml, EXPORT.yml and IMPORT.yml) are skipped here. The static
     APPLY-CONFIG.yml caller is copied and its shared repository name and ref are
-    rewritten to the selected values. Overwrites differing scaffold files but
+    rewritten to the selected values. GitHub workflow files are not copied. Overwrites differing scaffold files but
     preserves existing alm-config.psd1 for the later merge and existing
     application-owned files (AGENTS.md and data/). Obsolete .template companions are
     removed for existing destinations.
@@ -716,6 +716,8 @@ function Sync-CopyToYourRepoIntoGitRepo {
         $relativePath = $file.FullName.Substring($SourceRoot.Length).TrimStart('\', '/')
         $normalizedRelativePath = $relativePath -replace '\\', '/'
         $destPath = Join-Path $TargetRoot $relativePath
+
+        if (-not (Test-ApplicationScaffoldPathForPlatform -RelativePath $normalizedRelativePath -Platform azDO)) { continue }
 
         if ($normalizedRelativePath -in @('pipelines/BUILD.yml', 'pipelines/DEPLOY-main.yml', 'pipelines/EXPORT.yml', 'pipelines/IMPORT.yml')) {
             continue
