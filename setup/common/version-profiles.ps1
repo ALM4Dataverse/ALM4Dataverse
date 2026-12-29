@@ -508,7 +508,7 @@ function Get-AlmCallerTemplateVersion {
     $files = @(
         Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
-        Get-ChildItem -LiteralPath $RepositoryRoot -Filter '.gitlab-ci.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $RepositoryRoot -Filter '.gitlab-ci.yml' -File -Force -ErrorAction SilentlyContinue
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
