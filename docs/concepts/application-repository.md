@@ -36,9 +36,9 @@ DevOps, and `.gitlab-ci.yml` on GitLab. Setup generates most workflows or pipeli
 `APPLY-CONFIG.yml` and `CLEANUP-RELEASES.yml`; on Azure DevOps, `APPLY-CONFIG.yml`. On
 GitLab, `.gitlab-ci.yml` is generated and each job clones the shared GitLab project into
 `alm`. Setup also copies `alm4d.ps1`, `AGENTS.md` and the initial `alm-config.psd1`
-template. The other platform's folder is inert, and you can delete it. Setup adds it back
-on a re-run. GitLab setup does not copy GitHub workflow files or the Azure DevOps
-APPLY-CONFIG pipeline because GitLab uses its generated `.gitlab-ci.yml`.
+template. It copies only your platform's files. Repositories set up with `v1.59.0` or earlier
+can also contain the other platform's folder, such as `pipelines/APPLY-CONFIG.yml` on GitHub.
+That folder does nothing, so you can delete it; setup doesn't remove it or add it back.
 Additional folders are yours to add, for example `plugins/`, `webresources/` or
 `code-apps/` for components built from source; see
 [Adding Dataverse components](../usage/adding-dataverse-components.md).

@@ -20,6 +20,33 @@ function Test-ApplicationOwnedScaffoldPath {
     return ($RelativePath -ieq 'AGENTS.md' -or $RelativePath -like 'data/*')
 }
 
+function Test-ApplicationScaffoldPathForPlatform {
+    <#
+    .SYNOPSIS
+        Tells whether a scaffold file belongs in an application on the given Git platform.
+    .DESCRIPTION
+        copy-to-your-repo holds the static workflow and pipeline files of every platform.
+        An application only gets its own platform's files: .github/workflows for GitHub and
+        pipelines for Azure DevOps. GitLab uses the generated .gitlab-ci.yml and gets
+        neither. All other scaffold files are shared.
+    .PARAMETER RelativePath
+        Path relative to the copy-to-your-repo root, with forward slashes.
+    .PARAMETER Platform
+        Git platform of the application. Blank means unknown, and accepts every file.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter()][AllowEmptyString()][ValidateSet('', 'GitHub', 'azDO', 'GitLab')][string]$Platform = ''
+    )
+
+    if ([string]::IsNullOrEmpty($Platform)) { return $true }
+    if ($RelativePath -like '.github/workflows/*') { return $Platform -eq 'GitHub' }
+    if ($RelativePath -like 'pipelines/*') { return $Platform -eq 'azDO' }
+    return $true
+}
+
 function Expand-SetupConsoleArchive {
     <#
     .SYNOPSIS

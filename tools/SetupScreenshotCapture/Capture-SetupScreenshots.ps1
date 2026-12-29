@@ -461,6 +461,21 @@ function Get-CaptureScene {
             WebWaitText = 'Select the GitLab project for this application'
         },
         [pscustomobject]@{
+            Name = 'gitlab-project-create-confirmation'
+            Provider = 'gitlab'
+            ExpectedText = "Create GitLab project 'example-group/sample-app' now?"
+            Rows = 32
+            Interactions = @()
+            WebWaitText = "Create GitLab project 'example-group/sample-app' now?"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-setup-change-review'
+            Provider = 'gitlab'
+            ExpectedText = 'Set variable DATAVERSE_URL'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'gitlab-branch-remove-confirmation'
             Provider = 'gitlab'
             ExpectedText = "Remove branch 'main'?"
@@ -4167,13 +4182,11 @@ switch ($scene) {
             BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main'; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
             BuildValidationBaselineRelease = '@TEST'
         }
-        Read-GitLabBranchForm -BranchState $gitlabBranchState -DefaultBranch 'main' -ProjectPath 'example-group/sample-app' -HelpRef $script:ALM4DataverseRef | Out-Null
+        Read-GitLabBranchForm -BranchState $gitlabBranchState -DefaultBranch 'main' -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'gitlab-environment-credentials' {
-        Set-GitLabEnvironmentCredentials `
-            -ProjectPath 'example-group/sample-app' `
+        Read-GitLabEnvironmentCredential `
             -EnvironmentName 'TEST' `
-            -BranchName 'main' `
             -TenantId 'example.invalid' `
             -RequiresDataverse $true `
             -InitialValues @{
@@ -4183,7 +4196,30 @@ switch ($scene) {
                 TenantId = 'example.invalid'
                 Authentication = 'wif'
             } `
-            -HelpRef $script:ALM4DataverseRef
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-project-create-confirmation' {
+        Confirm-GitLabProjectCreation -ProjectPath 'example-group/sample-app' -Visibility 'private' -HelpRef $script:ALM4DataverseRef -DetailLines @(
+            'The project is created immediately, before preview. If setup is later stopped, the project remains.'
+        )
+    }
+    'gitlab-setup-change-review' {
+        $branchState = [pscustomobject]@{
+            BranchName = 'main'
+            PendingCredentials = @([pscustomobject]@{
+                    EnvironmentName = 'TEST'; Authentication = 'wif'; DataverseUrl = 'https://example-test.crm.dynamics.com'; PowerPlatformEnvironmentId = ''
+                    ServiceAccountUPN = 'svc@example.invalid'; ServiceAccountBusinessUnit = ''; ClientId = 'example-app-id'; TenantId = 'example-tenant-id'; ClientSecret = $null
+                })
+        }
+        Show-SetupChangeReview `
+            -FileChanges @(
+                [pscustomobject]@{ Path = '.gitlab-ci.yml'; Status = 'Added'; BeforeContent = $null; AfterContent = 'stages: [export, build, deploy]' }
+                [pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Added'; BeforeContent = $null; AfterContent = "@{ provider = 'GitLab' }" }
+            ) `
+            -ResourceChanges @(Get-GitLabSetupResourceChange -ProjectPath 'example-group/sample-app' -BranchStates @($branchState) -ProtectEnvironment $true) `
+            -ResourceChangeNote 'Setup changes nothing in GitLab or Entra ID until you apply.' `
+            -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName 'example-group/sample-app' -RepositoryUrl 'https://gitlab.com/example-group/sample-app' -PublishPlan ([pscustomobject]@{ Mode = 'Direct'; BranchName = 'main'; TargetBranch = 'main' })) `
+            -SummaryAction { }
     }
     'gitlab-deployment-strategy' {
         Invoke-GitLabDeploymentStrategyEditor -PromotionMode 'manual' -UseProtectedEnvironments $true -HelpRef $script:ALM4DataverseRef | Out-Null

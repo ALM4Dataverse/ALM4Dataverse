@@ -516,6 +516,9 @@ Describe 'alm4d provider adapters in isolation' {
             $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $bound.AppId | Should -Be 'app-new'
             $bound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter {
+                $Method -eq 'POST' -and $Body.name -eq 'alm4d-acme__app-TEST' -and $Body.subject -eq 'repo:acme/app:environment:TEST'
+            }
             Should -Invoke Invoke-Alm4dGitHubApi -Times 1 -Exactly -ParameterFilter {
                 $Endpoint -eq 'repos/acme/app/environments/TEST/variables/DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and
                 $Method -eq 'PATCH' -and

@@ -199,12 +199,12 @@ Describe 'alm4d GitLab CLI helpers' {
             $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $bound.AppId | Should -Be 'app-new'
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Method -eq 'POST' -and $Body.key -eq 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and $Body.value -eq 'Contoso' -and $Body.environment_scope -eq 'TEST' }
-            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.issuer -eq 'https://gitlab.example.com' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:main' -and $Body.name -eq 'alm4d-TEST-main' }
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.issuer -eq 'https://gitlab.example.com' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:main' -and $Body.name -eq 'gitlab-acme__sub__app-TEST-main' }
             $null = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'Dev-release'; serviceAccount = 'svc@example.com' } -Target $target
-            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'alm4d-Dev-release-release' }
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'gitlab-acme__sub__app-Dev-release-release' }
             $releasePlan = @{ target = @{ provider = 'GitLab'; repository = 'acme/sub/app'; owner = 'acme/sub'; repoName = 'app'; branch = 'main'; defaultBranch = 'main'; mode = 'GitLab' } }
             $null = Invoke-Alm4dIdentityBind -Plan $releasePlan -Payload @{ name = 'deploy-new'; environment = 'PROD'; serviceAccount = 'svc@example.com' } -Target $target
-            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'alm4d-PROD-release' }
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/sub/app:ref_type:branch:ref:release' -and $Body.name -eq 'gitlab-acme__sub__app-PROD-release' }
 
             $script:envCalls = [System.Collections.Generic.List[object]]::new()
             Mock Invoke-Alm4dGitLabApi {
@@ -215,7 +215,7 @@ Describe 'alm4d GitLab CLI helpers' {
                 if ($Path -like '*protected_environments/TEST') { return $null }
                 if ($Path -like '*environments?name=PROD') { return @(@{ id = 5; name = 'PROD' }) }
                 if ($Path -eq 'projects' -and $Method -eq 'POST') { return @{ id = '99'; path_with_namespace = 'acme/sub/app'; web_url = 'https://gitlab.example.com/acme/sub/app' } }
-                if ($Path -like 'groups/*') { return @{ id = 77 } }
+                if ($Path -like 'namespaces/*') { return @{ id = 77 } }
                 return @{}
             }
             $ensure = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.ensure'; payload = @{ environment = 'TEST'; dataverseUrl = 'https://test.example.invalid' } } -Plan $plan -Target $target -StateDir $TestDrive
@@ -228,6 +228,44 @@ Describe 'alm4d GitLab CLI helpers' {
             $createdProject = Invoke-Alm4dPlanAction -Action @{ type = 'provider.repo.create'; payload = @{ mode = 'GitLab'; repository = 'acme/sub/app'; owner = 'acme/sub'; repoName = 'app'; visibility = 'private'; initialize = $false } } -Plan $plan -Target $target -StateDir $TestDrive
             $createdProject.Summary | Should -Match 'Created GitLab project'
             Should -Invoke Invoke-Alm4dGitLabApi -ParameterFilter { $Path -eq 'projects' -and $Method -eq 'POST' -and $Body.namespace_id -eq 77 }
+        }
+
+        It 'adds a federated credential unless the same issuer and subject is already trusted' {
+            $script:trusted = @()
+            Mock Invoke-Alm4dGraphApi { if ($Method -eq 'POST') { return @{} }; return @{ value = $script:trusted } }
+            Mock Start-Sleep { }
+            $new = @{ ApplicationObjectId = 'object-1'; Name = 'gitlab-acme__app-TEST-main'; Issuer = 'https://gitlab.com'; Subject = 'project_path:acme/app:ref_type:branch:ref:main' }
+
+            # Another project's credential must not count, even with the name this one would use.
+            $script:trusted = @(@{ name = $new.Name; issuer = $new.Issuer; subject = 'project_path:acme/other:ref_type:branch:ref:main' })
+            Add-Alm4dFederatedCredential @new
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Body.subject -eq 'project_path:acme/app:ref_type:branch:ref:main' -and -not $Optional }
+
+            $script:trusted = @(@{ name = 'alm4d-TEST-main'; issuer = $new.Issuer; subject = $new.Subject })
+            Add-Alm4dFederatedCredential @new
+            Should -Invoke Invoke-Alm4dGraphApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+
+            Mock Invoke-Alm4dGraphApi { if ($Method -eq 'POST') { throw 'name conflict' }; return @{ value = @() } }
+            { Add-Alm4dFederatedCredential @new } | Should -Throw '*name conflict*'
+
+            # A new application that stays unavailable is reported, not skipped.
+            Mock Invoke-Alm4dGraphApi { if ($Optional) { return $null }; throw 'not found' }
+            { Add-Alm4dFederatedCredential @new } | Should -Throw '*not found*'
+        }
+
+        It 'initializes a <Provider> repository with <Expected>' -ForEach @(
+            @{ Provider = 'GitHub'; Expected = '.github/workflows/APPLY-CONFIG.yml,.github/workflows/CLEANUP-RELEASES.yml' }
+            @{ Provider = 'azDO'; Expected = 'pipelines/APPLY-CONFIG.yml' }
+            @{ Provider = 'GitLab'; Expected = '' }
+            @{ Provider = ''; Expected = '.github/workflows/APPLY-CONFIG.yml,.github/workflows/CLEANUP-RELEASES.yml,pipelines/APPLY-CONFIG.yml' }
+        ) {
+            $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $path
+            $target = @{ Provider = $Provider; Mode = 'Local'; Path = $path; Config = @{} }
+            $planned = Get-Alm4dActionPlan -Target $target -Intent @{ type = 'repo initialize'; options = @{}; positionals = @() }
+            $paths = @($planned.Files | ForEach-Object { $_.path })
+            $paths | Should -Contain 'alm-config.psd1'
+            (@($paths | Where-Object { $_ -match '^(\.github|pipelines)/' } | Sort-Object) -join ',') | Should -Be $Expected
         }
 
         It 'builds guided setup and shared repository plans for GitLab' {
@@ -279,7 +317,7 @@ Describe 'alm4d GitLab CLI helpers' {
             Mock Invoke-Alm4dGitLabApi {
                 param($Path, $Method = 'GET', $Body, [switch]$Optional, [switch]$RawText)
                 $null = @($Body, $Optional, $RawText)
-                if ($Path -like 'groups/*') { return @{ id = 77 } }
+                if ($Path -like 'namespaces/*') { return @{ id = 77 } }
                 if ($Path -eq 'projects' -and $Method -eq 'POST') { return @{ id = '99'; path_with_namespace = 'acme/sub/new-shared'; web_url = 'https://gitlab.example.com/acme/sub/new-shared' } }
                 return $null
             }

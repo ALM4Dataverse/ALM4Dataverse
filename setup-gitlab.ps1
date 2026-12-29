@@ -470,10 +470,13 @@ try {
         $existing = Get-GitLabProject -ProjectPath $sharedPath -AllowNotFound
         if ($CreateSharedRepositoryOnly) {
             if ($null -ne $existing) { throw "GitLab project '$sharedPath' already exists." }
-            $null = New-GitLabProject -ProjectPath $sharedPath -Visibility 'private'
             $upstreamName = if ($UpstreamRepository) { $UpstreamRepository } else { 'ALM4Dataverse/ALM4Dataverse' }
             $upstreamName = $upstreamName -replace '^https?://github\.com/', '' -replace '\.git$', ''
             $upstreamRef = if ($UpstreamRef) { $UpstreamRef } else { 'stable' }
+            Confirm-GitLabProjectCreation -ProjectPath $sharedPath -Visibility 'private' -HelpDocRelativePath 'docs/usage/shared-repository.md#create-a-shared-repository' -HelpRef $ALM4DataverseRef -DetailLines @(
+                "Setup then copies '$upstreamName' at '$upstreamRef' to branch '$sharedRef'."
+            )
+            $null = New-GitLabProject -ProjectPath $sharedPath -Visibility 'private'
             $seedRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4dataverse-gitlab-seed-" + [guid]::NewGuid().ToString('n'))
             try {
                 & git clone --depth 1 --branch $upstreamRef "https://github.com/$upstreamName.git" $seedRoot 2>&1 | Out-Null
@@ -509,10 +512,7 @@ try {
         }
     }
     if ($createNewProject) {
-        $projectPath = Read-TextWithDefault -Prompt 'New GitLab project path (group/project)' -DefaultValue ''
-        $visibilityIndex = Read-GitLabVisibilitySelection -HelpRef $ALM4DataverseRef
-        $visibility = if ($visibilityIndex -eq 2) { 'public' } elseif ($visibilityIndex -eq 1) { 'internal' } else { 'private' }
-        $null = New-GitLabProject -ProjectPath $projectPath -Visibility $visibility -InitializeWithReadme
+        $projectPath = New-GitLabProjectInteractive -HelpRef $ALM4DataverseRef
     }
     $project = Get-GitLabProject -ProjectPath $projectPath
     $defaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $project -PropertyName 'default_branch')

@@ -104,6 +104,8 @@ function Copy-WorkflowTemplatesToRepo {
         $normalizedRelativePath = $relativePath -replace '\\','/'
         $destPath     = Join-Path $TargetRoot $relativePath
 
+        if (-not (Test-ApplicationScaffoldPathForPlatform -RelativePath $normalizedRelativePath -Platform GitHub)) { continue }
+
         if ($normalizedRelativePath -in @(
             '.github/workflows/BUILD.yml',
             '.github/workflows/DEPLOY-main.yml',

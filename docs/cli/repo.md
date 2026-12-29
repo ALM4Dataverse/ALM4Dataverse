@@ -4,6 +4,10 @@ Show application repository details or plan GitHub, Azure DevOps or GitLab repos
 
 Repository creation and initialization are reviewable plans. Apply publishes according to the selected target and publication mode. For GitLab, `--publish pull-request` opens a merge request.
 
+For `repo create`, a GitLab project can go in a group (`--gitlab my-group/my-app`) or in your own namespace (`--gitlab my-username/my-app`).
+
+`repo initialize` copies only the files the target platform uses: `.github/workflows` for GitHub and `pipelines` for Azure DevOps. GitLab gets neither, because setup generates its `.gitlab-ci.yml`. For a local folder with no Git remote and no `provider` in `alm-config.psd1`, it copies both.
+
 ## Commands
 
 | Command | Kind | Target | Platform auth | Mutating | Purpose |

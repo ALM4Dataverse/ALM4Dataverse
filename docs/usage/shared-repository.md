@@ -30,7 +30,7 @@ A fork of another fork can track that intermediate fork by setting
 To create a shared repository copy without an application repository, use one of these:
 
 - **Guided setup:** run `setup-github.ps1`, `setup-azdo.ps1` or `setup-gitlab.ps1` and choose **Create a
-  shared repository only**, or pass `-CreateSharedRepositoryOnly`. Setup shows a preview
+  shared repository only**, or pass `-CreateSharedRepositoryOnly`. Setup shows what it will create
   and creates and seeds the repository only after you confirm. On GitHub, choose a public
   fork or a private repository and configure the Actions access policy. On Azure DevOps,
   choose an existing project or create one, then name the shared repository. See
@@ -75,7 +75,8 @@ its Actions access policy. On Azure DevOps, sign in, choose an existing project 
 a new one, and name the shared repository; Apply creates the repository and seeds its
 `main` branch from the selected upstream release. Creating a new Azure DevOps project is
 a separate, confirmed write during that selection step; the shared repository is created
-only after you confirm **Apply**.
+only after you confirm **Apply**. On GitLab, setup names the private project it will create and
+the upstream version it will copy, and creates nothing unless you confirm.
 
 In the shared repository step, confirm or change the detected upstream GitHub repository
 and choose a published release to seed from; every release, including prereleases, is

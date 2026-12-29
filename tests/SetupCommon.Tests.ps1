@@ -5820,7 +5820,7 @@ Describe 'Dataverse principal change planning' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         return $null
                     }
-                    [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = [pscustomobject]@{ TableName = 'businessunit'; Id = 'root-business-unit' } }
                 }
                 'systemuserroles' { return $null }
             }
@@ -5863,7 +5863,7 @@ Describe 'Dataverse principal change planning' {
                         [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
                     }
                     else {
-                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = [pscustomobject]@{ TableName = 'businessunit'; Id = 'root-business-unit' } }
                     }
                 }
                 'systemuserroles' {
@@ -5906,7 +5906,7 @@ Describe 'Dataverse principal change planning' {
                         [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
                     }
                     else {
-                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = [pscustomobject]@{ TableName = 'businessunit'; Id = 'root-business-unit' } }
                     }
                 }
                 'systemuserroles' { [pscustomobject]@{ systemuserid = $FilterValues.systemuserid } }
@@ -6022,7 +6022,7 @@ Describe 'Dataverse principal change planning' {
                         [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
                     }
                     elseif ($script:serviceAccountInNamedBusinessUnit) {
-                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = [pscustomobject]@{ TableName = 'businessunit'; Id = 'root-business-unit' } }
                     }
                 }
                 'systemuserroles' {
