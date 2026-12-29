@@ -449,11 +449,12 @@ Describe 'GitLab guided setup wizard' {
         $state.BranchStates = @([pscustomobject]@{ BranchName = 'main' })
         (Read-GitLabPublishPlan @arguments -ReuseExisting).TargetBranch | Should -Be 'main'
 
-        Mock Get-SetupSingleBranchPublishPlan { throw 'went back' }
-        Mock Test-IsSetupWizardBackException { $true }
+        # Prompts offer Back only while a wizard context is set.
+        Mock Get-SetupSingleBranchPublishPlan { if ($null -eq (Get-SetupWizardContext)) { throw 'no context' }; Request-SetupWizardBack }
         Read-GitLabPublishPlan @arguments | Should -BeNullOrEmpty
-        Mock Test-IsSetupWizardBackException { $false }
-        { Read-GitLabPublishPlan @arguments } | Should -Throw '*went back*'
+        Get-SetupWizardContext | Should -BeNullOrEmpty
+        Mock Get-SetupSingleBranchPublishPlan { throw 'other failure' }
+        { Read-GitLabPublishPlan @arguments } | Should -Throw '*other failure*'
     }
 
     It 'adds and removes branches and edits, adds and removes solutions' {
