@@ -98,11 +98,12 @@ values before your first run of IMPORT, not for this exercise.
 
 ## 4. Preview And Apply
 
-1. Choose **Preview changes**. Nothing changes yet. Check the list of files, and the GitLab
+1. Choose **Preview changes**. If setup asks, choose the target branch, then choose whether to commit
+   directly or open a merge request. Nothing changes yet. Check the list of files, and the GitLab
    variables, environments and federated credentials that setup will write. Select an item to see its
    details; secret values aren't shown. Then choose **Done reviewing**.
-2. Choose **Apply changes**, choose the target branch and whether to commit directly or open a
-   merge request, then confirm.
+2. Choose **Apply changes** and confirm. Setup publishes the way you chose for the preview. To choose
+   differently, run **Preview changes** again.
 3. Read the results. If setup couldn't add a federated credential, it names the environment and gives
    the values to add yourself. If setup opened a merge request, merge it before you continue.
 

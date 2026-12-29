@@ -4218,7 +4218,7 @@ switch ($scene) {
             ) `
             -ResourceChanges @(Get-GitLabSetupResourceChange -ProjectPath 'example-group/sample-app' -BranchStates @($branchState) -ProtectEnvironment $true) `
             -ResourceChangeNote 'Setup changes nothing in GitLab or Entra ID until you apply.' `
-            -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName 'example-group/sample-app' -RepositoryUrl 'https://gitlab.com/example-group/sample-app') `
+            -PublicationTarget (Get-SetupReviewPublicationTarget -RepositoryName 'example-group/sample-app' -RepositoryUrl 'https://gitlab.com/example-group/sample-app' -PublishPlan ([pscustomobject]@{ Mode = 'Direct'; BranchName = 'main'; TargetBranch = 'main' })) `
             -SummaryAction { }
     }
     'gitlab-deployment-strategy' {

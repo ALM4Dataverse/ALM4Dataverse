@@ -422,8 +422,10 @@ Describe 'GitLab guided setup wizard' {
         Invoke-GitLabGuidedSetup -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot $repo -DefaultBranch 'main'
         $script:applyOrder.Count | Should -Be 0
         Should -Invoke Show-SetupChangeReview -Times 1 -Exactly -ParameterFilter {
-            $FileChanges[0].AfterContent -eq 'after' -and ($ResourceChanges.Details -join "`n") -match "Set variable 'DATAVERSE_URL'"
+            $FileChanges[0].AfterContent -eq 'after' -and $PublicationTarget.TargetBranch -eq 'main' -and $PublicationTarget.Mode -eq 'Direct' -and ($ResourceChanges.Details -join "`n") -match "Set variable 'DATAVERSE_URL'"
         }
+        # Apply reuses the answer given for Preview.
+        Should -Invoke Get-SetupSingleBranchPublishPlan -Times 1 -Exactly
         Should -Invoke Confirm-SetupApplyPlan -Times 1 -Exactly -ParameterFilter { @($ResourceChanges | Where-Object Resource -EQ 'Entra federated identity credential').Count -eq 1 }
 
         foreach ($kind in @('AddBranch', 'Apply')) { $script:deferredQueue.Enqueue(@{ Kind = $kind }) }
@@ -431,6 +433,27 @@ Describe 'GitLab guided setup wizard' {
         Invoke-GitLabGuidedSetup -ProjectPath 'acme/app' -CloneRoot $repo -CopyRoot $repo -DefaultBranch 'main'
         @($script:applyOrder) | Should -Be @('credentials main/Dev-main', 'publish')
         ($script:output -join "`n") | Should -Match "Setup isn't finished: add the federated credential for Dev-main"
+    }
+
+    It 'asks how to publish again only when Apply cannot reuse the previewed choice' {
+        $previous = [pscustomobject]@{ Mode = 'Direct'; BranchName = 'release'; TargetBranch = 'release' }
+        $state = [pscustomobject]@{ PublishPlan = $previous; SharedRef = 'main'; BranchStates = @([pscustomobject]@{ BranchName = 'main' }, [pscustomobject]@{ BranchName = 'release' }) }
+        $arguments = @{ ProjectPath = 'acme/app'; DefaultBranch = 'main'; State = $state }
+        Mock Get-SetupSingleBranchPublishPlan { [pscustomobject]@{ Mode = 'PullRequest'; TargetBranch = 'main' } }
+
+        (Read-GitLabPublishPlan @arguments -ReuseExisting).TargetBranch | Should -Be 'release'
+        Should -Invoke Get-SetupSingleBranchPublishPlan -Times 0 -Exactly
+        (Read-GitLabPublishPlan @arguments).Mode | Should -Be 'PullRequest'
+        Should -Invoke Get-SetupSingleBranchPublishPlan -Times 1 -Exactly -ParameterFilter { $ExistingPlan.TargetBranch -eq 'release' }
+
+        $state.BranchStates = @([pscustomobject]@{ BranchName = 'main' })
+        (Read-GitLabPublishPlan @arguments -ReuseExisting).TargetBranch | Should -Be 'main'
+
+        Mock Get-SetupSingleBranchPublishPlan { throw 'went back' }
+        Mock Test-IsSetupWizardBackException { $true }
+        Read-GitLabPublishPlan @arguments | Should -BeNullOrEmpty
+        Mock Test-IsSetupWizardBackException { $false }
+        { Read-GitLabPublishPlan @arguments } | Should -Throw '*went back*'
     }
 
     It 'adds and removes branches and edits, adds and removes solutions' {

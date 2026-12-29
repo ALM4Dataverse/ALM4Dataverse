@@ -159,6 +159,27 @@ function Get-AlmGitLabFederatedSubject {
     return "project_path:${project}:ref_type:branch:ref:$($BranchName.Trim())"
 }
 
+function Get-AlmGitLabFederatedCredentialName {
+    <#
+    .SYNOPSIS
+        Names the Entra ID federated credential for one GitLab project, environment and branch.
+    .DESCRIPTION
+        Guided setup and the alm4d CLI share this name so either can recognize a credential
+        the other created. It includes the project because projects can share an application.
+        Entra ID allows 120 characters; longer names are shortened with a hash.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$BranchName
+    )
+
+    $source = "gitlab-$($ProjectPath.Trim().Trim('/'))-$EnvironmentName-$BranchName"
+    return Get-BoundedSetupIdentifier -Value ($source.Replace('/', '__') -replace '[^A-Za-z0-9_-]', '-') -HashSource $source -MaxLength 120 -Separator '-'
+}
+
 function Add-EntraIdFederatedCredential {
     <#
     .SYNOPSIS

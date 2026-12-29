@@ -1200,8 +1200,9 @@ function Invoke-Alm4dSharedRepositoryCreateAction {
         $groupPath = [string]$request['owner']
         $body = @{ name = [string]$request['repoName']; path = [string]$request['repoName']; visibility = [string]$request['visibility']; initialize_with_readme = $false }
         if ($groupPath) {
-            $group = Invoke-Alm4dGitLabApi -Path "groups/$([uri]::EscapeDataString($groupPath))"
-            $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $group -Key 'id')
+            # Namespaces cover both groups and personal namespaces; the groups API returns 404 for a user.
+            $namespace = Invoke-Alm4dGitLabApi -Path "namespaces/$([uri]::EscapeDataString($groupPath))"
+            $body['namespace_id'] = [int](Get-Alm4dMapValue -Map $namespace -Key 'id')
         }
         $response = Invoke-Alm4dGitLabApi -Path 'projects' -Method 'POST' -Body $body
         return [pscustomobject]@{

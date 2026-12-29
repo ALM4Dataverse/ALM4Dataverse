@@ -35,6 +35,8 @@ selectors, output modes, plans and change sets, version compatibility and help.
 
 `identity bind` creates the matching workload identity federation credential for GitHub, Azure DevOps or GitLab. GitLab uses the instance URL as issuer and branch-scoped `project_path:<group/project>:ref_type:branch:ref:<branch>` subjects for each configured branch that runs the environment's jobs, or the repository branch when branches are not configured.
 
+If the application already trusts the same issuer and subject, `identity bind` keeps that credential. Otherwise it adds one named after the repository or project, environment and, for GitLab, branch, so several repositories or projects can share an application. If Entra ID refuses the credential, the command fails with the reason. Fix the cause and run the bind again.
+
 `identity bind --service-account-business-unit <value>` stores the optional Dataverse
 business unit name for the environment's service account in platform environment state.
 An empty value removes the stored override so the root business unit is used instead of

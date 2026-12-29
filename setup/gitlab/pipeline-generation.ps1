@@ -19,7 +19,7 @@ function Copy-GitLabTemplatesToRepo {
     }
     foreach ($file in @(Get-ChildItem -LiteralPath $SourceRoot -Recurse -File -Force)) {
         $relativePath = [System.IO.Path]::GetRelativePath($SourceRoot, $file.FullName).Replace('\', '/')
-        if ($relativePath -like '.github/workflows/*' -or $relativePath -eq 'pipelines/APPLY-CONFIG.yml') { continue }
+        if (-not (Test-ApplicationScaffoldPathForPlatform -RelativePath $relativePath -Platform GitLab)) { continue }
         $destination = Join-Path $TargetRoot ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
         if ($relativePath -eq 'alm-config.psd1' -and (Test-Path -LiteralPath $destination)) { continue }
         if ($relativePath -in @('AGENTS.md', 'alm4d.ps1') -and (Test-Path -LiteralPath $destination)) { continue }
