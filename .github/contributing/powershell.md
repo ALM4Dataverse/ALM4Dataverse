@@ -228,8 +228,8 @@ or discarding an otherwise successful result.
 Each added, modified, copied, or renamed `.ps1` or `.psm1` helper source file must
 have at least **65% command coverage across the entire file**, not just changed
 lines. The check compares the unrounded percentage; a repository-wide average
-cannot compensate for an under-covered file. The root `setup-azdo.ps1` and
-`setup-github.ps1` entrypoints are excluded from command coverage because they
+cannot compensate for an under-covered file. The root `setup-azdo.ps1`,
+`setup-github.ps1` and `setup-gitlab.ps1` entrypoints are excluded from command coverage because they
 coordinate interactive startup; they still receive syntax and analyzer checks,
 and release tests verify the generated standalone installers.
 

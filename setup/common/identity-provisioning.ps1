@@ -56,7 +56,7 @@ function Initialize-EntraIdServicePrincipal {
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter()][bool]$CreateIfMissing = $true,
         [Parameter()][bool]$SkipConfirmation = $false,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub'
     )
 
     $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
@@ -138,14 +138,13 @@ function Add-EntraIdFederatedCredential {
         Adds or reuses a federated identity credential on an Entra ID application.
     .DESCRIPTION
         Reconciles a federated identity credential through Graph beta using the
-        AzureADTokenExchange audience. GitHub (the default) uses GitHub's OIDC issuer
-        and reconciles its named credential: a same-name record is returned if current
-        or patched if issuer, subject or audience differ, and an empty PATCH response is
-        re-read. Azure DevOps uses the supplied Issuer and reuses the first issuer/subject
-        match regardless of credential name. Both providers reuse an existing
-        issuer/subject match when no named GitHub record is matched, warn when listing
-        fails but still permit creation, and propagate write failures after Write-Error.
-        No ShouldProcess guard is provided.
+        AzureADTokenExchange audience. GitHub (the default) and GitLab reconcile a named
+        credential: a same-name record is returned if current or patched if issuer,
+        subject or audience differ, and an empty PATCH response is re-read. Azure DevOps
+        uses the supplied Issuer and reuses the first issuer/subject match regardless of
+        credential name. All providers reuse an existing issuer/subject match when no
+        named record is matched, warn when listing fails but still permit creation, and
+        propagate write failures after Write-Error. No ShouldProcess guard is provided.
     .PARAMETER ApplicationObjectId
         App registration object ID, not the client ID or enterprise application ID.
     .PARAMETER Subject
@@ -169,7 +168,7 @@ function Add-EntraIdFederatedCredential {
         [Parameter(Mandatory)][string]$CredentialName,
         [Parameter()][string]$Issuer,
         [Parameter()][string]$Description,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub',
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub',
         [Parameter()][AllowEmptyCollection()][object[]]$Suppressions = @()
     )
 
@@ -177,11 +176,17 @@ function Add-EntraIdFederatedCredential {
         if ($Provider -eq 'AzureDevOps') {
             throw "An issuer is required to add an Azure DevOps federated identity credential."
         }
+        if ($Provider -eq 'GitLab') {
+            throw "An issuer is required to add a GitLab federated identity credential. Use the GitLab instance URL, for example https://gitlab.com."
+        }
         $Issuer = 'https://token.actions.githubusercontent.com'
     }
     if ([string]::IsNullOrWhiteSpace($Description)) {
         $Description = if ($Provider -eq 'AzureDevOps') {
             'Workload Identity Federation for Azure DevOps service connection'
+        }
+        elseif ($Provider -eq 'GitLab') {
+            'GitLab CI WIF credential (created by setup-gitlab.ps1)'
         }
         else {
             'GitHub Actions WIF credential (created by setup-github.ps1)'
@@ -222,7 +227,7 @@ function Add-EntraIdFederatedCredential {
         @()
     }
 
-    if ($Provider -eq 'GitHub') {
+    if ($Provider -in @('GitHub', 'GitLab')) {
         $match = @($existingCredentials | Where-Object { $_.name -eq $CredentialName }) | Select-Object -First 1
         if ($match) {
             $existingAudiences = @($match.audiences | ForEach-Object { [string]$_ })
@@ -323,7 +328,7 @@ function New-EntraIdApplication {
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter()][string]$AuthType,
         [Parameter()][switch]$CreateNew,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub'
     )
 
     if (-not $PSBoundParameters.ContainsKey('AuthType')) {

@@ -522,7 +522,7 @@ function Get-AlmPackageDeploymentContext {
 
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
         $reservedHookNames = @('DATAVERSE_URL', 'ALM_ENVIRONMENT_NAME', 'ALM4DATAVERSE_IN_PACKAGE_DEPLOY', 'ALM4DATAVERSE_OUTER_ARTIFACTS_PATH', 'PATH', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TF_BUILD')
-        $reservedPrefixes = @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'SYSTEM_', 'BUILD_', 'AGENT_', 'ENDPOINT_', 'FAB_', 'MS_', 'GIT_')
+        $reservedPrefixes = @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'SYSTEM_', 'BUILD_', 'AGENT_', 'ENDPOINT_', 'FAB_', 'MS_', 'GIT_', 'CI_', 'GITLAB_', 'KUBERNETES_')
         foreach ($stageValue in @($Config['hooks'].Values)) {
             foreach ($entry in @($stageValue)) {
                 $hookPath = if ($entry -is [System.Collections.IDictionary]) { [string]$entry['script'] } else { [string]$entry }

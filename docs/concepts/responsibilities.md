@@ -59,8 +59,11 @@ For browser journeys you supply, [Playwright](../usage/adding-ui-tests.md) can e
 
 - **Who can approve a deployment.** On Azure DevOps, setup creates an approvers team per
   target containing only you; add the right people. On GitHub, required reviewers depend
-  on your plan, and the manual gate-tag fallback enforces order, not approval. See
-  [GitHub plan limitations](../setup/github-manual-setup.md#github-licence-limitations).
+  on your plan, and the manual gate-tag fallback enforces order, not approval. On GitLab,
+  protected environment approval rules depend on your plan; manual promotion gives
+  ordered manual jobs without an independent approval gate. See
+  [GitHub plan limitations](../setup/github-manual-setup.md#github-licence-limitations)
+  and [GitLab manual setup](../setup/gitlab-manual-setup.md).
 - **Protecting the automation.** Anyone who can change workflows, pipelines, hooks or
   `alm-config.psd1` on a deployment branch can change what runs with deployment
   credentials. Treat those changes as privileged.
@@ -83,11 +86,12 @@ For browser journeys you supply, [Playwright](../usage/adding-ui-tests.md) can e
 
 ### Platform And Costs
 
-- **CI capacity and plan features.** Hosted-agent parallelism, Actions minutes, storage
-  and environment features depend on your Azure DevOps or GitHub plan.
+- **CI capacity and plan features.** Hosted-agent parallelism, Actions minutes, GitLab
+  runner minutes and storage, and environment features depend on your Azure DevOps,
+  GitHub or GitLab plan.
 - **Build retention.** Old builds you might need to redeploy must still exist. Review
-  [retention](../usage/building-releases.md#github-release-cleanup) on GitHub and
-  pipeline retention on Azure DevOps.
+  [retention](../usage/building-releases.md#github-release-cleanup) on GitHub, pipeline
+  retention on Azure DevOps, and job artifact and release retention on GitLab.
 - **Hosted runner changes.** A build snapshots its deployment scripts and dependency
   versions, not the hosted runner image or the target environment's state.
 

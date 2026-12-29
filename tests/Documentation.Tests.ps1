@@ -43,7 +43,7 @@ Describe 'Documentation validation' {
             '# Fixture'
             '[Local](target%20file.md#target-heading)'
             '[Self](#fixture)'
-            '[Published](https://alm4dataverse.github.io/v1.47.0/faqs/#should-i-use-azure-devops-or-github)'
+            '[Published](https://alm4dataverse.github.io/v1.47.0/faqs/#should-i-use-azure-devops-github-or-gitlab)'
             '[External](https://example.invalid/unavailable)'
             '```powershell'
             'Get-Item .'

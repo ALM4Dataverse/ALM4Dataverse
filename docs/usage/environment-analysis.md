@@ -14,12 +14,12 @@ for using it between deployments.
 
 ## Review the Environment Analysis Report
 
-Open the `COMPARE` run in GitHub Actions or Azure Pipelines. To check a
+Open the `COMPARE` run in GitHub Actions, Azure Pipelines or GitLab CI. To check a
 specific environment before deployment, start a manual run and select its branch and
 environment. The report compares the proposed build with the build last deployed
 there, if one is recorded.
 
-Read the report in the run summary. Download the analysis artifact whose name includes the branch and environment (for example `environment-analysis-main-TEST` on GitHub Actions or `environment-analysis-report-main_TEST` on Azure Pipelines). Long names are shortened with a deterministic hash suffix so identifiers stay within platform limits, for the full JSON report. The report has two main sections:
+Read the report in the run summary. Download the analysis artifact whose name includes the branch and environment (for example `environment-analysis-main-TEST` on GitHub Actions, `environment-analysis-report-main_TEST` on Azure Pipelines, or `environment-analysis-report.json` and `.md` on GitLab CI). Long names are shortened with a deterministic hash suffix so identifiers stay within platform limits, for the full JSON report. The report has two main sections:
 
 - **Environment drift** shows differences between the environment and its last deployed build,
   such as solution versions, components, and customizations. Without a recorded
@@ -270,8 +270,8 @@ Some comparisons need extra setup or permissions:
 
 - To compare environment variables and connection references, provide their values
   for the selected environment. The report does not use solution-package defaults to
-  guess them. Store sensitive values as secrets; see the GitHub and Azure DevOps guidance
-  below. Environment variable values are never included in the report; the report can
+  guess them. Store sensitive values as secrets; see the GitHub, Azure DevOps and GitLab
+  guidance below. Environment variable values are never included in the report; the report can
   mark a proposed value as `Invalid` with the definition's validation error message, or
   mark a required definition with no default and no supplied value as `Missing`.
   Definitions with malformed or unrecognized validation metadata, and solution packages
@@ -305,7 +305,8 @@ Some comparisons need extra setup or permissions:
 For details, see the
 [environment analysis reference](../config/pipelines.md#environment-analysis),
 [Azure DevOps variable-group guidance](../config/azdo-environment-variable-group.md),
-and [GitHub secrets guidance](../config/github-secrets.md) for permissions and
+[GitHub secrets guidance](../config/github-secrets.md), and
+[GitLab variables guidance](../config/gitlab-variables.md) for permissions and
 runtime-value configuration.
 
 ## Configuration reference

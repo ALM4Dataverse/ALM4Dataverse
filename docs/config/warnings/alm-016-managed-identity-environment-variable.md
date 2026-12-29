@@ -12,7 +12,7 @@ Deployment or the plug-in fails to resolve the placeholder in that environment, 
 
 In guided setup, open **Choose branches and environments**, select each listed environment and add the missing variable. Alternatively set the variable in the configured environment value source (for example GitHub environment variables, Azure DevOps variable groups, a repository variables file or Azure Key Vault), or add the variable to the target environment's platform values. See [managed identities](../../usage/managed-identities.md) for per-environment setup.
 
-**Why BUILD cannot assess this offline:** the value is stored in GitHub environment variables, Azure DevOps variable groups or another configured live value source, not in the application repository. Whether a target environment already contains the variable cannot be determined from checked-in files, so BUILD marks the rule unassessed instead of guessing.
+**Why BUILD cannot assess this offline:** the value is stored in GitHub environment variables, Azure DevOps variable groups, GitLab environment-scoped project variables or another configured live value source, not in the application repository. Whether a target environment already contains the variable cannot be determined from checked-in files, so BUILD marks the rule unassessed instead of guessing.
 
 **Verify the fix.** Check the variable in the affected environment, not only in development. Confirm the resolved application or tenant matches that target without printing the value.
 

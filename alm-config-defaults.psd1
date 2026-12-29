@@ -1,6 +1,15 @@
 @{
     # Consumer configuration overrides scalars, recursively merges hashtables and
     # appends arrays. Keep shared defaults here rather than in copied repositories.
+
+    # GitLab CI deployment promotion. 'manual' runs each DEPLOY job manually with
+    # when: manual; 'environment-approval' relies on protected environment approval
+    # rules before the job runs. Ignored for GitHub and Azure DevOps.
+    GitLabDeploymentPromotionMode = 'manual'
+    # Protect GitLab deployment environments so only authorized users can run
+    # deployment jobs. Ignored for GitHub and Azure DevOps.
+    GitLabUseProtectedEnvironments = $true
+
     scriptDependencies = @{
         # 4.1.1 includes the cloud-aware Dataverse environment discovery added in 4.1.0 and the 3.5.5 fixes.
         "Rnwood.Dataverse.Data.PowerShell" = "4.1.1"

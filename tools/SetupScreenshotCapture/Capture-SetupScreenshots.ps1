@@ -373,6 +373,102 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'gitlab-setup-overview'
+            Provider = 'gitlab'
+            ExpectedText = 'GitLab setup for example-group/sample-app'
+            Rows = 44
+            Interactions = @()
+            WebWaitText = 'GitLab setup for example-group/sample-app'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-branch-editor'
+            Provider = 'gitlab'
+            ExpectedText = "Branch 'main'"
+            Rows = 40
+            Interactions = @()
+            WebWaitText = "Branch 'main'"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-environment-credentials'
+            Provider = 'gitlab'
+            ExpectedText = "GitLab environment credentials for 'TEST'"
+            Rows = 40
+            Interactions = @()
+            WebWaitText = "GitLab environment credentials for 'TEST'"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-deployment-strategy'
+            Provider = 'gitlab'
+            ExpectedText = 'Configure GitLab deployment strategy'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Configure GitLab deployment strategy'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-solutions-editor'
+            Provider = 'gitlab'
+            ExpectedText = 'Solutions in deployment order'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Solutions in deployment order'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-deployment-environment-editor'
+            Provider = 'gitlab'
+            ExpectedText = 'Deployment environments in promotion order'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Deployment environments in promotion order'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-deployment-environment-form'
+            Provider = 'gitlab'
+            ExpectedText = "Edit environment 'TEST'"
+            Rows = 36
+            Interactions = @()
+            WebWaitText = "Edit environment 'TEST'"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-solution-form'
+            Provider = 'gitlab'
+            ExpectedText = "Edit solution 'contoso_core'"
+            Rows = 36
+            Interactions = @()
+            WebWaitText = "Edit solution 'contoso_core'"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-authentication-picker'
+            Provider = 'gitlab'
+            ExpectedText = "Authentication for 'TEST'"
+            Rows = 36
+            Interactions = @()
+            WebWaitText = "Authentication for 'TEST'"
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-promotion-picker'
+            Provider = 'gitlab'
+            ExpectedText = 'GitLab deployment promotion'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'GitLab deployment promotion'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-project-selection'
+            Provider = 'gitlab'
+            ExpectedText = 'Select the GitLab project for this application'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Select the GitLab project for this application'
+        },
+        [pscustomobject]@{
+            Name = 'gitlab-branch-remove-confirmation'
+            Provider = 'gitlab'
+            ExpectedText = "Remove branch 'main'?"
+            Rows = 32
+            Interactions = @()
+            WebWaitText = "Remove branch 'main'?"
+        },
+        [pscustomobject]@{
             Name = 'azdo-apply-changes'
             Provider = 'azdo'
             ExpectedText = 'Apply changes (preview changes first) - Not ready'
@@ -2871,6 +2967,7 @@ $script:ALM4DataverseVersion = 'v0.0.0'
 $script:SetupDefaultHelpDocRelativePath = switch ($provider) {
     'github' { 'docs/setup/automated-setup.md' }
     'azdo' { 'docs/setup/automated-setup.md' }
+    'gitlab' { 'docs/setup/automated-setup.md' }
     default { 'docs/config/alm-config.md' }
 }
 
@@ -3400,12 +3497,18 @@ $deploymentEnvironmentEditor = {
 if ($captureMode -eq 'Web') {
     $captureWebProvider = switch ($provider) {
         'azdo' { 'Azure DevOps' }
+        'gitlab' { 'GitLab' }
         default { 'GitHub' }
+    }
+    $captureWebTitle = switch ($captureWebProvider) {
+        'Azure DevOps' { 'Azure DevOps setup' }
+        'GitLab' { 'GitLab CI setup' }
+        default { 'GitHub Actions setup' }
     }
     $captureWebHost = Initialize-SetupWebHost `
         -Provider $captureWebProvider `
         -ProductVersion $script:ALM4DataverseVersion `
-        -Title $(if ($captureWebProvider -eq 'Azure DevOps') { 'Azure DevOps setup' } else { 'GitHub Actions setup' }) `
+        -Title $captureWebTitle `
         -Reference $script:ALM4DataverseRef `
         -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
         -NoBrowser `
@@ -4028,6 +4131,89 @@ switch ($scene) {
             ) `
             -PromptGuidanceDocRelativePath 'docs/usage/shared-repository.md#shared-repository-locations' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-setup-overview' {
+        $gitlabBranchState = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main'; Url = 'https://contoso-development.crm.dynamics.com'; Credentials = $null; ServiceAccountUPN = 'automation@example.invalid'; ServiceAccountBusinessUnit = '' }
+            DeploymentEnvironments = @(
+                [pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $false }
+                [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $true }
+            )
+            BuildValidationEnabled = $true
+            BuildValidationEnvironmentName = 'Build-main'
+            BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main'; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
+            BuildValidationBaselineRelease = '@TEST'
+        }
+        $gitlabState = [pscustomobject]@{
+            BranchStates = @($gitlabBranchState)
+            SolutionResult = [pscustomobject]@{ Solutions = @([ordered]@{ name = 'contoso_core'; deployUnmanaged = $false }, [ordered]@{ name = 'contoso_sales'; deployUnmanaged = $false }) }
+            PromotionMode = 'manual'
+            UseProtectedEnvironments = $true
+            SharedRepository = 'example-group/ALM4Dataverse'
+            SharedRef = 'stable'
+            DataverseRequirement = [pscustomobject]@{ RequiresDataverse = $true }
+            RunnerConfiguration = @{}
+        }
+        Read-GitLabSetupMainMenu -ProjectPath 'example-group/sample-app' -State $gitlabState -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-branch-editor' {
+        $gitlabBranchState = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main'; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
+            DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $false }, [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $true })
+            BuildValidationEnabled = $true
+            BuildValidationEnvironmentName = 'Build-main'
+            BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main'; Url = ''; Credentials = $null; ServiceAccountUPN = ''; ServiceAccountBusinessUnit = '' }
+            BuildValidationBaselineRelease = '@TEST'
+        }
+        Read-GitLabBranchForm -BranchState $gitlabBranchState -DefaultBranch 'main' -ProjectPath 'example-group/sample-app' -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-environment-credentials' {
+        Set-GitLabEnvironmentCredentials `
+            -ProjectPath 'example-group/sample-app' `
+            -EnvironmentName 'TEST' `
+            -BranchName 'main' `
+            -TenantId 'example.invalid' `
+            -RequiresDataverse $true `
+            -InitialValues @{
+                DataverseUrl = 'https://contoso-test.crm.dynamics.com'
+                ServiceAccountUPN = 'automation@example.invalid'
+                ClientId = 'example-app-id'
+                TenantId = 'example.invalid'
+                Authentication = 'wif'
+            } `
+            -HelpRef $script:ALM4DataverseRef
+    }
+    'gitlab-deployment-strategy' {
+        Invoke-GitLabDeploymentStrategyEditor -PromotionMode 'manual' -UseProtectedEnvironments $true -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-solutions-editor' {
+        Invoke-GitLabSolutionEditor -Solutions @([ordered]@{ name = 'contoso_core'; deployUnmanaged = $false }, [ordered]@{ name = 'contoso_sales'; deployUnmanaged = $false }) -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-deployment-environment-editor' {
+        Invoke-GitLabDeploymentEnvironmentEditor -Environments @([pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $false }, [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $true }) -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-deployment-environment-form' {
+        Read-GitLabDeploymentEnvironmentForm -Environment ([pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $false }) -Title "Edit environment 'TEST'" -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-solution-form' {
+        Read-GitLabSolutionForm -Solution ([ordered]@{ name = 'contoso_core'; deployUnmanaged = $false }) -Title "Edit solution 'contoso_core'" -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-authentication-picker' {
+        Select-GitLabAuthenticationMethod -CurrentChoice 'wif' -EnvironmentName 'TEST' -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-promotion-picker' {
+        Select-GitLabPromotionMode -CurrentMode 'manual' -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-project-selection' {
+        Read-GitLabProjectSelection -Projects @(
+            [pscustomobject]@{ pathWithNamespace = 'example-group/sample-app'; defaultBranch = 'main'; visibility = 'private' }
+            [pscustomobject]@{ pathWithNamespace = 'example-group/contoso-crm'; defaultBranch = 'main'; visibility = 'private' }
+        ) -Title 'Select the GitLab project for this application' -IncludeCreateNew -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'gitlab-branch-remove-confirmation' {
+        Read-YesNo -Prompt "Remove branch 'main'?" -DefaultNo | Out-Null
     }
     'azdo-apply-changes' {
         $completedSteps = @(

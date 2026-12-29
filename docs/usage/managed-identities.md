@@ -64,7 +64,8 @@ as unsupported. Upgrade the shared version before using this feature.
 - Permission to add a federated identity credential and Azure role assignment in each
   target environment.
 - PowerShell 7.2 or newer for the pipeline. GitHub deployments run on Ubuntu; Azure DevOps
-  deployment stages run on Windows.
+  deployment stages run on Windows. GitLab jobs run on runners selected by your
+  `runner.GitLab` tags or image; Package Deployer needs a Windows runner.
 
 ## Step 1: Choose the identity model
 
@@ -272,6 +273,11 @@ Set the application ID variable in every deployment target.
 - Add the variable to the environment variable group.
 - `AZURE_TENANT_ID` is usually supplied by the service connection or variable group.
 
+**GitLab CI**
+
+- Add the variable with `environment_scope` set to the target GitLab environment.
+- `AZURE_TENANT_ID` is supplied by the same environment-scoped variables.
+
 The values are not secrets. They are public identifiers, but keeping them in the target
 environment prevents a development identity from reaching production.
 
@@ -288,7 +294,7 @@ writes changes. The **Managed identities** editor and the solutions step warn wh
 - the solution source contains a managed identity while `managedIdentities` is absent, or
   `@()` is asserted while a record exists.
 
-Setup cannot verify GitHub or Azure DevOps variable values or Entra resources; it lists
+Setup cannot verify GitHub, Azure DevOps or GitLab variable values or Entra resources; it lists
 the values you must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
 environment values and warnings** in the editor to see the full list. The managed
 identity and Entra warnings are catalogued from `ALM-005` to `ALM-016` and from `ALM-035`

@@ -3,14 +3,14 @@
 ![ALM4Dataverse](logo.png)
 
 Source-controlled application lifecycle management for Microsoft Dataverse, using
-**Azure DevOps** or **GitHub Actions**. Export maker changes, build a numbered
-deployment package, and promote that same package through your environments.
+**Azure DevOps**, **GitHub Actions** or **GitLab CI**. Export maker changes, build a
+numbered deployment package, and promote that same package through your environments.
 
 | What do you need to do? | Start here |
 | --- | --- |
 | Decide whether it fits | [Why ALM4Dataverse](https://alm4dataverse.github.io/stable/concepts/why-alm4dataverse/) compares the alternatives, including when to choose one of them. |
 | See what changes for your team | [How your team works](https://alm4dataverse.github.io/stable/concepts/how-your-team-works/) shows a normal week, who does what, and the rules that prevent lost work. |
-| Deploy to test | [Prepare](https://alm4dataverse.github.io/stable/getting-started/prepare/), then follow the [GitHub Actions quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/) or [Azure DevOps quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/). |
+| Deploy to test | [Prepare](https://alm4dataverse.github.io/stable/getting-started/prepare/), then follow the [GitHub Actions quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-github/), [Azure DevOps quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-azdo/) or [GitLab CI quickstart](https://alm4dataverse.github.io/stable/getting-started/quickstart-gitlab/). |
 | Operate an existing release | [Select a build](https://alm4dataverse.github.io/stable/usage/deploying/), [investigate a failure](https://alm4dataverse.github.io/stable/usage/troubleshooting/) or [update the shared version](https://alm4dataverse.github.io/stable/usage/updating/). |
 
 ## How It Works
@@ -27,7 +27,7 @@ flowchart LR
 Your application repository holds solution source, `alm-config.psd1`, optional data,
 assets and scripts. Guided setup generates small workflows or pipelines that use a
 shared version of ALM4Dataverse. GitHub can use the public repository directly;
-Azure DevOps uses a shared copy in Azure Repos.
+Azure DevOps and GitLab CI clone a shared copy, in Azure Repos or a GitLab project.
 
 - **EXPORT** commits the configured maker changes directly to the selected branch.
   Use an integration branch when changes must be reviewed before reaching `main`.
@@ -82,7 +82,7 @@ these services don't share a transaction.
 | --- | --- |
 | Promote a single solution unchanged | Power Platform Pipelines already does this. Check its Managed Environment and licensing requirements. |
 | Build several solutions from reviewed source with compiled code, data and scripts | ALM4Dataverse packages them together and orders deployment. You maintain the application, settings, tests and custom scripts. |
-| Require a specific approval or integration | Verify the controls on your actual platform and plan. GitHub manual gate tags enforce order, not independent approval. A shared custom pipeline may fit better if you need different controls. |
+| Require a specific approval or integration | Verify the controls on your actual platform and plan. GitHub manual gate tags and GitLab manual promotion enforce order, not independent approval. A shared custom pipeline may fit better if you need different controls. |
 
 See [Why ALM4Dataverse](https://alm4dataverse.github.io/stable/concepts/why-alm4dataverse/) for the trade-offs
 and how to leave, or the [FAQ](https://alm4dataverse.github.io/stable/faqs/) for short answers. ALM4Dataverse can run

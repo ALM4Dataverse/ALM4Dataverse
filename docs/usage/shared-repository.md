@@ -1,7 +1,7 @@
 # Your Shared Repository
 
 The shared repository holds the automation that every application uses. On GitHub you can use the public
-ALM4Dataverse repository and skip this page. Read it if you use Azure DevOps, or if your organization keeps
+ALM4Dataverse repository and skip this page. Read it if you use Azure DevOps or GitLab, or if your organization keeps
 its own GitHub copy.
 
 Updating the shared repository doesn't update an application that uses a fixed version. After you change the
@@ -29,15 +29,16 @@ A fork of another fork can track that intermediate fork by setting
 
 To create a shared repository copy without an application repository, use one of these:
 
-- **Guided setup:** run `setup-github.ps1` or `setup-azdo.ps1` and choose **Create a
+- **Guided setup:** run `setup-github.ps1`, `setup-azdo.ps1` or `setup-gitlab.ps1` and choose **Create a
   shared repository only**, or pass `-CreateSharedRepositoryOnly`. Setup shows a preview
   and creates and seeds the repository only after you confirm. On GitHub, choose a public
   fork or a private repository and configure the Actions access policy. On Azure DevOps,
   choose an existing project or create one, then name the shared repository. See
   [Create a shared repository only](#create-a-shared-repository-only).
 - **CLI:** use `alm4d shared create --github <owner>/<repository> --visibility <private|public>`
-  for GitHub or
-  `alm4d shared create --azdo <organization>/<project>/<repository>` for Azure Repos.
+  for GitHub,
+  `alm4d shared create --azdo <organization>/<project>/<repository>` for Azure Repos, or
+  `alm4d shared create --gitlab <group>/<project>` for GitLab.
   Pass `--upstream-github` (or set `UPSTREAM_REPOSITORY`) and `--upstream-ref` (or
   `latest` for the latest stable published release) when the upstream is not
   `ALM4Dataverse/ALM4Dataverse` at `stable`. See
@@ -63,6 +64,7 @@ script and choose **Create a shared repository only** at the first prompt, or pa
 ```powershell
 .\setup-github.ps1 -CreateSharedRepositoryOnly
 .\setup-azdo.ps1 -CreateSharedRepositoryOnly
+.\setup-gitlab.ps1 -CreateSharedRepositoryOnly
 ```
 
 Setup shows a Preview and creates and seeds the repository only after you confirm
@@ -196,7 +198,7 @@ in the Preview diff. Review the planned history update together with the file ch
 When you run **Create a shared repository only** or **Update a shared repository only**
 from an older fork or copy of the shared repository, you can choose a newer upstream
 release instead of being limited to the version of the setup script you are running. The
-same choices work in GitHub and Azure DevOps setup.
+same choices work in GitHub, Azure DevOps and GitLab setup.
 
 Inside the shared repository step, setup shows the upstream repository with the detected
 value filled in and asks you to confirm or change it. Setup detects the upstream from the
@@ -312,9 +314,10 @@ repository only** at the first prompt, or pass `-SharedRepositoryOnly` to skip t
 ```powershell
 .\setup-github.ps1 -SharedRepositoryOnly
 .\setup-azdo.ps1 -SharedRepositoryOnly
+.\setup-gitlab.ps1 -SharedRepositoryOnly
 ```
 
-Setup signs in to GitHub or Azure DevOps, selects an existing shared repository copy
+Setup signs in to GitHub, Azure DevOps or GitLab, selects an existing shared repository copy
 (or the public ALM4Dataverse repository directly on GitHub), assesses it against the
 selected upstream GitHub release, and offers the same update strategies as full setup.
 The shared repository step confirms the detected upstream repository and lets you choose
@@ -344,7 +347,13 @@ details.
 ## Track Upstream Releases
 
 You need upstream release tracking only when you maintain a copy of the shared automation:
-a GitHub fork or private copy, or an Azure Repos shared repository. An application using
+On GitLab, use `alm4d shared update --gitlab <group>/<project>` or seed a GitLab shared
+project from the upstream GitHub repository with `setup-gitlab.ps1 -CreateSharedRepositoryOnly`;
+generated application jobs clone the shared GitLab project into `alm`. Fast-forward update
+strategies apply to GitHub forks and Azure Repos copies; GitLab shared copies can be
+seeded and then updated with GitLab token access.
+
+The upstream release tracking automation runs on a GitHub fork or private copy, or an Azure Repos shared repository. An application using
 the public ALM4Dataverse GitHub repository directly receives upstream releases according
 to the version it selects and has no copy to track.
 

@@ -6,26 +6,28 @@ Check these boundaries before creating repositories or promising a deployment ro
 | --- | --- | --- |
 | Azure DevOps | Azure DevOps Services, a shared Azure Repos copy, service connections and variable groups | Use the same Microsoft Entra tenant for the setup account, organization and Dataverse environments. Azure DevOps Server is not the tested route. See [organization requirements](azdo-organisation-requirements.md). |
 | GitHub | Environments, credentials and a promotion strategy | Private Free repositories lack the required environments. Private Pro and Team environments don't include required reviewers. Manual gate tags prove order only. See [plan restrictions](github-manual-setup.md#github-licence-limitations). |
+| GitLab | GitLab environments, environment-scoped project variables, protected environments and a GitLab runner | GitLab.com accounts need identity verification before CI jobs can run. Protected environment approvals depend on the GitLab plan; manual promotion proves order only. Runner tags must match an available runner, including Windows for Package Deployer. See [GitLab manual setup](gitlab-manual-setup.md). |
 | Cloud | [Cloud selection](#cloud-selection) changes service and authentication endpoints | Only the public cloud is tested end to end. A selectable endpoint doesn't establish support for every service, identity flow or tool in that cloud. |
 | Execution capacity | [Job runner settings](advanced-settings.md#job-runners) select hosted, self-hosted or container jobs where supported | You supply and authorize private pools, runners and images. Verify tools, network access, isolation and job duration. Setup doesn't provision the machines. |
 | Target environment | Setup maps a branch to existing environments and configures release resources | A platform environment is not a Dataverse environment. Provision Dataverse, licenses, connections and capacity first. Check exceptions for [Dataverse-independent repositories](dataverse-requirement.md). |
 
-## Choosing Between GitHub And Azure DevOps
+## Choosing Between GitHub, Azure DevOps And GitLab
 
-Stay on the platform your organization already uses unless one of these limits blocks you. Both run
-the same ALM4Dataverse automation, and both support workload identity federation, so neither needs a
+Stay on the platform your organization already uses unless one of these limits blocks you. All three
+run the same ALM4Dataverse automation, and all support workload identity federation, so none needs a
 stored client secret. Moving between them costs history, policies, identities, approvals and
 retraining.
 
 | If this matters most | Choose | Why |
 | --- | --- | --- |
-| Independent approval on a private repository at low cost | Azure DevOps | Approval checks don't need a separate premium plan. On GitHub, required reviewers for private repositories need Enterprise Cloud. |
+| Independent approval on a private repository at low cost | Azure DevOps | Approval checks don't need a separate premium plan. On GitHub, required reviewers for private repositories need Enterprise Cloud. On GitLab, protected-environment approval rules depend on the edition or plan. |
 | Your organization already works in GitHub | GitHub | Private repositories need a plan that includes environments. Without required reviewers, manual gate tags record the order of deployments, not somebody else's approval. |
-| Imports or BUILD validation that run longer than an hour | GitHub, or Azure DevOps with paid or self-hosted capacity | A free Azure DevOps hosted job stops at 60 minutes, even with monthly minutes left. GitHub-hosted jobs can run for 6 hours. |
-| Free hosted jobs for a repository that is already public | GitHub | Standard hosted runners are free for public repositories. Don't make an application repository public to get them. |
-| Dataverse environments outside the Azure DevOps organization's tenant | GitHub | Azure DevOps setup expects the account, organization and environments in one Microsoft Entra tenant. GitHub stores a tenant ID for each environment, but guided setup signs in to one tenant, so test this and expect some manual setup. |
+| Your organization already works in GitLab | GitLab | Uses GitLab environments, environment-scoped project variables, protected environments and runners selected by tag. The generated pipeline uses shared jobs across branches and requires `Dev-<branch>` and `Build-<branch>` environment names. Approval rules depend on the plan. |
+| Imports or BUILD validation that run longer than an hour | GitHub, or Azure DevOps with paid or self-hosted capacity | A free Azure DevOps hosted job stops at 60 minutes, even with monthly minutes left. GitHub-hosted jobs can run for 6 hours. GitLab runner limits depend on the plan and runner type. |
+| Free hosted jobs for a repository that is already public | GitHub | Standard hosted runners are free for public repositories. Don't make an application repository public to get them. GitLab.com public projects still use the plan's shared-runner compute allowance. |
+| Dataverse environments outside the Azure DevOps organization's tenant | GitHub or GitLab | Azure DevOps setup expects the account, organization and environments in one Microsoft Entra tenant. GitHub and GitLab store a tenant ID for each environment, but guided setup signs in to one tenant, so test this and expect some manual setup. |
 
-Neither choice changes your Power Platform licensing. Compare [prices, allowances and job
+No choice changes your Power Platform licensing. Compare [prices, allowances and job
 limits](platform-pricing-and-limits.md) for the whole organization, because users, runner time and
 storage are shared across repositories.
 

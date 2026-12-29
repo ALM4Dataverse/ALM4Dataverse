@@ -96,9 +96,10 @@ declare [`dependsOn`](../setup/deployment-ordering.md).
 
 ## Per-Environment Values
 
-Your GitHub or Azure DevOps configuration must define the selected variable for each
-EXPORT and DEPLOY target: the target variable group on Azure DevOps, or the target
-environment or repository variables on GitHub. Configure the required identity variables
+Your GitHub, Azure DevOps or GitLab configuration must define the selected variable for each
+EXPORT and DEPLOY target: the target variable group on Azure DevOps, the target
+environment or repository variables on GitHub, or the GitLab environment-scoped project
+variable. Configure the required identity variables
 and any refreshable token file in the pipeline environment rather than creating them in a
 deployment hook.
 
@@ -107,7 +108,10 @@ On GitHub Actions the workflow must allow `id-token: write` and provide
 assertions as needed. On Azure DevOps, native federation works where
 available; the workload-identity file fallback requires `AZURE_FEDERATED_TOKEN_FILE`,
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_AUTHORITY_HOST` (for Azure public
-cloud, `https://login.microsoftonline.com/`). Any token-file producer must refresh
+cloud, `https://login.microsoftonline.com/`). GitLab jobs materialize the project's
+`id_tokens` `ALM_OIDC_TOKEN` into `AZURE_FEDERATED_TOKEN_FILE` for PnP PowerShell, with
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and the GitLab federated credential for the project
+and branch. Any token-file producer must refresh
 the assertion during long-running provisioning.
 
 ## Prerequisites

@@ -2,7 +2,7 @@
 
 Create or update a shared ALM4Dataverse repository copy, or show and set the shared repository used by an application repository.
 
-`shared create` creates a shared repository copy and seeds or aligns it from a GitHub upstream repository. It supports a private GitHub repository, a public GitHub fork, and a private Azure Repos repository. `shared update` supports the safe `fast-forward` strategy for a configured GitHub fork or Azure Repos copy. Neither command edits an application repository's `alm-config.psd1`, pinned version, or generated workflow and pipeline files. `--strategy rebase`, `--strategy reset` and `shared history backup` currently produce blocked plans with guidance to use the setup wizard instead.
+`shared create` creates a shared repository copy and seeds or aligns it from a GitHub upstream repository. It supports a private GitHub repository, a public GitHub fork, a private Azure Repos repository, and a GitLab project. `shared update` supports the safe `fast-forward` strategy for a configured GitHub fork, Azure Repos copy or GitLab project. Neither command edits an application repository's `alm-config.psd1`, pinned version, or generated workflow and pipeline files. `--strategy rebase`, `--strategy reset` and `shared history backup` currently produce blocked plans with guidance to use the setup wizard instead.
 
 ## Commands
 
@@ -19,10 +19,10 @@ Create or update a shared ALM4Dataverse repository copy, or show and set the sha
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d shared create` | none | `--visibility <private\|public>`: repository type, default `private`. `private` creates a private GitHub repository or Azure Repos repository seeded from upstream. `public` creates a public GitHub fork and aligns the target branch to upstream; Azure Repos supports `private` only. `--branch <branch>`: branch to create or align in the new shared repository, default `main`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `UPSTREAM_REPOSITORY` or `ALM4Dataverse/ALM4Dataverse`. An `owner/repository.git` value is accepted. `--upstream-ref <ref>`: upstream branch, tag, commit or `latest` for the latest stable published release; defaults to `stable`. |
+| `alm4d shared create` | none | `--visibility <private\|public>`: repository type, default `private`. `private` creates a private GitHub repository, Azure Repos repository or GitLab project seeded from upstream. `public` creates a public GitHub fork and aligns the target branch to upstream; Azure Repos supports `private` only. `--branch <branch>`: branch to create or align in the new shared repository, default `main`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `UPSTREAM_REPOSITORY` or `ALM4Dataverse/ALM4Dataverse`. An `owner/repository.git` value is accepted. `--upstream-ref <ref>`: upstream branch, tag, commit or `latest` for the latest stable published release; defaults to `stable`. |
 | `alm4d shared history backup` | none | `--branch <branch>`: shared repository branch to back up. The command currently returns a blocked plan. |
 | `alm4d shared show` | none | none |
-| `alm4d shared source set` | none | `--source-github <owner/repository>` or `--source-azdo <organization>/<project>/<repository>` (one required): shared ALM4Dataverse source. `--source-ref <ref>`: shared branch, tag or commit; defaults to the configured `ref`. `--source-local <path>`: accepted only to report that a local shared source cannot be recorded. |
+| `alm4d shared source set` | none | `--source-github <owner/repository>`, `--source-azdo <organization>/<project>/<repository>` or `--source-gitlab <group>/<project>` (one required): shared ALM4Dataverse source. GitLab accepts nested groups. `--source-ref <ref>`: shared branch, tag or commit; defaults to the configured `ref`. `--source-local <path>`: accepted only to report that a local shared source cannot be recorded. |
 | `alm4d shared update` | none | `--strategy <fast-forward\|rebase\|reset>`: shared update strategy; defaults to `fast-forward`, which is the only supported strategy and rejects history that has diverged. `--backup <on\|off>`: create a backup before updating; fast-forward keeps existing history and rejects `--backup on`. `--upstream-github <owner/repository>`: upstream GitHub repository; defaults to `UPSTREAM_REPOSITORY`, then the shared repository's committed `.github/upstream-release.json` tracking metadata, then `ALM4Dataverse/ALM4Dataverse`. An `owner/repository.git` value is accepted. `--upstream-ref <ref>`: upstream branch, tag, commit or `latest` for the latest stable published release; defaults to the configured shared `ref`. |
 | `alm4d shared upstream releases` | none | `--upstream-github <owner/repository>`: upstream GitHub repository to list; defaults to the same detection used by `shared update`. |
 
@@ -34,8 +34,9 @@ help.
 
 ### Create A Shared Repository
 
-Use `--github owner/repository` or `--azdo organization/project/repository` to name the
-shared repository to create. A local target produces a blocked plan. The target
+Use `--github owner/repository`, `--azdo organization/project/repository` or
+`--gitlab group/project` to name the shared repository to create. A local target produces
+a blocked plan. The target
 repository must not already exist; if it does, the plan is blocked with guidance to use
 `shared source set` instead. The plan also resolves the upstream ref and fails before
 apply when the upstream ref cannot be found.
@@ -82,9 +83,11 @@ percent-encoded when the command builds a Git URL, so a project with a space wor
 the name as written in Azure DevOps, not a value that is already percent-encoded.
 
 For a private upstream, set `UPSTREAM_READ_TOKEN` to a token with read access to that
-repository. The fork uses the normal GitHub or Azure DevOps login; the upstream read
+repository. The fork uses the normal GitHub, Azure DevOps or GitLab login; the upstream read
 token is sent only to the upstream remote. Without `UPSTREAM_READ_TOKEN`, the normal
-GitHub token is used for both remotes.
+GitHub token is used for both remotes. GitLab reads `GITLAB_TOKEN`, `GL_TOKEN` or
+`GITLAB_PAT` for CLI Git and API operations. Generated GitLab jobs can also use
+`GITLAB_SHARED_TOKEN` (for the shared project clone) and `GITLAB_PUSH_TOKEN` (for push).
 
 ## Related Pages
 

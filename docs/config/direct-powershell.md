@@ -6,9 +6,9 @@ your own automation around them or investigating a problem on your computer.
 > [!NOTE]
 > Direct scripts are building blocks for advanced automation. Prefer the generated workflows
 > for authentication, artifacts, tagging, and promotion. Direct scripts do **not** create
-> CI runs, GitHub Releases, deployment gates, or source commits.
+> CI runs, GitHub and GitLab Releases, deployment gates, or source commits.
 
-Use PowerShell 7 with Git and a .NET SDK compatible with the selected PAC tool, access to the PowerShell Gallery/NuGet feeds, and trusted scripts. The installer uses the current directory for configuration and any lock file. Authenticate non-interactively before connected operations; `connect.ps1` uses `DefaultAzureCredential`, confirms access with `WhoAmI`, and initializes PAC authentication.
+Use PowerShell 7 with Git and a .NET SDK compatible with the selected PAC tool (dependency installation installs .NET 10 under `~/.alm4dataverse/tools/dotnet-10` when it is missing), access to the PowerShell Gallery/NuGet feeds, and trusted scripts. The installer uses the current directory for configuration and any lock file. Authenticate non-interactively before connected operations; `connect.ps1` uses `DefaultAzureCredential`, confirms access with `WhoAmI`, and initializes PAC authentication.
 
 To run a read-only environment comparison, first connect to the target, then provide
 the last deployed BUILD artifact (when available) and the proposed BUILD artifact:
@@ -81,7 +81,7 @@ environment-specific record IDs. File and image columns are compared by content
 hashes; neither data nor file contents are included in the report. Ambiguous data
 matches, unavailable content, and dynamic scriptblocks or custom parameters are
 reported as unassessed rather than guessed.
-GitHub Actions and Azure DevOps both render a Markdown report in the job summary, including record-level
+GitHub Actions, Azure DevOps and GitLab CI all render a Markdown report in the job summary, including record-level
 impact and the unsupported inventory; the full JSON report remains a pipeline
 artifact. Package-file differences are advisory because exports can contain
 environment-specific metadata. The analyzer never imports, publishes, or writes

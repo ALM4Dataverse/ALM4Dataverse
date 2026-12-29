@@ -117,8 +117,9 @@ application user used to authenticate.
 > environment; deployment uppercases it before reading it. For example,
 > `serviceAccountUpnConfigKey = 'ContosoFlowOwner'` requires `CONTOSOFLOWOWNER`. This matters
 > on Linux, where environment variables are case-sensitive. See the
-> [Azure DevOps variable reference](../config/azdo-environment-variable-group.md) or
-> [GitHub variable reference](../config/github-secrets.md).
+> [Azure DevOps variable reference](../config/azdo-environment-variable-group.md),
+> [GitHub variable reference](../config/github-secrets.md) or
+> [GitLab variable reference](../config/gitlab-variables.md).
 
 ### Managed identities
 
@@ -235,12 +236,14 @@ matches the pipeline identity:
 - A configured `AZURE_CLIENT_SECRET` uses the client ID and tenant service principal.
 - GitHub Actions OIDC uses `--githubFederated` with the client ID and tenant.
 - Azure DevOps federation without a federated-token file uses `--azureDevOpsFederated`.
+- GitLab OIDC materializes the job's `ALM_OIDC_TOKEN` into
+  `AZURE_FEDERATED_TOKEN_FILE`; PAC uses `--managedIdentity` with that token file.
 - Otherwise PAC uses `--managedIdentity`, which reads Default Azure Credential
   (for example Azure CLI sign-in, managed identity, or a workload identity token file).
 
 If no non-interactive Azure identity context is available, solution check fails with a
-clear error. BUILD validation is the usual way a GitHub Actions run receives the
-environment-scoped identity.
+clear error. BUILD validation is the usual way a GitHub Actions or GitLab CI run receives
+the environment-scoped identity.
 
 > [!NOTE]
 > The connection step also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
@@ -253,4 +256,4 @@ When solution checks run, build output includes `solution-check/` artifacts:
 - `solution-check/solution-check-summary.json`
 - per-solution logs and PAC output folders
 
-Azure DevOps and GitHub build templates upload a dedicated `solution-check-report` artifact for easy viewing.
+Azure DevOps and GitHub build templates upload a dedicated `solution-check-report` artifact for easy viewing. GitLab build jobs include `solution-check/` under the BUILD `artifacts/` job artifact and include the report in the job summary.

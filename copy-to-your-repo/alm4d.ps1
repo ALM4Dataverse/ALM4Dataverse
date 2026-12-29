@@ -53,8 +53,31 @@ function Invoke-LauncherGit {
 
 $origin = Invoke-LauncherGit 'read the application origin' @('-C', $repositoryPath, 'config', '--get', 'remote.origin.url')
 $gitHub = $origin -match '^(?<transport>https://|ssh://git@|git@)github\.com[:/](?<owner>[a-z0-9][a-z0-9-]*)/(?<repo>[\w.-]+?)(?:\.git)?/?$'
+$gitLabBaseUrl = ''
+foreach ($gitLabUrlVariable in @('ALM_GITLAB_URL', 'GITLAB_URL', 'CI_SERVER_URL')) {
+    $gitLabUrlValue = [Environment]::GetEnvironmentVariable($gitLabUrlVariable)
+    if (-not [string]::IsNullOrWhiteSpace($gitLabUrlValue)) {
+        $gitLabBaseUrl = $gitLabUrlValue.Trim().TrimEnd('/')
+        break
+    }
+}
+if (-not $gitLabBaseUrl) { $gitLabBaseUrl = 'https://gitlab.com' }
+$gitLabHost = ([uri]$gitLabBaseUrl).Host
+$gitLab = $false
+$gitLabTransport = ''
+if (-not $gitHub -and -not [string]::IsNullOrWhiteSpace($gitLabHost)) {
+    $gitLabPattern = '^(?<transport>https://|ssh://git@|git@)(?:[^@/:\s]+@)?' + [regex]::Escape($gitLabHost) + '[:/](?<path>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+?)(?:\.git)?/?$'
+    $gitLabMatch = [regex]::Match($origin, $gitLabPattern)
+    if ($gitLabMatch.Success) {
+        $gitLab = $true
+        $gitLabTransport = [string]$gitLabMatch.Groups['transport'].Value
+        $applicationUrl = $origin
+    }
+}
 if ($gitHub) {
     $transport = $Matches.transport
+    $applicationUrl = $origin
+} elseif ($gitLab) {
     $applicationUrl = $origin
 } elseif (
     $origin -match '^https://(?:[^@/:\s]+@)?(?<host>dev\.azure\.com)/(?<org>[\w-]+)/(?<project>[^/#?\s]+)/_git/(?<repo>[^/#?\s]+)/?$' -or
@@ -73,7 +96,7 @@ if ($gitHub) {
     }
     $applicationUrl = "$remotePrefix$applicationRepoPath"
 } else {
-    throw 'Run this script from a clone with a GitHub.com or Azure DevOps Services origin. Set origin to the application repository, then try again.'
+    throw 'Run this script from a clone with a GitHub.com, Azure DevOps Services or configured GitLab origin. Set origin to the application repository and, for a self-hosted GitLab instance, set ALM_GITLAB_URL or GITLAB_URL, then try again.'
 }
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm-cli-$([guid]::NewGuid().ToString('N'))"
@@ -88,7 +111,7 @@ try {
     Invoke-LauncherGit 'initialize a temporary application repository' @('init', '--quiet', $application)
     Invoke-LauncherGit 'read the default branch of the application repository' @('-C', $application, 'fetch', '--quiet', '--depth=1', '--no-tags', '--', $applicationUrl, 'HEAD')
     Invoke-LauncherGit 'read alm-config.psd1 from the application default branch' @('-C', $application, 'checkout', 'FETCH_HEAD', '--', 'alm-config.psd1')
-    $templatePaths = @(& $git -C $application ls-tree -r --name-only FETCH_HEAD -- .github/workflows pipelines 2>$null | Where-Object { $_ -match '\.(yml|yaml)$' })
+    $templatePaths = @(& $git -C $application ls-tree -r --name-only FETCH_HEAD -- .github/workflows pipelines .gitlab-ci.yml .gitlab-ci.yaml 2>$null | Where-Object { $_ -match '\.(yml|yaml)$' })
     foreach ($templatePath in $templatePaths) {
         Invoke-LauncherGit "read $templatePath from the application default branch" @('-C', $application, 'checkout', 'FETCH_HEAD', '--', [string]$templatePath)
     }
@@ -100,7 +123,7 @@ try {
     }
     $repository = $config['repository']
     $ref = $config['ref']
-    $provider = if ($gitHub) { 'GitHub' } else { 'azDO' }
+    $provider = if ($gitHub) { 'GitHub' } elseif ($gitLab) { 'GitLab' } else { 'azDO' }
     if ($config['provider'] -ne $provider -or $repository -isnot [string] -or $ref -isnot [string] -or [string]::IsNullOrWhiteSpace($ref)) {
         throw "The committed alm-config.psd1 must specify provider '$provider', a shared repository and a ref. Use the released setup script once to finish configuring this repository."
     }
@@ -111,6 +134,20 @@ try {
         }
         $separator = if ($transport -eq 'git@') { ':' } else { '/' }
         $sharedUrl = "${transport}github.com$separator$repository.git"
+    }
+    elseif ($gitLab) {
+        if ($repository -notmatch '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$') {
+            throw 'The shared GitLab project in alm-config.psd1 must use group/project format, including nested groups.'
+        }
+        if ($gitLabTransport -eq 'https://') {
+            $sharedUrl = "$gitLabBaseUrl/$repository.git"
+        }
+        elseif ($gitLabTransport -eq 'ssh://git@') {
+            $sharedUrl = "ssh://git@$gitLabHost/$repository.git"
+        }
+        else {
+            $sharedUrl = "git@$gitLabHost`:$repository.git"
+        }
     }
     else {
         if ($repository -match '[/\\]' -or $repository -in @('', '.', '..') -or [string]::IsNullOrWhiteSpace($repository)) {
@@ -126,8 +163,8 @@ try {
             throw "Invalid ALM4Dataverse version '$ref'. Use a branch, release tag or full commit SHA."
         }
         Invoke-LauncherGit "validate ALM4Dataverse version '$ref'" @('check-ref-format', $branchRef)
-        if ($gitHub -and -not $ref.StartsWith('refs/')) {
-            # GitHub Actions resolves an unqualified tag before a same-named branch.
+        if (($gitHub -or $gitLab) -and -not $ref.StartsWith('refs/')) {
+            # GitHub Actions and the generated GitLab pipeline resolve an unqualified tag before a same-named branch.
             $tagRef = "refs/tags/$ref"
             $tags = Invoke-LauncherGit "look up tag '$ref'" @('ls-remote', '--refs', '--', $sharedUrl, $tagRef)
             if ($tags) { $branchRef = $tagRef }
@@ -146,7 +183,7 @@ try {
 
     $cliArguments = [System.Collections.Generic.List[string]]::new()
     foreach ($argument in $forwardedArguments) { $cliArguments.Add($argument) }
-    $hasExplicitTarget = @($forwardedArguments | Where-Object { $_ -in @('--local', '--github', '--azdo', '--context') -or $_ -like '--local=*' -or $_ -like '--github=*' -or $_ -like '--azdo=*' -or $_ -like '--context=*' }).Count -gt 0
+    $hasExplicitTarget = @($forwardedArguments | Where-Object { $_ -in @('--local', '--github', '--azdo', '--gitlab', '--context') -or $_ -like '--local=*' -or $_ -like '--github=*' -or $_ -like '--azdo=*' -or $_ -like '--gitlab=*' -or $_ -like '--context=*' }).Count -gt 0
     if (-not $hasExplicitTarget) {
         $cliArguments.Add('--local')
         $cliArguments.Add($repositoryPath)

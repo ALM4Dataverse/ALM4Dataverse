@@ -1,6 +1,6 @@
 # Run commands
 
-List, show, watch, read logs for and cancel GitHub and Azure DevOps pipeline or workflow runs.
+List, show, watch, read logs for and cancel GitHub, Azure DevOps and GitLab pipeline or workflow runs.
 
 `run watch` returns one current state snapshot; automation loops should call `run show` or `run logs` explicitly. Cancelling a run is a planned action.
 

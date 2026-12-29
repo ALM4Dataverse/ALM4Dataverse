@@ -82,7 +82,8 @@ load the old file, check the form's library reference, the
 GitHub and Azure DevOps setup share the same optional component-mapping step. It
 appears after **Configure solutions** and helps map source-controlled plug-ins, Code
 Apps, Power Pages code sites, and grouped or bundled web resources into the selected
-solutions.
+solutions. GitLab guided setup does not include this editor; add `mappings`, `codeApps`
+or `codeSites` entries to `alm-config.psd1` manually and run APPLY-CONFIG.
 
 The step is optional: it never blocks **Preview changes** or **Apply changes**. The
 main setup menu shows an amber warning when discovery finds a suitable component that

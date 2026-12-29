@@ -128,7 +128,7 @@ $sourcePaths = @($trackedPaths | Where-Object {
 } | Sort-Object -Unique)
 # The shard runner is a child-process entry point: the parent's coverage cannot observe code
 # that runs in the shard, so it is exercised by tests/Validation.Tests.ps1 instead.
-$coverageExemptPaths = @('setup-azdo.ps1', 'setup-github.ps1', 'scripts/validation-shard.ps1')
+$coverageExemptPaths = @('setup-azdo.ps1', 'setup-github.ps1', 'setup-gitlab.ps1', 'scripts/validation-shard.ps1')
 $coveragePaths = @($sourcePaths | Where-Object {
     $_ -match '\.(ps1|psm1)$' -and
         $_ -notmatch '(^|/)tests/|\.Tests\.(ps1|psm1)$' -and

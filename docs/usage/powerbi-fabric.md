@@ -170,9 +170,9 @@ Before the first deployment:
 
 ## Per-environment configuration
 
-Store target-specific values in GitHub or Azure DevOps for each target:
+Store target-specific values in GitHub, Azure DevOps or GitLab for each target:
 
-- `workspaceIdEnvironmentVariable` names a GitHub or Azure DevOps variable containing the
+- `workspaceIdEnvironmentVariable` names a GitHub, Azure DevOps or GitLab variable containing the
   target workspace GUID (for example `FABRIC_WORKSPACE_SALES`).
 - `parameter.yml` uses `$ENV:VARIABLE_NAME` tokens for values supplied by the platform.
   ALM4Dataverse enables environment-variable replacement automatically.
@@ -194,8 +194,8 @@ For example, with workspace variable `FABRIC_WORKSPACE_SALES`:
 | BUILD validation (if Fabric deploys there) | `FABRIC_WORKSPACE_SALES=<validation workspace GUID>` |
 
 - `workspaceIdEnvironmentVariable` names a platform variable or secret holding the
-  target workspace GUID (GitHub environment variables/secrets or Azure DevOps
-  `Environment-<name>` variable groups).
+  target workspace GUID (GitHub environment variables/secrets, Azure DevOps
+  `Environment-<name>` variable groups, or GitLab environment-scoped project variables).
 - `parameter.yml` supports fabric-cicd `$ENV:NAME` tokens. ALM4Dataverse enables the
   `enable_environment_variable_replacement` feature for you; each `$ENV:NAME` token
   resolves from the plain environment variable `NAME`, which the platform supplies for
@@ -222,7 +222,7 @@ and `FAB_*`) are rejected for both workspace GUID and `$ENV:` parameter names.
 
 Fabric deployment reuses the existing pipeline identity. The child Fabric CLI process
 receives the configured service-principal credentials (client secret, federated token
-file, or a GitHub Actions OIDC token exchange) in an isolated Fabric CLI home directory,
+file, a GitHub Actions OIDC token exchange or a GitLab OIDC id token) in an isolated Fabric CLI home directory,
 or uses its Azure CLI sign-in mode when only a local `az login` session is available.
 Federated assertions are resolved again before each workspace deployment so multi-workspace
 runs use fresh short-lived tokens. Credentials and tokens are never written to repository

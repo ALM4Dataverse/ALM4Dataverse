@@ -56,7 +56,7 @@ from an older shared version to make this judgment.
 
 ## Template Versions And Regeneration
 
-Generated workflows and pipelines embed a **shared template version**. When following a
+Generated workflows, pipelines and the GitLab `.gitlab-ci.yml` embed a **shared template version**. When following a
 moving branch crosses a template-version change, outdated workflows and pipelines stop with an
 upgrade message until you regenerate them with `APPLY-CONFIG` (or
 `setup --apply-config`) using the new shared tooling. Fixed versions never meet this
@@ -103,8 +103,8 @@ for the command reference.
 - **Everyone:** never hand-edit generated workflows and pipelines to chase a template
   change. Regenerate them from configuration so the pin, the templates and the generated
   files agree.
-- **Shared repository copy:** an unmodified fork or Azure Repos copy should usually be
-  fast-forwarded from upstream. Use pull-request tracking only when the copy has local
+- **Shared repository copy:** an unmodified fork, Azure Repos copy or GitLab shared project
+  should usually be fast-forwarded from upstream. Use pull-request tracking only when the copy has local
   changes or policy requires review. See
   [Keep A Shared Copy Up To Date](../usage/shared-repository.md#keep-a-shared-copy-up-to-date).
 

@@ -1038,6 +1038,9 @@ function Get-SetupLauncherProviderKey {
     if ($Provider -eq 'Azure DevOps') {
         return 'azdo'
     }
+    if ($Provider -eq 'GitLab') {
+        return 'gitlab'
+    }
     return 'github'
 }
 
@@ -1376,7 +1379,7 @@ function Initialize-SetupWebHost {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][ValidateSet('Azure DevOps', 'GitHub')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('Azure DevOps', 'GitHub', 'GitLab')][string]$Provider,
         [Parameter()][string]$ProductVersion = 'Development',
         [Parameter()][string]$Title = 'ALM4Dataverse setup',
         [Parameter()][string]$Reference = 'stable',

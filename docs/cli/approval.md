@@ -2,10 +2,13 @@
 
 Review and act on pending deployment approvals for the selected target.
 
-Approving and rejecting are planned actions and follow the normal confirmation rules. Use `--pending` with `approval list` to filter the queue.
+Approving and rejecting are planned actions and follow the normal confirmation rules. Use `--pending` with `approval list` to filter the queue. For GitLab, approve or reject pending deployments in the GitLab environment UI; `approval approve` and `approval reject` report that direct submission is not implemented.
 
 `approve` and `reject` work only for Azure DevOps, where they act as the signed-in user. On GitHub they
-return `unsupported_provider_feature`; approve or reject the deployment on the workflow run's page instead. Don't run an
+return `unsupported_provider_feature`; approve or reject the deployment on the workflow run's page instead.
+GitLab also returns `unsupported_provider_feature`; approve or reject the deployment in the GitLab
+environment interface. On GitLab, review pending environment deployments and approvals in the project's
+**Deployments** and protected-environment screens. Don't run an
 AI agent in a session that belongs to a deployment approver. See
 [what an agent can reach](../concepts/ai-agents.md#decide-what-the-agent-can-reach).
 

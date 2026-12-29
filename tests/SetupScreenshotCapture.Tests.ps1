@@ -86,7 +86,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object { $_.Name -eq 'azdo-branch-strategy' }).Provider | Should -Be 'azdo'
         foreach ($scene in $scenes) {
             $scene.Name | Should -Not -BeNullOrEmpty
-            $scene.Provider | Should -BeIn @('common', 'github', 'azdo')
+            $scene.Provider | Should -BeIn @('common', 'github', 'azdo', 'gitlab')
             $scene.ExpectedText | Should -Not -BeNullOrEmpty
             $scene.Rows | Should -BeGreaterThan 0
         }
@@ -104,6 +104,18 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'azdo-menu-version-gated'
         $captureSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -Raw
         $captureSource | Should -Match "(?s)Summary = 'Requires Dataverse: Yes'.*?UnavailableReason = \(& \`$gatedStepReason 'Configure Dataverse requirement' @\('dataverse-requirement'\)\)"
+        $scenes.Name | Should -Contain 'gitlab-setup-overview'
+        $scenes.Name | Should -Contain 'gitlab-branch-editor'
+        $scenes.Name | Should -Contain 'gitlab-environment-credentials'
+        $scenes.Name | Should -Contain 'gitlab-deployment-strategy'
+        $scenes.Name | Should -Contain 'gitlab-solutions-editor'
+        $scenes.Name | Should -Contain 'gitlab-deployment-environment-editor'
+        $scenes.Name | Should -Contain 'gitlab-deployment-environment-form'
+        $scenes.Name | Should -Contain 'gitlab-solution-form'
+        $scenes.Name | Should -Contain 'gitlab-authentication-picker'
+        $scenes.Name | Should -Contain 'gitlab-promotion-picker'
+        $scenes.Name | Should -Contain 'gitlab-project-selection'
+        $scenes.Name | Should -Contain 'gitlab-branch-remove-confirmation'
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
         $scenes.Name | Should -Contain 'github-menu-unavailable-shared-repository'
@@ -959,6 +971,18 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'azdo-project-selection'
         $listedScenes | Should -Contain 'azdo-main-repository-selection'
         $listedScenes | Should -Contain 'azdo-shared-repository-selection'
+        $listedScenes | Should -Contain 'gitlab-setup-overview'
+        $listedScenes | Should -Contain 'gitlab-branch-editor'
+        $listedScenes | Should -Contain 'gitlab-environment-credentials'
+        $listedScenes | Should -Contain 'gitlab-deployment-strategy'
+        $listedScenes | Should -Contain 'gitlab-solutions-editor'
+        $listedScenes | Should -Contain 'gitlab-deployment-environment-editor'
+        $listedScenes | Should -Contain 'gitlab-deployment-environment-form'
+        $listedScenes | Should -Contain 'gitlab-solution-form'
+        $listedScenes | Should -Contain 'gitlab-authentication-picker'
+        $listedScenes | Should -Contain 'gitlab-promotion-picker'
+        $listedScenes | Should -Contain 'gitlab-project-selection'
+        $listedScenes | Should -Contain 'gitlab-branch-remove-confirmation'
         $listedScenes | Should -Contain 'azdo-apply-changes'
         $listedScenes | Should -Contain 'github-menu-new-repository'
         $listedScenes | Should -Contain 'azdo-menu-existing-repository'

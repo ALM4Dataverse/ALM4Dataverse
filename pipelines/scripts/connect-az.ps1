@@ -24,6 +24,9 @@ else {
 }
 $script:AlmCloudConfiguration = $cloud
 $env:AZURE_AUTHORITY_HOST = $cloud.AuthorityHostWithSlash
+# GitLab exposes its OIDC token as an environment variable; materialize it for
+# Azure CLI and Az PowerShell before checking AZURE_FEDERATED_TOKEN_FILE.
+$null = Initialize-AlmGitLabFederatedTokenFile
 
 $clientId = $env:AZURE_CLIENT_ID
 $tenantId = $env:AZURE_TENANT_ID
@@ -90,6 +93,15 @@ $azCommand = Get-Command -Name 'az' -ErrorAction Stop
 & $azCommand cloud set -n $cloud.AzureEnvironment
 if ($LASTEXITCODE -ne 0) {
     throw "Azure CLI could not select cloud '$($cloud.AzureEnvironment)' (exit code $LASTEXITCODE)."
+}
+if ($IsWindows -and [string]::Equals([string]$env:GITLAB_CI, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+    # Some GitLab-hosted Windows runner profiles cannot use DPAPI token-cache
+    # encryption; the job signs in again each run, so disable encrypted
+    # persistence before login without changing GitHub or Azure DevOps jobs.
+    & $azCommand config set core.encrypt_token_cache=false --output none
+    if ($LASTEXITCODE -ne 0) {
+        throw "Azure CLI could not disable token cache encryption (exit code $LASTEXITCODE)."
+    }
 }
 & $azCommand @azLoginArguments
 if ($LASTEXITCODE -ne 0) {

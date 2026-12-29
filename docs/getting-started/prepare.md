@@ -17,7 +17,7 @@ ALM4Dataverse deploys. Leave production until test works.
 | **A development environment** containing your app in an unmanaged solution | You, or a Power Platform administrator |
 | **A separate test environment** that nobody would miss if it broke. ALM4Dataverse doesn't create environments | Power Platform administrator |
 | **System Administrator access for you** in both, so setup can add users and assign roles | Power Platform administrator |
-| **A GitHub or Azure DevOps account** that can create a repository, or manage an existing one. See [choose GitHub or Azure DevOps](../setup/platform-limitations.md#choosing-between-github-and-azure-devops) | Whoever runs GitHub or Azure DevOps for your organization |
+| **A GitHub, Azure DevOps or GitLab account** that can create a repository, or manage an existing one. See [choose a platform](../setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab) | Whoever runs GitHub, Azure DevOps or GitLab for your organization |
 | **Permission to create an app registration** in Microsoft Entra ID, or one that somebody has created for each environment | Microsoft Entra administrator |
 | **A licensed service account** in each environment. This is a real user account that will own your flows, not your own account and not the app registration | Microsoft 365 or Power Platform administrator |
 | **The names of your solutions**, and which ones depend on others | You |
@@ -25,7 +25,9 @@ ALM4Dataverse deploys. Leave production until test works.
 
 On Azure DevOps, your organization and your Dataverse environments must be in the same Microsoft Entra
 tenant. On GitHub, a private repository needs a paid plan, because the generated workflows use GitHub
-environments. Check [platform pricing and limits](../setup/platform-pricing-and-limits.md) before you
+environments. On GitLab, runner availability and protected-environment approval rules depend on your
+GitLab edition and runner setup, and GitLab.com accounts need identity verification before CI jobs can
+run. Check [platform pricing and limits](../setup/platform-pricing-and-limits.md) before you
 create anything.
 
 ### Why Two Accounts?
@@ -63,18 +65,19 @@ You don't need to know Git to finish the quickstart, but you'll see these words.
 
 | Word | What it means here |
 | --- | --- |
-| **Repository** | The folder that holds your app's files and their full history, on GitHub or Azure DevOps. |
+| **Repository** | The folder that holds your app's files and their full history, on GitHub, Azure DevOps or GitLab. |
 | **Commit** | One saved set of changes, with a message saying what changed. |
 | **Branch** | A named line of commits. `main` is normally the one you release from. |
 | **Pull request** | A request to add changes to a branch, so somebody can review them first. |
-| **Workflow** (GitHub) or **pipeline** (Azure DevOps) | An automated job. ALM4Dataverse creates EXPORT, BUILD, DEPLOY and IMPORT for you. |
-| **Environment** | Be careful with this one. A *Dataverse* environment holds your app. A *GitHub* environment only holds settings and approval rules for a deployment. |
+| **Workflow** (GitHub) or **pipeline** (Azure DevOps or GitLab) | An automated job. ALM4Dataverse creates EXPORT, BUILD, DEPLOY and IMPORT for you. |
+| **Environment** | Be careful with this one. A *Dataverse* environment holds your app. A *GitHub* or *GitLab* environment only holds settings and approval rules for a deployment. |
 | **Build** | One numbered package made from one commit. The same package goes to test and then production. |
 
 The [glossary](../concepts/glossary.md) has the rest.
 
 ## Next Step
 
-Follow **one** quickstart: [GitHub Actions](quickstart-github.md) or [Azure DevOps](quickstart-azdo.md).
+Follow **one** quickstart: [GitHub Actions](quickstart-github.md), [Azure DevOps](quickstart-azdo.md)
+or [GitLab CI](quickstart-gitlab.md).
 To see it first, watch the
 [one-minute walkthrough](https://youtu.be/H9ZIdWoJZZ4).

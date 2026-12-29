@@ -9,7 +9,7 @@ and reports gaps as configuration warnings, without injecting or rewriting proje
 files.
 
 Open **Advanced > Static analysis** in guided setup to exclude folders, turn an ecosystem off or change its
-rules. The CLI covers the common choices:
+rules. GitHub Actions, Azure DevOps and GitLab guided setup offer the same editor. The CLI covers the common choices:
 
 ```powershell
 ./alm4d.ps1 static-analysis set --npm on --dotnet on --exclude 'legacy/*'

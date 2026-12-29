@@ -1,6 +1,22 @@
 $script:Alm4dEphemeralPaths = [System.Collections.Generic.List[string]]::new()
 $script:Alm4dGitAuthPaths = [System.Collections.Generic.List[string]]::new()
 
+function Get-Alm4dGitLabBaseUrl {
+    <#
+    .SYNOPSIS
+        Returns the GitLab instance base URL used for repository and API operations.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    foreach ($name in @('ALM_GITLAB_URL', 'GITLAB_URL', 'CI_SERVER_URL')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim().TrimEnd('/') }
+    }
+    return 'https://gitlab.com'
+}
+
 function Get-Alm4dTargetDescriptor {
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -13,12 +29,13 @@ function Get-Alm4dTargetDescriptor {
     if ($Global.Local) { $selectors += 'local' }
     if ($Global.GitHub) { $selectors += 'github' }
     if ($Global.AzDo) { $selectors += 'azdo' }
+    if ($Global.GitLab) { $selectors += 'gitlab' }
     if ($Global.Context) { $selectors += 'context' }
     if ($selectors.Count -eq 0) {
-        Stop-Alm4d -ExitCode 2 -Code 'target_required' -Message 'A target is required.' -Hint 'Pass --local <path>, --github <owner>/<repo>, --azdo <org>/<project>/<repo> or --context <name>.'
+        Stop-Alm4d -ExitCode 2 -Code 'target_required' -Message 'A target is required.' -Hint 'Pass --local <path>, --github <owner>/<repo>, --azdo <org>/<project>/<repo>, --gitlab <group>/<project> or --context <name>.'
     }
     if ($selectors.Count -gt 1) {
-        Stop-Alm4d -ExitCode 2 -Code 'multiple_targets' -Message 'Specify only one target selector.' -Hint 'Choose one of --local, --github, --azdo or --context.'
+        Stop-Alm4d -ExitCode 2 -Code 'multiple_targets' -Message 'Specify only one target selector.' -Hint 'Choose one of --local, --github, --azdo, --gitlab or --context.'
     }
 
     if ($Global.Context) {
@@ -57,6 +74,19 @@ function Get-Alm4dTargetDescriptor {
         $parts = $full.Split('/', 2)
         return @{ Mode = 'GitHub'; Provider = 'GitHub'; Path = ''; Repository = "$($parts[0])/$($parts[1])"; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = [string]$Global.Ref; ConfigSource = ''; ContextName = '' }
     }
+    if ($Global.GitLab) {
+        $full = ([string]$Global.GitLab).Trim().Trim('/')
+        if ($full -notmatch '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message "GitLab target '$full' must use group/project format, including nested groups."
+        }
+        if ($Global.ConfigSource) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--config-source is supported only with local targets.'
+        }
+        $parts = @($full.Split('/'))
+        $projectName = $parts[-1]
+        $groupPath = ($parts[0..($parts.Count - 2)] -join '/')
+        return @{ Mode = 'GitLab'; Provider = 'GitLab'; Path = ''; Repository = $full; Owner = $groupPath; RepoName = $projectName; Organization = $groupPath; Project = ''; Ref = [string]$Global.Ref; ConfigSource = ''; ContextName = '' }
+    }
     $parts = @(([string]$Global.AzDo).Split('/'))
     if ($parts.Count -ne 3 -or @($parts | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message "Azure DevOps target '$($Global.AzDo)' must use organization/project/repository format."
@@ -70,6 +100,19 @@ function Get-Alm4dTargetDescriptor {
 function Get-Alm4dProviderFromGitUrl {
     param([string]$Url)
     if ([string]::IsNullOrWhiteSpace($Url)) { return @{} }
+    $gitLabBase = Get-Alm4dGitLabBaseUrl
+    $gitLabHost = ([uri]$gitLabBase).Host
+    $escapedHost = [regex]::Escape($gitLabHost)
+    $match = [regex]::Match($Url, "(?i)(?:https?://|ssh://)?(?:[^/@]+@)?${escapedHost}[:/](?<path>[^/]+(?:/[^/]+)+?)(?:\.git)?/?$")
+    if ($match.Success) {
+        $projectPath = ($match.Groups['path'].Value -replace '\.git$', '').Trim('/')
+        $parts = @($projectPath.Split('/'))
+        if ($parts.Count -ge 2) {
+            $projectName = $parts[-1]
+            $groupPath = ($parts[0..($parts.Count - 2)] -join '/')
+            return @{ Provider = 'GitLab'; Owner = $groupPath; Repository = $projectPath; RepoName = $projectName; Organization = $groupPath; Project = '' }
+        }
+    }
     $match = [regex]::Match($Url, '(?i)github\.com[:/](?<owner>[^/]+)/(?<repo>[^/]+?)(?:\.git)?/?$')
     if ($match.Success) {
         return @{ Provider = 'GitHub'; Owner = $match.Groups['owner'].Value; Repository = "$($match.Groups['owner'].Value)/$($match.Groups['repo'].Value)"; RepoName = $match.Groups['repo'].Value; Organization = $match.Groups['owner'].Value; Project = '' }
@@ -119,6 +162,9 @@ function Get-Alm4dRepositoryUrl {
     }
     if ($Descriptor.Mode -eq 'AzDo') {
         return Get-Alm4dAzureDevOpsRepositoryUrl -Organization $Descriptor.Organization -Project $Descriptor.Project -Repository $Descriptor.RepoName
+    }
+    if ($Descriptor.Mode -eq 'GitLab') {
+        return "$(Get-Alm4dGitLabBaseUrl)/$($Descriptor.Repository).git"
     }
     return ''
 }
@@ -283,6 +329,7 @@ function Resolve-Alm4dTarget {
         $configuredProvider = [string]$target.Config['provider']
         if ($configuredProvider -ieq 'GitHub') { $target.Provider = 'GitHub' }
         elseif ($configuredProvider -ieq 'azDO' -or $configuredProvider -ieq 'AzureDevOps') { $target.Provider = 'azDO' }
+        elseif ($configuredProvider -ieq 'GitLab') { $target.Provider = 'GitLab' }
     }
     if (-not $target.DefaultBranch -and $target.Config.ContainsKey('branches') -and $target.Config['branches'] -is [System.Collections.IDictionary]) {
         $branchNames = @($target.Config['branches'].Keys)
@@ -327,10 +374,11 @@ function Get-Alm4dCallerTemplateVersion {
     $files = @(
         Get-ChildItem -LiteralPath (Join-Path $root '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath (Join-Path $root 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $root -Filter '.gitlab-ci.yml' -File -ErrorAction SilentlyContinue
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
-        $match = [regex]::Match($content, '(?im)(?:shared-template-version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
+        $match = [regex]::Match($content, '(?im)(?:shared-template-version|shared_template_version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
         if ($match.Success) { return $match.Groups['version'].Value }
     }
     return ''
@@ -348,7 +396,8 @@ function Get-Alm4dVersionState {
     $ref = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')
     if ([string]::IsNullOrWhiteSpace($ref)) { $ref = [string]$Target.Ref }
     $callerTemplateVersion = Get-Alm4dCallerTemplateVersion -Target $Target
-    $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion
+    $requiredCapability = if ($Target.Provider -eq 'GitLab' -or ([string](Get-Alm4dMapValue -Map $Target.Config -Key 'provider') -ieq 'GitLab')) { 'gitlab' } else { '' }
+    $resolvedProfile = Resolve-AlmVersionProfile -Ref $ref -CallerTemplateVersion $callerTemplateVersion -RequiredCapability $requiredCapability
     # Offer only releases whose workflows and pipelines this checkout can generate.
     $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $resolvedProfile)
     $compatibleUpgrades = @(Get-AlmSetupCompatiblePinOptions -PinOptions @($upgradeOptions | ForEach-Object { [string]$_.Label }))

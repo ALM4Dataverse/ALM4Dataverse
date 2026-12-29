@@ -133,7 +133,8 @@ never restores one for you.
 - **The packages.** A Git tag identifies a build but doesn't contain it, and retention rules delete
   old packages. Keep each production build, and any baseline you test against, for longer than your
   recovery window. See [GitHub Release
-  cleanup](../usage/building-releases.md#github-release-cleanup), or set retention in Azure DevOps.
+  cleanup](../usage/building-releases.md#github-release-cleanup), or set retention in Azure DevOps
+  and GitLab projects.
 - **The evidence.** Keep run logs,
   [receipts](../usage/deployment-assurance.md#receipts-and-recovery) and approvals for as long as an
   incident review might need them.

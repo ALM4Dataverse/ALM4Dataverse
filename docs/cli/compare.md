@@ -2,7 +2,7 @@
 
 Request read-only Environment Analysis that compares the selected environment with the deployed baseline and latest candidate build.
 
-COMPARE never changes Dataverse. The generated report is marked PREVIEW and may identify surfaces it cannot assess.
+COMPARE never changes Dataverse. The generated report is marked PREVIEW and may identify surfaces it cannot assess. GitLab comparison jobs use the same analysis and update their report as a job artifact.
 
 ## Commands
 

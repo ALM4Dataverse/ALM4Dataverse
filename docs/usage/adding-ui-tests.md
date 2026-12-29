@@ -34,8 +34,9 @@ hurt. [Testing](../concepts/testing.md) explains what they prove and which check
 - One or more dedicated test accounts in the same Microsoft Entra tenant. Each account
   needs a username and either a password with an authenticator app TOTP seed or a
   certificate. See [Set up test accounts](#set-up-test-accounts).
-- Permission to write GitHub environment secrets/variables or Azure DevOps
-  `Environment-<name>` variable-group values.
+- Permission to write GitHub environment secrets/variables, Azure DevOps
+  `Environment-<name>` variable-group values or GitLab environment-scoped protected project
+  variables.
 
 > [!WARNING]
 > **Do not use password-only test accounts.** Strongly prefer **Password + TOTP** or
@@ -321,15 +322,18 @@ tests. On GitHub Actions, every EXPORT, DEPLOY, IMPORT and TEST run attaches it 
 extract it and open the stage folder's `index.html`; no Playwright installation is
 needed. To browse traces locally instead, run `npx playwright show-trace
 <path-to-trace.zip>`. On Azure DevOps, the HTML report and JUnit results are published
-artifacts and the stage results also appear on the pipeline's **Tests** tab.
+artifacts and the stage results also appear on the pipeline's **Tests** tab. On GitLab CI,
+EXPORT, DEPLOY, IMPORT and TEST jobs publish `playwright-report/` and `playwright-results/`
+artifacts and link them from the job summary.
 
 `playwright.failOperation = $true` stops EXPORT or DEPLOY; `$false` reports and
 continues. A manual DEV run always fails the workflow or pipeline when tests fail.
 
 ## Manual DEV run
 
-Use the generated **TEST** workflow (GitHub Actions) or **TEST** pipeline (Azure
-DevOps). Choose the application branch whose `Dev-<branch>` environment should run,
+Use the generated **TEST** workflow (GitHub Actions), **TEST** pipeline (Azure
+DevOps) or GitLab `test` job (run a pipeline with `ALM_OPERATION=test`). Choose the
+application branch whose `Dev-<branch>` environment should run,
 and optionally enter a Playwright `--grep` filter. The run uploads an HTML report and
 JUnit results, and fails when tests fail even if `failOperation` is `false`.
 
@@ -370,8 +374,9 @@ pwsh ./pipelines/scripts/run-playwright-tests.ps1 `
 ## Security
 
 - Use dedicated test accounts with the least privilege your tests need.
-- Store passwords, TOTP seeds, certificates and PFX passwords only in GitHub or Azure
-  DevOps secret storage.
+- Store passwords, TOTP seeds, certificates and PFX passwords only in GitHub, Azure
+  DevOps or GitLab secret storage. On GitLab use environment-scoped masked variables; mark
+  them protected only when every branch that needs them is protected.
 - Never log, screenshot or commit `.auth` files, credentials, certificates or TOTP
   seeds.
 - Exclude production unless the team explicitly accepts the risk; opt-in is the

@@ -1,7 +1,7 @@
 # Why ALM4Dataverse
 
 ALM4Dataverse builds one numbered package from reviewed source and promotes it through your
-environments on GitHub Actions or Azure DevOps. That suits applications with several solutions,
+environments on GitHub Actions, Azure DevOps or GitLab CI. That suits applications with several solutions,
 compiled code, configuration data or scripts that must release together. If yours is a single
 solution with none of those, you may not need it.
 
@@ -17,19 +17,20 @@ it does and what stays with you](responsibilities.md) and a trial on one of your
 - **Build your own** if you need something ALM4Dataverse can't do, and you have people to maintain it for years.
 
 > [!IMPORTANT]
-> **Check approvals before you choose GitHub.** For a private repository, GitHub enforces required reviewers only on
+> **Check approvals before you choose a platform.** For GitHub private repositories, GitHub enforces required reviewers only on
 > Enterprise Cloud. On Pro or Team, ALM4Dataverse can check that a build passed the previous stage, but nothing stops
-> one person from releasing alone. Azure DevOps includes approval checks. See [choosing between
-> them](../setup/platform-limitations.md#choosing-between-github-and-azure-devops).
+> one person from releasing alone. Azure DevOps includes approval checks. On GitLab, protected-environment
+> approval rules depend on your edition or plan. See [choosing between
+> them](../setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab).
 
 ## Choose A Route
 
 | What you need | Power Platform Pipelines | ALM4Dataverse | Your own shared pipelines |
 | --- | --- | --- | --- |
-| **Who starts a release** | Makers, from inside Power Apps | Anyone you allow to run a workflow or pipeline | Whatever you design |
+| **Who starts a release** | Makers, from inside Power Apps | Anyone you allow to run a workflow, pipeline or GitLab job | Whatever you design |
 | **What one release carries** | One solution, with its connection references and environment variables | Several solutions in dependency order, plus data, compiled code, scripts and other configured items | Whatever you build |
 | **Source review before release** | Separate; the solution comes from the development environment | The package is built from a commit; you configure the pull-request rules | You build the packaging step |
-| **Production approval** | Extensions and delegated deployments | Azure DevOps checks, or GitHub required reviewers if your plan includes them | The same platform controls |
+| **Production approval** | Extensions and delegated deployments | Azure DevOps checks, GitHub required reviewers if your plan includes them, or GitLab protected-environment approval rules if your edition includes them | The same platform controls |
 | **What makers do differently** | Choose a stage and deploy | Export to Git, then follow [the team's release route](how-your-team-works.md) | Whatever you design |
 | **Target requirements** | Managed Environments with premium use rights | No Managed Environments requirement | No Managed Environments requirement |
 | **What you maintain** | Pipeline host and permissions | Git platform, identities, hooks and shared-version updates | All of that, and the release code itself |
@@ -139,8 +140,8 @@ place, but it **doesn't reach a pinned application until that application moves 
 - **Use configuration or hooks before a fork.** A fork can hold [organization-wide
   defaults](../config/alm-config.md#advanced-fork-configuration), but you then have to merge every
   upstream release.
-- **Count your shared copies on Azure DevOps.** Setup imports one into each project, and each needs
-  updating.
+- **Count your shared copies on Azure DevOps and GitLab.** Setup imports or clones one into each
+  project, and each needs updating.
 
 See [Versioning And Pinning](versioning-and-pinning.md) for how to choose a pin.
 
@@ -183,9 +184,11 @@ that's enough. Then reduce what you'd have to solve in a hurry:
 
 - [Create a shared copy you control](../usage/shared-repository.md#create-a-shared-repository) and pin a
   tested version. On GitHub, applications can use the public repository directly, so you might not
-  have a copy yet.
+  have a copy yet. GitLab applications clone a shared GitLab project, so keep a controlled copy to
+  survive a share, fork or pin problem.
 - Remember that a copy doesn't include everything. Jobs also install PowerShell modules, the Power
-  Platform CLI and, on Azure DevOps, Marketplace extensions.
+  Platform CLI and, on Azure DevOps, Marketplace extensions. GitLab jobs clone the shared project into
+  `alm`; each job installs its own .NET, Python and tool dependencies into the runner user's cache.
 - Have somebody practice diagnosing a failed deployment before a real one depends on it.
 
 ## How To Leave
@@ -208,7 +211,7 @@ Another Route](#run-it-beside-another-route).
 ## Try It On One Application
 
 Choose an application that includes the difficult part: a second solution, compiled code or a data
-change. Follow the [GitHub](../getting-started/quickstart-github.md) or [Azure
-DevOps](../getting-started/quickstart-azdo.md) quickstart with a pinned release. Deploy to test,
-deploy the same build again and practice one recovery. If that saves less work than your current
-route costs, keep the current route.
+change. Follow the [GitHub](../getting-started/quickstart-github.md), [Azure
+DevOps](../getting-started/quickstart-azdo.md) or [GitLab CI](../getting-started/quickstart-gitlab.md)
+quickstart with a pinned release. Deploy to test, deploy the same build again and practice one
+recovery. If that saves less work than your current route costs, keep the current route.

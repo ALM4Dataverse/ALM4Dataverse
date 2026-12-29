@@ -503,6 +503,44 @@ function Test-AlmEnvironmentVariablesFileFromGitHubApi {
     return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String((([string]$response.content) -replace '\s', '')))
 }
 
+function Test-AlmEnvironmentVariablesFileFromGitLabApi {
+    <#
+    .SYNOPSIS
+        Reads a repository file at an optional branch through the GitLab repository files API.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter()][string]$Branch = ''
+    )
+
+    $apiUrl = [Environment]::GetEnvironmentVariable('CI_API_V4_URL')
+    $projectId = [Environment]::GetEnvironmentVariable('CI_PROJECT_ID')
+    $token = [Environment]::GetEnvironmentVariable('GITLAB_TOKEN')
+    if ([string]::IsNullOrWhiteSpace($token)) { $token = [Environment]::GetEnvironmentVariable('GL_TOKEN') }
+    $tokenHeader = 'Authorization'
+    if ([string]::IsNullOrWhiteSpace($token)) {
+        $token = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN')
+        $tokenHeader = 'JOB-TOKEN'
+    }
+    if ([string]::IsNullOrWhiteSpace($apiUrl) -or [string]::IsNullOrWhiteSpace($projectId) -or [string]::IsNullOrWhiteSpace($token)) {
+        return $null
+    }
+    $encodedPath = [Uri]::EscapeDataString($Path)
+    $ref = if ([string]::IsNullOrWhiteSpace($Branch)) { [Environment]::GetEnvironmentVariable('CI_COMMIT_REF_NAME') } else { $Branch }
+    $uri = "$($apiUrl.TrimEnd('/'))/projects/$([Uri]::EscapeDataString($projectId))/repository/files/$encodedPath/raw"
+    if (-not [string]::IsNullOrWhiteSpace($ref)) {
+        $uri += "?ref=$([Uri]::EscapeDataString($ref))"
+    }
+    $headers = if ($tokenHeader -eq 'Authorization') { @{ Authorization = "Bearer $token" } } else { @{ $tokenHeader = $token } }
+    $response = Invoke-AlmRestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
+    if ($null -eq $response) {
+        throw "GitLab did not return file content for environment variables file '$Path'."
+    }
+    return [string]$response
+}
+
 function Get-AlmEnvironmentVariablesFileContent {
     <#
     .SYNOPSIS
@@ -526,6 +564,10 @@ function Get-AlmEnvironmentVariablesFileContent {
         if ($null -ne $apiContent) {
             return $apiContent
         }
+        $apiContent = Test-AlmEnvironmentVariablesFileFromGitLabApi -Path $normalizedPath
+        if ($null -ne $apiContent) {
+            return $apiContent
+        }
         throw "Environment variables file '$normalizedPath' was not found in '$RepositoryRoot'."
     }
 
@@ -542,6 +584,18 @@ function Get-AlmEnvironmentVariablesFileContent {
             if (-not [string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) {
                 $extraHeader = @('-c', "http.extraheader=AUTHORIZATION: bearer $($env:SYSTEM_ACCESSTOKEN)")
             }
+            else {
+                $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_TOKEN')
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GL_TOKEN') }
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_PAT') }
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('GITLAB_PUSH_TOKEN') }
+                $gitLabUserName = if (-not [string]::IsNullOrWhiteSpace($gitLabToken)) { 'oauth2' } else { 'gitlab-ci-token' }
+                if ([string]::IsNullOrWhiteSpace($gitLabToken)) { $gitLabToken = [Environment]::GetEnvironmentVariable('CI_JOB_TOKEN') }
+                if (-not [string]::IsNullOrWhiteSpace($gitLabToken)) {
+                    $gitLabBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${gitLabUserName}:$gitLabToken"))
+                    $extraHeader = @('-c', "http.extraheader=AUTHORIZATION: basic $gitLabBasic")
+                }
+            }
             & git -C $RepositoryRoot @extraHeader fetch --depth 1 origin "refs/heads/$Branch" 2>&1 | Out-Null
             $fetchExitCode = $LASTEXITCODE
             if ($fetchExitCode -eq 0) {
@@ -557,6 +611,10 @@ function Get-AlmEnvironmentVariablesFileContent {
     }
 
     $apiContent = Test-AlmEnvironmentVariablesFileFromGitHubApi -Path $normalizedPath -Branch $Branch
+    if ($null -ne $apiContent) {
+        return $apiContent
+    }
+    $apiContent = Test-AlmEnvironmentVariablesFileFromGitLabApi -Path $normalizedPath -Branch $Branch
     if ($null -ne $apiContent) {
         return $apiContent
     }
@@ -723,7 +781,7 @@ function Test-AlmEnvironmentValueNameIsReserved {
         'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
     )
     if ($reservedNames -icontains $Name) { return $true }
-    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'FAB_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'FAB_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_', 'CI_', 'GITLAB_', 'KUBERNETES_')) {
         if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
@@ -748,7 +806,10 @@ function Assert-AlmEnvironmentValueNameAllowed {
 function Set-AlmEnvironmentValue {
     <#
     .SYNOPSIS
-        Applies one resolved value to the process and, on GitHub, to GITHUB_ENV.
+        Applies one resolved value to the process, to GITHUB_ENV on GitHub and, when a
+        caller sets GITLAB_ENV, to that GitLab dotenv file. The generated GitLab job
+        runs later scripts in the same PowerShell process, so the process value alone
+        is enough for those jobs.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates process environment variables and the CI job environment file for the current job only.')]
     [CmdletBinding()]
@@ -772,6 +833,9 @@ function Set-AlmEnvironmentValue {
         Add-Content -Path $env:GITHUB_ENV -Value "$Name<<$delimiter"
         Add-Content -Path $env:GITHUB_ENV -Value $Value
         Add-Content -Path $env:GITHUB_ENV -Value $delimiter
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:GITLAB_ENV) -and $Value -notmatch '[\r\n]') {
+        Add-Content -Path $env:GITLAB_ENV -Value "$Name=$Value" -Encoding utf8
     }
 }
 

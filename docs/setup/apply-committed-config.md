@@ -32,8 +32,8 @@ below before merging.
 If `alm4d.ps1` is missing from your clone, copy it from the same ALM4Dataverse release
 into the repository root, or use the matching
 [reviewed setup script](automated-setup.md#run-setup) with `-ApplyConfig`
-(`setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`), adding `-PreviewOnly`
-for preview.
+(`setup-github.ps1 -ApplyConfig`, `setup-azdo.ps1 -ApplyConfig` or
+`setup-gitlab.ps1 -ApplyConfig`), adding `-PreviewOnly` for preview.
 
 ## Run On GitHub Actions
 
@@ -58,6 +58,23 @@ for preview.
 
 If the workflow pushes a branch but cannot open the pull request, open it manually
 from the branch named in the run log. See [GitHub apply permissions and recovery](../config/github-secrets.md#apply-configuration).
+
+## Run On GitLab CI
+
+1. In your application project, open **Build > Pipelines**, choose **Run pipeline** on
+   the default branch, add `ALM_OPERATION=apply-config`, and run it. The `apply-config`
+   job regenerates `.gitlab-ci.yml` and the copied configuration files from the committed
+   `alm-config.psd1` and opens a merge request from a timestamped branch. A manual
+   `apply-config` job is also available in a web pipeline.
+2. Or run `.\setup-gitlab.ps1 -ApplyConfig` from a workstation. Setup shows the generated
+   file changes for review, then lets you choose a direct commit or a merge request and
+   confirm. Add `-PreviewOnly` to list changed files without publishing, or `-Commit` with
+   `-RepositoryFullName` to open a merge request without prompts.
+3. GitLab's job token can usually read the project but may not push branches or open merge
+   requests; provide a masked `GITLAB_TOKEN` or `GITLAB_PUSH_TOKEN` when the apply-config
+   job needs to publish. Review generated `.gitlab-ci.yml` changes with the repository's
+   merge request rules. GitLab setup does not rewrite committed `solutionCheck.enabled` or
+   `buildValidation.baselineRelease` values during Apply.
 
 ## Run On Azure DevOps
 

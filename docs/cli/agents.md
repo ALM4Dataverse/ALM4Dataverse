@@ -31,7 +31,7 @@ Do not guess flags. Read the command's schema entry or `help` first.
 
 ## Always Pass A Target
 
-Repository commands require exactly one of `--local`, `--github`, `--azdo` or
+Repository commands require exactly one of `--local`, `--github`, `--azdo`, `--gitlab` or
 `--context`. There is no implicit working-directory target. Commands that create a
 repository, project or extension use the selector to name the destination.
 
@@ -165,9 +165,10 @@ values with `--secret-file <path>` or `--secret-stdin`. The change set and plan
 contain only a secret slot ID. Apply reads the protected slot, and a successful apply
 deletes it.
 
-`git` prompts, browser sign-in and interactive GitHub and Azure CLI sign-in must be completed before
+`git` prompts, browser sign-in and interactive GitHub, Azure CLI and GitLab CLI sign-in must be completed before
 an unattended run. Check `auth status` or use environment tokens (`GH_TOKEN`,
-`GITHUB_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, `AZURE_DEVOPS_TOKEN`). For a private upstream
+`GITHUB_TOKEN`, `AZURE_DEVOPS_EXT_PAT`, `AZURE_DEVOPS_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`,
+`GITLAB_PAT`). For a private upstream
 GitHub repository, set `UPSTREAM_READ_TOKEN`; `shared upstream releases` and
 `shared update --upstream-ref latest` can then list and select its releases. `doctor --scope
 tools,auth,config` gives a structured readiness report.
@@ -195,8 +196,8 @@ from another unless exported with `plan export` and imported with `plan import`.
   copy from upstream after planning and confirmation. Rebase, reset and backup plans
   remain blocked with guidance.
 - `approval approve` submits an Azure DevOps approval as the signed-in user. Don't run an
-  agent in a session that belongs to a deployment approver. On GitHub the command isn't
-  implemented; people approve in the environment's review page.
+  agent in a session that belongs to a deployment approver. On GitHub and GitLab the
+  command isn't implemented; people approve in the platform's environment or review page.
 - `run watch` reports one state snapshot; use `run show` or `run logs` when polling
   from an automation loop.
 - `dashboard` (and `dashboard open`) launches an interactive process for a person.

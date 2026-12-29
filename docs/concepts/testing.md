@@ -156,8 +156,9 @@ Run each check at the earliest point where it can give a truthful answer.
 
 Three details catch people out:
 
-- **A pull request doesn't trigger BUILD on GitHub.** The generated workflow checks the pushed branch,
-  not the merged result, and nothing blocks a merge until you require the check. See
+- **A pull request doesn't trigger the generated BUILD on GitHub or GitLab.** The generated
+  GitHub workflow and GitLab branch rules check the pushed branch, not the merged result, so
+  nothing blocks a merge until you require the check. See
   [Use BUILD As A Merge Gate](../usage/building-releases.md#use-build-as-a-merge-gate).
 - **`preDeploy` UI tests exercise the old app.** They run before import, and they're on by default when
   you enable UI tests. Add `postDeploy` to test what you just released. See

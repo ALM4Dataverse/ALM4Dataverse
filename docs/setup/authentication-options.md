@@ -54,9 +54,11 @@ authentication method:
 - **Workload identity federation (WIF, recommended):** the CI platform and Entra exchange
   a short-lived token, so no client secret is stored. WIF requires the exact issuer and
   subject for the selected repository and environment or service connection: do not
-  copy one from another repository. See the
-  [GitHub federated credential setup](../config/github-secrets.md#entra-id-federated-credential-setup)
-  or [Azure DevOps service connection reference](../config/azdo-environment-service-connection.md).
+  copy one from another repository. On GitLab, the federated credential subject names
+  the branch while environment-scoped variables select the application. See the
+  [GitHub federated credential setup](../config/github-secrets.md#entra-id-federated-credential-setup),
+  [Azure DevOps service connection reference](../config/azdo-environment-service-connection.md)
+  or [GitLab variables and secrets](../config/gitlab-variables.md#workload-identity-federation-recommended).
 - **Client secret:** the application signs in with a stored secret. Track its expiry and
   rotate it before it expires; existing secret values cannot be retrieved.
 

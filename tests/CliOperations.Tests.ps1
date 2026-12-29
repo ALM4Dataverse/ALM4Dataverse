@@ -412,7 +412,7 @@ Describe 'alm4d provider operations with mocked APIs' {
             }
             $auth = Invoke-Alm4dCli -Arguments @('auth', 'status', '--output', 'json') -StateDir $StateDir
             $auth.ExitCode | Should -Be 0
-            $auth.Envelope.data.providers.Count | Should -Be 2
+            $auth.Envelope.data.providers.Count | Should -Be 3
             $doctor = Invoke-Alm4dCli -Arguments @('doctor', '--output', 'json') -StateDir $StateDir
             $doctor.ExitCode | Should -Be 0
             $doctor.Envelope.data.findings.Count | Should -BeGreaterThan 2

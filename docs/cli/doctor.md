@@ -1,6 +1,7 @@
 # Doctor commands
 
 Check local tools, platform authentication, configuration, platform readiness and PAC availability in one read-only report.
+Authentication checks include GitHub, Azure DevOps and GitLab credentials.
 
 A doctor finding is a readiness result, not an exit failure. Inspect `data.healthy` and the findings table.
 

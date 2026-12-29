@@ -470,7 +470,7 @@ Describe 'alm4d provider adapters in isolation' {
             $script:azHasGroup = $true
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'NEW' -Remove
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'SECRET' -Value 'hidden' -Secret $true
-            { Set-Alm4dProviderValue -Target @{ Provider = '' } -Environment 'TEST' -Name 'X' -Value 'v' } | Should -Throw '*GitHub or Azure DevOps target*'
+            { Set-Alm4dProviderValue -Target @{ Provider = '' } -Environment 'TEST' -Name 'X' -Value 'v' } | Should -Throw '*GitHub, Azure DevOps or GitLab target*'
         }
 
         It 'handles dispatch and provider-query errors' {
@@ -482,7 +482,7 @@ Describe 'alm4d provider adapters in isolation' {
             $plan.target.provider = 'azDO'
             { Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'export'; branch = 'main' } -Target $target } | Should -Throw '*was not found*'
             $plan.target.provider = 'Other'
-            { Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'export'; branch = 'main' } -Target $target } | Should -Throw '*requires a GitHub or Azure DevOps target*'
+            { Invoke-Alm4dPipelineDispatch -Plan $plan -Payload @{ operation = 'export'; branch = 'main' } -Target $target } | Should -Throw '*requires a GitHub, Azure DevOps or GitLab target*'
             { Invoke-Alm4dPipelineCancel -Plan $plan -Payload @{ runId = '1' } -Target $target } | Should -Throw '*requires a provider target*'
         }
 
@@ -495,7 +495,7 @@ Describe 'alm4d provider adapters in isolation' {
             { Invoke-Alm4dProviderQuery -Target $target -Query @{ Kind = 'identity'; Name = 'missing' } } | Should -Throw '*not found*'
             { Invoke-Alm4dProviderQuery -Target $target -Query @{ Kind = 'value'; Environment = '' } } | Should -Throw '*requires --environment*'
             { Invoke-Alm4dProviderQuery -Target $target -Query @{ Kind = 'other' } } | Should -Throw '*Unsupported provider query*'
-            { Invoke-Alm4dProviderQuery -Target @{ Provider = '' } -Query @{ Kind = 'value'; Environment = 'TEST' } } | Should -Throw '*configured GitHub or Azure DevOps target*'
+            { Invoke-Alm4dProviderQuery -Target @{ Provider = '' } -Query @{ Kind = 'value'; Environment = 'TEST' } } | Should -Throw '*configured GitHub, Azure DevOps or GitLab target*'
         }
 
         It 'handles GitHub identity binding, secret rotation and shared actions' {

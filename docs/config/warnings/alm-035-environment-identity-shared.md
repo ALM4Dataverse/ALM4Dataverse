@@ -10,9 +10,9 @@ A compromised or misconfigured credential or account in one environment can affe
 
 ## Solution
 
-In guided setup, open **Choose branches and environments** and give each environment its own deployment service principal and service account. Update the GitHub environment or Azure DevOps service connection credentials, and grant each identity only the access its environment needs. Alternatively update the platform credentials and Microsoft Entra ID configuration directly.
+In guided setup, open **Choose branches and environments** (GitHub and Azure DevOps) or the **Configured branches** table (GitLab) and give each environment its own deployment service principal and service account. Update the GitHub environment, Azure DevOps service connection or GitLab environment-scoped project variables, and grant each identity only the access its environment needs. Alternatively update the platform credentials and Microsoft Entra ID configuration directly.
 
-**Why BUILD cannot assess this offline:** which service principal and service account each environment uses comes from the live GitHub environment or Azure DevOps service connection credentials, not from `alm-config.psd1` or another repository file. BUILD cannot see those platform credentials and marks the rule unassessed.
+**Why BUILD cannot assess this offline:** which service principal and service account each environment uses comes from the live GitHub environment, Azure DevOps service connection or GitLab project variables, not from `alm-config.psd1` or another repository file. BUILD cannot see those platform credentials and marks the rule unassessed.
 
 See [authentication options](../../setup/authentication-options.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an accepted warning.

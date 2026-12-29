@@ -22,8 +22,8 @@ For example, from a source checkout:
 
 The release package `alm4d-cli.zip` contains the same `cli`, `setup`,
 `pipelines/scripts`, `copy-to-your-repo` folders, `alm-config-defaults.psd1` and the
-generated `setup-github.ps1` and `setup-azdo.ps1` scripts. Extract it and run
-`cli/bin/alm4d.ps1`; no installer writes outside the extracted folder.
+generated `setup-github.ps1`, `setup-azdo.ps1` and `setup-gitlab.ps1` scripts. Extract it
+and run `cli/bin/alm4d.ps1`; no installer writes outside the extracted folder.
 
 Application repositories receive a root `alm4d.ps1` launcher from `copy-to-your-repo`.
 It reads the application's committed configuration, fetches the configured shared
@@ -108,6 +108,8 @@ Pass exactly one target selector on repository commands:
   there and is meant for local checkouts.
 - `--azdo <organization>/<project>/<repository>` behaves the same way for Azure
   DevOps.
+- `--gitlab <group>/<project>` behaves the same way for GitLab, including nested groups.
+  Use `ALM_GITLAB_URL` or `GITLAB_URL` for a self-hosted GitLab instance.
 - `--context <name>` resolves a target saved with `alm4d context use`.
 
 There is no implicit current-directory target. A local checkout resolves its
@@ -208,7 +210,7 @@ not change the target repository or platform resources. Some
 session and lifecycle commands marked `No` still change local CLI state: `context use`
 and `context remove` save or remove a target, `change-set remove` discards staged work,
 `plan import` writes an imported plan to local state, and `auth login`/`auth logout`
-change GitHub or Azure DevOps CLI sign-in sessions.
+change GitHub, Azure DevOps or GitLab CLI sign-in sessions.
 
 Configuration commands use resource-group verbs consistently: `list`, `show`, `add`,
 `set`, `remove`, plus resource-specific verbs such as `solution move`, `solution code-site add`, `hook set` and
@@ -247,8 +249,8 @@ keys stay visible and are preserved when another key changes.
 These options and rules apply across command groups unless a group page says otherwise.
 
 - **Targets.** Commands whose target is Required accept exactly one of `--local <path>`,
-  `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or
-  `--context <name>`. See [Targets](#targets).
+  `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`,
+  `--gitlab <group>/<project>`, or `--context <name>`. See [Targets](#targets).
 - **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`.
   JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation.
   Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
@@ -348,7 +350,11 @@ application. An EXPORT with changes already triggers BUILD.
 ./cli/bin/alm4d.ps1 change-set plan release-run
 ```
 
-Use the BUILD **run ID**, not the display version or the DEPLOY run ID. Azure DevOps requires a numeric ID. GitHub also accepts a release tag or exact BUILD name. Omitting `--build` on GitHub selects the latest successful build, which can change between stages. The examples above are independent requests; requesting a build doesn't wait for it to finish. See [deployment commands](deploy.md).
+Use the BUILD **run ID**, not the display version or the DEPLOY run ID. Azure DevOps and
+GitLab require a numeric ID. GitHub also accepts a release tag or exact BUILD name.
+Omitting `--build` on GitHub selects the latest successful build, which can change between
+stages. The examples above are independent requests; requesting a build doesn't wait for
+it to finish. See [deployment commands](deploy.md).
 
 Inspect runs and approvals with `run list`, `run show`, `run logs`, `run cancel`,
 `approval list`, `approval show`, `approval approve` and `approval reject`. Cancelling
@@ -371,8 +377,9 @@ The `run watch` command reports the current run state once rather than streaming
 ## Authentication And Secrets
 
 The CLI reads existing platform sign-in sessions and environment credentials. Set
-`GH_TOKEN` or `GITHUB_TOKEN` for GitHub, and `AZURE_DEVOPS_EXT_PAT` or
-`AZURE_DEVOPS_TOKEN` for Azure DevOps, or sign in with `gh auth login` and `az login`.
+`GH_TOKEN` or `GITHUB_TOKEN` for GitHub, `AZURE_DEVOPS_EXT_PAT` or
+`AZURE_DEVOPS_TOKEN` for Azure DevOps, and `GITLAB_TOKEN`, `GL_TOKEN` or `GITLAB_PAT`
+for GitLab. Sign in with `gh auth login`, `az login` or `glab auth login`.
 Microsoft Entra and Dataverse-operating commands use the Azure CLI session. Check
 availability with:
 

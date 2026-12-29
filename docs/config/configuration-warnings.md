@@ -19,8 +19,8 @@ The **Assessed by** column tells you where a warning can appear:
 - **BUILD and setup:** both can decide the rule from configuration, checked-in solution
   files, or project files. BUILD never needs a Dataverse or Git platform connection for
   these rules.
-- **Guided setup (live):** the rule needs live Dataverse, Entra ID, GitHub, or Azure
-  DevOps facts. Guided setup can check it while it has that connection; BUILD reports the
+- **Guided setup (live):** the rule needs live Dataverse, Entra ID, GitHub, Azure DevOps
+  or GitLab facts. Guided setup can check it while it has that connection; BUILD reports the
   rule as not assessed instead of guessing. Each page explains what offline evidence is
   missing.
 - **BUILD:** the rule checks project files during BUILD. Guided setup validates the

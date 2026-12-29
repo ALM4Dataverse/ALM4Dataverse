@@ -4,6 +4,7 @@ Show the resolved platform and repository or plan platform-specific project and 
 These commands use the `provider` command name.
 
 Creation actions produce reviewable plans instead of changing platform resources immediately.
+GitLab project creation is available through `repo create` and `shared create`.
 
 ## Commands
 

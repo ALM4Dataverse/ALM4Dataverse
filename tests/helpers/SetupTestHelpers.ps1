@@ -8,6 +8,7 @@ function Get-SetupProviderAst {
     $providerKey = switch ([System.IO.Path]::GetFileNameWithoutExtension($EntryPoint)) {
         'setup-azdo' { 'AzDo' }
         'setup-github' { 'GitHub' }
+        'setup-gitlab' { 'GitLab' }
         default { throw "Unknown setup entrypoint '$EntryPoint'." }
     }
     $setupRoot = Join-Path $RepositoryRoot 'setup'

@@ -10,9 +10,9 @@ Deployment preflight or import fails for the affected environment, or the deploy
 
 ## Solution
 
-In guided setup, open **Choose branches and environments** and select each environment's values item to enter the missing values. Alternatively configure the values in **Advanced > Configure environment value sources** or the platform environment storage (GitHub environment variables and secrets, Azure DevOps variable groups, repository variables file or Azure Key Vault), or edit `environmentValueSources` in `alm-config.psd1`.
+In guided setup, open **Choose branches and environments** and select each environment's values item to enter the missing values (GitHub and Azure DevOps), or use **Advanced settings > Environment value sources** in GitLab. Alternatively configure the values in **Advanced > Configure environment value sources** or the platform environment storage (GitHub environment variables and secrets, Azure DevOps variable groups, GitLab environment-scoped project variables, repository variables file or Azure Key Vault), or edit `environmentValueSources` in `alm-config.psd1`. For GitLab, guided setup does not expose the environment values editor; use GitLab project variables or `alm4d value set`.
 
-**Why BUILD cannot assess this offline:** GitHub and Azure DevOps environment variables, connection reference values and secrets live in platform storage or another live value source, not in the application repository. Checking whether each target environment has the required names needs a live platform connection and the live Dataverse discovery result, so BUILD marks the rule unassessed.
+**Why BUILD cannot assess this offline:** GitHub, Azure DevOps and GitLab environment variables, connection reference values and secrets live in platform storage or another live value source, not in the application repository. Checking whether each target environment has the required names needs a live platform connection and the live Dataverse discovery result, so BUILD marks the rule unassessed.
 
 See [Dataverse runtime values](../../setup/dataverse-runtime-values.md) and
 [suppressing warnings](../configuration-warnings.md#suppressing-warnings) to hide an accepted warning.

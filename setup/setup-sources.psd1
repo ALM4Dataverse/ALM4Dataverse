@@ -88,4 +88,13 @@
         'github/branch-aware-setup.ps1'
         'github/dashboard.ps1'
     )
+    GitLabBootstrap = @(
+        'gitlab/bootstrap.ps1'
+    )
+    GitLab = @(
+        'gitlab/repository-api.ps1'
+        'gitlab/pipeline-generation.ps1'
+        'gitlab/branch-aware-setup.ps1'
+        'gitlab/dashboard.ps1'
+    )
 }

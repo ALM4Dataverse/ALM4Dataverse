@@ -4,6 +4,10 @@ An application repository holds everything specific to one application: solution
 source, its ALM configuration, data, hooks and the small workflow or pipeline files that run the
 shared automation. This page shows what a typical repository contains after setup and
 a first EXPORT, and who changes each part.
+GitLab CI projects use the [GitLab quickstart](../getting-started/quickstart-gitlab.md) or
+[GitLab manual setup](../setup/gitlab-manual-setup.md): each job clones the shared project
+into `alm` and runs from generated `.gitlab-ci.yml` instead of the GitHub workflow or Azure
+DevOps pipeline folders.
 
 ## Typical Layout
 
@@ -23,14 +27,18 @@ data/
 .github/workflows/              # GitHub Actions workflows: BUILD, EXPORT, IMPORT,
                                 #   DEPLOY-<branch>, CLEANUP-RELEASES
 pipelines/                      # Azure DevOps pipelines: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
+.gitlab-ci.yml                  # GitLab CI pipeline: generated shared jobs for all operations
 ```
 
 Only one platform's files run: `.github/workflows/` on GitHub, `pipelines/` on Azure
-DevOps. Setup generates most workflows or pipelines from `alm-config.psd1`. A small set
-of files is copied as static starters instead: on GitHub, `APPLY-CONFIG.yml` and
-`CLEANUP-RELEASES.yml`; on Azure DevOps, `APPLY-CONFIG.yml`. Setup also copies
-`alm4d.ps1`, `AGENTS.md` and the initial `alm-config.psd1` template. The other platform's
-folder is inert, and you can delete it. Setup adds it back on a re-run.
+DevOps, and `.gitlab-ci.yml` on GitLab. Setup generates most workflows or pipelines from
+`alm-config.psd1`. A small set of files is copied as static starters instead: on GitHub,
+`APPLY-CONFIG.yml` and `CLEANUP-RELEASES.yml`; on Azure DevOps, `APPLY-CONFIG.yml`. On
+GitLab, `.gitlab-ci.yml` is generated and each job clones the shared GitLab project into
+`alm`. Setup also copies `alm4d.ps1`, `AGENTS.md` and the initial `alm-config.psd1`
+template. The other platform's folder is inert, and you can delete it. Setup adds it back
+on a re-run. GitLab setup does not copy GitHub workflow files or the Azure DevOps
+APPLY-CONFIG pipeline because GitLab uses its generated `.gitlab-ci.yml`.
 Additional folders are yours to add, for example `plugins/`, `webresources/` or
 `code-apps/` for components built from source; see
 [Adding Dataverse components](../usage/adding-dataverse-components.md).
@@ -61,8 +69,9 @@ defaults, ownership boundary and warning behavior.
 ## What Never Goes In The Repository
 
 - Client secrets, tokens, passwords or connection strings. Store them in the CI
-  platform; see [GitHub secrets](../config/github-secrets.md) or
-  [Azure DevOps variable groups](../config/azdo-environment-variable-group.md).
+  platform; see [GitHub secrets](../config/github-secrets.md),
+  [Azure DevOps variable groups](../config/azdo-environment-variable-group.md) or
+  [GitLab variables and secrets](../config/gitlab-variables.md).
 - Target-specific values such as connection IDs and Dataverse environment-variable
   values. These are supplied per target at deployment time.
 - Build output, such as `bin/`, `obj/`, `node_modules/` or `dist/`. Add a `.gitignore`

@@ -244,7 +244,7 @@ needs an Azure session, such as Key Vault secret loading or infrastructure modul
 | Default Dataverse connection (`Rnwood.Dataverse.Data.PowerShell` cmdlets work without `-Connection`) | Yes | When BUILD validation is configured | Yes | Yes |
 | `$env:DATAVERSE_URL`, the connected environment's URL | Yes | When BUILD validation is configured | Yes | Yes |
 | PAC CLI authenticated to that environment | Yes | When BUILD validation is configured | Yes | Yes |
-| Azure CLI signed in as the application identity | GitHub only | GitHub, when BUILD validation is configured | Yes when an Azure session is needed | GitHub only |
+| Azure CLI signed in as the application identity | GitHub and GitLab only | GitHub or GitLab, when BUILD validation is configured | Yes when an Azure session is needed | GitHub and GitLab only |
 | Az PowerShell signed in as the application identity | No | No | Yes when `requiresDataverse` is `$true` or an Azure session is needed | No |
 
 Az PowerShell and Azure CLI sessions have no subscription selected. Select one
@@ -312,6 +312,9 @@ target's other settings:
 - **Azure DevOps:** add variables to the target's `Environment-<name>` variable group.
   Non-secret variables are available automatically; list each secret in the template's
   `secretVariables` parameter. See [variable groups](../config/azdo-environment-variable-group.md#secret-values).
+- **GitLab CI:** add environment-scoped project variables for the target environment.
+  Non-secret variables are available to jobs that attach that environment; mark secrets as
+  masked/protected where GitLab supports it. See [GitLab variables and secrets](../config/gitlab-variables.md).
 
 Azure DevOps exposes variable names in uppercase on the runner. Windows environment
 variables are case-insensitive, but read names in uppercase if you also run hooks on

@@ -114,7 +114,7 @@ function Test-AlmFabricEnvironmentNameReserved {
         'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
     )
     if ($reservedNames -icontains $Name) { return $true }
-    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'FAB_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'ACTIONS_', 'FAB_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_', 'CI_', 'GITLAB_', 'KUBERNETES_')) {
         if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
@@ -742,6 +742,7 @@ function Resolve-AlmFabricAuthentication {
         }
     }
 
+    $null = Initialize-AlmGitLabFederatedTokenFile
     $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
     if ($federatedTokenFile -match '^\$\(.+\)$') {
         $federatedTokenFile = $null

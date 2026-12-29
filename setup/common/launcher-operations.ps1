@@ -56,7 +56,7 @@ function New-SetupLauncherOperationResult {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter(Mandatory)][ValidateSet('SignIn', 'ListRepositories')][string]$Operation,
-        [Parameter(Mandatory)][ValidateSet('github', 'azdo')][string]$Provider,
+        [Parameter(Mandatory)][ValidateSet('github', 'azdo', 'gitlab')][string]$Provider,
         [Parameter()][bool]$SignedIn,
         [Parameter()][AllowEmptyString()][string]$Account = '',
         [Parameter()][object[]]$Repositories = @(),
@@ -79,12 +79,12 @@ function Get-SetupLauncherPrerequisite {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][ValidateSet('github', 'azdo')][string]$Provider
+        [Parameter(Mandatory)][ValidateSet('github', 'azdo', 'gitlab')][string]$Provider
     )
 
     $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
     $portableGitAvailable = $false
-    if ($Provider -eq 'azdo' -and $isWindowsHost) {
+    if ($Provider -in @('azdo', 'gitlab') -and $isWindowsHost) {
         $portableGitPath = Join-Path `
             (Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\Modules') `
             'Git\bin\git.exe'
@@ -101,6 +101,12 @@ function Get-SetupLauncherPrerequisite {
         @(
             [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $false }
             [ordered]@{ id = 'gh'; name = 'GitHub CLI'; command = 'gh'; installableOnWindows = $true }
+        )
+    }
+    elseif ($Provider -eq 'gitlab') {
+        @(
+            [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $true }
+            [ordered]@{ id = 'glab'; name = 'GitLab CLI'; command = 'glab'; installableOnWindows = $false }
         )
     }
     else {
@@ -124,7 +130,7 @@ function Get-SetupLauncherPrerequisite {
             }
             $prerequisiteAvailable = $null -ne $application -or $cachedApplicationAvailable
             $setupWillInstall = $isWindowsHost -and $requirement.installableOnWindows
-            if ($Provider -eq 'azdo' -and $requirement.id -eq 'git') {
+            if ($Provider -in @('azdo', 'gitlab') -and $requirement.id -eq 'git') {
                 $setupWillInstall = $setupWillInstall -and -not $portableGitAvailable
             }
             else {

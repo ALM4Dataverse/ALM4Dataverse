@@ -1,12 +1,14 @@
 # Guided Setup
 
 This page explains every stage of the setup wizard. **For a first deployment, follow the
-[GitHub](../getting-started/quickstart-github.md) or [Azure DevOps](../getting-started/quickstart-azdo.md)
-quickstart instead.** It tells you which answers to give. Come back here when you add environments, change
+[GitHub](../getting-started/quickstart-github.md), [Azure DevOps](../getting-started/quickstart-azdo.md)
+or [GitLab CI](../getting-started/quickstart-gitlab.md) quickstart instead.** It tells you which answers to give. Come back here when you add environments, change
 settings or want to know what a step does.
 
 The wizard creates or selects the resources your release needs, writes `alm-config.psd1` and generates the
-workflows or pipelines. It doesn't create Dataverse environments.
+workflows or pipelines. It doesn't create Dataverse environments. For creating resources without the wizard,
+see [GitHub manual setup](github-manual-setup.md), [Azure DevOps manual setup](azdo-manual-setup.md) or
+[GitLab CI manual setup](gitlab-manual-setup.md).
 
 ## Before You Start
 
@@ -31,9 +33,12 @@ accounts and connections you need. Two points matter only for particular setups:
   Platform environments instead and also accepts an environment ID. See
   [Dataverse requirement](dataverse-requirement.md).
 
-For the rights you need on each platform, see [GitHub plan limitations](github-manual-setup.md#github-licence-limitations)
-or [Azure DevOps organization requirements](azdo-organisation-requirements.md). GitHub setup uses the GitHub CLI and asks
-for its `workflow` permission.
+For the rights you need on each platform, see [GitHub plan limitations](github-manual-setup.md#github-licence-limitations),
+[Azure DevOps organization requirements](azdo-organisation-requirements.md) or
+[GitLab manual setup](gitlab-manual-setup.md). GitHub setup uses the GitHub CLI and asks
+for its `workflow` permission. GitLab setup reads `GITLAB_TOKEN`, `GL_TOKEN` or
+`GITLAB_PAT`, or asks the signed-in GitLab CLI for the token; GitLab.com accounts also
+need identity verification before CI jobs can run.
 
 > [!CAUTION]
 > Use separate application identities for production and non-production. Standard setup
@@ -118,6 +123,18 @@ If you created a shared repository during selection, its initial history already
 For GitHub, review **Configure GitHub deployment strategy** first. Its choices control
 credential storage and promotion; available approvals depend on your GitHub plan. See
 the [credential and promotion reference](../config/github-secrets.md#approach-comparison).
+For GitLab, guided setup opens an overview with **Configured branches** and **Solutions**
+tables and a **Setup options** form instead of the step map used by GitHub and Azure DevOps.
+Use **Setup options** to set the shared project and ref, promotion mode, protected
+environments, Dataverse requirement and job runners. Development environments must use
+`Dev-<branch>` and BUILD validation environments must use `Build-<branch>`; setup writes
+those names. See [GitLab variables and secrets](../config/gitlab-variables.md). GitLab
+guided setup can create or select an application project, create environments and
+environment-scoped variables, and add a federated credential when an existing Entra
+application is visible through the Azure CLI. It does not create Entra applications,
+Dataverse application users or Dataverse roles, so prepare those before running setup as
+described in [GitLab CI manual setup](gitlab-manual-setup.md#1-prepare-application-identities);
+its Preview lists generated file changes.
 
 Before configuring branches, review **Configure Dataverse requirement** above this step.
 It defaults to **Yes** when every environment includes Dataverse. Choose **No** for a
@@ -309,9 +326,9 @@ also shows active configuration warnings and errors in a bar whose **Review warn
 and errors** action opens the review, where rows open setup steps or suppress accepted
 warnings directly. See [configuration warnings](../config/configuration-warnings.md).
 
-On both GitHub and Azure DevOps, setup asks about a backup branch for a shared-repository
+On GitHub and Azure DevOps, setup asks about a backup branch for a shared-repository
 Rebase or Reset before Preview and creates it during Apply, immediately before the history
-rewrite. Neither platform backs up application-repository commits or pull requests. A
+rewrite. None of the platforms backs up application-repository commits or pull requests. A
 backup preserves only the shared repository's history, not secrets, Entra changes,
 Dataverse users or role assignments.
 
@@ -340,11 +357,14 @@ Check the summary against the application repository. Find `alm-config.psd1`, th
 For GitHub, supply target-specific values using the
 [environment checklist](github-variables.md). For Azure DevOps, supply values using
 [variable groups](../config/azdo-environment-variable-group.md) and add approvers to
-each `<environment> deployment approvers` team; setup initially adds only you.
+each `<environment> deployment approvers` team; setup initially adds only you. For
+GitLab, supply environment-scoped project variables using the
+[GitLab variables checklist](gitlab-variables.md).
 
-Then follow the [GitHub quickstart](../getting-started/quickstart-github.md#5-export-your-app)
-or [Azure DevOps quickstart](../getting-started/quickstart-azdo.md#5-export-your-app)
-to export solutions, check the build and deploy it to test. A build before the first
+Then follow the [GitHub quickstart](../getting-started/quickstart-github.md#5-export-your-app),
+[Azure DevOps quickstart](../getting-started/quickstart-azdo.md#5-export-your-app) or
+[GitLab CI quickstart](../getting-started/quickstart-gitlab.md#5-export-your-app) to
+export solutions, check the build and deploy it to test. A build before the first
 export can fail because solution source is not present yet. Configure branch policies or
 PR validation separately; setup does not create them.
 
@@ -397,8 +417,8 @@ repository's project.
 
 From the launcher, add `--console` for the terminal menu or `--apply-config` to regenerate
 workflow or pipeline files instead of editing settings. The downloaded setup scripts use
-PowerShell switches instead: pass `-Console` to `setup-github.ps1` or `setup-azdo.ps1`
-(for example `.\setup-azdo.ps1 -Console`) to use the terminal menu. See
+PowerShell switches instead: pass `-Console` to `setup-github.ps1`, `setup-azdo.ps1` or
+`setup-gitlab.ps1` (for example `.\setup-azdo.ps1 -Console`) to use the terminal menu. See
 [the terminal menu](run-setup-script.md#use-the-terminal-instead-of-a-browser) and
 [Apply a Committed Configuration](apply-committed-config.md).
 

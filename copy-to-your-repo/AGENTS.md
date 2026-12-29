@@ -16,6 +16,9 @@ the version in use:
 - **Azure DevOps:** the `ref` of the `ALM4Dataverse` repository resource in
   `pipelines/*.yml`. Without a `ref`, it is the default branch of the shared repository
   in the same Azure DevOps project; read the `docs` folder there.
+- **GitLab CI:** `ALM_SHARED_REF` in `.gitlab-ci.yml` (the shared GitLab project is
+  `ALM_SHARED_REPOSITORY`); read the matching tag or commit in that shared project or the
+  `docs` folder there.
 
 To read a page for a release version, replace `/stable/` with `/<version>/` in its
 link, for example `/v1.38.0/`. Use `/latest/` for the main branch preview.
@@ -40,18 +43,19 @@ link, for example `/v1.38.0/`. Use `/latest/` for the main branch preview.
   projects belong to this application. Edit them freely; EXPORT rewrites records in the
   configured `data` folders.
 - Supported `alm-config.psd1` settings that guided setup exposes should be changed
-   through setup so validation, ownership reporting and both platform flows stay aligned.
+   through setup so validation, ownership reporting and all platform flows stay aligned.
   Run `./alm4d.ps1` for CLI help or `./alm4d.ps1 setup` to open setup for the application's configured shared version.
   Values that setup reports as preserved are still supported; edit them manually and
   keep the comments that explain their contract. If a fork adds a new configuration key,
   expose and classify it in the fork's setup source as described in the shared
   [maintainer guide](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/.github/contributing/maintainers.md#configuration-format-changes).
-- Application workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
-  from `alm-config.psd1`; editing them directly is not supported and they carry a shared
-  template version that stops stale files. Change `alm-config.psd1`, commit it, and
-  apply it again to regenerate them: the repository's APPLY-CONFIG pipeline or workflow
-  commits the regenerated files for you, or run `setup-github.ps1 -ApplyConfig` /
-  `setup-azdo.ps1 -ApplyConfig` locally. See
+- Application workflows and pipelines (`.github/workflows/`, `pipelines/` and
+  `.gitlab-ci.yml`) are generated from `alm-config.psd1`; editing them directly is not
+  supported and they carry a shared template version that stops stale files. Change
+  `alm-config.psd1`, commit it, and apply it again to regenerate them: the repository's
+  APPLY-CONFIG pipeline, workflow or GitLab `apply-config` job commits the regenerated
+  files for you, or run `setup-github.ps1 -ApplyConfig`, `setup-azdo.ps1 -ApplyConfig` or
+  `setup-gitlab.ps1 -ApplyConfig` locally. See
   [re-running setup](https://alm4dataverse.github.io/stable/usage/updating/#re-run-setup-carefully).
 
 The [repository layout](https://alm4dataverse.github.io/stable/concepts/application-repository/)
@@ -76,6 +80,7 @@ BUILD runs the full packaging checks when the change is pushed; review its resul
 ## Rules
 
 - Never add credentials, tokens, connection strings or environment-specific secrets to
-  source control. They belong in the CI platform's secrets or variable groups.
+  source control. They belong in the CI platform's secrets, variable groups or
+  environment-scoped GitLab project variables.
 - Prefer the shared documentation and this repository's existing configuration over
   assumptions.

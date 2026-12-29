@@ -8,7 +8,7 @@ Describe 'CI output provider detection' {
         $script:savedEnvironment = @{}
         foreach ($name in @(
                 'GITHUB_ACTIONS', 'TF_BUILD', 'GITHUB_STEP_SUMMARY', 'GITHUB_PATH', 'GITHUB_ENV',
-                'AGENT_TEMPDIRECTORY', 'ALM_CI_DEBUG'
+                'GITLAB_CI', 'GITLAB_ENV', 'AGENT_TEMPDIRECTORY', 'ALM_CI_DEBUG'
             )) {
             $script:savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             [Environment]::SetEnvironmentVariable($name, $null)
@@ -190,6 +190,34 @@ Describe 'CI output provider detection' {
         Add-AlmCiPath -Directory '/opt/tools'
         $messages | Should -Contain '##vso[task.prependpath]/opt/tools'
         { Set-AlmCiSecret -Value "two`nlines" } | Should -Throw '*single-line*'
+    }
+
+    It 'sets environment variables through GitHub, Azure and GitLab channels' {
+        $githubEnv = Join-Path $TestDrive 'github-env.txt'
+        $gitlabEnv = Join-Path $TestDrive 'gitlab.env'
+        $messages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $messages.Add([string]$Object[0]) }
+        $oldValue = [Environment]::GetEnvironmentVariable('ALM_CI_VARIABLE_TEST')
+        try {
+            $env:GITHUB_ENV = $githubEnv
+            $env:TF_BUILD = 'True'
+            Set-AlmCiVariable -Name 'ALM_CI_VARIABLE_TEST' -Value '100%value'
+            [Environment]::GetEnvironmentVariable('ALM_CI_VARIABLE_TEST') | Should -Be '100%value'
+            (Get-Content -LiteralPath $githubEnv -Raw) | Should -Match 'ALM_CI_VARIABLE_TEST=100%value'
+            $messages | Should -Contain '##vso[task.setvariable variable=ALM_CI_VARIABLE_TEST]100%AZP25value'
+
+            $env:GITHUB_ENV = $null
+            $env:TF_BUILD = $null
+            $env:GITLAB_CI = 'true'
+            $env:GITLAB_ENV = $gitlabEnv
+            Set-AlmCiVariable -Name 'ALM_CI_VARIABLE_TEST' -Value 'gitlab-value'
+            (Get-Content -LiteralPath $gitlabEnv -Raw) | Should -Match 'ALM_CI_VARIABLE_TEST=gitlab-value'
+
+            { Set-AlmCiVariable -Name 'ALM_CI_VARIABLE_TEST' -Value "line1`nline2" } | Should -Throw '*single-line*'
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('ALM_CI_VARIABLE_TEST', $oldValue)
+        }
     }
 }
 

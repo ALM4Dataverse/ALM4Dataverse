@@ -36,7 +36,7 @@ they [ship in solutions](../components/copilot-studio.md).
 **Check which approvals apply.** Microsoft's preview
 [CMR projects](https://learn.microsoft.com/en-us/copilot/managed-runtime/projects/overview) have their own
 deployment targets and approvals. ALM4Dataverse doesn't manage them, and CMR doesn't support them for
-external artifacts. The approval that counts here is the one on your Azure DevOps or GitHub
+external artifacts. The approval that counts here is the one on your Azure DevOps, GitHub or GitLab
 [deployment environment](../concepts/approvals-and-releases.md). A CMR project target is also not a
 separate environment: test and production share one Power Platform environment, and a test target gets no
 data of its own. ALM4Dataverse deploys to a different environment for each target.
@@ -214,9 +214,9 @@ CMR_CONNECTION_REF_customer_contacts = {"shared-ref":"<target-connection-id>"}
 
 Characters other than letters, digits and underscores in the app key are replaced with
 underscores, so app key `customer-contacts` becomes `CMR_CONNECTION_REF_customer_contacts`.
-GitHub actions accept the unprefixed variable or an environment-prefixed variable such
-as `TEST_MAIN_CMR_CONNECTION_REF_customer_contacts`; Azure DevOps variable groups expose
-the runtime name directly.
+GitHub actions and GitLab environment-scoped variables accept the unprefixed variable or an
+environment-prefixed variable such as `TEST_MAIN_CMR_CONNECTION_REF_customer_contacts`;
+Azure DevOps variable groups expose the runtime name directly.
 
 The key is the repository-owned `key` from `cmrApps`, not the source app ID or target
 app ID. It is one stable logical key used by every target environment even when DEV
@@ -391,13 +391,13 @@ cmrApps = @(
 ## Per-environment prerequisites
 
 Every configured DEV, BUILD validation and deployment target needs the values in
-this section. Setup and deployment check GitHub or Azure DevOps storage where they can
+this section. Setup and deployment check GitHub, Azure DevOps or GitLab storage where they can
 and warn when a prerequisite is missing:
 
 - Each `$(ENV_VAR)` placeholder used in `roleAssignments`, `displayName`,
   `connectionReferenceOverrides`, `appSettings` or a declared `configurationFiles`
   source file is required per environment. Setup detects both ordinary variables and
-  existing secrets in GitHub or Azure DevOps.
+  existing secrets in GitHub, Azure DevOps or GitLab.
 - `CMR_CONNECTION_REF_<app-key>` is required when the exported source app metadata
   (`cmr-apps/<key>/ms.config.json`) uses shared connections. Its JSON value maps
   connection reference names to target connection IDs. Setup can only check this after
@@ -409,8 +409,9 @@ and warn when a prerequisite is missing:
   checked instead of blocking configuration.
 
 Configured CMR prerequisite runtime names are included in generated GitHub
-`secrets-json` bindings and generated Azure DevOps pipeline `secretVariables` lists, so
-storing a CMR prerequisite as a normal variable or a secret both work.
+`secrets-json` bindings, generated Azure DevOps pipeline `secretVariables` lists, and
+GitLab environment-scoped project variables, so storing a CMR prerequisite as a normal
+variable or a secret both work.
 
 ### Identity and permissions
 
@@ -454,7 +455,9 @@ checks the shared configuration rules, artifact metadata, cloud and deployment-m
 combinations, display names and connection-reference mappings. When
 `requiresDataverse = $false`, deployment validation does not require a service-account
 UPN, and Azure DevOps deployment and analysis stages skip Azure sign-in unless an
-operation needs it, such as loading Key Vault secrets. Environment Analysis can also plan
+operation needs it, such as loading Key Vault secrets. GitLab deployment and analysis
+jobs also sign in only when the target needs Azure or Dataverse; WIF uses the job's
+`ALM_OIDC_TOKEN` materialized to `AZURE_FEDERATED_TOKEN_FILE`. Environment Analysis can also plan
 configured infrastructure modules and signs in for that; DEPLOY rejects configured
 infrastructure modules when `requiresDataverse = $false`.
 

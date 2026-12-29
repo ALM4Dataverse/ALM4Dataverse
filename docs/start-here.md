@@ -9,8 +9,8 @@ read next.
 | --- | --- |
 | See it working | [One-minute video](https://youtu.be/H9ZIdWoJZZ4) |
 | Decide whether it suits us | [Why ALM4Dataverse](concepts/why-alm4dataverse.md) compares it with Power Platform Pipelines and with building your own |
-| Choose GitHub or Azure DevOps | [Choosing between them](setup/platform-limitations.md#choosing-between-github-and-azure-devops) |
-| Deploy my first app | [Prepare](getting-started/prepare.md), then follow the [GitHub](getting-started/quickstart-github.md) or [Azure DevOps](getting-started/quickstart-azdo.md) quickstart |
+| Choose a platform | [Choosing between them](setup/platform-limitations.md#choosing-between-github-azure-devops-and-gitlab) |
+| Deploy my first app | [Prepare](getting-started/prepare.md), then follow the [GitHub](getting-started/quickstart-github.md), [Azure DevOps](getting-started/quickstart-azdo.md) or [GitLab CI](getting-started/quickstart-gitlab.md) quickstart |
 | Know what my team will have to do | [How your team works](concepts/how-your-team-works.md) |
 
 You don't need to know Git, YAML or PowerShell for the quickstart.
@@ -48,7 +48,7 @@ Then check [what stays your responsibility](concepts/responsibilities.md).
 | Edit configuration by hand, then regenerate files | [Apply a committed configuration](setup/apply-committed-config.md) |
 | Script changes | [CLI overview](cli/overview.md) |
 | Let a coding agent make changes | [What an agent may reach](concepts/ai-agents.md), then [using the CLI from agents](cli/agents.md) |
-| Create the resources without the wizard | [GitHub](setup/github-manual-setup.md) or [Azure DevOps](setup/azdo-manual-setup.md) manual setup |
+| Create the resources without the wizard | [GitHub](setup/github-manual-setup.md), [Azure DevOps](setup/azdo-manual-setup.md) or [GitLab CI](setup/gitlab-manual-setup.md) manual setup |
 | Change how a release runs | [Hooks](usage/writing-hooks.md) and the [pipeline reference](config/pipelines.md) |
 
 These pages describe the current release. To see which version your application uses, run

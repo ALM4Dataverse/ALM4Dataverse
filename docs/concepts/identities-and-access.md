@@ -11,7 +11,7 @@ loses access when you release.
 
 | Identity | What it does | What it needs | What breaks when it's wrong |
 | --- | --- | --- | --- |
-| **Setup identity** | Your own account, while you run setup | Rights in Entra ID, GitHub or Azure DevOps, and Dataverse | Setup can't create or check something. Running pipelines aren't affected |
+| **Setup identity** | Your own account, while you run setup | Rights in Entra ID, GitHub, Azure DevOps or GitLab, and Dataverse | Setup can't create or check something. Running pipelines aren't affected |
 | **Application identity**, which appears in Dataverse as an **application user** | Signs in from the pipeline, imports solutions, applies settings and turns flows on | A Dataverse security role in each environment, permission to use the flows' connections, plus extra API roles for some features | The deployment fails |
 | **Service account** (process owner) | Owns the flows and other processes after deployment | A license, a security role and access to the connections | Flows can't be turned on, or stop running later |
 | **Connection owner** | The account a connection signs in as. Normally the service account | Permission in the receiving system | The deployment succeeds and the flow's action is refused |
@@ -49,7 +49,7 @@ Keep the production identity out of developer tools and
 
 | | Workload identity federation (WIF) | Client secret |
 | --- | --- | --- |
-| What's stored | Nothing secret. Entra ID trusts a short-lived token from the pipeline | A password for the application, in GitHub or Azure DevOps |
+| What's stored | Nothing secret. Entra ID trusts a short-lived token from the pipeline | A password for the application, in GitHub, Azure DevOps or GitLab |
 | What can leak | No reusable credential | A credential that works from anywhere until it's revoked |
 | What stops it working | A rename or other change that alters the trusted name, because it must match exactly | The secret expires |
 | Use it | By default | When WIF isn't available |
@@ -60,8 +60,10 @@ Repositories set to
 [deploy without Dataverse](../setup/dataverse-requirement.md) on Azure DevOps use client secrets.
 
 WIF removes the stored secret. It doesn't limit who can use the identity: any job allowed to use the
-GitHub environment or Azure DevOps service connection can sign in. Someone who can change workflows,
-pipelines, hooks or `alm-config.psd1` on a deployment branch can change what runs with that access.
+GitHub environment, Azure DevOps service connection or GitLab environment can sign in. GitLab ID
+tokens use a branch-scoped subject, so add the federated credential for each branch that runs jobs in
+that environment. Someone who can change workflows, pipelines, hooks or `alm-config.psd1` on a
+deployment branch can change what runs with that access.
 Protect the branch and restrict the environment as described in [Access and
 approval](responsibilities.md#access-and-approval).
 
@@ -111,7 +113,8 @@ flow](settings-and-connections.md#test-permission-before-go-live) with that acco
 date. An expired secret breaks a pipeline that nobody has changed. To rotate without an outage:
 
 1. Add a new secret to the application.
-2. Update the matching GitHub environment or Azure DevOps service connection.
+2. Update the matching GitHub environment, Azure DevOps service connection or GitLab
+   environment-scoped project variable.
 3. Prove it works with a job that signs in to that environment. A
    [COMPARE](../usage/environment-analysis.md) run (**PREVIEW**) signs in without changing anything.
 4. Remove the old secret.
@@ -140,10 +143,12 @@ these before the first release to each environment:
 | Permission for each connection's account in the receiving system | The owner of that system |
 | Entra ID security groups, Dataverse teams and business units | Identity or environment administrator |
 | Azure access for plug-ins and Key Vault | Azure administrator |
-| Deployment approvers | The release owner, in GitHub or Azure DevOps |
+| Deployment approvers | The release owner, in GitHub, Azure DevOps or GitLab |
 
 Setup can create the application, its application user, the service account's Dataverse user and
-their roles when your own account is allowed to. It shows manual steps when it isn't.
+their roles when your own account is allowed to, for GitHub and Azure DevOps. GitLab setup uses an
+existing Entra application and Dataverse application user; prepare those and their roles first. It
+shows manual steps when it can't create something.
 
 ## Decide Who Gains Or Loses Access
 

@@ -85,8 +85,8 @@ the import, approves itself or shows only a green tick, nobody has accepted the 
 - **Fix first:** put the [approval](approvals-and-releases.md) before deployment and keep it for
   decisions a person can judge. Automate the rest.
 
-GitHub or Azure DevOps enforces the approval. ALM4Dataverse's manual gate tags on GitHub enforce
-order only.
+GitHub, Azure DevOps or GitLab enforces the approval. ALM4Dataverse's manual gate tags on GitHub and
+manual promotion on GitLab enforce order only.
 
 ### Release Everything The App Needs
 

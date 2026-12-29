@@ -292,15 +292,15 @@ function ConvertFrom-Alm4dGlobalArguments {
     param([AllowEmptyCollection()][string[]]$Arguments = @())
 
     $global = @{
-        Output = $null; StateDir = $null; Local = $null; GitHub = $null; AzDo = $null; Context = $null
+        Output = $null; StateDir = $null; Local = $null; GitHub = $null; AzDo = $null; GitLab = $null; Context = $null
         Ref = $null; ChangeSet = $null; Publish = $null; ConfigSource = $null; SourceLocal = $null; SourceGitHub = $null
-        SourceAzDo = $null; SourceRef = $null; Yes = $false; NoInput = $false; Verbose = $false
+        SourceAzDo = $null; SourceGitLab = $null; SourceRef = $null; Yes = $false; NoInput = $false; Verbose = $false
         Quiet = $false; Help = $false
     }
     $remaining = [System.Collections.Generic.List[string]]::new()
     $valueOptions = @(
-        'output', 'state-dir', 'local', 'github', 'azdo', 'context', 'ref', 'change-set', 'publish', 'config-source',
-        'source-local', 'source-github', 'source-azdo', 'source-ref'
+        'output', 'state-dir', 'local', 'github', 'azdo', 'gitlab', 'context', 'ref', 'change-set', 'publish', 'config-source',
+        'source-local', 'source-github', 'source-azdo', 'source-gitlab', 'source-ref'
     )
     $flagOptions = @('yes', 'no-input', 'verbose', 'quiet', 'json', 'ndjson', 'help')
 
@@ -347,6 +347,7 @@ function ConvertFrom-Alm4dGlobalArguments {
             'local' { $global.Local = $value }
             'github' { $global.GitHub = $value }
             'azdo' { $global.AzDo = $value }
+            'gitlab' { $global.GitLab = $value }
             'context' { $global.Context = $value }
             'ref' { $global.Ref = $value }
             'change-set' { $global.ChangeSet = $value }
@@ -355,6 +356,7 @@ function ConvertFrom-Alm4dGlobalArguments {
             'source-local' { $global.SourceLocal = $value }
             'source-github' { $global.SourceGitHub = $value }
             'source-azdo' { $global.SourceAzDo = $value }
+            'source-gitlab' { $global.SourceGitLab = $value }
             'source-ref' { $global.SourceRef = $value }
         }
     }

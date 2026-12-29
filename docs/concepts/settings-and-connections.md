@@ -21,8 +21,9 @@ and check that the values took effect.
 
 Then decide where your team keeps the per-target values:
 
-- **GitHub or Azure DevOps variables and secrets are the recommended default.** Each target has its
-  own, and they can hold secrets. A reviewer won't see a change to them in a pull request.
+- **GitHub, Azure DevOps or GitLab variables and secrets are the recommended default.** Each target
+  has its own, and they can hold secrets. A reviewer won't see a change to them in a pull request.
+  On GitLab they are environment-scoped project variables.
 - **A repository JSON file** suits non-sensitive values that you want reviewed like code. Everything
   in it stays in Git history. Keep it on a branch that doesn't build, so changing a value doesn't
   affect build versions.
@@ -108,8 +109,8 @@ Before a release that adds or changes a setting, confirm that:
 
 - every new connection reference has a connection ID for this target
 - every new environment variable has a value for this target
-- each secret is delivered to the deployment as well as stored. Neither GitHub nor
-  Azure DevOps passes secrets on automatically. Setup
+- each secret is delivered to the deployment as well as stored. GitHub, Azure DevOps and GitLab do
+  not pass secrets on automatically. Setup
   [adds the mapping](../setup/dataverse-runtime-values.md#where-values-are-stored) for values it manages
 - the values belong to this environment and weren't copied from the last one
 - custom connectors and data policies are ready.
@@ -168,8 +169,10 @@ First choose where the running app reads the secret:
 > [!WARNING]
 > Don't put a password or key in an ordinary text environment variable. Anyone who can read the
 > variable in Dataverse can read the value, and the standard Basic User role includes access to
-> environment variables. Storing it as a GitHub or Azure DevOps secret protects it only until DEPLOY
-> writes it to Dataverse. Setup treats only variables of type Secret as sensitive.
+> environment variables. Storing it as a GitHub, Azure DevOps or GitLab secret protects it only until
+> DEPLOY writes it to Dataverse. Setup treats only variables of type Secret as sensitive. GitLab masks
+> secrets only when the value meets GitLab masking rules; otherwise it stores them as protected
+> variables that maintainers can read.
 
 Reading a deployment secret from Key Vault through
 [environment value sources](../usage/environment-value-sources.md#azure-key-vault-secrets) is a

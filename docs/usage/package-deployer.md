@@ -28,7 +28,8 @@ directory for upload.
   `usePackageDeployer` is enabled and no explicit runner override is configured. Rerun
   setup or `-ApplyConfig` after enabling the setting to regenerate existing workflows.
   Manually maintained workflows and Azure DevOps pipelines must use Windows agents for
-  both stages. IMPORT never uses Package Deployer, so its runner is unaffected.
+  both stages. GitLab uses the configured runner tags or image; the default `windows` tag
+  must match a Windows runner. IMPORT never uses Package Deployer, so its runner is unaffected.
 - `IMPORT` always uses the script-based deployment path and skips Package Deployer
   package generation even when `usePackageDeployer` is enabled; its runner is therefore
   unaffected. `UseUnmanagedSolutions` and solutions with `deployUnmanaged = $true` use
@@ -39,8 +40,8 @@ directory for upload.
 - Guided setup and BUILD emit
   [ALM-118](../config/warnings/alm-118-package-deployer-runner.md) when a BUILD or DEPLOY
   runner is not Windows or cannot be confirmed as Windows from its labels, image or
-  demand. The generated GitHub jobs use `windows-latest` and Azure DevOps defaults to
-  `windows-2022` when no runner is configured.
+  demand. The generated GitHub jobs use `windows-latest`, Azure DevOps defaults to
+  `windows-2022`, and GitLab defaults to the `windows` runner tag when no runner is configured.
 - Environment Analysis reports Package Deployer lifecycle behavior as **not assessed**
   in **Other configured items**; it still compares the solution packages.
 
@@ -165,7 +166,9 @@ confirm that the build and settings belong to the intended target.
 
 1. On GitHub Actions, download `artifacts.zip` from the successful BUILD run's Actions
    artifacts or prerelease Release and expand it. On Azure DevOps, download the BUILD
-   pipeline's `artifacts` artifact and expand it. Confirm the expanded artifact root
+   pipeline's `artifacts` artifact and expand it. On GitLab CI, download the BUILD job's
+   `artifacts` artifact and expand it; its nested `artifacts/` directory becomes the
+   deployment root when DEPLOY expands the archive. Confirm the expanded artifact root
    contains `ALM4Dataverse.PackageDeployer.pdpkg.zip`, `alm-config.psd1` and `alm\`.
 2. Use a Windows host with PowerShell 7 (`pwsh.exe`) on `PATH`, PAC installed with the
    Windows MSI launcher (not the .NET tool build), and access to the target environment.

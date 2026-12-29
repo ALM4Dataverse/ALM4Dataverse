@@ -820,7 +820,7 @@ function Initialize-EntraIdServicePrincipalForSetupCredential {
         [Parameter(Mandatory)][object]$SetupResult,
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter()][object]$ApplicationManagementState,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$Provider = 'GitHub'
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$Provider = 'GitHub'
     )
 
     $validation = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Validation'
@@ -1189,7 +1189,7 @@ function Test-EntraIdApplicationRegistration {
     param(
         [Parameter()][AllowEmptyString()][AllowNull()][string]$ApplicationId,
         [Parameter()][AllowEmptyString()][AllowNull()][string]$TenantId,
-        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$ProviderName,
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$ProviderName,
         [Parameter()][AllowEmptyString()][string]$ExpectedFederatedIssuer,
         [Parameter()][AllowEmptyString()][string]$ExpectedFederatedSubject
     )
@@ -1371,6 +1371,9 @@ function Test-EntraIdApplicationRegistration {
                 if ($ProviderName -eq 'AzureDevOps') {
                     return ($issuer -match '^https://vstoken\.dev\.azure\.com/')
                 }
+                if ($ProviderName -eq 'GitLab') {
+                    return ($issuer -match '^https://')
+                }
                 return $true
             })
         $usableFederated = @($issuerAudienceMatches | Where-Object {
@@ -1388,6 +1391,9 @@ function Test-EntraIdApplicationRegistration {
             elseif ($ProviderName -eq 'AzureDevOps') {
                 'the Azure DevOps issuer and '
             }
+            elseif ($ProviderName -eq 'GitLab') {
+                'the GitLab instance issuer and '
+            }
             else {
                 ''
             }
@@ -1400,6 +1406,9 @@ function Test-EntraIdApplicationRegistration {
                 }
                 elseif ($ProviderName -eq 'AzureDevOps') {
                     'Update the credential subject to match the service connection.'
+                }
+                elseif ($ProviderName -eq 'GitLab') {
+                    'Update the credential subject to match the GitLab project and branch.'
                 }
                 else {
                     'Update the credential subject to match the expected value.'
@@ -1556,7 +1565,7 @@ function Get-SetupEntraIdApplicationCreationGuidance {
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'AzureDevOps')][string]$ProviderName,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$ProviderName,
         [Parameter()][AllowEmptyString()][string]$WorkloadIdentityFederationSubject
     )
 
@@ -1573,6 +1582,15 @@ function Get-SetupEntraIdApplicationCreationGuidance {
             'the exact subject shown by setup for this repository and environment'
         }
         $lines += "For WIF, open Certificates & secrets > Federated credentials > Add credential. Choose GitHub Actions deploying Azure resources or Other issuer so the credential has issuer https://token.actions.githubusercontent.com, audience api://AzureADTokenExchange, and $subjectInstruction. Add one credential per environment, including BUILD validation."
+    }
+    elseif ($ProviderName -eq 'GitLab') {
+        $subjectInstruction = if (-not [string]::IsNullOrWhiteSpace($WorkloadIdentityFederationSubject)) {
+            "subject $WorkloadIdentityFederationSubject"
+        }
+        else {
+            'the exact branch-scoped subject shown by setup for this GitLab project and branch'
+        }
+        $lines += "For WIF, open Certificates & secrets > Federated credentials > Add credential > Other issuer. Use the GitLab instance URL as the issuer (for example https://gitlab.com), audience api://AzureADTokenExchange, and $subjectInstruction. Add the matching credential to each environment's application for every branch that runs jobs in that environment, including BUILD validation."
     }
     else {
         $lines += 'For WIF, create the Power Platform service connection with WIF, then open it and copy the exact issuer and subject it displays. In Certificates & secrets > Federated credentials > Add credential > Other issuer, enter those values with audience api://AzureADTokenExchange; do not substitute an example.'
@@ -1757,7 +1775,7 @@ function Read-SetupEntraIdApplicationCredential {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter(Mandatory)][ValidateSet('GitHub', 'AzureDevOps')][string]$ProviderName,
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'AzureDevOps', 'GitLab')][string]$ProviderName,
         [Parameter()][AllowEmptyString()][string]$ApplicationId,
         [Parameter()][string]$Name,
         [Parameter()][switch]$ShowCreationInstructions,
@@ -1883,7 +1901,7 @@ function Read-SetupEntraIdApplicationCredential {
     else {
         $wifLabel = 'Workload Identity Federation (recommended, no secrets)'
         $secretLabel = 'Service Principal with Secret (traditional)'
-        $authTypeItems = if ($ProviderName -eq 'GitHub') {
+        $authTypeItems = if ($ProviderName -in @('GitHub', 'GitLab')) {
             @($wifLabel, $secretLabel)
         }
         else {

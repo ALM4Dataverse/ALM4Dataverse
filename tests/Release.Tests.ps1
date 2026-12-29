@@ -7,12 +7,12 @@ Describe 'Release packaging' {
     It 'generates standalone installers with valid syntax and no unresolved placeholders' {
         $releaseDirectory = Join-Path $TestDrive 'release'
         & (Join-Path $repoRoot 'prepare-release.ps1') -TagName v0.0.0-test -OutputDir $releaseDirectory | Out-Null
-        foreach ($name in @('setup-azdo.ps1', 'setup-github.ps1')) {
+        foreach ($name in @('setup-azdo.ps1', 'setup-github.ps1', 'setup-gitlab.ps1')) {
             $generatedPath = Join-Path $releaseDirectory $name
             $content = Get-Content -LiteralPath $generatedPath -Raw
             $bytes = [System.IO.File]::ReadAllBytes($generatedPath)
             @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
-            $content | Should -Not -Match '__ALM4DATAVERSE_REF__|__ALM4DATAVERSE_VERSION__|__RNWOOD_DATAVERSE_VERSION__|__UPSTREAM_REPO__|__SETUP_COMMON_LIB__|__SETUP_AZDO_BOOTSTRAP_LIB__|__SETUP_AZDO_LIB__|__SETUP_GITHUB_BOOTSTRAP_LIB__|__SETUP_GITHUB_LIB__'
+            $content | Should -Not -Match '__ALM4DATAVERSE_REF__|__ALM4DATAVERSE_VERSION__|__RNWOOD_DATAVERSE_VERSION__|__UPSTREAM_REPO__|__SETUP_COMMON_LIB__|__SETUP_AZDO_BOOTSTRAP_LIB__|__SETUP_AZDO_LIB__|__SETUP_GITHUB_BOOTSTRAP_LIB__|__SETUP_GITHUB_LIB__|__SETUP_GITLAB_BOOTSTRAP_LIB__|__SETUP_GITLAB_LIB__'
             $content | Should -Match '\$script:ALM4DataverseVersion = ''v0\.0\.0-test'''
             $tokens = $null
             $parseErrors = $null
@@ -28,6 +28,12 @@ Describe 'Release packaging' {
                 $functionNames | Should -Contain 'Initialize-AzDoAuthentication'
                 $functionNames | Should -Contain 'Get-AzDoCallerSecretVariableBlock'
                 $functionNames | Should -Contain 'Get-AzDoLauncherRepositories'
+            }
+            elseif ($name -eq 'setup-gitlab.ps1') {
+                $functionNames | Should -Contain 'Install-PortableGit'
+                $functionNames | Should -Contain 'Invoke-GitLabApi'
+                $functionNames | Should -Contain 'Get-GitLabAccessibleRepository'
+                $functionNames | Should -Contain 'Get-GitLabDashboardSnapshot'
             }
             else {
                 $functionNames | Should -Contain 'Install-PortableGitHubCli'
@@ -48,7 +54,7 @@ Describe 'Release packaging' {
             $hash, $assetName = $line -split '  ', 2
             $checksumEntries[$assetName] = $hash
         }
-        @($checksumEntries.Keys | Sort-Object) | Should -Be @('alm4d-cli.zip', 'setup-azdo.ps1', 'setup-github.ps1')
+        @($checksumEntries.Keys | Sort-Object) | Should -Be @('alm4d-cli.zip', 'setup-azdo.ps1', 'setup-github.ps1', 'setup-gitlab.ps1')
         foreach ($assetName in $checksumEntries.Keys) {
             $checksumEntries[$assetName] | Should -Be ((Get-FileHash -LiteralPath (Join-Path $releaseDirectory $assetName) -Algorithm SHA256).Hash.ToLowerInvariant())
         }
@@ -65,6 +71,7 @@ Describe 'Release packaging' {
             $entries | Should -Contain 'alm-config-defaults.psd1'
             $entries | Should -Contain 'setup-github.ps1'
             $entries | Should -Contain 'setup-azdo.ps1'
+            $entries | Should -Contain 'setup-gitlab.ps1'
         }
         finally {
             $archive.Dispose()
@@ -82,6 +89,7 @@ Describe 'Release packaging' {
         $workflow | Should -Match 'git tag -f stable'
         $workflow.Contains("name: 'setup-azdo.ps1'") | Should -BeTrue
         $workflow.Contains("name: 'setup-github.ps1'") | Should -BeTrue
+        $workflow.Contains("name: 'setup-gitlab.ps1'") | Should -BeTrue
         $workflow.Contains("name: 'alm4d-cli.zip'") | Should -BeTrue
         $workflow.Contains("name: 'SHA256SUMS'") | Should -BeTrue
         $workflow | Should -Match 'CHECKSUMS_FILE=release/SHA256SUMS'
@@ -108,6 +116,7 @@ Describe 'Release packaging' {
         $paths = @(
             'setup-azdo.ps1'
             'setup-github.ps1'
+            'setup-gitlab.ps1'
             'README.md'
             'AGENTS.md'
             'CONTRIBUTING.md'
@@ -128,7 +137,7 @@ Describe 'Release packaging' {
         foreach ($relativePath in $tagPinnedDocs) {
             $content = Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw
             $content | Should -Match 'releases/download/\$releaseTag'
-            $content | Should -Match 'setup-(?:github|azdo)\.ps1'
+            $content | Should -Match 'setup-(?:github|azdo|gitlab)\.ps1'
             $content | Should -Match 'SHA256SUMS'
         }
         foreach ($relativePath in $tagPinnedDocs) {
